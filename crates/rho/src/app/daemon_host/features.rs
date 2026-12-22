@@ -18,6 +18,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::EndedBackground,
         DaemonFeature::DevicesInBridgeStore,
         DaemonFeature::EntryCursors,
+        DaemonFeature::Forges,
         DaemonFeature::GrantUpdates,
         DaemonFeature::GuestHost,
         DaemonFeature::Host,

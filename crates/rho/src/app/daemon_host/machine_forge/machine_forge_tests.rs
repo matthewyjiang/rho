@@ -1,14 +1,21 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        ForgePullRequestAction, GhAccount, GhAuth, GhFoundBy, GhState, GhTokenSource, HostPath,
-        PullRequestId, PullRequestMergeMethod,
+        ForgeKind, ForgePullRequestAction, ForgeSource, ForgeState, GhAccount, GhAuth, GhFoundBy,
+        GhState, GhTokenSource, HostPath, ListedForge, PullRequestId, PullRequestMergeMethod,
     },
     ErrorCode,
 };
 
 use super::*;
-use crate::{app::daemon_host::machine_test_support::*, executable::write_program};
+use crate::{
+    app::{
+        daemon_host::machine_test_support::*,
+        pull_requests::{ForgeRegistry, GH_ACTIONS},
+    },
+    config::ForgesConfig,
+    executable::write_program,
+};
 
 /// A `gh` at `path` that prints its version as a real one does, and, for
 /// `gh auth status --json hosts`, `auth`, which holds no `'`, exiting
@@ -322,4 +329,184 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
         assert_eq!(code, Err(ErrorCode::InvalidParams.code()));
     }
     assert!(!args.exists(), "gh ran for an action it was refused");
+}
+
+/// `machine`, with `text` as its `[forges]`.
+fn with_config(machine: Machine, text: &str) -> Machine {
+    let config: ForgesConfig = toml_edit::de::from_str(text).unwrap();
+    let read = move || -> futures_util::future::BoxFuture<'static, _> {
+        Box::pin(std::future::ready(Some(config.clone())))
+    };
+    machine.with_forges(ForgeRegistry::for_daemon().following(Box::new(read)))
+}
+
+// Covers: `act_by_host` runs the gh that serves the pull request's host:
+// its entry's; on github.com, and on a host that gh holds a sign-in for,
+// the gh the login finds; and on any other host none, which it says. The
+// token gh prints to say it holds a sign-in reaches no answer. It refuses
+// what `act` refuses.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn act_by_host_runs_the_gh_that_serves_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, args) = (dir.path().join("bin"), dir.path().join("args"));
+    std::fs::create_dir(&bin).unwrap();
+    // Each says which it is; both print a token for signed.example.com.
+    let write = |path: &Path, name: &str| {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = auth ]; then echo gho_secret; echo gho_secret >&2; [ \"$3\" = --hostname=signed.example.com ]; exit; fi\necho \"{name} $*\" > '{}'\n",
+            args.display()
+        );
+        write_program(path, &script);
+    };
+    write(&bin.join("gh"), "login");
+    let work = dir.path().join("gh-work");
+    write(&work, "work");
+    let machine = with_config(
+        machine_in(&[("PATH", bin.to_str().unwrap())]),
+        &format!("\"ghe.example.com\".gh = '{}'\n", work.display()),
+    );
+    let act = |host: &str, action| {
+        let pull_request = PullRequestId::new(host, "acme", "rho", 7);
+        machine.act_by_host(caller(), ForgeActParams::new(pull_request, action))
+    };
+    for (host, gh, repo) in [
+        ("GHE.example.com", "work", "ghe.example.com"),
+        ("github.com", "login", "github.com"),
+        ("signed.example.com", "login", "signed.example.com"),
+    ] {
+        act(host, ForgePullRequestAction::Ready).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&args).unwrap(),
+            format!("{gh} pr ready 7 --repo={repo}/acme/rho\n")
+        );
+    }
+
+    std::fs::remove_file(&args).unwrap();
+    let refused = act("other.example.com", ForgePullRequestAction::Ready).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::HostCallFailed.code());
+    assert!(refused.message.contains("other.example.com"), "{refused:?}");
+    assert!(!refused.message.contains("gho_secret"), "{refused:?}");
+    let unknown = act("github.com", ForgePullRequestAction::Unknown).await;
+    assert_eq!(
+        unknown.map_err(|error| error.code),
+        Err(ErrorCode::InvalidParams.code())
+    );
+    assert!(!args.exists(), "gh ran for an action it was refused");
+}
+
+/// The `gh` forge of `host`, found as `found` says, with its accounts
+/// still to add.
+fn gh_forge(
+    host: &str,
+    found: Option<(&Path, GhFoundBy)>,
+    source: ForgeSource,
+    state: ForgeState,
+) -> ListedForge {
+    let label = match host {
+        "github.com" => "GitHub",
+        _ => "GitHub Enterprise",
+    };
+    let kind = ForgeKind::Gh {
+        program: found.map(|(gh, _)| self::host(gh)),
+        found_by: found.map(|(_, found_by)| found_by),
+    };
+    ListedForge::new(host, label, kind, source, state).with_actions(GH_ACTIONS.to_vec())
+}
+
+/// The forges `list` answers on `machine`.
+async fn listed(machine: &Machine) -> Vec<ListedForge> {
+    let answered = machine.list(caller(), ForgeListParams::default()).await;
+    answered.unwrap().forges
+}
+
+// Covers: `list` answers github.com first, then by host each with an entry
+// or that gh holds a sign-in for, once each, with its own gh's state and
+// its accounts alone.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn list_answers_for_every_forge_by_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let account = |host: &str| {
+        format!(r#""{host}":[{{"state":"success","active":true,"host":"{host}","login":"me"}}]"#)
+    };
+    let (github, signed) = (account("github.com"), account("signed.example.com"));
+    let gh = bin.join("gh");
+    write_program(
+        &gh,
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  --version) echo 'gh version 2.99.0' ;;\n  'auth status --json hosts') echo '{{\"hosts\":{{{github},{signed}}}}}' ;;\n  'auth status --json hosts --hostname=github.com') echo '{{\"hosts\":{{{github}}}}}' ;;\n  *) exit 9 ;;\nesac\n"
+        ),
+    );
+    let failing = dir.path().join("failing-gh");
+    write_program(
+        &failing,
+        "#!/bin/sh\necho 'gh: cannot execute' >&2\nexit 2\n",
+    );
+    let machine = with_config(
+        machine_in(&[("PATH", bin.to_str().unwrap())]),
+        &format!("\"z.example.com\".gh = '{}'\n", failing.display()),
+    );
+
+    let ready = || ForgeState::Ready {
+        version: Some("2.99.0".to_owned()),
+    };
+    let me = |host: &str| vec![GhAccount::new(host, "me", true, GhAuth::SignedIn)];
+    let on_path = Some((gh.as_path(), GhFoundBy::Path));
+    let broken = ForgeState::Broken {
+        why: "gh: cannot execute".to_owned(),
+    };
+    let set = Some((failing.as_path(), GhFoundBy::Setting));
+    assert_eq!(
+        listed(&machine).await,
+        [
+            gh_forge("github.com", on_path, ForgeSource::BuiltIn, ready())
+                .with_accounts(me("github.com")),
+            gh_forge(
+                "signed.example.com",
+                on_path,
+                ForgeSource::SignedIn,
+                ready()
+            )
+            .with_accounts(me("signed.example.com")),
+            gh_forge("z.example.com", set, ForgeSource::Config, broken),
+        ]
+    );
+}
+
+// Covers: a forge whose program never answers says so by the deadline, and
+// neither hides the others nor fails the call.
+// Owner: daemon host calls.
+#[tokio::test(start_paused = true)]
+async fn list_answers_though_a_forge_hangs() {
+    let dir = tempfile::tempdir().unwrap();
+    let hung = dir.path().join("hung-gh");
+    // The shell itself becomes the sleep, so killing it ends it.
+    write_program(&hung, "#!/bin/sh\nexec /bin/sleep 1000\n");
+    // The others run no program, so the paused clock can't outrun them.
+    let machine = with_config(
+        machine_in(&[]),
+        &format!(
+            "\"a.example.com\".gh = '{}'\n\"z.example.com\".gh = '{}'\n",
+            hung.display(),
+            dir.path().join("gone").display()
+        ),
+    );
+
+    let late = ForgeState::Broken {
+        why: out_of_time().message,
+    };
+    let set = Some((hung.as_path(), GhFoundBy::Setting));
+    let missing = |host, source| gh_forge(host, None, source, ForgeState::Missing);
+    assert_eq!(
+        listed(&machine).await,
+        [
+            missing("github.com", ForgeSource::BuiltIn),
+            gh_forge("a.example.com", set, ForgeSource::Config, late),
+            missing("z.example.com", ForgeSource::Config),
+        ]
+    );
 }

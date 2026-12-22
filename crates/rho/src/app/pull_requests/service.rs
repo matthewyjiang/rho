@@ -5,8 +5,8 @@
 //! sessions with news.
 //!
 //! Locks, each taken before the next and never after it:
-//! - `reader`, the async lock every forge read takes (see
-//!   [`super::registry::Reader`]), held until what the read learned is kept
+//! - a host's turn to read, the async lock every read of it takes (see
+//!   [`super::reader::Readers`]), held until what the read learned is kept
 //!   in `state`, so a read that started later is never overwritten by an
 //!   older one; a tick tells sessions their news only once it is released;
 //! - a session's feed lock in the daemon, under which its reporter reads
@@ -28,6 +28,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_sdk::SessionId;
 use tokio::sync::{mpsc, Notify};
 
@@ -39,8 +40,9 @@ use super::{
     interest::{Interest, Lease, Shown},
     model::{BranchId, Found, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
+    reader::Readers,
     record::SessionRecord,
-    registry::{ForgeRegistry, Reader},
+    registry::ForgeRegistry,
     state::News,
     store::PullRequestStore,
     wire,
@@ -57,12 +59,12 @@ pub(super) struct Shared {
     /// operation fails with that cause.
     store: Result<PullRequestStore, String>,
     state: Mutex<State>,
-    /// Shared with `reader`, which alone can read through them; the rest
+    /// Shared with `readers`, which alone can read through them; the rest
     /// ask which hosts they serve.
     pub(super) forges: Arc<ForgeRegistry>,
-    pub(super) reader: tokio::sync::Mutex<Reader>,
-    /// Each host's budget as `reader` last kept it, readable without
-    /// waiting on a read in flight. `reader` is its one writer.
+    pub(super) readers: Readers,
+    /// Each host's budget as `readers` last kept it, readable without
+    /// waiting on a read in flight. `readers` is its one writer.
     pub(super) budgets: Arc<Budgets>,
     /// Told after every [`Self::update`]: a session's view may differ.
     changed: Arc<Notify>,
@@ -488,7 +490,7 @@ impl PullRequests {
                 sessions,
                 ..State::default()
             }),
-            reader: tokio::sync::Mutex::new(Reader::new(Arc::clone(&forges), Arc::clone(&budgets))),
+            readers: Readers::new(Arc::clone(&forges), Arc::clone(&budgets)),
             forges,
             budgets,
             changed: Arc::new(Notify::new()),
@@ -501,7 +503,7 @@ impl PullRequests {
     }
 
     /// Which forge serves a host.
-    pub(crate) fn forges(&self) -> &ForgeRegistry {
+    pub(crate) fn forges(&self) -> &Arc<ForgeRegistry> {
         &self.0.forges
     }
 
@@ -512,20 +514,25 @@ impl PullRequests {
     }
 
     /// Polls every [`due::tick_period`], or sooner when a new lease pokes
-    /// it, until `stopping` resolves; a tick under way stops with it.
+    /// it, until `stopping` resolves; the ticks under way stop with it. A
+    /// tick waits on the slowest host it reads, so the next starts without
+    /// waiting for it.
     pub(crate) async fn run(&self, stopping: impl Future<Output = ()>) {
         tokio::pin!(stopping);
+        let mut ticks = FuturesUnordered::new();
         loop {
             let period = due::tick_period(&self.0.state(), unix_ms());
-            tokio::select! {
-                () = &mut stopping => return,
-                () = tokio::time::sleep(period) => {}
-                () = self.0.poke.notified() => {}
+            let period = tokio::time::sleep(period);
+            tokio::pin!(period);
+            loop {
+                tokio::select! {
+                    () = &mut stopping => return,
+                    () = &mut period => break,
+                    () = self.0.poke.notified() => break,
+                    Some(()) = ticks.next() => {}
+                }
             }
-            tokio::select! {
-                () = &mut stopping => return,
-                () = self.tick(unix_ms()) => {}
-            }
+            ticks.push(self.tick(unix_ms()));
         }
     }
 
@@ -639,7 +646,7 @@ impl PullRequests {
     /// [`super::interest::SHOWN_POLL`]: after the read, so the tick a new
     /// lease wakes finds the target just asked rather than reading it again.
     ///
-    /// It reads the forge first, through the poller's lock and budget
+    /// It reads the forge first, in the host's turn and through its budget
     /// guard, when [`due::show_reads`] says so: when `read` is
     /// [`ShowRead::Fresh`], or there is no detail to answer with and the
     /// last attempt did not fail within the shown cadence. A read that

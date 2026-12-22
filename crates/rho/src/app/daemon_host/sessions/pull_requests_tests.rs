@@ -193,3 +193,21 @@ async fn a_linked_pull_request_shows_by_the_text_that_linked_it() {
         );
     }
 }
+
+// Covers: an edit of `[forges]` in config.toml reaches the running daemon's
+// registry without a restart, a host's removal included.
+// Owner: daemon wiring
+#[tokio::test]
+async fn an_edit_of_the_forges_applies_without_a_restart() {
+    let home = TempDir::new().unwrap();
+    let sessions = daemon_sessions(&home, &ScriptedForge::new());
+    let config = home.path().join("config.toml");
+    let trusted = || async { sessions.forges().trusted().await };
+    assert_eq!(trusted().await, ["github.com"]);
+
+    std::fs::write(&config, "[forges.\"ghe.example.com\"]\ngh = \"gh\"\n").unwrap();
+    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+
+    std::fs::write(&config, "").unwrap();
+    assert_eq!(trusted().await, ["github.com"]);
+}

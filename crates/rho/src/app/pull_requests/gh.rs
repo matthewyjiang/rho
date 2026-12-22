@@ -16,7 +16,10 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{methods::FORGE_DEADLINE_SECS, ClientEnvironment, GhFoundBy};
+use rho_protocol::{
+    methods::{PullRequestActionKind, FORGE_DEADLINE_SECS},
+    ClientEnvironment, GhFoundBy,
+};
 use tokio::process::Command;
 
 use super::{
@@ -24,14 +27,15 @@ use super::{
     model::{Batch, FetchPlan},
 };
 use crate::{
+    config::ForgeProgram,
     executable::{find_on, is_executable_file},
-    process_tree::supervised_output,
+    process_tree::{supervised_output, supervised_status},
 };
 
 /// Reads pull requests from a forge host.
 ///
-/// The PR service's poller is the only caller, and it makes one read at a
-/// time, so implementors need not queue. Which one reads a host is
+/// The PR service's poller is the only caller, and it reads one host at a
+/// time through each, though several hosts at once. Which one reads a host is
 /// [`super::registry::ForgeRegistry`]'s to say. `GhCli` is the one
 /// production implementor; tests script answers. An implementor answers
 /// what it could read, with parts it couldn't (a missing repository, a PR
@@ -44,6 +48,11 @@ pub(crate) trait Forge: Send + Sync {
         host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>>;
+
+    /// Whether it holds a sign-in for `host`, without asking the host:
+    /// what lets it serve a host with no entry of its own (see
+    /// [`super::registry::ForgeRegistry::serving`]).
+    fn signed_in<'a>(&'a self, host: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
 }
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
@@ -57,6 +66,10 @@ pub(crate) enum ReadError {
     /// with `gh auth login --hostname <host>` would help.
     #[error("{0}")]
     SignedOut(String),
+    /// No forge on the daemon's machine serves the host
+    /// ([`super::registry::no_forge`]).
+    #[error("{0}")]
+    NoForge(String),
     /// Anything else: the network, the deadline, GitHub refusing the query.
     #[error("{0}")]
     Failed(String),
@@ -132,6 +145,14 @@ pub(crate) const DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
 /// Half of [`DEADLINE`], so the read still reaches mise's step.
 const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
 
+/// What a `gh` forge can do to a pull request.
+pub(crate) const GH_ACTIONS: [PullRequestActionKind; 4] = [
+    PullRequestActionKind::Comment,
+    PullRequestActionKind::Ready,
+    PullRequestActionKind::Draft,
+    PullRequestActionKind::Merge,
+];
+
 /// What `gh` runs with: never asking, without update notices, spinners or
 /// colors.
 const QUIET: [(&str, &str); 4] = [
@@ -148,18 +169,51 @@ pub(crate) fn quiet_gh(command: &mut Command) -> &mut Command {
     command.envs(QUIET).stdin(Stdio::null()).kill_on_drop(true)
 }
 
+/// How long `gh auth token` may take before rho takes it that `gh` gave no
+/// token: a fetch then goes unsigned, as the wire's `ForgeFetchParams::gh`
+/// says, and a host with no entry has no forge.
+//
+// rho-ui's `TOKEN_DEADLINE`: it took 0.08 s there, so this only stops one
+// waiting on a locked keyring.
+pub(crate) const GH_TOKEN_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Whether `gh`, a command that runs it quietly with no arguments yet,
+/// holds a sign-in for `host`. It asks for the token, which `gh` reads on
+/// this machine without asking the host, and discards it unread.
+pub(crate) async fn holds_sign_in(mut gh: Command, host: &str) -> bool {
+    gh.args(["auth", "token"]).arg(format!("--hostname={host}"));
+    match tokio::time::timeout(GH_TOKEN_DEADLINE, supervised_status(&mut gh)).await {
+        Ok(Ok(status)) => status.success(),
+        Ok(Err(error)) => {
+            tracing::warn!(host, %error, "could not run gh to see whether it holds a sign-in");
+            false
+        }
+        Err(_) => {
+            tracing::warn!(
+                host,
+                "gh did not say whether it holds a sign-in within {} s (GH_TOKEN_DEADLINE)",
+                GH_TOKEN_DEADLINE.as_secs()
+            );
+            false
+        }
+    }
+}
+
 /// The production [`Forge`]: `gh api graphql` on the daemon's machine, as
 /// the account `gh` is signed in to for each host.
 pub(crate) struct GhCli {
+    program: ForgeProgram,
+    /// The user's home, which a [`ForgeProgram::InHome`] is in.
+    home: Option<PathBuf>,
     /// The `PATH` to look for `gh` on.
     path: Option<OsString>,
     /// The user's login shell, asked for `gh` when `path` lacks it: a daemon
     /// started from a desktop launcher or over ssh inherits a bare `PATH`.
     shell: Option<OsString>,
-    /// `gh` among mise's shims, tried when the login shell doesn't find it
+    /// mise's shims, tried when the login shell doesn't find it
     /// either: mise usually activates from an interactive shell's rc file,
     /// which neither a desktop session nor a non-interactive ssh `sh` reads.
-    mise_gh: Option<PathBuf>,
+    mise_shims: Option<PathBuf>,
     /// Whether `shell` ran past [`LOGIN_SHELL_DEADLINE`]: it is not asked
     /// again, as one that hung would hang again.
     shell_hung: AtomicBool,
@@ -169,13 +223,13 @@ pub(crate) struct GhCli {
 }
 
 impl GhCli {
-    /// The daemon's reader: it looks for `gh` in the daemon's own
+    /// The daemon's reader, running `program`: it looks for it in the daemon's own
     /// environment, asking the account's login shell, as the passwd
     /// database names it, when that environment names no `SHELL`. An
     /// auto-started daemon's never does (`daemon::spawn_env`). A `SHELL`
     /// it names wins: whoever started the daemon by hand chose it.
-    pub(crate) fn for_daemon() -> Self {
-        let cli = Self::new(|name| std::env::var_os(name));
+    pub(crate) fn for_daemon(program: ForgeProgram) -> Self {
+        let cli = Self::new(program, |name| std::env::var_os(name));
         #[cfg(unix)]
         let cli = if cli.shell.is_some() {
             cli
@@ -201,35 +255,39 @@ impl GhCli {
         self
     }
 
-    /// A reader that looks for `gh` in the environment `var` reads, by name:
-    /// its `PATH`, `SHELL`, and the variables [`mise_shims_dir`] reads. An
-    /// empty variable counts as unset.
-    pub(crate) fn new(var: impl Fn(&str) -> Option<OsString>) -> Self {
+    /// A reader that looks for `program` in the environment `var` reads, by
+    /// name: its `PATH`, `SHELL`, `HOME`, and the variables
+    /// [`mise_shims_dir`] reads. An empty variable counts as unset.
+    pub(crate) fn new(program: ForgeProgram, var: impl Fn(&str) -> Option<OsString>) -> Self {
         let var = |name: &str| var(name).filter(|value| !value.is_empty());
         Self {
+            program,
+            home: crate::paths::home_dir_from_env(var),
             path: var("PATH"),
             shell: var("SHELL"),
-            mise_gh: mise_shims_dir(&var).map(|shims| {
-                shims
-                    .join("gh")
-                    .with_extension(std::env::consts::EXE_EXTENSION)
-            }),
+            mise_shims: mise_shims_dir(&var),
             shell_hung: AtomicBool::new(false),
             found: Mutex::new(None),
         }
     }
 
-    /// Where `gh` is, and how it was found: on the `PATH`, else where the
-    /// login shell finds it, else among mise's shims; never
-    /// [`GhFoundBy::Setting`]. rho-ui finds its own `gh` the same way, and
+    /// Where its program is, and how it was found: where the user set it, or
+    /// for a name on the `PATH`, else where the login shell finds it, else
+    /// among mise's shims. rho-ui finds its own `gh` the same way, and
     /// `rho/forge/status` says how.
     pub(crate) async fn find(&self) -> Option<(PathBuf, GhFoundBy)> {
+        let name = match self.set_or_named() {
+            Ok(set) => return set.map(|gh| (gh, GhFoundBy::Setting)),
+            Err(name) => name,
+        };
         if let Some(gh) = self.on_path() {
             return Some((gh, GhFoundBy::Path));
         }
         let shell = self.shell.as_ref();
         if let Some(shell) = shell.filter(|_| !self.shell_hung.load(Ordering::Relaxed)) {
-            match tokio::time::timeout(LOGIN_SHELL_DEADLINE, login_shell_gh(shell, None)).await {
+            match tokio::time::timeout(LOGIN_SHELL_DEADLINE, login_shell_finds(shell, name, None))
+                .await
+            {
                 Ok(Some(gh)) => return Some((gh, GhFoundBy::LoginShell)),
                 Ok(None) => {}
                 Err(_) => {
@@ -245,14 +303,32 @@ impl GhCli {
         self.among_mise().map(|gh| (gh, GhFoundBy::Mise))
     }
 
-    /// `gh` on the `PATH`, [`Self::find`]'s first place.
-    pub(crate) fn on_path(&self) -> Option<PathBuf> {
-        find_on("gh", self.path.as_deref())
+    /// The program at the path the user set, `None` when there is none
+    /// there; or the name to look for.
+    pub(crate) fn set_or_named(&self) -> Result<Option<PathBuf>, &str> {
+        let set = match &self.program {
+            ForgeProgram::Named(name) => return Err(name),
+            ForgeProgram::At(path) => Some(path.clone()),
+            ForgeProgram::InHome(rest) => self.home.as_ref().map(|home| home.join(rest)),
+        };
+        Ok(set.filter(|gh| is_executable_file(gh)))
     }
 
-    /// `gh` among mise's shims, [`Self::find`]'s last place.
+    /// A named program on the `PATH`, [`Self::find`]'s first place.
+    pub(crate) fn on_path(&self) -> Option<PathBuf> {
+        find_on(self.set_or_named().err()?, self.path.as_deref())
+    }
+
+    /// A named program among mise's shims, [`Self::find`]'s last place.
     pub(crate) fn among_mise(&self) -> Option<PathBuf> {
-        self.mise_gh.clone().filter(|gh| is_executable_file(gh))
+        let name = self.set_or_named().err()?;
+        let shim = self.mise_shims.as_ref()?.join(name);
+        // Windows names a program without its extension.
+        let shim = match shim.extension() {
+            Some(_) => shim,
+            None => shim.with_extension(std::env::consts::EXE_EXTENSION),
+        };
+        is_executable_file(&shim).then_some(shim)
     }
 
     /// Where `gh` is, found once and then remembered.
@@ -272,10 +348,12 @@ impl GhCli {
 
     async fn read_now(&self, host: &str, plan: &FetchPlan) -> Result<Batch, ReadError> {
         let Some(gh) = self.program().await else {
-            return Err(ReadError::NotInstalled(
-                "gh is not on the daemon's PATH, nor found by its login shell or among mise's shims"
-                    .to_owned(),
-            ));
+            return Err(ReadError::NotInstalled(match self.set_or_named() {
+                Ok(_) => format!("there is no program at {}", self.program),
+                Err(name) => format!(
+                    "{name} is not on the daemon's PATH, nor found by its login shell or among mise's shims"
+                ),
+            }));
         };
         let query = gh_query::query(plan);
         let mut command = Command::new(&gh);
@@ -320,6 +398,17 @@ impl Forge for GhCli {
             }
         })
     }
+
+    fn signed_in<'a>(&'a self, host: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(async move {
+            let Some(gh) = self.program().await else {
+                return false;
+            };
+            let mut command = Command::new(gh);
+            quiet_gh(&mut command);
+            holds_sign_in(command, host).await
+        })
+    }
 }
 
 /// The folder mise keeps its shims in, as mise's own `mise-util/src/env.rs`
@@ -358,14 +447,16 @@ fn default_mise_data(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
     Some(data_home.join("mise"))
 }
 
-/// Where the login shell `shell` finds `gh`: its last line, after whatever
+/// Where the login shell `shell` finds `name`, a
+/// [`ForgeProgram::Named`]'s: its last line, after whatever
 /// its login files print, if that is an absolute path to a program (an
 /// alias or function prints something else). Unix only, as `$SHELL` is. It
 /// runs with `environment`, or the daemon's own when `None`, in a process
 /// tree of its own, killed once it ends or the caller stops waiting, so
 /// nothing its login files start outlives it.
-pub(crate) async fn login_shell_gh(
+pub(crate) async fn login_shell_finds(
     shell: &OsStr,
+    name: &str,
     environment: Option<&ClientEnvironment>,
 ) -> Option<PathBuf> {
     if cfg!(windows) {
@@ -376,7 +467,8 @@ pub(crate) async fn login_shell_gh(
         command.env_clear().envs(environment.iter());
     }
     command
-        .args(["-l", "-c", "command -v gh"])
+        .args(["-l", "-c"])
+        .arg(format!("command -v {name}"))
         .stdin(Stdio::null())
         .kill_on_drop(true);
     let output = supervised_output(&mut command).await.ok()?;

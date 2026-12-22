@@ -8,7 +8,7 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::Checkout,
-    gh::ReadError,
+    gh::{ReadError, GH_ACTIONS},
     model::{
         Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
         PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
@@ -153,6 +153,9 @@ fn trouble(
         Trouble::Failed(ReadError::SignedOut(_)) => wire::PullRequestTrouble::SignedOut {
             host: host.to_owned(),
         },
+        Trouble::Failed(ReadError::NoForge(_)) => wire::PullRequestTrouble::NoForge {
+            host: host.to_owned(),
+        },
         Trouble::Failed(ReadError::Failed(why)) => wire::PullRequestTrouble::Failed {
             message: why.clone(),
         },
@@ -243,6 +246,8 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.viewer.clone_from(viewer);
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
+        // `gh` is the only forge that reads one yet.
+        sent.actions = GH_ACTIONS.to_vec();
         sent
     }
 }

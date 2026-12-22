@@ -432,8 +432,7 @@ gh = "gh"
 
 `gh` is one of:
 
-- `"gh"`: the `gh` your terminal would run, [found as for github.com](/daemon#pull-requests).
-- Another name, such as `"gh-work"`: that program on your login's `PATH`.
+- A name, such as `"gh"` or `"gh-work"`: the program your terminal would run, [found as `gh` is for github.com](/daemon#pull-requests).
 - An absolute path, or one from your home, such as `"~/bin/gh"`.
 
 Sign that `gh` in to the host on the daemon's machine with `gh auth login --hostname ghe.example.com`.

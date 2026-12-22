@@ -44,7 +44,9 @@ fn a_forges_program_is_never_relative_to_a_working_directory() {
     ] {
         assert_eq!(ForgeProgram::try_from(program.to_owned()), Ok(expected));
     }
-    for program in ["", "./gh", "bin/gh", "../gh", "gh/", "~", "~/", "~me/gh"] {
+    for program in [
+        "", "./gh", "bin/gh", "../gh", "gh/", "~", "~/", "~me/gh", "gh;ls", "-gh",
+    ] {
         assert!(
             ForgeProgram::try_from(program.to_owned()).is_err(),
             "{program:?}"

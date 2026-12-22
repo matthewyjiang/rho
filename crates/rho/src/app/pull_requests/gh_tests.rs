@@ -133,14 +133,9 @@ fn mise_shims_are_where_mise_puts_them() {
         (&[("MISE_SHIMS_DIR", relative), ("HOME", home)], None),
         (&[], None),
     ];
-    let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
     for (vars, expected) in cases {
-        let cli = GhCli::new(env(vars));
-        assert_eq!(
-            cli.mise_gh,
-            expected.map(|shims| shims.join(gh)),
-            "{vars:?}"
-        );
+        let cli = GhCli::new(ForgeProgram::gh(), env(vars));
+        assert_eq!(cli.mise_shims, expected, "{vars:?}");
     }
 }
 
@@ -235,7 +230,7 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
         (&[("PATH", &empty), ("SHELL", &no_shell)], None, None),
     ];
     for (vars, account, expected) in cases {
-        let mut cli = GhCli::new(env(vars));
+        let mut cli = GhCli::new(ForgeProgram::gh(), env(vars));
         if let Some(account) = account {
             cli = cli.or_login_shell(account.into());
         }
@@ -305,11 +300,11 @@ async fn a_read_takes_what_gh_printed_whatever_it_exits_with() {
         let bin = dir.join(format!("bin{ix}"));
         std::fs::create_dir(&bin).unwrap();
         write_program(&bin.join("gh"), &format!("#!/bin/sh\n{asked}\n{body}\n"));
-        let cli = GhCli::new(env(&[("PATH", &bin)]));
+        let cli = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &bin)]));
         assert_eq!(cli.read("github.com", &plan).await, expected, "{body}");
     }
 
-    let nowhere = GhCli::new(env(&[("PATH", &dir.join("empty"))]));
+    let nowhere = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &dir.join("empty"))]));
     let read = nowhere.read("github.com", &plan).await;
     assert!(
         matches!(read, Err(ReadError::NotInstalled(_))),

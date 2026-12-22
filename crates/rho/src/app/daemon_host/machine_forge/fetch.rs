@@ -45,14 +45,10 @@ use super::{
     absolute, failed, gh_command, log_call, spawn_stream, supervised_output, var, Machine, Origin,
     FORGE_DEADLINE,
 };
-use crate::{app::pull_requests::gh_failure, error_causes::with_causes};
-
-/// How long `gh auth token` may take before a fetch goes unsigned, as the
-/// wire's `ForgeFetchParams::gh` says.
-//
-// rho-ui's `TOKEN_DEADLINE`: it took 0.08 s there, so this only stops one
-// waiting on a locked keyring.
-const GH_TOKEN_DEADLINE: Duration = Duration::from_secs(10);
+use crate::{
+    app::pull_requests::{gh_failure, GH_TOKEN_DEADLINE},
+    error_causes::with_causes,
+};
 
 /// Where GitHub serves an image uploaded to it from, besides the forge's
 /// own host: `user-images`, `private-user-images`, `camo`, `raw` and

@@ -4,7 +4,6 @@
 //! by entry (`super::tables`).
 
 use std::{
-    borrow::Borrow,
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
 };
@@ -19,11 +18,6 @@ pub(crate) struct ForgesConfig(BTreeMap<ForgeHost, ForgeConfig>);
 impl ForgesConfig {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    /// The entry of `host`, which is in lowercase.
-    pub(crate) fn get(&self, host: &str) -> Option<&ForgeConfig> {
-        self.0.get(host)
     }
 
     /// Every entry, by host.
@@ -74,9 +68,9 @@ impl From<ForgeHost> for String {
     }
 }
 
-impl Borrow<str> for ForgeHost {
-    fn borrow(&self) -> &str {
-        &self.0
+impl std::fmt::Display for ForgeProgram {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&String::from(self.clone()))
     }
 }
 
@@ -89,8 +83,23 @@ pub(crate) enum ForgeProgram {
     At(PathBuf),
     /// `~/…`: this path from the user's home.
     InHome(PathBuf),
-    /// A bare name to find on the login's `PATH`.
+    /// A bare name, found where a terminal finds it. It holds only what
+    /// [`is_plain_name`] allows, so a login shell reads it as one word.
     Named(String),
+}
+
+impl ForgeProgram {
+    /// The `gh` a terminal runs, which the built-in forge does.
+    pub(crate) fn gh() -> Self {
+        Self::Named("gh".to_owned())
+    }
+}
+
+/// Whether `name` is a word no shell expands or reads as an option.
+fn is_plain_name(name: &str) -> bool {
+    let plain =
+        |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+');
+    name.bytes().all(plain) && !name.starts_with(['-', '.'])
 }
 
 impl TryFrom<String> for ForgeProgram {
@@ -108,8 +117,8 @@ impl TryFrom<String> for ForgeProgram {
             {
                 Ok(Self::InHome(rest.to_path_buf()))
             }
-            (Some(Component::Normal(name)), rest)
-                if name != "~" && name == path.as_os_str() && rest == Path::new("") =>
+            (Some(Component::Normal(name)), _)
+                if name == path.as_os_str() && is_plain_name(&program) =>
             {
                 Ok(Self::Named(program))
             }

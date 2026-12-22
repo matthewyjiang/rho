@@ -216,6 +216,7 @@ fn refused(error: PullRequestError) -> ToolError {
         PullRequestError::AlreadyEnded { .. }
         | PullRequestError::NotInstalled
         | PullRequestError::SignedOut { .. }
+        | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)

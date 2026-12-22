@@ -9,7 +9,7 @@ use super::{
     gh::ReadError,
     gh_query,
     model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
-    registry::Reader,
+    reader::Reader,
     service::{DefaultBranch, State, Trouble},
 };
 
@@ -57,15 +57,10 @@ impl Reads {
     }
 }
 
-/// Reads `plan` from `host` into `reads`, in as many queries as
+/// Reads `plan` from `reader`'s host into `reads`, in as many queries as
 /// [`gh_query::split`] makes of it, while the host's budget allows.
-pub(super) async fn read_into(
-    reader: &mut Reader,
-    host: &str,
-    plan: FetchPlan,
-    now: u64,
-    reads: &mut Reads,
-) {
+pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, reads: &mut Reads) {
+    let host = reader.host().to_owned();
     let plans = gh_query::split(plan);
     if plans.len() > 1 {
         tracing::info!(
@@ -75,10 +70,10 @@ pub(super) async fn read_into(
         );
     }
     for plan in plans {
-        if reader.paused(host, now).is_some() {
+        if reader.paused(now).is_some() {
             return;
         }
-        match reader.read(host, &plan).await {
+        match reader.read(&plan).await {
             Ok(batch) => reads.extend(answer(&plan, batch)),
             Err(error) => {
                 tracing::warn!(host, %error, "could not read pull requests");

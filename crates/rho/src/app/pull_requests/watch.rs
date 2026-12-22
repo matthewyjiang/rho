@@ -73,7 +73,9 @@ pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report
 /// What a read that failed with `error` tells a watch in `watch`.
 pub(crate) fn failed_read(watch: &WatchState, error: &ReadError) -> Report {
     match error {
-        ReadError::NotInstalled(why) | ReadError::SignedOut(why) => refused_read(watch, why),
+        ReadError::NotInstalled(why) | ReadError::SignedOut(why) | ReadError::NoForge(why) => {
+            refused_read(watch, why)
+        }
         // The network, the deadline, or GitHub having a bad moment: nothing
         // about this pull request, so the watch carries on.
         ReadError::Failed(_) => Report {
