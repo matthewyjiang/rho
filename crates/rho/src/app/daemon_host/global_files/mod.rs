@@ -21,25 +21,22 @@ use std::{
 };
 
 use rho_protocol::{
-    ErrorCode, InstructionsFileGetResponse, InstructionsFileSetParams, InstructionsFileSetResponse,
+    InstructionsFileGetResponse, InstructionsFileSetParams, InstructionsFileSetResponse,
     ModelPromptsFileDeleteParams, ModelPromptsFileDeleteResponse, ModelPromptsFileSetParams,
     ModelPromptsFileSetResponse, ModelPromptsListResponse, PromptTemplatesFileDeleteParams,
     PromptTemplatesFileDeleteResponse, PromptTemplatesFileSetParams,
     PromptTemplatesFileSetResponse, PromptTemplatesListParams, PromptTemplatesListResponse,
-    RpcError, MAX_LINE_BYTES,
+    RpcError,
 };
-use serde::Serialize;
 
-use super::{agents, configured, machine::blocking, sessions::Workspace, settings::ConfigStore};
+use super::{
+    agents, configured, machine::blocking, sessions::Workspace, settings::ConfigStore,
+    text_file::fitting,
+};
 
 mod instructions;
 mod model_prompts;
 mod templates;
-
-/// The most bytes an answer's result may take: a message less what wraps
-/// the result, the JSON-RPC envelope, about 40 bytes, and the request id a
-/// client chose.
-const ANSWER_LIMIT: usize = MAX_LINE_BYTES - 1024;
 
 /// The daemon user's global instructions, prompt templates and per-model
 /// prompts.
@@ -172,25 +169,6 @@ impl GlobalFiles {
     fn home(&self) -> Result<&Path, RpcError> {
         self.home.as_deref().ok_or_else(configured::no_home)
     }
-}
-
-/// `answer`, unless it is over [`ANSWER_LIMIT`]: a longer message would end
-/// the connection. `what` names what it holds.
-fn fitting<T: Serialize>(answer: T, what: impl FnOnce() -> String) -> Result<T, RpcError> {
-    let size = serde_json::to_vec(&answer)
-        .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?
-        .len();
-    if size > ANSWER_LIMIT {
-        return Err(RpcError::new(
-            ErrorCode::InternalError,
-            format!(
-                "{} take {size} bytes in an answer, over the {ANSWER_LIMIT}-byte limit \
-                 (ANSWER_LIMIT); make them smaller on the daemon's machine",
-                what()
-            ),
-        ));
-    }
-    Ok(answer)
 }
 
 #[cfg(test)]

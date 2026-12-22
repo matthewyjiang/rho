@@ -102,7 +102,7 @@ pub(crate) enum PluginSkills {
     #[allow(dead_code)] // retained so callers can opt into filesystem discovery
     Discover(crate::workspace::ProjectTrusts),
     /// Use the already-discovered plugin skill list (including empty).
-    Provided(Vec<skills::Skill>),
+    Provided(Vec<skills::Candidate>),
 }
 
 /// The models a session names in its system prompt.
@@ -164,7 +164,7 @@ pub(crate) fn system_prompt_template_with_plugin_skills(
     tools: &[ToolSpec],
     cwd: &Path,
     advisor: Option<&PromptModel>,
-    plugin_skills: Vec<skills::Skill>,
+    plugin_skills: Vec<skills::Candidate>,
 ) -> ModelPromptTemplate {
     let home = crate::paths::home_dir();
     system_prompt_template_with_home_and_plugin_skills(

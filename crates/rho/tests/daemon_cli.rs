@@ -225,6 +225,8 @@ mod hooks_config;
 mod hooks_file;
 #[path = "support/daemon_plugins.rs"]
 mod plugins;
+#[path = "support/daemon_skills.rs"]
+mod skills;
 #[path = "support/daemon_sync.rs"]
 mod sync;
 // Unix: only there does `rho daemon bridge setup` record a bridge to pair

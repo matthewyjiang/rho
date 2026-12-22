@@ -14,7 +14,7 @@ use rho_protocol::{
 };
 use serde::Deserialize;
 
-use super::super::text_file;
+use super::super::text_file::{self, invalid};
 use crate::{
     config_writer::{edit_lock::EditFileLock, link_destination},
     frontmatter,
@@ -276,10 +276,6 @@ fn read(home: &Path) -> Result<ModelPromptCatalog, RpcError> {
 
 fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
     lock_catalog(folder).map_err(|error| text_file::not_locked(folder, &error))
-}
-
-fn invalid(message: String) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, message)
 }
 
 fn internal(error: anyhow::Error) -> RpcError {
