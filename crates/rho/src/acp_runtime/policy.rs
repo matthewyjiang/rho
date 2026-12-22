@@ -133,6 +133,21 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// models it offers; failing to is the policy's to log, never the
     /// run's.
     fn config_seen(&self, _options: &[SessionConfigOption]) {}
+    /// Whether the session `session` the agent just opened, before anything
+    /// is set or sent in it, is one the run may prompt. `agent_version` is
+    /// what `initialize` named. An `Err`, a message for people, fails the
+    /// run. Asked on ACP v1 only; may do short file I/O under the run's
+    /// directory.
+    fn opened(&self, _session: &str, _agent_version: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    /// Whether the run may reopen the agent's session `session`, asked
+    /// before it does. An `Err`, a message for people, fails the run as one
+    /// whose conversation could not be restored. As [`Self::opened`]
+    /// otherwise.
+    fn may_reopen(&self, _session: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
     /// The tool of the server [`super::agent_tools::SERVER_NAME`], by the
     /// name the server lists, that the agent's tool call `call` runs, on

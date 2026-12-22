@@ -248,7 +248,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        setup = handshake::new_session(&cx, request, &policy) => setup?,
+                        setup = handshake::new_session(&cx, request, &policy, &features) => setup?,
                     };
                     (session, response.into())
                 }
@@ -257,6 +257,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         sink.conversation_not_restored();
                         return Err(error("acp: the agent cannot reopen its session: it advertises neither sessionCapabilities.resume (session/resume) nor loadSession (session/load)"));
                     };
+                    let may_reopen = policy.lock().expect("ACP policy").may_reopen(id);
+                    if let Err(why) = may_reopen {
+                        sink.conversation_not_restored();
+                        return Err(handshake::refusal(why));
+                    }
                     let reopened = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),

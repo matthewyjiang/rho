@@ -33,6 +33,7 @@ use crate::{
 };
 
 use super::{
+    agent_check::AgentCheck,
     agent_file, executable,
     fence::AntigravityFence,
     models::{self, MODEL_CONFIG_ID},
@@ -87,6 +88,7 @@ impl RhoTools {
 struct Prepared {
     fence: AntigravityFence,
     agent: agent_file::RunAgent,
+    check: AgentCheck,
 }
 
 impl AntigravityAcpPolicy {
@@ -136,7 +138,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .as_ref()
             .ok_or("antigravity: run was not prepared")?;
         Ok(AcpSpawnPlan {
-            argv: executable::server_args(&prepared.agent),
+            argv: executable::server_args(&prepared.agent, prepared.check.log()),
             cwd: self.cwd.clone(),
             env: Vec::new(),
         })
@@ -157,7 +159,13 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .map_err(|error| {
                 format!("antigravity: could not write the run's agy agent: {error}")
             })?;
-        self.prepared = Some(Prepared { fence, agent });
+        let check = AgentCheck::prepare(run_dir)
+            .map_err(|error| format!("antigravity: could not clear agy's last log: {error}"))?;
+        self.prepared = Some(Prepared {
+            fence,
+            agent,
+            check,
+        });
         Ok(())
     }
 
@@ -218,6 +226,26 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
     /// `rho/runtime/list`.
     fn config_seen(&self, options: &[SessionConfigOption]) {
         models::CACHE.record(options);
+    }
+
+    fn opened(&self, session: &str, agent_version: Option<&str>) -> Result<(), String> {
+        let prepared = self
+            .prepared
+            .as_ref()
+            .ok_or("antigravity: run was not prepared")?;
+        prepared
+            .check
+            .opened(&prepared.agent.name, session, agent_version)
+    }
+
+    /// Only a run that serves rho's tools wrote an agent agy rejects, before
+    /// rho 3.30, so any other conversation is on its own agent.
+    fn may_reopen(&self, session: &str) -> Result<(), String> {
+        match (self.rho_tools, &self.prepared) {
+            (RhoTools::Unserved, _) => Ok(()),
+            (RhoTools::Served, Some(prepared)) => prepared.check.may_reopen(session),
+            (RhoTools::Served, None) => Err("antigravity: run was not prepared".into()),
+        }
     }
 
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {

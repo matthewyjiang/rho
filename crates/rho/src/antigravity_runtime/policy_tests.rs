@@ -65,6 +65,8 @@ fn prepared_run_pins_agent_mode_permissions_and_model() {
                     "acp".into(),
                     "--cli_dir_name".into(),
                     "rho".into(),
+                    "--log-file".into(),
+                    run_dir.path().join("agy-server.log").into_os_string(),
                     "--add-dir".into(),
                     agent.root.into_os_string(),
                     "--agent".into(),

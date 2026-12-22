@@ -204,3 +204,58 @@ fn an_agent_is_resumed_if_it_can_be_and_loaded_otherwise() {
         ]
     );
 }
+
+// Covers: a session the policy refuses hears nothing more, a new one after
+// `session/new` and an earlier one before it is reopened, and the run fails
+// with the policy's own words, the earlier one as a conversation that could
+// not be restored. Kills: the policy asked after the prompt is sent.
+// Owner: ACP driver (session setup).
+#[tokio::test]
+async fn a_session_the_policy_refuses_is_sent_nothing() {
+    for (resume, failure, heard) in [
+        (None, None, &["initialize", "session/new"][..]),
+        (
+            Some("earlier"),
+            Some(RunFailure::ConversationNotRestored),
+            &["initialize"],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request(dir.path(), None);
+        request.overrides.resume = resume.map(Into::into);
+        let mut policy = TestPolicy::new(dir.path());
+        policy.refuses = Some("not on rho's agent");
+        let (client, agent) = Channel::duplex();
+        let (fake, record, _signals) = ScriptedAgent::new(Script {
+            load: Some(LoadScript::default()),
+            ..Script::default()
+        });
+        tokio::time::timeout(TEST_BUDGET, async {
+            let (client, agent) =
+                tokio::join!(run_on_channel(request, policy, client), fake.run(agent));
+            client.unwrap();
+            agent.unwrap();
+        })
+        .await
+        .expect("ACP runtime/agent finished");
+        let status = read_artifacts(dir.path()).0;
+        let requests = std::mem::take(&mut record.lock().unwrap().requests);
+        assert_eq!(
+            (
+                status.state,
+                status.failure,
+                status.error.as_deref(),
+                requests
+                    .iter()
+                    .filter_map(|request| request["method"].as_str())
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                RunState::Error,
+                failure,
+                Some("not on rho's agent"),
+                heard.to_vec()
+            )
+        );
+    }
+}
