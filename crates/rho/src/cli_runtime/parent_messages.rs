@@ -240,9 +240,9 @@ impl ParentMessageInbox {
 
     /// Puts the run's own `message` ahead of the queued ones, in place of
     /// one still waiting there, for a turn in flight to take
-    /// ([`Self::recv`]). It starts no turn of its own
+    /// ([`Self::recv`]). One still waiting as the turn ends starts no turn
     /// ([`Self::take_next_or_close`]), whose reply would replace the run's
-    /// answer.
+    /// answer; one the agent refused goes as the next turn, as any does.
     pub(crate) fn put_first(&mut self, message: ParentMessage) {
         self.first = Some(message);
     }

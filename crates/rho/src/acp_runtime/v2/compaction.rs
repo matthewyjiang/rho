@@ -4,7 +4,8 @@
 //!
 //! The message goes through the run's inbox, ahead of what others queued,
 //! so it reaches the agent as any message sent into its turn does. If the
-//! turn ends first, it stays owed to the session's next run. Only
+//! turn ends before it is sent, it stays owed to the session's next run;
+//! one the agent refused goes as the next turn, as any message does. Only
 //! `completed` sends it: a steer while the compaction runs would abort it.
 //!
 //! What the message asks for can itself fill the context. So once it is
