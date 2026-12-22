@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -13,9 +13,9 @@ use super::super::persistence::{
 };
 use super::super::{SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary};
 use super::{
-    apply_reconciliation_updates, list_all_sessions, list_workspace_sessions, migrate_index,
-    open_index, reconcile_sessions_with_hook, stale_index_keys, sync_workspace, IndexedFile,
-    ReconcileScope,
+    list_all_sessions, list_workspace_sessions, migrate_index, open_index,
+    reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
+    sync_workspace,
 };
 
 #[test]
@@ -317,82 +317,6 @@ fn workspace_updates_delete_stale_ids_in_same_transaction() {
     );
 }
 
-#[test]
-fn stale_index_keys_uses_loaded_map_without_requery() {
-    let existing_dir = TempDir::new().unwrap();
-    let existing_path = existing_dir.path().join("exists.jsonl");
-    fs::write(&existing_path, "").unwrap();
-    let indexed = HashMap::from([
-        (
-            ("ws".into(), "seen-current".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: existing_path.to_string_lossy().into_owned(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 1,
-                first_user_message: Some("x".into()),
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-        (
-            ("ws".into(), "seen-path-moved".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: "/tmp/definitely-missing-rho-session.jsonl".into(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 0,
-                first_user_message: None,
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-        (
-            ("ws".into(), "seen-unreadable".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: "/tmp/definitely-missing-rho-session-unreadable.jsonl".into(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 0,
-                first_user_message: None,
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-        (
-            ("ws".into(), "not-seen".into()),
-            IndexedFile {
-                cwd: "/tmp".into(),
-                path: existing_path.to_string_lossy().into_owned(),
-                file_size: Some(1),
-                file_mtime: Some(1),
-                message_count: 0,
-                first_user_message: None,
-                added_dirs_read_at: None,
-                agent_starter_read_at: None,
-            },
-        ),
-    ]);
-    let seen = HashSet::from([
-        ("ws".into(), "seen-current".into()),
-        ("ws".into(), "seen-path-moved".into()),
-        ("ws".into(), "seen-unreadable".into()),
-    ]);
-    let refreshed = HashSet::from([("ws".into(), "seen-path-moved".into())]);
-    let mut stale = stale_index_keys(&indexed, &seen, &refreshed);
-    stale.sort();
-    assert_eq!(
-        stale,
-        vec![
-            ("ws".to_string(), "not-seen".to_string()),
-            ("ws".to_string(), "seen-unreadable".to_string()),
-        ]
-    );
-}
-
 // Covers: the roots a listing reports must follow the transcript even when
 // an older Rho, which writes rows without the `added_dirs` column, refreshed
 // the row's stamps: an older update keeps the previous roots, an older insert
@@ -565,6 +489,27 @@ fn listed_agent_and_starter_follow_the_header() {
             "lost index",
         ]
         .map(|writer| (writer, header.clone()))
+    );
+}
+
+// Covers: another Rho process holding the index's write lock must not fail a
+// list that finds nothing to write ("database is locked" in rho-ui).
+// Owner: session index reconciliation
+#[test]
+fn an_unchanged_list_does_not_need_the_write_lock() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    write_test_session(root.path(), cwd.path(), "saved", 10, "prompt");
+    let listed = list_all_sessions(root.path()).unwrap();
+    assert_eq!(listed.len(), 1);
+
+    let other_process = Connection::open(root.path().join("index.sqlite3")).unwrap();
+    other_process.execute_batch("begin immediate").unwrap();
+
+    assert_eq!(list_all_sessions(root.path()).unwrap(), listed);
+    assert_eq!(
+        list_workspace_sessions(root.path(), cwd.path()).unwrap(),
+        listed
     );
 }
 

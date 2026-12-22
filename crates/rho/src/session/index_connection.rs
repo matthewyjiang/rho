@@ -16,7 +16,7 @@ use rusqlite::Connection;
 use super::migrate_index;
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
-const INDEX_FILE_NAME: &str = "index.sqlite3";
+pub(crate) const INDEX_FILE_NAME: &str = "index.sqlite3";
 
 struct CachedIndex {
     connection: Arc<Mutex<Connection>>,
