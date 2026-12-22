@@ -235,12 +235,12 @@ exit 1
 
 /// A stand-in for `claude-agent-acp`, whose `auth status` runs `body`, and
 /// the environment a client's session runs it in.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 struct StandIn {
     root: tempfile::TempDir,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl StandIn {
     fn new(body: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -254,20 +254,19 @@ impl StandIn {
         self.root.path().join(name)
     }
 
-    /// The check's answer, with `variables` set in the client's environment.
-    async fn state(&self, variables: &[(&str, &str)]) -> SignInState {
+    /// The check's answer, with the store of the sign-in open or not.
+    async fn state(&self, store_is_open: bool) -> SignInState {
         // Read by a stable shell, never executed itself (see `STABLE_SH`).
         let adapter =
             CliExecutable::interpreted(STABLE_SH.into(), vec![self.path("adapter").into()]);
         let home = self.path("home");
-        let base = [("HOME", home.to_str().unwrap()), ("PATH", "/usr/bin:/bin")];
-        let environment = Ambient::client(&[&base, variables].concat());
-        sign_in_state_managed_in(
-            &[&self.path("managed"), &self.path("windows")],
-            &adapter,
-            &environment,
-        )
-        .await
+        let environment =
+            Ambient::client(&[("HOME", home.to_str().unwrap()), ("PATH", "/usr/bin:/bin")]);
+        let managed = ManagedPlaces {
+            folders: vec![self.path("managed")],
+            ..ManagedPlaces::default()
+        };
+        sign_in_state_in(&managed, || store_is_open, &adapter, &environment).await
     }
 
     /// The arguments its last run got, a line each, if it ran.
@@ -280,7 +279,7 @@ impl StandIn {
 // always asked with its network blocked: without these exact settings a check
 // may renew or empty the user's stored sign-in.
 // Owner: Claude Code's sign-in check.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
 async fn the_sign_in_is_read_with_the_network_blocked() {
     let cases = [
@@ -315,7 +314,11 @@ async fn the_sign_in_is_read_with_the_network_blocked() {
     ];
     for (answer, exit, expected) in cases {
         let adapter = StandIn::new(&format!("printf '%s' '{answer}'\nexit {exit}"));
-        assert_eq!(adapter.state(&[]).await, expected, "{answer}");
+        assert_eq!(
+            adapter.state(/*store_is_open*/ true).await,
+            expected,
+            "{answer}"
+        );
         assert_eq!(
             adapter.args().as_deref(),
             Some(concat!(
@@ -327,40 +330,22 @@ async fn the_sign_in_is_read_with_the_network_blocked() {
     }
 }
 
-// Covers: the CLI is not run at all where settings that would undo the
-// blocked network may apply.
+// Covers: the CLI is not run at all under settings that may undo the blocked
+// network, nor with a store that would ask for a password.
 // Owner: Claude Code's sign-in check.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
-async fn the_sign_in_is_not_checked_under_managed_settings() {
-    let elsewhere = tempfile::tempdir().unwrap();
-    std::fs::write(elsewhere.path().join("remote-settings.json"), "{}").unwrap();
-    let elsewhere = elsewhere.path().to_str().unwrap();
-    let cases = [
-        (Some("managed/managed-settings.json"), None),
-        (Some("managed/managed-settings.d/10-proxy.json"), None),
-        (Some("windows/managed-settings.json"), None),
-        (Some("home/.claude/remote-settings.json"), None),
-        (None, Some(("CLAUDE_CONFIG_DIR", elsewhere))),
-        (
-            None,
-            Some(("CLAUDE_CODE_MANAGED_SETTINGS_PATH", "/srv/claude")),
-        ),
-        (
-            None,
-            Some(("CLAUDE_CODE_REMOTE_SETTINGS_PATH", "/srv/remote.json")),
-        ),
-    ];
-    for (file, variable) in cases {
+async fn the_sign_in_is_not_checked_where_that_is_not_safe() {
+    for (managed, store_is_open) in [(true, true), (false, false)] {
         let adapter = StandIn::new(r#"printf '%s' '{"loggedIn":false}'"#);
-        if let Some(file) = file.map(|file| adapter.path(file)) {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, "{}").unwrap();
+        if managed {
+            std::fs::create_dir(adapter.path("managed")).unwrap();
+            std::fs::write(adapter.path("managed/managed-settings.json"), "{}").unwrap();
         }
         assert_eq!(
-            (adapter.state(variable.as_slice()).await, adapter.args()),
+            (adapter.state(store_is_open).await, adapter.args()),
             (SignInState::Unknown, None),
-            "{file:?} {variable:?}"
+            "managed: {managed}, store open: {store_is_open}"
         );
     }
 }
@@ -368,9 +353,12 @@ async fn the_sign_in_is_not_checked_under_managed_settings() {
 // Covers: a CLI that never answers leaves the sign-in unknown instead of
 // failing the check. The paused clock runs out the probe's budget at once.
 // Owner: Claude Code's sign-in check.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_cli_that_hangs_leaves_the_sign_in_unknown() {
     let adapter = StandIn::new("exec sleep 600");
-    assert_eq!(adapter.state(&[]).await, SignInState::Unknown);
+    assert_eq!(
+        adapter.state(/*store_is_open*/ true).await,
+        SignInState::Unknown
+    );
 }
