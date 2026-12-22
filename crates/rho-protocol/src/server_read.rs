@@ -299,7 +299,7 @@ async fn answer<Svc: Service>(
     forwarders: Arc<Forwarders>,
 ) {
     let session = call.session().cloned();
-    let answer = call.run(&*service, caller).await;
+    let answer = call.run(&*service, &caller).await;
     // What the session published before answering, such as a refused
     // turn's end, comes first.
     if let Some(session) = session {

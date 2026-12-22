@@ -19,12 +19,11 @@
 
 use std::{future::Future, ops::ControlFlow};
 
-use serde_json::Value;
-
 use crate::methods::*;
 use crate::{
-    server_calls::ServiceCall, server_codec::encode_result, server_mesh::MeshCall, DaemonIdentity,
-    ErrorCode, RpcError,
+    server_calls::{answer, refuse, Answer, ServiceCall},
+    server_mesh::MeshCall,
+    DaemonIdentity, ErrorCode, RpcError,
 };
 
 /// Runs the session calls a linked machine makes, holding each to what this
@@ -102,40 +101,32 @@ pub trait LinkedService: Send + Sync {
 }
 
 impl ServiceCall {
-    /// Runs the call linked machine `peer` made through `linked`, when it
-    /// starts or drives a session, and breaks with its answer. A read,
+    /// Starts the call linked machine `peer` made through `linked`, when it
+    /// starts or drives a session, and breaks with its [`Answer`]. A read,
     /// and a call that keeps the link to the caller up, continue, to run as
     /// any connection's does; any other call is refused.
-    pub(crate) async fn run_linked(
+    pub(crate) fn run_linked<'a>(
         self,
-        linked: &impl LinkedService,
-        peer: &DaemonIdentity,
-    ) -> ControlFlow<Result<Value, RpcError>, Self> {
+        linked: &'a impl LinkedService,
+        peer: &'a DaemonIdentity,
+    ) -> ControlFlow<Answer<'a>, Self> {
         ControlFlow::Break(match self {
-            Self::NewSession(query) => linked
-                .new_session(peer, *query)
-                .await
-                .and_then(|opened| encode_result::<SessionNew>(&opened)),
-            Self::PromptSession(query) => linked
-                .prompt(peer, query)
-                .await
-                .and_then(|answer| encode_result::<SessionPromptAnswered>(&answer)),
-            Self::SteerSession(query) => linked
-                .steer(peer, query)
-                .await
-                .and_then(|steered| encode_result::<SessionSteer>(&steered)),
-            Self::CancelSession(params) => linked
-                .cancel(peer, params)
-                .await
-                .and_then(|cancelled| encode_result::<SessionCancel>(&cancelled)),
-            Self::AnswerQuestion(params) => linked
-                .answer_question(peer, params)
-                .await
-                .and_then(|answered| encode_result::<SessionAnswerQuestion>(&answered)),
-            Self::AnswerQuestionByAgent(params) => linked
-                .answer_question_by_agent(peer, params)
-                .await
-                .and_then(|answered| encode_result::<SessionAnswerQuestionByAgent>(&answered)),
+            Self::NewSession(query) => answer::<SessionNew, _>(|| linked.new_session(peer, *query)),
+            Self::PromptSession(query) => {
+                answer::<SessionPromptAnswered, _>(|| linked.prompt(peer, query))
+            }
+            Self::SteerSession(query) => answer::<SessionSteer, _>(|| linked.steer(peer, query)),
+            Self::CancelSession(params) => {
+                answer::<SessionCancel, _>(|| linked.cancel(peer, params))
+            }
+            Self::AnswerQuestion(params) => {
+                answer::<SessionAnswerQuestion, _>(|| linked.answer_question(peer, params))
+            }
+            Self::AnswerQuestionByAgent(params) => {
+                answer::<SessionAnswerQuestionByAgent, _>(|| {
+                    linked.answer_question_by_agent(peer, params)
+                })
+            }
             read @ (Self::ListSessions(_) | Self::SessionHistory(_)) => {
                 return ControlFlow::Continue(read)
             }
@@ -160,7 +151,7 @@ impl ServiceCall {
                 return ControlFlow::Continue(link)
             }
             // Refused whatever a newer allowlist says, until routed above.
-            _ => Err(RpcError::new(
+            _ => refuse(RpcError::new(
                 ErrorCode::NotForLinkedMachines,
                 format!(
                     "{} may not make this call: a linked machine's connection may only control sessions",
