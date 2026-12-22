@@ -1329,7 +1329,8 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
 
 /// [`fake_antigravity`], whose `agy acp` plays `script`, a file among the
 /// committed ones in `tests/fixtures/antigravity_acp`, and appends what it
-/// heard and answered to [`fake_antigravity_journal`].
+/// heard and answered to [`fake_antigravity_journal`]. As agy does, it logs
+/// the request that opens a session to `--log-file`.
 #[cfg(unix)]
 pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
@@ -1348,7 +1349,7 @@ pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> Clien
     std::fs::write(
         &agy,
         format!(
-            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nafter=; for arg in \"$@\"; do [ \"$after\" != --log-file ] || echo session/new > \"$arg\"; after=\"$arg\"; done\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
             env!("CARGO_BIN_EXE_rho"),
             fixtures.join(script).display(),
             fake_antigravity_journal(sandbox).display(),

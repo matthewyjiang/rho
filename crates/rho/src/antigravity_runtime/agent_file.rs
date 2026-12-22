@@ -13,8 +13,8 @@
 //!
 //! agy silently falls back to its default agent (every built-in) when the
 //! named agent is not found or its file is rejected. A failed write fails the
-//! run before spawn, and the fence still refuses undeclared commands (see
-//! `fence`).
+//! run before spawn, and rho refuses a conversation on any other agent (see
+//! `agent_check`).
 //!
 //! `mcpServers:` takes one mapping per server, `- name: <server>`, by the
 //! name the session declared it under. agy rejects a file that lists plain

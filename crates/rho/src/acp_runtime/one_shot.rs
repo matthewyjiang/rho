@@ -120,11 +120,11 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
         .v1()
         .name("rho")
         .connect_with(transport, async |cx| {
-            tokio::select! {
+            let features = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => { result?; }
-            }
+                result = handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None) => result?,
+            };
             let meta = policy
                 .lock()
                 .expect("ACP policy")
@@ -134,7 +134,7 @@ pub(super) async fn converse<P: AcpAgentPolicy>(
             let SessionSetup { mut session, response, .. } = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Ok(None),
-                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy) => setup?,
+                setup = handshake::new_session(&cx, NewSessionRequest::new(cwd.to_path_buf()).meta(meta), &policy, &features) => setup?,
             };
             let set_up = response.into();
             tokio::select! {

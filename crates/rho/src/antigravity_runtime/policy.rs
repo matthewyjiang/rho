@@ -33,6 +33,7 @@ use crate::{
 };
 
 use super::{
+    agent_check::AgentCheck,
     agent_file, executable,
     fence::AntigravityFence,
     models::{self, MODEL_CONFIG_ID},
@@ -87,6 +88,7 @@ impl RhoTools {
 struct Prepared {
     fence: AntigravityFence,
     agent: agent_file::RunAgent,
+    check: AgentCheck,
 }
 
 impl AntigravityAcpPolicy {
@@ -136,7 +138,7 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .as_ref()
             .ok_or("antigravity: run was not prepared")?;
         Ok(AcpSpawnPlan {
-            argv: executable::server_args(&prepared.agent),
+            argv: executable::server_args(&prepared.agent, prepared.check.log()),
             cwd: self.cwd.clone(),
             env: Vec::new(),
         })
@@ -157,7 +159,13 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .map_err(|error| {
                 format!("antigravity: could not write the run's agy agent: {error}")
             })?;
-        self.prepared = Some(Prepared { fence, agent });
+        let check = AgentCheck::prepare(run_dir)
+            .map_err(|error| format!("antigravity: could not clear agy's last log: {error}"))?;
+        self.prepared = Some(Prepared {
+            fence,
+            agent,
+            check,
+        });
         Ok(())
     }
 
@@ -220,6 +228,24 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
         models::CACHE.record(options);
     }
 
+    fn opened(&self, session: &str, agent_version: Option<&str>) -> Result<(), String> {
+        let prepared = self
+            .prepared
+            .as_ref()
+            .ok_or("antigravity: run was not prepared")?;
+        prepared
+            .check
+            .opened(&prepared.agent.name, session, agent_version)
+    }
+
+    fn may_reopen(&self, session: &str) -> Result<(), String> {
+        self.prepared
+            .as_ref()
+            .ok_or("antigravity: run was not prepared")?
+            .check
+            .may_reopen(session)
+    }
+
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {
         self.prepared
             .as_ref()
@@ -235,8 +261,8 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
     /// read as rho's `watch_pull_request`. That is safe only while agy runs
     /// the run's own agent, whose file lists no server but `rho`
     /// ([`RhoTools::mcp_servers`]), so that every MCP call agy makes is to
-    /// the run's. The default agent, which agy falls back to when it can't
-    /// load that file, sees the servers of the user's agy config too.
+    /// the run's. `agent_check` refuses a run on agy's default agent, which
+    /// sees the servers of the user's agy config too.
     fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
         if call.kind != Some(ToolKind::Other) {
             return None;

@@ -61,7 +61,9 @@ async fn open_session<P: AcpAgentPolicy>(
         .v1()
         .name("rho")
         .connect_with(transport, async |cx| {
-            handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None).await?;
+            let features =
+                handshake::initialize(&cx, &policy, Attendance::Unattended, /*adapter*/ None)
+                    .await?;
             let meta = policy
                 .lock()
                 .expect("ACP policy")
@@ -70,10 +72,11 @@ async fn open_session<P: AcpAgentPolicy>(
                 &cx,
                 NewSessionRequest::new(cwd.to_path_buf()).meta(meta),
                 &policy,
+                &features,
             )
             .await?;
             Ok(())
         })
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| super::connection::failure(&error))
 }

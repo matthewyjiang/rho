@@ -38,8 +38,9 @@ pub(super) fn error(message: impl Into<String>) -> Error {
 /// carry it too, which only drops the `acp:` prefix from its message.
 const REFUSAL: &str = "rho/refusal";
 
-/// An error that tells people why the run can't start and what to do, as a
-/// policy's [`super::policy::SessionDefault`] gives it: the run reports its
+/// An error that tells people why the run can't start and what to do, in the
+/// words of its policy, such as a [`super::policy::SessionDefault`]'s or
+/// [`AcpAgentPolicy::opened`]'s: the run reports its
 /// message without the `acp:` prefix of the driver's own errors.
 pub(super) fn refusal(message: String) -> Error {
     error(message).data(serde_json::json!({ REFUSAL: true }))
@@ -96,9 +97,12 @@ pub(super) fn initialize_request(attendance: Attendance) -> InitializeRequest {
     }
 }
 
-/// Optional agent extensions the driver uses, read from `initialize`.
-#[derive(Clone, Copy, Debug, Default)]
+/// What the driver uses of the agent's `initialize`: its version and optional
+/// extensions.
+#[derive(Clone, Debug, Default)]
 pub(super) struct AgentFeatures {
+    /// The version the agent named itself with.
+    pub(super) version: Option<String>,
     pub(super) steering: bool,
     /// How the agent reopens a session it set up earlier, in another
     /// process too; `None` when it cannot.
@@ -147,11 +151,13 @@ impl From<LoadSessionResponse> for SetUp {
 
 /// Open a new session with `request`, within the step budget, and show the
 /// policy the select options it offered ([`AcpAgentPolicy::config_seen`])
-/// before anything sets one. Every `session/new` goes through here.
+/// before anything sets one, then ask it whether the session may be used
+/// ([`AcpAgentPolicy::opened`]). Every `session/new` goes through here.
 pub(super) async fn new_session<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     request: NewSessionRequest,
     policy: &Mutex<P>,
+    features: &AgentFeatures,
 ) -> Result<SessionSetup<'static, Agent, NewSessionResponse>, Error> {
     let setup = bounded(
         "session/new",
@@ -159,7 +165,15 @@ pub(super) async fn new_session<P: AcpAgentPolicy>(
     )
     .await?;
     let offered = setup.response.config_options.as_deref().unwrap_or_default();
-    policy.lock().expect("ACP policy").config_seen(offered);
+    let policy = policy.lock().expect("ACP policy");
+    policy.config_seen(offered);
+    policy
+        .opened(
+            &setup.session.session_id().to_string(),
+            features.version.as_deref(),
+        )
+        .map_err(refusal)?;
+    drop(policy);
     Ok(setup)
 }
 
@@ -192,12 +206,12 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
         }
     };
     let image = response.agent_capabilities.prompt_capabilities.image;
+    let version = response
+        .agent_info
+        .as_ref()
+        .map(|info| info.version.clone());
     if let Some(adapter) = adapter {
-        let version = response
-            .agent_info
-            .as_ref()
-            .map(|info| info.version.clone());
-        adapter.initialized(AcpProtocol::V1, AcpProtocol::V1, version, image);
+        adapter.initialized(AcpProtocol::V1, AcpProtocol::V1, version.clone(), image);
     }
     let method = policy
         .lock()
@@ -212,6 +226,7 @@ pub(super) async fn initialize<P: AcpAgentPolicy>(
         .await?;
     }
     Ok(AgentFeatures {
+        version,
         steering: super::steering::supported(response.meta.as_ref()),
         reopen: Reopen::offered(&response.agent_capabilities),
         mcp_over_acp: response.agent_capabilities.mcp_capabilities.acp,

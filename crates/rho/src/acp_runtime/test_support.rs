@@ -50,6 +50,9 @@ pub(super) struct TestPolicy {
     pub(super) question_meta: Option<&'static str>,
     /// [`AcpAgentPolicy::sign_in`].
     pub(super) sign_in: Option<SignIn>,
+    /// Why the policy lets no session be used, opened or reopened
+    /// ([`AcpAgentPolicy::opened`], [`AcpAgentPolicy::may_reopen`]).
+    pub(super) refuses: Option<&'static str>,
 }
 
 impl TestPolicy {
@@ -68,6 +71,7 @@ impl TestPolicy {
             after_cancel: None,
             question_meta: None,
             sign_in: None,
+            refuses: None,
         }
     }
 }
@@ -118,6 +122,12 @@ impl AcpAgentPolicy for TestPolicy {
     }
     fn load_meta(&self, _nested: super::NestedAgents) -> Option<Meta> {
         self.load_meta.clone()
+    }
+    fn opened(&self, _session: &str, _agent_version: Option<&str>) -> Result<(), String> {
+        self.refuses.map_or(Ok(()), |why| Err(why.into()))
+    }
+    fn may_reopen(&self, _session: &str) -> Result<(), String> {
+        self.refuses.map_or(Ok(()), |why| Err(why.into()))
     }
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision
