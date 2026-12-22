@@ -236,8 +236,8 @@ esac"#,
 }
 
 // Covers: calls that hang are ended at the deadline with everything they
-// started, and after one the rest of the read fails without a
-// call, so a forge that is down holds up its host for one deadline.
+// started, and once all that run have hung, the rest of the read fails
+// without a call.
 // Owner: forge adapters
 #[tokio::test]
 async fn hung_calls_are_killed_and_end_the_read() {
@@ -284,22 +284,51 @@ async fn hung_calls_are_killed_and_end_the_read() {
     }
 }
 
+// Covers: only a slow failure that the forge didn't give says it may be out
+// of reach.
+// Owner: forge adapters
+#[test]
+fn only_slow_failures_without_an_answer_put_the_forge_in_doubt() {
+    use FailedAs::{BadAnswer, Failed, NotFound, SignedOut, TimedOut};
+    let slow = external::SLOW_FAILURE;
+    let quick = slow - Duration::from_millis(1);
+    let cases = [
+        (Some(Failed), slow, true),
+        (Some(TimedOut), CALL_DEADLINE, true),
+        (Some(Failed), quick, false),
+        (Some(NotFound), slow, false),
+        (Some(SignedOut), slow, false),
+        (Some(BadAnswer), slow, false),
+        (None, slow, false),
+    ];
+    for (failed, took, expected) in cases {
+        let doubt = external::may_be_out_of_reach(failed, took);
+        assert_eq!(doubt, expected, "{failed:?} after {took:?}");
+    }
+}
+
 // Covers: once every running call has failed slowly, as one does whose
 // adapter gives up on a forge that is down, the rest of the read fails
-// without a call. One answer among them, or failures that come quickly, stop
-// nothing.
+// without a call. An answer from one of them, or from another repository,
+// which is asked before that, lets the read go on.
 // Owner: forge adapters
 #[tokio::test]
-async fn slow_failures_end_the_read_only_when_no_call_beside_them_answers() {
-    let slow = Duration::from_secs(30);
-    // How long the first calls take, whether pull request 1 answers, and how
-    // many of the 10 then answer, fail, and are never asked for.
+async fn slow_failures_end_the_read_only_when_nothing_else_answers() {
+    let other = PrId {
+        repo: RepoId {
+            name: "other".to_owned(),
+            ..repo()
+        },
+        number: 11,
+    };
+    // Whether pull request 1 answers, one of another repository after the 10
+    // of this one, and how many then answer, fail, and are never asked for.
     let cases = [
-        (slow, false, (0, 8, 2)),
-        (slow, true, (3, 7, 0)),
-        (Duration::ZERO, false, (2, 8, 0)),
+        (false, None, (0, 8, 2)),
+        (true, None, (3, 7, 0)),
+        (false, Some(other), (3, 8, 0)),
     ];
-    for (takes, first_answers, expected) in cases {
+    for (first_answers, other, expected) in cases {
         // The first 8 say they started, then wait to be let go.
         let fake = Fake::new(
             "",
@@ -307,6 +336,7 @@ async fn slow_failures_end_the_read_only_when_no_call_beside_them_answers() {
                 r#"case "$request" in
 *'"number":9}}') echo '{nine}'; exit ;;
 *'"number":10}}') echo '{ten}'; exit ;;
+*'"number":11}}') echo '{eleven}'; exit ;;
 esac
 echo > "$dir/started"
 read -r go < "$dir/go"
@@ -317,6 +347,10 @@ esac"#,
                 one = answer(1, json!({})),
                 nine = answer(9, json!({})),
                 ten = answer(10, json!({})),
+                eleven = answer(
+                    11,
+                    json!({ "repo": { "owner": "group/sub", "name": "other" } })
+                ),
             ),
         );
         let pipe = |name: &str| {
@@ -330,7 +364,7 @@ esac"#,
         let (mut started, mut go) = (pipe("started"), pipe("go"));
         let forge = fake.forge();
         let plan = FetchPlan {
-            links: (1..=10).map(pr).collect(),
+            links: (1..=10).map(pr).chain(other.clone()).collect(),
             ..FetchPlan::default()
         };
 
@@ -340,7 +374,7 @@ esac"#,
         let let_go = async {
             all_started.await.unwrap().unwrap();
             tokio::time::pause();
-            tokio::time::advance(takes).await;
+            tokio::time::advance(Duration::from_secs(30)).await;
             tokio::time::resume();
             go.write_all(&[b'\n'; external::CALLS_AT_ONCE]).unwrap();
         };
@@ -360,7 +394,7 @@ esac"#,
             failed_as(FailedAs::Failed),
             failed_as(FailedAs::TimedOut),
         );
-        assert_eq!(ended, expected, "{takes:?}, {first_answers}");
+        assert_eq!(ended, expected, "{first_answers}, {other:?}");
     }
 }
 

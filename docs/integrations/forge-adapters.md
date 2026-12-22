@@ -361,7 +361,7 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 - **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
 - **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
-- **When the forge is down.** Once every running call has failed after 5 seconds or more, with `failed`, an `error` rho doesn't know or no answer in time, rho makes no more calls in that read and the rest of it fails. The next read tries again. Give your requests a timeout, so that this takes less than the 60 seconds of a call.
+- **When the forge is down.** rho reads up to 100 summaries or 25 details of a host in one go. A call that takes 5 seconds or more and then fails may mean that the forge is down, unless it said `not_found` or `signed_out`. Once every running call has failed that way, rho tries one call for each of up to 8 other repositories. If those fail that way too, or there are none, the rest of that go fails without a call, until the next read. Give your requests a timeout, so that this takes less than the 60 seconds of a call.
 
 ### Addresses rho misreads
 
