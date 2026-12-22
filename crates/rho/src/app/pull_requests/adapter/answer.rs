@@ -2,11 +2,14 @@
 //! of the format that no type holds. An error says what is wrong with the
 //! answer, for the person who wrote the adapter.
 
+use std::collections::HashSet;
+
 use rho_protocol::{
     forge_adapter::{self as format, ActionKind, Description, OptionalVerb, OrLater},
     methods::PullRequestActionKind,
 };
 
+use super::custom;
 use crate::app::pull_requests::model::{
     ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
     PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
@@ -29,6 +32,11 @@ pub(crate) struct Offers {
     /// Without `merge` when there is no `detail`, which says how a
     /// repository lets one merge.
     pub(crate) actions: Vec<PullRequestActionKind>,
+    /// Its custom actions, each id once. `actions` holds `custom` when
+    /// there are any.
+    pub(crate) custom: Vec<format::CustomAction>,
+    /// The groups of `custom`, each id once.
+    pub(crate) groups: Vec<format::CustomGroup>,
 }
 
 impl From<Description> for Offers {
@@ -41,16 +49,27 @@ impl From<Description> for Offers {
             (ActionKind::Draft, PullRequestActionKind::Draft),
             (ActionKind::Merge, PullRequestActionKind::Merge),
         ];
-        let actions = kinds
+        let mut actions: Vec<_> = kinds
             .into_iter()
             .filter(|(kind, _)| description.actions.contains(&OrLater::Known(*kind)))
             .filter(|(kind, _)| detail || *kind != ActionKind::Merge)
             .map(|(_, action)| action)
             .collect();
+        let mut custom = description.custom_actions;
+        let mut seen = HashSet::new();
+        custom.retain(|action| seen.insert(action.id.clone()));
+        if !custom.is_empty() {
+            actions.push(PullRequestActionKind::Custom);
+        }
+        let mut groups = description.groups;
+        let mut seen = HashSet::new();
+        groups.retain(|group| seen.insert(group.id.clone()));
         Self {
             detail,
             status: has(OptionalVerb::Status),
             actions,
+            custom,
+            groups,
             name: description.name,
         }
     }
@@ -59,6 +78,17 @@ impl From<Description> for Offers {
 impl Offers {
     pub(crate) fn merges(&self) -> bool {
         self.actions.contains(&PullRequestActionKind::Merge)
+    }
+
+    /// Whether an open pull request's head must be known: to merge, or to
+    /// do a pinned custom action.
+    pub(crate) fn pins(&self) -> bool {
+        self.merges() || self.custom.iter().any(|action| action.pinned)
+    }
+
+    /// The custom action `id`, if it offers one.
+    pub(crate) fn custom(&self, id: &str) -> Option<&format::CustomAction> {
+        self.custom.iter().find(|action| action.id.as_str() == id)
     }
 }
 
@@ -101,9 +131,9 @@ pub(crate) fn summary(
         _ => return Err("`state`: rho doesn't know that state".to_owned()),
     };
     let open = matches!(state, PrState::Open | PrState::Draft);
-    if open && offers.merges() && answer.head_oid.is_none() {
+    if open && offers.pins() && answer.head_oid.is_none() {
         return Err(
-            "`head_oid`: missing, and an adapter that can merge gives it for every open pull request"
+            "`head_oid`: missing, and an adapter that can merge, or offers a pinned action, gives it for every open pull request"
                 .to_owned(),
         );
     }
@@ -136,7 +166,9 @@ fn rollup(rollup: Option<format::Rollup>) -> Rollup {
 /// has no `detail`.
 pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
     let checks = Checks::new(Vec::new(), None, &summary);
+    let custom = custom::offered(offers, summary.state, &[], Vec::new());
     PrDetail {
+        custom,
         summary,
         author: String::new(),
         head: String::new(),
@@ -169,11 +201,18 @@ pub(crate) fn detail(
     offers: &Offers,
 ) -> Result<PrDetail, String> {
     let summary = summary(About::This(pr), answer.summary, offers)?;
+    let custom = custom::offered(
+        offers,
+        summary.state,
+        &answer.custom_actions,
+        answer.scheduled,
+    );
     let checks = answer.checks.into_iter().map(check).collect();
     let checks = Checks::new(checks, answer.checks_total, &summary);
     let page = summary.url.clone();
     let post = |answer| post(answer, &page);
     Ok(PrDetail {
+        custom,
         author: answer.author.unwrap_or_default(),
         head: answer.head.unwrap_or_default(),
         base: answer.base.unwrap_or_default(),

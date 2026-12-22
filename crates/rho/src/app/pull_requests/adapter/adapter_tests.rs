@@ -8,7 +8,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    forge_adapter::{read_detail, read_summary},
+    forge_adapter::{read_description, read_detail, read_summary},
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
     ClientEnvironment, PullRequestDetail, PullRequestReview, PullRequestRollup, PullRequestTrouble,
 };
@@ -18,6 +18,7 @@ use tempfile::TempDir;
 
 use super::{
     answer::{detail, detail_of, summary, About, Offers},
+    custom::offered,
     run::{AdapterFailed, FailedAs, ANSWER_MAX_BYTES, CALL_DEADLINE},
     *,
 };
@@ -25,7 +26,7 @@ use crate::{
     app::{
         pull_requests::{
             gh::{Forge as _, ReadError},
-            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, RepoId},
+            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
             record::LinkOrigin,
             registry::ForgeRegistry,
             service::{Detailed, PullRequests},
@@ -131,6 +132,8 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
         detail,
         status: false,
         actions: actions.to_vec(),
+        custom: Vec::new(),
+        groups: Vec::new(),
     }
 }
 
@@ -526,6 +529,151 @@ esac"#,
         "action": { "kind": "merge", "method": "squash", "head_oid": HEAD.to_ascii_uppercase() },
     });
     assert_eq!(acted, expected);
+}
+
+// Covers: a custom action reaches `act` only as `describe` offered it: an
+// id it doesn't offer, a pinned one without the head the person saw, at a
+// head that moved, or on a pull request whose state no longer offers it is
+// refused before `act`; a pinned one sends the head and an unpinned one
+// never does.
+// Owner: forge adapters
+#[tokio::test]
+async fn a_custom_action_runs_only_as_offered() {
+    let state = |number, more| answer(number, more).to_string();
+    let fake = Fake::new(
+        r#","custom_actions":[{"id":"merge_when_green","label":"Merge when the pipeline succeeds","pinned":true,"states":["open"]},{"id":"publish_when_green","label":"Publish when checks pass","states":["draft"]}]"#,
+        &format!(
+            r#"case "$verb $request" in
+act*) printf %s "$request" > "$dir/acted"; echo '{{}}' ;;
+*'"number":1}}') echo '{open}' ;;
+*'"number":2}}') echo '{moved}' ;;
+*'"number":3}}') echo '{draft}' ;;
+esac"#,
+            open = state(1, json!({ "head_oid": HEAD })),
+            moved = state(2, json!({ "head_oid": PUSHED })),
+            draft = state(3, json!({ "state": "draft", "head_oid": HEAD })),
+        ),
+    );
+    let forge = fake.forge();
+    let custom = |id: &str, head_oid: Option<&str>| ForgePullRequestAction::Custom {
+        id: id.to_owned(),
+        head_oid: head_oid.map(str::to_owned),
+    };
+
+    for (number, action, says) in [
+        (1, custom("merge_now", Some(HEAD)), "doesn't offer"),
+        (1, custom("merge_when_green", None), "head_oid"),
+        (2, custom("merge_when_green", Some(HEAD)), "0123456"),
+        (3, custom("merge_when_green", Some(HEAD)), "draft now"),
+    ] {
+        let refused = forge.act(&pr(number), action).await.unwrap_err();
+        assert!(refused.message.contains(says), "{}", refused.message);
+        assert!(!fake.dir.path().join("acted").exists(), "{says}");
+    }
+
+    for (number, action, sent) in [
+        (
+            1,
+            custom("merge_when_green", Some(HEAD)),
+            json!({ "kind": "custom", "id": "merge_when_green", "head_oid": HEAD }),
+        ),
+        (
+            3,
+            custom("publish_when_green", Some(PUSHED)),
+            json!({ "kind": "custom", "id": "publish_when_green" }),
+        ),
+    ] {
+        forge.act(&pr(number), action).await.unwrap();
+        let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
+        assert_eq!(acted["action"], sent);
+    }
+}
+
+// Covers: clients get each custom action in its place: one naming a group
+// `describe` doesn't list is on its own, `merge` is the merge control's
+// group without being listed, a group whose actions are all unavailable is
+// left out with them, order sorts within the forge's order, a state that
+// doesn't offer an action leaves it out, and a cancel naming an action not
+// offered is dropped.
+// Owner: forge adapters
+#[test]
+fn custom_actions_take_their_groups_and_order() {
+    let described = read_description(
+        json!({
+            "protocol": 1, "name": "Fake",
+            "groups": [
+                { "id": "publish", "label": "Publish", "order": 2 },
+                { "id": "admin", "label": "Admin", "order": 1 },
+            ],
+            "custom_actions": [
+                { "id": "auto_merge", "label": "Merge when the pipeline succeeds", "group": "merge" },
+                { "id": "early_merge", "label": "Merge first", "group": "merge", "order": -1 },
+                { "id": "lost", "label": "In no group", "group": "nowhere" },
+                { "id": "force", "label": "Merge without approvals", "group": "admin", "destructive": true },
+                { "id": "publish_auto", "label": "Publish when checks pass", "group": "publish" },
+                { "id": "reopen", "label": "Reopen", "states": ["closed"] },
+                { "id": "auto_merge", "label": "A second with the same id" },
+            ],
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let offers = Offers::from(described);
+    let said = read_detail(
+        answer(
+            1,
+            json!({
+                "custom_actions": [
+                    { "id": "force", "available": false, "reason": "Maintainers only." },
+                    { "id": "unknown", "available": false },
+                ],
+                "scheduled": [
+                    { "label": "Merges when the pipeline succeeds", "cancel": "auto_merge" },
+                    { "label": "Publishes", "cancel": "reopen" },
+                ],
+            }),
+        )
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+
+    let custom = offered(&offers, PrState::Open, &said.custom_actions, said.scheduled);
+
+    let actions: Vec<_> = custom
+        .actions
+        .iter()
+        .map(|action| {
+            (
+                action.id.as_str(),
+                action.group.as_deref(),
+                action.available,
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("early_merge", Some("merge"), true),
+            ("auto_merge", Some("merge"), true),
+            ("lost", None, true),
+            ("publish_auto", Some("publish"), true),
+        ]
+    );
+    let groups: Vec<_> = custom
+        .groups
+        .iter()
+        .map(|group| group.id.as_str())
+        .collect();
+    assert_eq!(groups, ["publish"]);
+    let cancels: Vec<_> = custom
+        .scheduled
+        .iter()
+        .map(|step| step.cancel.as_deref())
+        .collect();
+    assert_eq!(cancels, [Some("auto_merge"), None]);
+    assert!(offers.actions.contains(&PullRequestActionKind::Custom));
 }
 
 // Covers: an adapter that can merge must give an open pull request's head,

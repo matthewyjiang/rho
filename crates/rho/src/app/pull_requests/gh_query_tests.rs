@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::app::pull_requests::model::BranchId;
+use crate::app::pull_requests::model::{BranchId, CustomOffers};
 
 /// 2026-11-22T00:00:00Z.
 const MIDNIGHT: i64 = 1_795_305_600;
@@ -559,6 +559,7 @@ fn a_full_read_takes_what_the_watch_needs() {
         merged_by: Some("bob".to_owned()),
         merge_commit: Some("9f8e7d6".to_owned()),
         actions: GH_ACTIONS.to_vec(),
+        custom: CustomOffers::default(),
     };
     let widgets = id.repo.clone();
     assert_eq!(

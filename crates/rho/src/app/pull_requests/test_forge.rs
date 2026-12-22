@@ -10,8 +10,8 @@ use std::{
 use super::{
     gh::{Forge, ReadError, GH_ACTIONS},
     model::{
-        Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod,
-        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
+        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     registry::ForgeRegistry,
 };
@@ -114,6 +114,7 @@ impl ScriptedForge {
             merged_by: None,
             merge_commit: None,
             actions: GH_ACTIONS.to_vec(),
+            custom: CustomOffers::default(),
         });
     }
 

@@ -25,10 +25,14 @@
 //! ([`OrLater`]). Fields rho does not know are ignored, and an optional field
 //! may be `null`.
 //!
+//! What a forge can do that rho's own actions can't say, an adapter offers
+//! as a [`CustomAction`], which rho carries to clients without knowing it.
+//!
 //! [`schema::document`] is the format as JSON Schema, committed as
 //! `schema/forge-adapter.json`.
 
 mod answer;
+mod custom;
 mod detail;
 mod read;
 mod request;
@@ -38,6 +42,10 @@ pub mod schema;
 pub use answer::{
     Account, Acted, ActionKind, AdapterError, Description, Failure, FailureKind, OptionalVerb,
     PullRequestState, Rollup, Status, Summary,
+};
+pub use custom::{
+    CustomAction, CustomAvailability, CustomGroup, CustomId, InvalidCustomId, InvalidText, Label,
+    Note, Scheduled, MERGE_GROUP,
 };
 pub use detail::{
     Check, CheckStatus, Detail, Mergeable, Post, Review, Thread, ThreadState, Verdict,

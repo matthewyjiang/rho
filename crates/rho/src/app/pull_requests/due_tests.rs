@@ -9,8 +9,8 @@ use crate::app::pull_requests::{
     gh::ReadError,
     interest::{Shown, SHOWN_POLL},
     model::{
-        BranchId, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, Mergeable, PrDetail, PrId,
-        PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found, Mergeable,
+        PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     poller::WATCH_POLL,
     record::{LinkOrigin, Stood},
@@ -97,6 +97,7 @@ fn quiet(number: u32) -> PrDetail {
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
+        custom: CustomOffers::default(),
     }
 }
 

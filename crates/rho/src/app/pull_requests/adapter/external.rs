@@ -22,6 +22,7 @@ use tokio::time::Instant;
 
 use super::{
     answer::{self, About, Offers},
+    custom,
     run::{Adapter, AdapterFailed, FailedAs, Ready, Verb},
 };
 use crate::{
@@ -143,8 +144,10 @@ impl ExternalForge {
         }
     }
 
-    /// Does `action` to `pr`. A merge reads the summary again first, and is
-    /// refused when the head is no longer the commit the person saw; the
+    /// Does `action` to `pr`. A merge, or a pinned custom action, reads the
+    /// summary again first, and is refused when the head is no longer the
+    /// commit the person saw (and a custom action when the pull request's
+    /// state no longer offers it); the
     /// adapter then passes that commit to its forge, which refuses a push
     /// that came since.
     pub(crate) async fn act(
@@ -175,6 +178,31 @@ impl ExternalForge {
                     Action::merge(method, head_oid),
                 )
             }
+            ForgePullRequestAction::Custom { id, head_oid } => {
+                let Some(offered) = offers.custom(&id) else {
+                    return refused(format!(
+                        "The forge adapter for {} doesn't offer that action.",
+                        self.adapter.host()
+                    ));
+                };
+                let head_oid = match (offered.pinned, head_oid) {
+                    (false, _) => None,
+                    (true, None) => {
+                        return refused(
+                            "That action needs the head commit you saw, as head_oid.".to_owned(),
+                        )
+                    }
+                    (true, Some(head_oid)) => {
+                        Some(CommitId::try_from(head_oid).map_err(|error| {
+                            AdapterFailed::new(FailedAs::Failed, error.to_string())
+                        })?)
+                    }
+                };
+                (
+                    PullRequestActionKind::Custom,
+                    Action::custom(offered.id.clone(), head_oid),
+                )
+            }
             _ => return refused("rho doesn't know that action.".to_owned()),
         };
         if !offers.actions.contains(&kind) {
@@ -183,9 +211,27 @@ impl ExternalForge {
                 self.adapter.host()
             ));
         }
-        if let Action::Merge { head_oid, .. } = &action {
-            let summary = self.summary(&ready, pr, &offers).await?;
-            may_merge(&summary, head_oid.as_str()).or_else(refused)?;
+        match &action {
+            Action::Merge { head_oid, .. } => {
+                let summary = self.summary(&ready, pr, &offers).await?;
+                may_merge(&summary, head_oid.as_str()).or_else(refused)?;
+            }
+            Action::Custom {
+                id,
+                head_oid: Some(head_oid),
+                ..
+            } => {
+                let summary = self.summary(&ready, pr, &offers).await?;
+                let offered = offers.custom(id.as_str());
+                if !offered.is_some_and(|offered| custom::allows(offered, summary.state)) {
+                    return refused(format!(
+                        "The pull request is {} now, and that action isn't offered for it.",
+                        summary.state.word()
+                    ));
+                }
+                may_act_at(&summary, head_oid.as_str(), "try again").or_else(refused)?;
+            }
+            _ => {}
         }
         let request = ActRequest::new(self.adapter.host(), repo(&pr.repo), pr.number, action);
         let about = pr.to_string();
@@ -401,13 +447,19 @@ fn may_merge(summary: &PrSummary, head: &str) -> Result<(), String> {
         PrState::Merged => return Err("The pull request is merged already.".to_owned()),
         PrState::Closed => return Err("The pull request is closed.".to_owned()),
     }
+    may_act_at(summary, head, "merge")
+}
+
+/// Whether `summary`'s head is still `head`, the commit the person saw, or
+/// why not, telling them to look again and then `then`.
+fn may_act_at(summary: &PrSummary, head: &str, then: &str) -> Result<(), String> {
     let now = &summary.change.head_oid;
     if now.eq_ignore_ascii_case(head) {
         return Ok(());
     }
     let short = now.get(..7).unwrap_or(now);
     Err(format!(
-        "The pull request has changed since you saw it: its head is now {short}. Look at it again, then merge."
+        "The pull request has changed since you saw it: its head is now {short}. Look at it again, then {then}."
     ))
 }
 

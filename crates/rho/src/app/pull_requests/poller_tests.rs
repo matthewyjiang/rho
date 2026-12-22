@@ -17,8 +17,8 @@ use crate::app::pull_requests::{
     },
     interest::{LISTED_POLL, SHOWN_POLL},
     model::{
-        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, MergeMethod, Mergeable,
-        PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, MergeMethod,
+        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
@@ -134,6 +134,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
+        custom: CustomOffers::default(),
     }
 }
 

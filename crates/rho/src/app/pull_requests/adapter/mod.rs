@@ -4,6 +4,8 @@
 //!
 //! - [`run`]: finds the program and runs one verb of it.
 //! - [`answer`]: its answers as the pull request service's model.
+//! - [`custom`]: its custom actions as clients get them for one pull
+//!   request.
 //! - [`external`]: [`ExternalForge`], the daemon's forge for a host whose
 //!   entry in `[forges]` has a `command`.
 //!
@@ -11,6 +13,7 @@
 //! so it finds what the daemon would.
 
 pub(crate) mod answer;
+mod custom;
 mod external;
 pub(crate) mod run;
 

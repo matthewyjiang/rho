@@ -3,7 +3,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{answer::null_as_default, CommitId, MergeMethod, OrLater, Summary, Timestamp, WebUrl};
+use super::{
+    answer::null_as_default, CommitId, CustomAvailability, MergeMethod, OrLater, Scheduled,
+    Summary, Timestamp, WebUrl,
+};
 
 /// What `detail` answers: the summary's fields, as `summary` gives them, and
 /// any of these.
@@ -83,6 +86,16 @@ pub struct Detail {
     /// The commit it merged as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<CommitId>,
+    /// Which of `describe`'s `custom_actions` the account can't do to it
+    /// now, and why. One left out is available.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<CustomAvailability>>")]
+    pub custom_actions: Vec<CustomAvailability>,
+    /// What the forge will do to it on its own, such as a merge once its
+    /// pipeline passes.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<Scheduled>>")]
+    pub scheduled: Vec<Scheduled>,
 }
 
 /// Where a pull request's review is.

@@ -68,7 +68,7 @@ Rules for every answer:
 }
 ```
 
-`protocol` and `name` are required. `protocol` is `1`, the version of this format.
+`protocol` and `name` are required. `protocol` is `1`, the version of this format. An adapter may also offer [custom actions](#custom-actions) in `custom_actions`, and the menus they show in in `groups`.
 
 ### `branch`
 
@@ -145,6 +145,7 @@ It prints:
 | `threads`, `older_threads` | Its newest threads on the code, oldest first, and how many older ones you left out. |
 | `viewer` | The login the adapter is signed in as. rho doesn't report that account's own posts as news. |
 | `merged_by`, `merge_commit` | Who merged it, and the commit it merged as. |
+| `custom_actions`, `scheduled` | Which [custom actions](#custom-actions) the account can't do now, and what the forge will do on its own. |
 
 ```json
 {
@@ -213,7 +214,7 @@ It prints:
 
 ### `act`
 
-`act` changes the pull request. rho asks only for the actions `describe` lists:
+`act` changes the pull request. rho asks only for the actions `describe` lists in `actions` or `custom_actions`:
 
 ```json
 {
@@ -230,6 +231,7 @@ It prints:
 | `ready` | Mark it ready for review. |
 | `draft` | Turn it back into a draft. |
 | `merge` | Merge it with `method`, only at `head_oid`. |
+| `custom` | Do the [custom action](#custom-actions) `id`, only at `head_oid` when it is `pinned`. |
 
 Print `{}` once the forge has taken the action. That includes a merge the forge put in a queue. The pull request stays `open` until it merges. An answer with an `error` counts as a failure even if the adapter exits 0.
 
@@ -237,7 +239,7 @@ Print `{}` once the forge has taken the action. That includes a merge the forge 
 
 rho merges only the commit the person saw:
 
-1. An adapter that lists `merge` gives `head_oid` for every pull request that is `open` or `draft`. rho reports an error when it is missing. It also answers `detail`, whose `merge_methods` are the methods rho offers.
+1. An adapter that lists `merge`, or a `pinned` custom action, gives `head_oid` for every pull request that is `open` or `draft`. rho reports an error when it is missing. It also answers `detail`, whose `merge_methods` are the methods rho offers.
 2. Just before a merge, rho reads the summary again and refuses if `head_oid` has changed.
 3. rho runs `act`:
 
@@ -255,6 +257,110 @@ rho merges only the commit the person saw:
 ```
 
 Pass `head_oid` to the forge, so that it refuses a commit pushed after rho looked. Gitea takes it as `head_commit_id`, and GitLab as `sha`. Bitbucket Cloud's merge call takes no commit. There, read the head again right before you merge and fail if it differs. A push between those two calls can still get in.
+
+## Custom actions
+
+A forge may do more than rho's own actions: merge once the pipeline succeeds, merge without the approvals it requires, or publish once its checks pass. rho knows none of these. The adapter names each in `describe`, rho shows it to clients as the adapter gave it, and sends its `id` back to `act`.
+
+```json
+{
+  "protocol": 1,
+  "name": "GitLab",
+  "verbs": ["detail"],
+  "actions": ["comment", "merge"],
+  "groups": [{ "id": "merge", "label": "Merge" }],
+  "custom_actions": [
+    {
+      "id": "merge_when_green",
+      "label": "Merge when the pipeline succeeds",
+      "pinned": true,
+      "group": "merge"
+    },
+    {
+      "id": "merge_admin",
+      "label": "Merge without approvals",
+      "description": "Skips the approvals the branch requires.",
+      "pinned": true,
+      "destructive": true,
+      "group": "merge"
+    },
+    {
+      "id": "cancel_merge_when_green",
+      "label": "Cancel the automatic merge"
+    },
+    {
+      "id": "publish_when_green",
+      "label": "Publish when checks pass",
+      "states": ["draft"]
+    }
+  ]
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | Required. 1 to 64 lowercase letters, digits, `_`, `-` and `.`, starting with a letter. rho keeps the first of two with one `id`. |
+| `label` | Required. What its button says: 1 to 80 characters. |
+| `description` | What it does, for people: up to 500 characters. |
+| `pinned` | `true` when it must act only at the commit the person saw, as `merge` does. rho then reads the summary again, refuses if `head_oid` has changed or the state no longer offers the action, and sends `head_oid`. Default `false`. |
+| `destructive` | `true` when it can't be undone or skips a safeguard, so a client asks first. Default `false`. |
+| `states` | The `state`s of the pull requests it is offered for. Default `open` and `draft`. |
+| `group` | The `id` of the group it shows in. Default none: it shows on its own. |
+| `order` | Where it goes in its place, lowest first, then as `custom_actions` lists them. Default 0. |
+
+`label`, `description`, a `reason` and a scheduled step's `label` are plain text: clients show them as they are, never as Markdown, HTML or links. None may hold a control character, a newline included, and rho reports one that does, or that is too long, as it does any wrong field. A `reason` or a step's `label` may quote the forge, whose text anyone with access to the pull request may have written, so cut it to fit and replace its newlines before you print it.
+
+### Who can do them
+
+Only a person can. rho offers custom actions to a person's client, which does one when they press it, through `rho/forge/act`. They are not tools of a session's model, and an agent's connection or a linked machine is refused that call. A pull request's comments and titles are text anyone may write, and a model that reads them must not be talked into an action the forge defines, such as a merge that skips its approvals.
+
+The actions come from the adapter in your own `config.toml`, never from a repository. rho asks `act` only for an `id` that `describe` offers, checks the head of a `pinned` one as it does for a merge, and clients ask before a `destructive` one.
+
+### Groups
+
+A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions.
+
+The group `merge` is the merge control: its actions show in one menu with the methods of `merge_methods`. It needs no entry in `groups`, and an entry names its button. rho's own methods are at `order` 0, so they come first unless an action's `order` is below 0. In the example, the Merge menu holds the repository's merge methods, then "Merge when the pipeline succeeds" and "Merge without approvals".
+
+### In `detail`
+
+`detail` says which actions the account can't do now, and what the forge will do on its own:
+
+```json
+{
+  "custom_actions": [
+    { "id": "merge_admin", "available": false, "reason": "Only maintainers can merge without approvals." },
+    { "id": "merge_when_green", "available": false, "reason": "The merge is set already." }
+  ],
+  "scheduled": [
+    {
+      "label": "Merges when the pipeline succeeds",
+      "since": "2026-12-21T21:30:00Z",
+      "by": "ana",
+      "cancel": "cancel_merge_when_green"
+    }
+  ]
+}
+```
+
+An action `detail` leaves out is available. An entry has `id` and `available`, both required, and `reason`, why it isn't, up to 500 characters. A `scheduled` step has `label`, required and up to 80 characters, `since`, when it was set, `by`, the login that set it, and `cancel`, the action that cancels it. rho ignores an `id` or `cancel` that `describe` doesn't offer for the pull request's state. Without `detail`, every action is available and nothing is scheduled.
+
+### In `act`
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "action": {
+    "kind": "custom",
+    "id": "merge_when_green",
+    "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c"
+  }
+}
+```
+
+`head_oid` is there only for a `pinned` action. Pass it to the forge as for a [merge](#merging). Print `{}` once the forge has taken it, as for any action. rho refuses an `id` that `describe` doesn't offer before it runs `act`.
 
 ## Errors
 
@@ -409,3 +515,4 @@ Nothing else was tried:
 
 - No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
 - On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.
+- [Custom actions](#custom-actions) were tried only with the test adapters in rho's own tests, not on a forge.

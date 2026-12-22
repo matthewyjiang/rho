@@ -420,6 +420,7 @@ fn described(offers: &Offers) -> String {
             PullRequestActionKind::Ready => "ready",
             PullRequestActionKind::Draft => "draft",
             PullRequestActionKind::Merge => "merge",
+            PullRequestActionKind::Custom => "custom",
             _ => "act",
         })
         .collect();

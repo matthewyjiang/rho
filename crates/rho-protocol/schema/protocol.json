@@ -6312,6 +6312,29 @@
           "type": "object"
         },
         {
+          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so.",
+          "properties": {
+            "head_oid": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "custom",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -16768,6 +16791,11 @@
           "type": "string"
         },
         {
+          "const": "custom",
+          "description": "Any of [`PullRequestDetail::custom_actions`].",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -16834,6 +16862,85 @@
       ],
       "description": "Where a check is. Protocol minors may add statuses."
     },
+    "PullRequestCustomAction": {
+      "description": "One action the forge offers for a pull request, in the order a client\nshows them: the lowest `order` first, then the forge's own order.",
+      "properties": {
+        "available": {
+          "description": "Whether the forge lets the reader do it now. A client shows one that\nisn't, with `reason`, and does not do it.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "What it does, for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destructive": {
+          "description": "Whether it can't be undone or skips a safeguard, so a client asks\nbefore doing it.",
+          "type": "boolean"
+        },
+        "group": {
+          "description": "The id of the group of [`super::PullRequestDetail::custom_groups`] it\nshows in, or [`PULL_REQUEST_MERGE_GROUP`]. Absent: on its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The forge's name for it, which [`super::FORGE_ACT`] takes back.",
+          "type": "string"
+        },
+        "label": {
+          "description": "What its button says.",
+          "type": "string"
+        },
+        "order": {
+          "description": "Where it goes in its place, lowest first. In\n[`PULL_REQUEST_MERGE_GROUP`] the merge methods are at 0, so one\nbelow 0 comes before them.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "pinned": {
+          "description": "Whether it acts only at the head the person saw: a client sends the\n[`super::PullRequestSummary::head_oid`] it shows.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why it isn't available, for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "available"
+      ],
+      "type": "object"
+    },
+    "PullRequestCustomGroup": {
+      "description": "A menu of custom actions, such as a split button. Only one with an\naction is sent.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "description": "What the menu's button says.",
+          "type": "string"
+        },
+        "order": {
+          "description": "Where it goes among the groups and the actions on their own, lowest\nfirst.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
     "PullRequestDetail": {
       "description": "One pull request as the daemon last read it whole.",
       "properties": {
@@ -16881,6 +16988,20 @@
         "counts_incomplete": {
           "description": "Whether the forge left out any of `additions`, `deletions` and\n`changed_files`, as GitLab does the lines. The ones it left out are\n0 here, so show none of the three. Absent when it gave them all.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make PullRequestDetail::{additions, deletions, changed_files} optional and remove counts_incomplete.",
           "type": "boolean"
+        },
+        "custom_actions": {
+          "description": "What the forge offers beyond `actions`, as its adapter named it, in\nthe order a client shows it. `actions` then holds `custom`. Empty\nfor a forge with none, such as `gh`.",
+          "items": {
+            "$ref": "#/$defs/PullRequestCustomAction"
+          },
+          "type": "array"
+        },
+        "custom_groups": {
+          "description": "The menus `custom_actions` name as their `group`, each with at least\none, lowest `order` first.",
+          "items": {
+            "$ref": "#/$defs/PullRequestCustomGroup"
+          },
+          "type": "array"
         },
         "deletions": {
           "format": "uint32",
@@ -16940,6 +17061,13 @@
         },
         "review": {
           "$ref": "#/$defs/PullRequestReview"
+        },
+        "scheduled": {
+          "description": "What the forge will do to it on its own, such as a merge once its\npipeline passes. Empty when nothing is set or the forge doesn't say.",
+          "items": {
+            "$ref": "#/$defs/PullRequestScheduled"
+          },
+          "type": "array"
         },
         "summary": {
           "$ref": "#/$defs/PullRequestSummary"
@@ -17192,6 +17320,41 @@
         }
       ],
       "description": "A pull request's checks, rolled up. Protocol minors may add values."
+    },
+    "PullRequestScheduled": {
+      "description": "A step the forge will take on its own, such as a merge once the\npipeline passes.",
+      "properties": {
+        "by": {
+          "description": "The login that set it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancel": {
+          "description": "The id of the custom action that cancels it, one the detail lists.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "What it will do, for people.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When it was set, in unix seconds.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
     },
     "PullRequestState": {
       "anyOf": [

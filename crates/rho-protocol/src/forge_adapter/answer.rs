@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{CommitId, OrLater, Repo, Timestamp, WebUrl, PROTOCOL};
+use super::{CommitId, CustomAction, CustomGroup, OrLater, Repo, Timestamp, WebUrl, PROTOCOL};
 
 /// What `describe` answers: who the adapter is and what it can do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -21,12 +21,24 @@ pub struct Description {
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Vec<OrLater<OptionalVerb>>>")]
     pub verbs: Vec<OrLater<OptionalVerb>>,
-    /// What the adapter's `act` can do. With none, rho never runs `act`.
+    /// What the adapter's `act` can do. With none, and no `custom_actions`,
+    /// rho never runs `act`.
     /// `merge` needs the verb `detail`, whose `merge_methods` rho offers.
     /// rho ignores an action it does not know.
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Vec<OrLater<ActionKind>>>")]
     pub actions: Vec<OrLater<ActionKind>>,
+    /// What the forge can do that `actions` can't say, each with the id
+    /// `act` gets back as `{"kind": "custom", "id": ...}`. rho keeps the
+    /// first of two with one id.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<CustomAction>>")]
+    pub custom_actions: Vec<CustomAction>,
+    /// The menus `custom_actions` show in. `merge` need not be listed: it
+    /// is the merge control, and listing it names its button.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<CustomGroup>>")]
+    pub groups: Vec<CustomGroup>,
 }
 
 /// A verb an adapter may leave out.
