@@ -309,7 +309,6 @@ impl App {
                     now,
                     self.info.runtime.prompt_cache_ttl,
                 );
-                self.usage.cache_warm.record_request();
                 self.usage.model_performance.record(profile, metrics);
                 None
             }

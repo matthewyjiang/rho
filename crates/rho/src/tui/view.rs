@@ -969,6 +969,8 @@ impl App {
             self.usage.current_context.as_ref(),
             self.usage.extra_cost_usd_micros(),
         );
+        self.statusline
+            .update_cache_warm(self.usage.daemon_cache_warm);
         let performance = self
             .usage
             .model_performance

@@ -186,10 +186,8 @@ pub(super) struct UsageUi {
     pub(in crate::tui) cache_stats: super::cache_stats::CacheStatsTracker,
     /// Non-main spend, claimed once per completed subagent/advisor/ping.
     pub(in crate::tui) extra: ExtraCosts,
-    /// Keep-warm ping scheduler, independent of billing and the prefix clock.
-    pub(in crate::tui) cache_warm: crate::cache_warm::CacheWarmer,
-    /// The counter the followed daemon session's host last reported, which
-    /// stands in for `cache_warm`'s own there.
+    /// The keep-warm counter the followed daemon session's host last
+    /// reported: `None` while it warms nothing.
     pub(in crate::tui) daemon_cache_warm: Option<crate::cache_warm::WarmProgress>,
     /// The followed daemon session's whole spend as its host last reported
     /// it, pings included: `None` before any report, `Some(None)` while
@@ -228,8 +226,6 @@ pub(super) enum StatusSource {
     #[default]
     Other,
     ToolSourcesLoading,
-    /// The keep-warm ping counter; cleared when warming stops.
-    CacheWarm,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
