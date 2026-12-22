@@ -3,7 +3,7 @@
 //! waits out, or a broken listener, which ends the server. The daemon's
 //! endpoint, `rho daemon serve --http` and `rho mcp serve --http` share it.
 
-use std::{fmt, future::Future, io, net::SocketAddr, pin::pin, time::Duration};
+use std::{fmt, future::Future, io, net::SocketAddr, time::Duration};
 
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -13,9 +13,9 @@ use tokio::{
 /// How long an accept loop waits, once the process or the machine ran out of
 /// something accepting needs, before it tries again.
 //
-// The connection it could not take stays in the listener's queue, so the
-// next accept fails at once too, and a loop that did not wait would use a
-// whole core. Nothing tells a process when the files that ran out are free
+// The connection it could not take stays in the listener's queue (macOS
+// closes it instead), so the next accept fails at once too, and a loop that
+// did not wait would use a whole core. Nothing tells a process when the files that ran out are free
 // again: other processes, or any part of this one, may hold them. So the loop
 // asks 10 times a second, each a system call that fails within a microsecond
 // (Linux). A client waits at most this much longer than it has to, well within
@@ -23,12 +23,13 @@ use tokio::{
 const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What an accept loop says about a shortage: once as it starts, however
-/// many accepts it fails, and once as it ends.
+/// many accepts it fails, and once as a connection is taken again. Finding
+/// none waiting says nothing: macOS looks for one before it looks for a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Notice {
     /// No connection can be taken until some of this is free again.
     Out(Shortage),
-    /// Connections are taken again.
+    /// A connection was taken again.
     Resumed,
 }
 
@@ -37,7 +38,7 @@ impl fmt::Display for Notice {
         match self {
             Self::Out(shortage) => write!(
                 f,
-                "out of {shortage}; new connections wait until some are free"
+                "out of {shortage}; taking no new connections until some are free"
             ),
             Self::Resumed => f.write_str("taking new connections again"),
         }
@@ -138,8 +139,7 @@ fn is_one_connections(error: &io::Error) -> bool {
     )
 }
 
-/// What an accept loop listens on. `accept` must be cancel safe, and must
-/// fail, not wait, while a shortage keeps it from taking a connection.
+/// What an accept loop listens on. `accept` must be cancel safe.
 pub(crate) trait Listen {
     type Connection;
 
@@ -179,20 +179,11 @@ impl<N: FnMut(Notice)> Accepting<N> {
             if let Some(retry_at) = self.retry_at {
                 sleep_until(retry_at).await;
             }
-            let mut accepted = pin!(listener.accept());
-            let accepted = tokio::select! {
-                biased;
-                accepted = &mut accepted => accepted,
-                // It found no connection waiting rather than fail, so
-                // nothing is out any more.
-                () = std::future::ready(()), if self.retry_at.is_some() => {
-                    self.resumed();
-                    accepted.await
-                }
-            };
-            match accepted {
+            match listener.accept().await {
                 Ok(connection) => {
-                    self.resumed();
+                    if self.retry_at.take().is_some() {
+                        (self.notify)(Notice::Resumed);
+                    }
                     return Ok(connection);
                 }
                 Err(error) if is_one_connections(&error) => {
@@ -208,12 +199,6 @@ impl<N: FnMut(Notice)> Accepting<N> {
                     }
                 }
             }
-        }
-    }
-
-    fn resumed(&mut self) {
-        if self.retry_at.take().is_some() {
-            (self.notify)(Notice::Resumed);
         }
     }
 }
