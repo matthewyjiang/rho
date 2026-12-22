@@ -279,7 +279,8 @@ impl Drain {
         }
     }
 
-    /// The calls under way, for a connection to count its calls in.
+    /// The calls under way, for a connection to count its calls in, or itself
+    /// for as long as it may carry one.
     pub(crate) fn calls(&self) -> InFlight {
         self.calls.clone()
     }
@@ -314,14 +315,13 @@ impl Drain {
         // the announcement already finds its connection told to close.
         self.begin.send_replace(true);
         eprintln!(
-            "{}: upgrading to {version} in place once the calls under way end ({} now)",
-            upgrade.label,
-            self.calls.count()
+            "{}: upgrading to {version} in place once the calls under way end",
+            upgrade.label
         );
         let left = self.settle(timeout).await;
         if left > 0 {
             eprintln!(
-                "{}: {left} calls still under way after {timeout:?}; cutting them short to upgrade",
+                "{}: {left} still under way after {timeout:?}; cutting them short to upgrade",
                 upgrade.label,
             );
         }
@@ -342,7 +342,7 @@ pub(crate) struct InFlight {
     ended: Arc<Notify>,
 }
 
-/// One call under way, until dropped.
+/// One call under way, or a connection that may carry one, until dropped.
 pub(crate) struct Call(InFlight);
 
 impl InFlight {

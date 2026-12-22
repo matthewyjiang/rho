@@ -37,7 +37,6 @@ use anyhow::Context;
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
 use rmcp::transport::{
     common::http_header::HEADER_SESSION_ID,
     streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService},
@@ -54,7 +53,7 @@ use super::{
 };
 use crate::app::{
     http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
-    http_upgrade::{adopted_listener, Call, Drain, InFlight, Upgrade},
+    http_upgrade::{adopted_listener, Drain, Upgrade},
     session_control::Limits,
 };
 
@@ -62,6 +61,9 @@ use crate::app::{
 /// re-executing in place: one forwarded call (`CALL_TIMEOUT`) plus 20 s to
 /// flush its answer.
 const DRAIN_TIMEOUT: Duration = CALL_TIMEOUT.saturating_add(Duration::from_secs(20));
+
+#[path = "http_connection.rs"]
+mod connection;
 
 #[path = "http_sessions.rs"]
 mod sessions;
@@ -201,8 +203,8 @@ pub(crate) async fn serve_http(
 }
 
 /// Serves each connection `listener` accepts until `replaced` resolves
-/// with the version to upgrade to; connections that `drain` tells to
-/// close close after the call they serve.
+/// with the version to upgrade to. `drain` counts each from here on
+/// (`http_connection.rs`), and tells it to close.
 async fn accept_until(
     listener: &tokio::net::TcpListener,
     server: &Arc<HttpServer>,
@@ -216,53 +218,10 @@ async fn accept_until(
             version = &mut replaced => return Ok(version),
         };
         let server = Arc::clone(server);
-        let calls = drain.calls();
-        let began = drain.began();
-        tokio::spawn(async move {
-            let last_post = LastPost::default();
-            let handler = hyper::service::service_fn(move |request: Request<Incoming>| {
-                let server = Arc::clone(&server);
-                last_post.serving(&calls, request.method());
-                async move { Ok::<_, Infallible>(handle(&server, request).await) }
-            });
-            let connection = hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(stream), handler);
-            tokio::pin!(connection);
-            let ended = tokio::select! {
-                ended = connection.as_mut() => ended,
-                () = began => {
-                    connection.as_mut().graceful_shutdown();
-                    connection.await
-                }
-            };
-            if let Err(error) = ended {
-                tracing::debug!(%error, "MCP HTTP connection ended");
-            }
-        });
-    }
-}
-
-/// A connection's latest POST, which carries a tool call, counted as under
-/// way until the connection serves its next request or closes, so an
-/// upgrade waits for it. Not until its body drops: hyper drops a body
-/// before it writes and flushes the body's last chunk, and a re-execution
-/// in that gap cuts the response short. HTTP/1 serves one request at a
-/// time, so the next request starts only once this response was written.
-/// A GET opens a host's event stream, which lasts as long as the host
-/// keeps it, so an upgrade does not wait for those.
-#[derive(Default)]
-struct LastPost(Arc<std::sync::Mutex<Option<Call>>>);
-
-impl LastPost {
-    /// Starts serving a request with `method`: a POST is counted in
-    /// `in_flight`, and the connection's previous POST no longer is.
-    fn serving(&self, in_flight: &InFlight, method: &hyper::Method) {
-        let call = (method == hyper::Method::POST).then(|| in_flight.enter());
-        let mut last = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *last = call;
+        tokio::spawn(connection::serve(stream, drain, move |request| {
+            let server = Arc::clone(&server);
+            async move { handle(&server, request).await }
+        }));
     }
 }
 
