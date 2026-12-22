@@ -52,7 +52,7 @@ fn the_agents_own_calls_count_from_their_announcement_to_their_end() {
     let calls = OwnCalls::default();
     let told: Vec<Option<usize>> = heard
         .iter()
-        .map(|(update, served)| calls.hear(update, *served))
+        .map(|(update, served)| calls.hear(update, *served).map(|running| running.len()))
         .collect();
 
     assert_eq!(

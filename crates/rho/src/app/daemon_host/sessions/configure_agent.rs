@@ -1,20 +1,29 @@
 //! A change to a session an agent of another runtime runs: its
-//! permission mode, a model of its own runtime, or its runtime options
-//! until its first turn starts. Everything else is rho's loop's own.
+//! permission mode, a model of its own runtime, its runtime options until
+//! its first turn starts, and, where it delegates, what the sessions it
+//! starts open with. Everything else is rho's loop's own.
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 
 use super::{
-    super::{acp_turns::AcpTurns, capabilities, LoadedSession},
-    invalid, Change,
+    super::{acp_turns::AcpTurns, capabilities, options, LoadedSession},
+    invalid, setting_error, started_model, Change,
 };
-use crate::{app::daemon_host::runtimes, runtime_options::RuntimeOptions};
+use crate::{
+    app::{
+        daemon_host::runtimes,
+        session_runtime::{config_in_mode, StartedSessions},
+    },
+    permission::PermissionMode,
+    runtime_options::RuntimeOptions,
+};
 
 /// Applies `change` to `turns`, an agent's session, for its next turn on:
-/// its permission mode, or its model, of its agent's provider. Anything
-/// else is the agent's own. Answers with the session's options, which its
-/// clients are told.
-pub(super) fn agent_change(
+/// its permission mode, its model, of its agent's provider, its runtime
+/// options, or what the sessions it starts open with. Anything else is the
+/// agent's own. Answers with the session's options, which its clients are
+/// told.
+pub(super) async fn agent_change(
     session: &LoadedSession,
     turns: &mut AcpTurns,
     change: Change,
@@ -22,20 +31,45 @@ pub(super) fn agent_change(
     // What the capability table refuses was refused before the change
     // queued (see `Sessions::apply_change`); these arms back it up.
     let needs = change.capability(session.runtime);
+    if needs == wire::SessionCapability::Delegation {
+        session.require(needs)?;
+    }
     let changed = match change {
         Change::PermissionMode(mode) => turns.set_permission_mode(mode),
         Change::Model { model, .. } if needs == wire::SessionCapability::SwitchModel => {
             turns.set_model(model.model)
         }
+        Change::StartedSessionPermissionMode(mode) => {
+            if let Some(mode) = mode {
+                check_mode(session, mode).await?;
+            }
+            let chosen = turns.started_sessions().with_permission_mode(mode);
+            return choose(session, turns, chosen);
+        }
+        Change::StartedSessionRuntime { runtime, model } => {
+            let auths = options::available_auths(session.environment.credentials()).await;
+            // The session's own model is none of rho's to switch from.
+            let model = started_model(runtime, model, /*current*/ None, &auths)?;
+            let chosen = turns
+                .started_sessions()
+                .with_runtime(runtime, model)
+                .map_err(setting_error)?;
+            return choose(session, turns, chosen);
+        }
+        Change::StartedSessionReasoning(reasoning) => {
+            let chosen = turns
+                .started_sessions()
+                .with_reasoning(reasoning)
+                .map_err(setting_error)?;
+            return choose(session, turns, chosen);
+        }
+        // Its `agent` tool finds the definitions again at each call.
+        Change::AgentCatalog => return Ok(session.feed.options()),
         Change::Model { .. }
         | Change::Reasoning(_)
         | Change::FastMode { .. }
         | Change::PersistentReasoning { .. }
-        | Change::StartedSessionPermissionMode(_)
-        | Change::StartedSessionRuntime { .. }
-        | Change::StartedSessionReasoning(_)
         | Change::Context { .. }
-        | Change::AgentCatalog
         | Change::AddDirectory(_)
         | Change::ModelCatalog
         | Change::SelectNode(_)
@@ -58,10 +92,43 @@ pub(super) fn agent_change(
             format!("could not change the session: {error:#}"),
         )
     })?;
+    session.set_claude_model(turns.claude_model());
     session.feed.update_options(turns.options());
     session
         .feed
         .update_runtime_options(turns.runtime_options().clone().into());
+    Ok(session.feed.options())
+}
+
+/// Refuses `mode` for the sessions `session` starts when they could not run
+/// it, as Auto without a permission-classifier model, checked against the
+/// classifier models as they are now, as on rho's loop.
+async fn check_mode(session: &LoadedSession, mode: PermissionMode) -> Result<(), RpcError> {
+    let config = session.config_for_permission_change().await;
+    config_in_mode(&config, mode, session.environment.credentials().as_ref())
+        .map(drop)
+        .map_err(setting_error)
+}
+
+/// Opens the sessions `turns`, `session`'s, starts with `chosen`, saved
+/// first, and tells its clients. Answers with the session's own options,
+/// which the choice leaves as they were.
+fn choose(
+    session: &LoadedSession,
+    turns: &mut AcpTurns,
+    chosen: StartedSessions,
+) -> Result<wire::SessionOptions, RpcError> {
+    turns.choose_started_sessions(chosen).map_err(|error| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not change the session's settings: {error:#}"),
+        )
+    })?;
+    session
+        .feed
+        .update_started_session_defaults(options::started_session_defaults(
+            turns.started_sessions(),
+        ));
     Ok(session.feed.options())
 }
 

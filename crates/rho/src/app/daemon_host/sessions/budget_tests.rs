@@ -27,17 +27,25 @@ enum Request {
     /// Outstanding while a tool call of the agent's own is in progress, as
     /// a Claude Code Task subagent runs beside its agent's wait.
     BesideOwnCall,
+    /// None, while the agent waits for a person to approve the one call of
+    /// its own in progress.
+    Asks,
+    /// As [`Self::Asks`], another call of its own in progress too.
+    AsksBesideOwnCall,
 }
 
 // Covers: a budgeted turn lends its slot only while it does not run alone;
 // a Claude Code or Antigravity turn only while, besides, its agent waits on
 // the served tools alone: not with no request, not while a call runs on
 // past its answer (parked), and not while a call of the agent's own is in
-// progress; a Rho turn whenever it does not run alone.
+// progress; it lends as well while its agent waits for a person to approve
+// a call of its own, unless another one is in progress; a Rho turn whenever
+// it does not run alone.
 // Kills: `agent_allows && !runs_alone` as `||` (the alone, blocking row
 // lends); the `WhileAgentBlocked` arm as `true` (the no request, parked and
-// own call rows lend); `waits_on_served_tools` as `calls > 0` (the parked
-// row lends); `&& self.agent_calls == 0` dropped (the own call row lends);
+// own call rows lend); `Activity::waits` as `calls > 0` (the parked row
+// lends); its own calls ignored (the own call rows lend); the asks ignored
+// (the asks row does not lend);
 // `!jobs.runs_alone(job)` as `jobs.runs_alone(job)` (the rows the agent
 // allows flip: Acp blocking, alone and not, and both Rho rows).
 // Owner: daemon shared agent budget, started-session turns.
@@ -58,6 +66,8 @@ async fn a_turn_lends_its_slot_only_as_its_runtime_allows() {
             false,
         ),
         (Runtime::Acp, false, Request::BesideOwnCall, None, false),
+        (Runtime::Acp, false, Request::Asks, None, true),
+        (Runtime::Acp, false, Request::AsksBesideOwnCall, None, false),
         (Runtime::Rho, true, Request::None, None, false),
         (Runtime::Rho, false, Request::None, None, true),
     ];
@@ -69,16 +79,30 @@ async fn a_turn_lends_its_slot_only_as_its_runtime_allows() {
         }
         let activity = turn.model.activity();
         let running = match request {
-            Request::None => None,
+            Request::None | Request::Asks | Request::AsksBesideOwnCall => None,
             Request::Blocking | Request::Parked | Request::BesideOwnCall => {
                 Some(activity.call_running())
             }
         };
+        let asks = match request {
+            Request::Asks | Request::AsksBesideOwnCall => {
+                Some(activity.asks_person(Some("bash".to_owned())))
+            }
+            Request::None | Request::Blocking | Request::Parked | Request::BesideOwnCall => None,
+        };
         let (outstanding, readied) = match request {
             Request::None => (None, None),
+            Request::Asks => {
+                activity.set_agent_calls(["bash".to_owned()].into());
+                (None, None)
+            }
+            Request::AsksBesideOwnCall => {
+                activity.set_agent_calls(["bash".to_owned(), "task".to_owned()].into());
+                (None, None)
+            }
             Request::Blocking => (Some(turn.request()), None),
             Request::BesideOwnCall => {
-                activity.set_agent_calls(1);
+                activity.set_agent_calls(["task".to_owned()].into());
                 (Some(turn.request()), None)
             }
             // Answered before the turn could lend its slot, so it takes
@@ -93,7 +117,7 @@ async fn a_turn_lends_its_slot_only_as_its_runtime_allows() {
         tokio::pin!(lend);
         assert!(lend.as_mut().now_or_never().is_none());
         seen.push((runtime, alone, request, readied, turn.slot_free()));
-        drop((running, outstanding));
+        drop((running, outstanding, asks));
     }
 
     assert_eq!(seen, cases);
@@ -217,14 +241,14 @@ async fn a_turn_lends_again_as_its_agent_and_slot_change() {
     let (turn, budgeted) = Turn::admitted().await;
     turn.start_child();
     let activity = turn.model.activity();
-    activity.set_agent_calls(1);
+    activity.set_agent_calls(["task".to_owned()].into());
     let first = turn.request();
     let running = turn.run(budgeted, Lending::WhileAgentBlocked);
     tokio::pin!(running);
     assert!(running.as_mut().now_or_never().is_none());
     let lent_beside_own_call = turn.slot_free();
 
-    activity.set_agent_calls(0);
+    activity.set_agent_calls([].into());
     assert!(running.as_mut().now_or_never().is_none());
     let lent_once_it_ended = turn.slot_free();
 

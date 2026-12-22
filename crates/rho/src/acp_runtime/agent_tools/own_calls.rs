@@ -1,5 +1,5 @@
 //! The agent's tool calls of its own in progress: calls of tools other than
-//! the run's, whose count the tools hear
+//! the run's, which the tools hear
 //! ([`super::AgentTools::agent_calls`]). The agent announces each call
 //! (`tool_call`) and ends it, completed or failed (`tool_call_update`); a
 //! call it never ends counts until the run ends, so its owner errs toward
@@ -27,9 +27,12 @@ pub(super) struct OwnCalls {
 
 impl OwnCalls {
     /// The agent's `update`, `served` being the run's tool it announces a
-    /// call of, if any: how many calls of its own are in progress, if that
-    /// changed.
-    pub(super) fn hear(&self, update: &SessionUpdate, served: Option<&str>) -> Option<usize> {
+    /// call of, if any: the calls of its own in progress, if that changed.
+    pub(super) fn hear(
+        &self,
+        update: &SessionUpdate,
+        served: Option<&str>,
+    ) -> Option<HashSet<ToolCallId>> {
         // Each change is one insert or remove, so a panic mid-change leaves
         // the set whole.
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
@@ -45,7 +48,7 @@ impl OwnCalls {
             }
             _ => false,
         };
-        changed.then_some(running.len())
+        changed.then(|| running.clone())
     }
 }
 

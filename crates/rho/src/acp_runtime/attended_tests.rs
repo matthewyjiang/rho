@@ -447,6 +447,56 @@ async fn a_v2_run_puts_asks_to_the_person_who_attends_it() {
     }
 }
 
+// Covers: an ask the agent stops waiting on (`$/cancel_request`), as when
+// it aborts the tool call, is withdrawn from the person while the run goes
+// on and ends well, rather than stay open for an answer nobody reads.
+// Owner: ACP v2 client (asks put to a person).
+#[tokio::test]
+async fn an_ask_the_agent_withdraws_is_withdrawn_from_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (person, mut heard) = Person::channel();
+    let mut request = request(dir.path(), None);
+    request.overrides.person = Some(person);
+    let mut policy = TestPolicy::new(dir.path());
+    policy.protocol = AcpProtocol::V2;
+    policy.decision = PermissionDecision::AskPerson(Asking::Tool);
+    let write = v2::ToolCallUpdate::new("toolu_1")
+        .name("Write".to_owned())
+        .kind(v2::ToolKind::Edit);
+    let script = Script {
+        v2: Some(V2Script {
+            turns: vec![vec![
+                V2Step::Running,
+                V2Step::WithdrawnPermission {
+                    title: "Write a.txt".into(),
+                    call: Some(Box::new(write)),
+                },
+                V2Step::Idle { stop_reason: None },
+            ]],
+            ..V2Script::default()
+        }),
+        ..Script::default()
+    };
+
+    // Never answers: only the withdrawal ends the wait.
+    let withdrawn = tokio::spawn(async move {
+        match heard.recv().await {
+            Some(Heard::Asked(mut asked)) => {
+                asked.reply.closed().await;
+                matches!(asked.ask, PersonAsk::Tool { .. })
+            }
+            _ => false,
+        }
+    });
+    exercise(request, policy, script).await;
+    let (status, _) = read_artifacts(dir.path());
+
+    assert_eq!(
+        (withdrawn.await.unwrap(), status.state),
+        (true, RunState::Ok)
+    );
+}
+
 /// A v2 agent message `text`, with `_meta` `meta` when set.
 fn v2_message(text: &str, meta: Option<Value>) -> V2Step {
     let chunk = v2::ContentChunk::new(text.to_owned().into(), "message")

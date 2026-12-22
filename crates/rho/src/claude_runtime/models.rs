@@ -11,6 +11,10 @@
 /// `_meta` and `ANTHROPIC_MODEL` instead ([`super::policy`]).
 pub(crate) const MODEL_CONFIG_ID: &str = "model";
 
+/// The adapter's effort select option id, a runtime option a person may set
+/// in place of the agent's own level.
+pub(crate) const EFFORT_CONFIG_ID: &str = "effort";
+
 /// Where the select options the adapter last offered a new session are
 /// kept, for the options a session opens with ([`crate::runtime_options`]).
 /// Its models are the list above, not these.

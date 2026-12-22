@@ -69,6 +69,8 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
+    acp_tools::ServedTools,
+    engine::Engine,
     pull_requests::worktree_of,
     reopen::{not_found, parse_session},
     store::store_blocking,
@@ -79,8 +81,7 @@ use crate::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
         pull_requests::{unix_ms, AllMerged, PullRequestInbox, PullRequests},
-        session_runtime::SessionRuntime,
-        starter_report::ReportKind,
+        starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
 };
@@ -163,6 +164,39 @@ impl Sessions {
     }
 }
 
+/// What a turn's end reads and changes of the session it ends, whatever
+/// runs it.
+#[derive(Clone, Copy)]
+pub(super) struct Marked<'a> {
+    /// The session's file, once it is saved.
+    file: Option<&'a StoredSession>,
+    /// Where the session's turns mark their reports, when it reports to its
+    /// starter.
+    report: Option<&'a StarterReport>,
+    /// The news of the pull requests the session watches, when its tools
+    /// hold an inbox.
+    pull_requests: Option<&'a PullRequestInbox>,
+}
+
+impl<'a> Marked<'a> {
+    pub(super) fn of(engine: &'a Engine) -> Self {
+        match engine {
+            Engine::Rho(runtime) => Self {
+                file: runtime.saved_file(),
+                report: runtime.starter_report(),
+                pull_requests: runtime.tools().pull_requests(),
+            },
+            Engine::Acp(turns) => Self {
+                file: Some(turns.file()),
+                report: turns.served().and_then(ServedTools::report),
+                pull_requests: turns
+                    .served()
+                    .and_then(|served| served.set().pull_requests()),
+            },
+        }
+    }
+}
+
 /// Who sent a prompt, which decides whether its turn's end marks the
 /// session (see [`turn_ended`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,28 +228,27 @@ pub(super) enum TurnOrigin {
 
 impl TurnOrigin {
     /// The origin of the turn of a prompt `sender` sent at `at` (unix
-    /// milliseconds), as it begins on `runtime`, before the prompt saves
-    /// anything.
+    /// milliseconds), as it begins on the session `marked`, before the
+    /// prompt saves anything.
     pub(super) fn prompt(
         session: &LoadedSession,
-        runtime: &SessionRuntime,
+        marked: Marked<'_>,
         sender: Sender,
         at: u64,
     ) -> Self {
         match sender {
             Sender::Person => Self::Person { at },
             Sender::SessionControl => Self::SessionControl {
-                done_since: done_since(session, runtime, at),
+                done_since: done_since(session, marked, at),
             },
         }
     }
 
-    /// The origin of a turn the daemon starts on `runtime` at `at` (unix
-    /// milliseconds), as it begins.
-    pub(super) fn daemon(session: &LoadedSession, runtime: &SessionRuntime, at: u64) -> Self {
-        let reports = runtime.starter_report().is_some();
+    /// The origin of a turn the daemon starts on the session `marked` at
+    /// `at` (unix milliseconds), as it begins.
+    pub(super) fn daemon(session: &LoadedSession, marked: Marked<'_>, at: u64) -> Self {
         Self::Daemon {
-            done_since: reports.then(|| done_since(session, runtime, at)),
+            done_since: marked.report.map(|_| done_since(session, marked, at)),
         }
     }
 
@@ -255,11 +288,14 @@ impl TurnOrigin {
     }
 }
 
-/// `session`'s `updated_at` on `runtime` as a turn begins, before it saves
+/// The `updated_at` of `session`, `marked`, as a turn begins, before it saves
 /// anything; when it cannot be read, which is logged, `at` (unix
 /// milliseconds), so only a mark made since counts.
-fn done_since(session: &LoadedSession, runtime: &SessionRuntime, at: u64) -> u64 {
-    let updated_at = runtime.listed_updated_at().unwrap_or_else(|error| {
+fn done_since(session: &LoadedSession, marked: Marked<'_>, at: u64) -> u64 {
+    let updated_at = marked
+        .file
+        .map_or(Ok(None), StoredSession::listed_updated_at);
+    let updated_at = updated_at.unwrap_or_else(|error| {
         tracing::warn!(
             session = %session.id,
             error = format!("{error:#}"),
@@ -315,7 +351,7 @@ impl Said {
     }
 }
 
-/// Call as `session`'s turn on `runtime`, which `origin` started, ended as
+/// Call as `session`'s turn, which `origin` started, ended as
 /// `close` says, after its last save and before its end is told. A turn
 /// that told the agent a watched pull request merged, and leaves the
 /// session with every linked pull request merged, marks it done again, as
@@ -339,16 +375,15 @@ impl Said {
 /// anything else told clears a done mark now.
 pub(super) fn turn_ended(
     session: &LoadedSession,
-    runtime: &SessionRuntime,
+    marked: Marked<'_>,
     origin: TurnOrigin,
     close: &TurnClose<'_>,
 ) -> Option<Settle> {
-    let told = runtime
-        .tools()
-        .pull_requests()
+    let told = marked
+        .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
-    let said = runtime
-        .starter_report()
+    let said = marked
+        .report
         .map(|report| Said::of(close, report.marked(), unix_ms() / 1000));
     let over = match said {
         Some(_) => WorkOver::Reported,
@@ -356,18 +391,19 @@ pub(super) fn turn_ended(
     };
     match origin.remark(told, said)? {
         remark @ Remark::Reopened => {
-            remark_saved(session, runtime, remark);
+            remark_saved(session, marked, remark);
             None
         }
         // The session's own word that its work is over.
         Remark::ReportedDone { at } => Some(Settle::ReportedDone { at }),
         _ if session.jobs.session_started_in_progress(&session.id) => None,
         remark @ Remark::AfterMerge { .. } => {
-            remark_saved(session, runtime, remark);
+            remark_saved(session, marked, remark);
             None
         }
         Remark::StillDone { done_since } => {
-            let mark = runtime.listed_mark().unwrap_or_else(|error| {
+            let mark = marked.file.map_or(Ok(None), StoredSession::listed_mark);
+            let mark = mark.unwrap_or_else(|error| {
                 tracing::warn!(
                     session = %session.id,
                     error = format!("{error:#}"),
@@ -406,7 +442,7 @@ pub(super) enum WorkOver {
 }
 
 impl Settle {
-    /// Marks `session` on `runtime` as it says while its work is still over
+    /// Marks `session`, `marked`, as it says while its work is still over
     /// ([`work_over`]): a lead that gives a finished worker new work that
     /// opens a pull request leaves it active until that one merges. Call
     /// after the turn's end is told, so the lookup that takes delays no
@@ -415,7 +451,7 @@ impl Settle {
     pub(super) async fn settle(
         self,
         session: &LoadedSession,
-        runtime: &SessionRuntime,
+        marked: Marked<'_>,
         pull_requests: &PullRequests,
     ) {
         let (remark, over) = match self {
@@ -423,14 +459,18 @@ impl Settle {
             Self::ReportedDone { at } => (Remark::ReportedDone { at }, WorkOver::Reported),
         };
         if work_over(session, pull_requests, over).await {
-            remark_saved(session, runtime, remark);
+            remark_saved(session, marked, remark);
         }
     }
 }
 
 /// Marks the saved session again as `remark` says, telling its clients.
-fn remark_saved(session: &LoadedSession, runtime: &SessionRuntime, remark: Remark) {
-    match runtime.change_mark(|mark, now| remark.mark(mark, now)) {
+fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
+    let changed = marked
+        .file
+        .map(|file| file.change_mark(|mark, now| remark.mark(mark, now)))
+        .transpose();
+    match changed {
         Ok(Some(change)) => tell_mark(session, change),
         // It keeps no file.
         Ok(None) => {}

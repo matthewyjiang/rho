@@ -20,7 +20,7 @@ use rho_protocol::{self as wire, ErrorCode, HandoffSide, PermissionModeChange, R
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
-    acp_turns::{self, settings, Opener},
+    acp_turns::{self, settings, Opener, StartedAs},
     agent_fit::RhoOnly,
     capabilities,
     engine::Engine,
@@ -32,7 +32,7 @@ use super::{
 };
 use crate::{
     acp_runtime::person::Attendance,
-    agent::AgentRuntime,
+    agent::{AgentRuntime, StarterHears},
     app::{
         agent_binding::ExternalAgent,
         background_delivery::CountedWork,
@@ -126,6 +126,9 @@ impl Sessions {
             .jobs
             .grant_of(&session.job)
             .ok_or_else(|| RpcError::new(ErrorCode::InternalError, "the session's job is gone"))?;
+        // The runtime's own agent runs it from now on, which reports to
+        // nobody.
+        let started = StartedAs::of(started, StarterHears::TurnEnds);
         let attended = acp_turns::attendance(started, Opener::of(&grant));
         let (agent, mode_change) = self
             .agent_for(session, runtime, to, model, attended)
