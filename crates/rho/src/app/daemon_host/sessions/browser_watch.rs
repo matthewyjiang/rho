@@ -89,3 +89,11 @@ mod tests;
 #[cfg(test)]
 #[path = "browser_watch_live_tests.rs"]
 mod live_tests;
+
+#[cfg(all(test, unix))]
+#[path = "browser_watch_stream_tests.rs"]
+mod stream_tests;
+
+#[cfg(test)]
+#[path = "browser_watch_test_client.rs"]
+mod test_client;

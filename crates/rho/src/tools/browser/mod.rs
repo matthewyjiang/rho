@@ -26,6 +26,7 @@ mod view;
 
 use super::sdk_registry::{StaticToolBundle, ToolBundle};
 use crate::browser::config::BrowserConfig;
+use crate::browser::drive::PersonTabs;
 use crate::browser::SessionBrowser;
 use futures_util::future::BoxFuture;
 use rho_sdk::tool::Tool;
@@ -41,11 +42,11 @@ pub(crate) fn tool_names() -> impl Iterator<Item = &'static str> {
 /// The session's tabs, kept for as long as the session's tool set: a person
 /// drives them from a client whether or not the agent has the browser
 /// tools, and the agent's tools, when it has them, act on the same tabs.
-/// The bundle offers no tool; its shutdown closes the session's browser
-/// context.
+/// The bundle offers no tool; its shutdown takes the tabs from a person who
+/// drives them and closes the session's browser context.
 pub(super) fn session_tabs(browser: SessionBrowser) -> TabsBundle {
     let tabs = Arc::new(SessionTabs::new(browser.clone()));
-    let person: Arc<dyn crate::browser::drive::PersonTabs> = tabs.clone();
+    let person: Arc<dyn PersonTabs> = tabs.clone();
     browser.drive_with(Arc::downgrade(&person));
     TabsBundle { tabs }
 }
@@ -87,6 +88,10 @@ impl ToolBundle for TabsBundle {
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
-        Box::pin(self.tabs.release())
+        Box::pin(async {
+            let person: Arc<dyn PersonTabs> = self.tabs.clone();
+            self.tabs.browser().stop_driving(&Arc::downgrade(&person));
+            self.tabs.release().await;
+        })
     }
 }
