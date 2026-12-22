@@ -75,7 +75,7 @@ const EXIT_DRAIN_BYTES: usize = 64 * 1024;
 // background, exited 0.3 to 3.8 ms after it (20 runs, Linux); a job's own
 // cleanup, such as vim preserving its swap file, gets the rest.
 #[cfg(unix)]
-const HANGUP_GRACE: Duration = Duration::from_millis(500);
+pub(super) const HANGUP_GRACE: Duration = Duration::from_millis(500);
 
 /// How often the hang-up looks whether the groups it signalled still have
 /// members. A shell is gone within one look (see [`HANGUP_GRACE`]).
@@ -91,6 +91,10 @@ pub(super) struct Spawn {
     pub(super) environment: ClientEnvironment,
     pub(super) columns: u16,
     pub(super) rows: u16,
+    /// How long it has to exit once hung up on: [`HANGUP_GRACE`], but in
+    /// tests.
+    #[cfg(unix)]
+    pub(super) hangup_grace: Duration,
 }
 
 /// How a shell's stream ended.
@@ -185,6 +189,9 @@ pub(super) struct Terminal {
     /// The shell's process id, which leads its session and group.
     #[cfg(unix)]
     pid: Option<u32>,
+    /// [`Spawn::hangup_grace`].
+    #[cfg(unix)]
+    hangup_grace: Duration,
     /// Stops the reader and writer as the terminal drops: before
     /// `master`, which keeps the terminal's name this one's while it wakes
     /// them.
@@ -214,6 +221,8 @@ impl Terminal {
             environment,
             columns,
             rows,
+            #[cfg(unix)]
+            hangup_grace,
         } = spawn;
         let pair = native_pty_system()
             .openpty(size(columns, rows))
@@ -262,6 +271,8 @@ impl Terminal {
             killer,
             #[cfg(unix)]
             pid,
+            #[cfg(unix)]
+            hangup_grace,
             _stop: stop,
             master,
         };
@@ -357,7 +368,7 @@ impl Terminal {
         for group in &groups {
             signal_group(*group, libc::SIGHUP);
         }
-        let grace = Instant::now() + HANGUP_GRACE;
+        let grace = Instant::now() + self.hangup_grace;
         let mut poll = tokio::time::interval(HANGUP_POLL);
         while Instant::now() < grace && groups.iter().any(|group| signal_group(*group, 0)) {
             // Reading on, so a job that prints as it hangs up is not held
