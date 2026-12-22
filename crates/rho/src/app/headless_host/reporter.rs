@@ -148,6 +148,10 @@ impl RunReporter {
                 self.stream(text);
                 // Attachment path already published throttled when translated.
             }
+            // Published throttled with its attachment, as reply text is.
+            RunEvent::ReasoningDelta { .. } | RunEvent::ReasoningSummaryDelta { .. } => {
+                self.sink.status.last_activity = Some("reasoning".into());
+            }
             RunEvent::ProviderRetryScheduled {
                 retry,
                 max_retries,
