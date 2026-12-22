@@ -21,6 +21,7 @@ mod after_cancel;
 mod ask_bridge;
 mod background;
 mod children;
+mod compaction;
 mod inbound;
 mod options;
 mod pages;
@@ -88,6 +89,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         sink,
         person,
         prompt_results,
+        after_compaction,
         background_work,
         runtime_children,
         adapter,
@@ -236,7 +238,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 fenced = setup::require_mode_and_config(&session, &offered, &policy, runtime_options, defaults, &mut updates) => fenced?,
             }
-            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, served, person, background_work };
+            let context = turns::Turns { prompt, cancellation, inbox, renderer, sink, prompt_results, after_compaction, served, person, background_work };
             let incoming = turns::Incoming { updates: &mut updates, asks: &mut asks_rx, events: &mut events_rx };
             // The runs of subagents still working end with the run's.
             let label = policy.lock().expect("ACP policy").label();

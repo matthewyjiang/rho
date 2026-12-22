@@ -38,6 +38,7 @@ use super::{
     ask_bridge::{self, AgentAsk},
     background::Background,
     children::Children,
+    compaction::Compactions,
     question::Question,
     setup,
     tool_calls::ToolCalls,
@@ -57,6 +58,7 @@ use crate::acp_runtime::{
     turn::TurnClassification,
 };
 use crate::cli_runtime::{
+    after_compaction::AfterCompaction,
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
@@ -122,7 +124,8 @@ pub(super) struct Turns<'a> {
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
     pub(super) renderer: &'a mut EventRenderer,
     pub(super) sink: &'a mut StatusSink,
-    pub(super) prompt_results: &'a mut Option<ParentMessage>,
+    pub(super) prompt_results: &'a mut Vec<ParentMessage>,
+    pub(super) after_compaction: Option<&'a mut AfterCompaction>,
     /// The tools the run serves the agent, if it gets any.
     pub(super) served: Option<&'a Served>,
     /// Who answers what the agent asks a person; `None` when nobody
@@ -154,6 +157,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         renderer,
         sink,
         prompt_results,
+        after_compaction,
         served,
         person,
         background_work,
@@ -172,8 +176,9 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let session_id = session.session_id().to_string();
     sink.mark_running();
     updates.prompting();
-    let prompt_results = prompt_results.take();
-    let first = connection::v2_blocks(connection::first_prompt(prompt, prompt_results.as_ref()));
+    let mut compactions = Compactions::new(after_compaction);
+    let prompt_results = std::mem::take(prompt_results);
+    let first = connection::v2_blocks(connection::first_prompt(prompt, &prompt_results));
     updates.prompt(session, first)?;
     connection::prompt_sent(sink, prompt_results, &session_id);
     // A turn's own prompt is unanswered. At most one prompt is: a steer
@@ -272,6 +277,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     // asked for ([`Updates::ask`]).
                     Inbound::Answered => continue,
                     Inbound::Took(took) => {
+                        let taken = took.is_ok();
                         if let Steer::InFlight { .. } = steer {
                             let Steer::InFlight { text, late } = std::mem::replace(&mut steer, Steer::Ready) else { unreachable!() };
                             match took {
@@ -293,11 +299,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                                     }
                                 }
                             }
+                            if taken { compactions.prompt_taken(); }
                             continue;
                         }
                         awaiting = false;
                         match took {
-                            Ok(_) => {}
+                            Ok(_) => compactions.prompt_taken(),
                             // A cancel can drop a prompt the agent had not taken yet.
                             Err(_) if cancelled_by_us => {
                                 steer.drop_undelivered(renderer, sink);
@@ -318,9 +325,16 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
                 match &notification.update {
                     v2::SessionUpdate::StateUpdate(state) => background.observe(state),
-                    v2::SessionUpdate::ToolCallUpdate(call) => background.tool_call(call),
-                    v2::SessionUpdate::AgentMessageChunk(chunk) if working && chunk.meta.as_ref().is_some_and(|meta| policy.lock().expect("ACP policy").asks_after_turn(meta)) => {
-                        question.asked();
+                    v2::SessionUpdate::ToolCallUpdate(call) => {
+                        background.tool_call(call);
+                        compactions.tool_call(call, inbox.as_mut());
+                    }
+                    v2::SessionUpdate::AgentThoughtChunk(_) => compactions.went_on(inbox.as_mut()),
+                    v2::SessionUpdate::AgentMessageChunk(chunk) => {
+                        compactions.went_on(inbox.as_mut());
+                        if working && chunk.meta.as_ref().is_some_and(|meta| policy.lock().expect("ACP policy").asks_after_turn(meta)) {
+                            question.asked();
+                        }
                     }
                     _ => {}
                 }
@@ -351,6 +365,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     }
                     v2::SessionUpdate::SubagentUpdate(update) => {
                         children.announced(update, &session_id);
+                        continue;
+                    }
+                    v2::SessionUpdate::CompactionUpdate(update) => {
+                        if let Some(notice) = compactions.updated(update, inbox.as_mut()) {
+                            render(renderer, sink, notice);
+                        }
                         continue;
                     }
                     v2::SessionUpdate::SessionMessage(message) => {
