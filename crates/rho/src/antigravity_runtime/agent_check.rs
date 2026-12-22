@@ -5,6 +5,8 @@
 //! warning in its log names the agent. The warning is there when agy answers
 //! `session/new`, before any prompt, and the log of a run whose agent it
 //! took never names it: measured on every release from 1.5.0 to 1.6.2.
+//! Besides a file it can't read, agy does so for an account whose Google
+//! flags leave custom agents off (`enable-customization-kind-agent`).
 //!
 //! agy fixes a conversation's agent as it creates it. Reopening one keeps
 //! that agent, whatever `--agent` says, and logs nothing. So a run records
@@ -66,12 +68,12 @@ impl AgentCheck {
         let log = String::from_utf8_lossy(&log);
         if log.contains(agent) {
             return Err(format!(
-                "antigravity: {agy} did not accept the agent rho wrote for this run, so rho stopped before any prompt. Update rho, or report this if it is up to date"
+                "antigravity: {agy} did not use the agent rho wrote for this run, so rho stopped before any prompt. Try again. If it keeps failing, update rho and agy; Google may also have custom agents turned off for your account"
             ));
         }
         if !log.contains("session/new") {
             return Err(format!(
-                "antigravity: rho could not confirm that {agy} runs the agent it wrote for this run, so it stopped before any prompt. Update rho, or report this if it is up to date"
+                "antigravity: rho could not confirm that {agy} runs the agent it wrote for this run, so it stopped before any prompt. Try again. If it keeps failing, update rho and agy"
             ));
         }
         std::fs::write(&self.record, conversation).map_err(|error| {
