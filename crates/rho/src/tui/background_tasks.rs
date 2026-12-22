@@ -261,6 +261,13 @@ impl BackgroundTasks {
 }
 
 impl App {
+    /// Whether background work finished and waits to be applied, which
+    /// repaints. Work still in flight does not count: the idle loop ticks
+    /// while it runs, and would repaint on every tick.
+    pub(super) fn background_ready(&self) -> bool {
+        self.tasks.has_finished() || self.prompt_history.load_finished()
+    }
+
     /// Apply finished `Ui` outputs. Every loop calls this through
     /// `update_activity_panels`.
     pub(super) fn apply_finished_ui_tasks(&mut self) -> bool {
