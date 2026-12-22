@@ -63,6 +63,17 @@ fn settings_that_may_undo_the_blocked_network_are_found() {
     }
 }
 
+// Covers: an environment that names no home folder counts, as nobody can tell
+// what Claude Code finds in the one it uses.
+// Owner: Claude Code's unattended sign-in check.
+#[test]
+fn an_unknown_home_folder_counts() {
+    for variables in [&[][..], &[("HOME", ""), ("USERPROFILE", "")]] {
+        let environment = Ambient::client(variables);
+        assert!(ManagedPlaces::default().may_apply(&environment));
+    }
+}
+
 // Covers: a policy in the user's registry counts once it has `Settings`.
 // The key is this test's own, outside the policies Claude Code reads.
 // Owner: Claude Code's unattended sign-in check.

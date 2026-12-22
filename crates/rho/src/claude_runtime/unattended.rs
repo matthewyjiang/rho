@@ -3,8 +3,8 @@
 //! for a password. What cannot be told counts against it.
 //!
 //! Measured with Claude Code 2.1.355: settings in each of
-//! [`ManagedPlaces::of_this_system`] won over the check's own and undid its
-//! blocked network, and with a locked Keychain macOS asked for its password
+//! [`ManagedPlaces::of_this_system`], but for WSL's folder, which is from its
+//! documentation, won over the check's own and undid its blocked network. With a locked Keychain macOS asked for its password
 //! and the check then said signed out, whatever was stored.
 
 use std::{
@@ -28,34 +28,32 @@ pub(super) struct ManagedPlaces {
 }
 
 impl ManagedPlaces {
-    #[cfg(windows)]
-    pub(super) fn of_this_system() -> Self {
-        Self {
-            folders: vec![r"C:\Program Files\ClaudeCode".into()],
-            registry_key: Some(r"SOFTWARE\Policies\ClaudeCode".to_owned()),
-            ..Self::default()
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn of_this_system() -> Self {
-        Self {
-            folders: vec!["/Library/Application Support/ClaudeCode".into()],
-            preferences: Some("/Library/Managed Preferences".into()),
-            ..Self::default()
-        }
-    }
-
-    /// Linux's own folder, and inside WSL the folder of Windows, whose policy
-    /// may apply there too (from Claude Code's documentation).
-    #[cfg(not(any(windows, target_os = "macos")))]
-    pub(super) fn of_this_system() -> Self {
-        Self {
-            folders: vec![
-                "/etc/claude-code".into(),
-                "/mnt/c/Program Files/ClaudeCode".into(),
-            ],
-            ..Self::default()
+    /// Where they are on this system; `None` on one the check was not
+    /// measured on.
+    pub(super) fn of_this_system() -> Option<Self> {
+        if cfg!(windows) {
+            Some(Self {
+                folders: vec![r"C:\Program Files\ClaudeCode".into()],
+                registry_key: Some(r"SOFTWARE\Policies\ClaudeCode".to_owned()),
+                ..Self::default()
+            })
+        } else if cfg!(target_os = "macos") {
+            Some(Self {
+                folders: vec!["/Library/Application Support/ClaudeCode".into()],
+                preferences: Some("/Library/Managed Preferences".into()),
+                ..Self::default()
+            })
+        } else if cfg!(target_os = "linux") {
+            // Inside WSL the policy of Windows may apply too.
+            Some(Self {
+                folders: vec![
+                    "/etc/claude-code".into(),
+                    "/mnt/c/Program Files/ClaudeCode".into(),
+                ],
+                ..Self::default()
+            })
+        } else {
+            None
         }
     }
 
@@ -77,14 +75,17 @@ impl ManagedPlaces {
             })
             || self.preferences.as_deref().is_some_and(has_preferences)
             || self.registry_key.as_deref().is_some_and(has_policy)
-            || own_folder.is_some_and(|folder| may_exist(&folder.join("remote-settings.json")))
+            || own_folder.is_none_or(|folder| may_exist(&folder.join("remote-settings.json")))
     }
 }
 
 /// The user's home folder, as Claude Code run in `environment` finds it.
 pub(super) fn home(environment: &Ambient) -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    environment.read_os(name).map(PathBuf::from)
+    environment
+        .read_os(name)
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Whether something is at `path`, or cannot be ruled out.

@@ -174,16 +174,19 @@ async fn a_client_is_told_whether_a_runtime_is_signed_in() {
         .isolated
         .rho_home()
         .join("runtimes/claude-agent-acp/bin/claude-agent-acp");
-    program(&own_copy, "exit 3");
+    program(&own_copy, CLAUDE_SIGNED_OUT);
+    let answer = asked(&client, AgentRuntime::ClaudeCli, &bare.environment)
+        .await
+        .unwrap();
     assert_eq!(
-        asked(&client, AgentRuntime::ClaudeCli, &bare.environment).await,
-        Ok(RuntimeSignInStatusResponse::new(
-            Unknown,
+        (answer.state, answer.command),
+        (
+            if ASKS_CLAUDE { SignedOut } else { answer.state },
             Some(format!(
                 "{} --cli auth login --claudeai",
                 own_copy.display()
             ))
-        ))
+        )
     );
 }
 

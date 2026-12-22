@@ -47,8 +47,8 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// undo this otherwise: the CLI reads both spellings, so all four are needed.
 /// Measured with Claude Code 2.1.355 against proxy variables set the wrong
 /// way: 0 of 40 runs refreshed on Linux, and 0 of 15 each on macOS and
-/// Windows; without these settings every run in a new home did. Only settings an administrator manages win over it
-/// ([`ManagedPlaces`]).
+/// Windows; without these settings every run in a new home did. Only settings
+/// an administrator manages win over it ([`ManagedPlaces`]).
 pub(super) const STATUS_ARGS: &[&str] = &[
     CLI,
     "--settings",
@@ -278,13 +278,10 @@ pub(crate) async fn sign_in_state(
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> SignInState {
-    sign_in_state_in(
-        &ManagedPlaces::of_this_system(),
-        unattended::store_is_open,
-        executable,
-        environment,
-    )
-    .await
+    let Some(managed) = ManagedPlaces::of_this_system() else {
+        return SignInState::Unknown;
+    };
+    sign_in_state_in(&managed, unattended::store_is_open, executable, environment).await
 }
 
 /// [`sign_in_state`], with an administrator's settings in `managed`, and the
@@ -295,9 +292,7 @@ async fn sign_in_state_in(
     executable: &CliExecutable,
     environment: &Ambient,
 ) -> SignInState {
-    // The blocked network was measured on these alone.
-    let measured = cfg!(any(target_os = "linux", target_os = "macos", windows));
-    if !measured || managed.may_apply(environment) || !store_is_open() {
+    if managed.may_apply(environment) || !store_is_open() {
         return SignInState::Unknown;
     }
     match query_in(executable, environment).await {
@@ -316,7 +311,8 @@ async fn sign_in_state_in(
 /// Whether a session in `workspace` may sign in with what its project's
 /// settings give it, which `auth status` does not tell of: with an API key in
 /// a project's `env`, a turn worked and the status said signed out (measured
-/// with Claude Code 2.1.355). The user's own settings, in their home folder, it reads.
+/// with Claude Code 2.1.355). The user's own settings, in their home folder,
+/// it reads.
 pub(crate) fn project_may_sign_in(workspace: &Path, environment: &Ambient) -> bool {
     let home = unattended::home(environment);
     workspace

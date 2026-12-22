@@ -284,8 +284,8 @@ async fn a_failed_sign_in_says_what_to_run() {
     let claude = "claude-agent-acp --cli auth login --claudeai";
     let working = format!("echo '{CLAUDE_LINK}'\n{CLAUDE_READS_CODES}");
     let elsewhere = "echo 'visit: https://claude.com.example.net/SECRET-LINK'; exit 1";
-    // Claude Code's sign-in is read on Linux alone.
-    let signed_out = cfg!(target_os = "linux").then_some((
+    // Whether Claude Code is asked on macOS depends on the machine's Keychain.
+    let signed_out = (!cfg!(target_os = "macos")).then_some((
         "signed-out",
         working.as_str(),
         Some(CLAUDE_CODE),
