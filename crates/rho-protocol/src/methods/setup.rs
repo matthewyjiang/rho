@@ -139,9 +139,9 @@ pub struct SessionSetup {
     /// on the model it saved, or the conversation model. A daemon applies it only when it names
     /// [`super::DaemonFeature::SetupModels`]; to another, send the change
     /// after the open instead. A session on another runtime than rho's takes
-    /// only that runtime's own models; a daemon before rho 3.31 ignores the
-    /// model there and opens on the runtime's default, as the response's
-    /// options show, so send the change after the open then too.
+    /// only that runtime's own models; rho 3.30 and earlier ignore the model
+    /// there and open on the runtime's default, as the response's options
+    /// show, so send the change after the open then too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<SetupModel>,
 }
