@@ -295,6 +295,8 @@ fn write_status_inner(path: &Path, status: &RunStatus, force: bool) -> std::io::
 fn write_status_locked(path: &Path, status: &RunStatus, force: bool) -> std::io::Result<()> {
     // One read covers monotonicity and finish-time preservation for same-run updates.
     let existing = if force { None } else { read_status(path) };
+    #[cfg(test)]
+    tests::after_status_read();
     if !force
         && !status.state.is_terminal()
         && existing

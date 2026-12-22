@@ -123,7 +123,7 @@ impl App {
                 }
                 needs_redraw = true;
             }
-            let background_ready = self.tasks.has_finished() || self.prompt_history.load_finished();
+            let background_ready = self.background_ready();
             needs_redraw |= self.poll_background(terminal, first_frame).await?;
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;

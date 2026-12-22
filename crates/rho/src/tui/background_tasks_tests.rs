@@ -3,6 +3,7 @@ use std::sync::{mpsc, Arc};
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::tui::tests::test_app;
 
 fn update_notice(result: Result<Option<String>, JoinError>) -> TaskOutput {
     SessionOutput::UpdateNotice(result).into()
@@ -109,4 +110,24 @@ async fn abort_between_takes_drops_outputs_that_finished_together() {
     tasks.abort(|id| matches!(id, TaskId::UpdateNotice | TaskId::Changelog));
 
     assert!(tasks.take_next_finished(|_| true).is_none());
+}
+
+// Covers: the idle loop repaints on every tick while the startup catalog
+// fetch is in flight, because work in flight counts as ready to apply.
+// Owner: idle loop repaint decision (unit seam; a PTY could only watch for a
+// quiet window, which is wall-clock timing)
+#[tokio::test]
+async fn a_catalog_fetch_repaints_once_it_lands_not_while_in_flight() {
+    let mut app = test_app();
+    let (land, fetch) = tokio::sync::oneshot::channel::<()>();
+    app.tasks.spawn(TaskId::CatalogHydrate, fetch, |_| {
+        SessionOutput::CatalogHydrate.into()
+    });
+
+    assert!(app.tasks.has_pending());
+    assert!(!app.background_ready());
+
+    land.send(()).unwrap();
+    wait_finished(&app.tasks).await;
+    assert!(app.background_ready());
 }
