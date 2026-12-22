@@ -30,6 +30,7 @@ use super::{
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, SessionControl,
 };
+use crate::agent::AgentRuntime;
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},
@@ -87,7 +88,12 @@ impl SessionControl {
         let _admitted = self.admit(caller, None).await?;
         let reached = self.reached(&target)?;
         if !params.options.is_empty() {
-            takes_runtime_options(&reached).await?;
+            let opens = "open a session with runtime options";
+            requires(&reached, DaemonFeature::RuntimeOptions, opens).await?;
+        }
+        if let Some((agent, runtime)) = agent_on_another_runtime(&params) {
+            let opens = format!("run agent {agent:?} on {}", runtime.as_str());
+            requires(&reached, DaemonFeature::AgentRuntimes, &opens).await?;
         }
         let started_by = self.started_by(caller, &reached)?;
         let environment = reached.environment_for(caller);
@@ -282,27 +288,39 @@ impl SessionControl {
     }
 }
 
-/// Refuses runtime options for a session on `reached`'s daemon unless it
-/// takes them: an earlier one would open the session on its agent's
-/// defaults.
-async fn takes_runtime_options(reached: &Reached<'_>) -> Result<(), ControlError> {
-    let takes = match reached {
-        Reached::Local(daemon) => daemon.link().await?.names(DaemonFeature::RuntimeOptions),
-        Reached::Peer { link, .. } => link
-            .client
-            .daemon_features()
-            .contains(&DaemonFeature::RuntimeOptions),
+/// The agent and runtime `params` name, when that runtime is another than
+/// rho's and the agent is not the runtime's own.
+fn agent_on_another_runtime(params: &NewParams) -> Option<(&str, AgentRuntime)> {
+    let runtime = AgentRuntime::try_from(rho_protocol::AgentRuntime::from(params.runtime?)).ok()?;
+    let agent = params.agent.as_deref()?;
+    let own = runtime.session_agent()?;
+    (agent != own).then_some((agent, runtime))
+}
+
+/// Refuses what `opens` says unless `reached`'s daemon names `feature`: an
+/// earlier one would refuse it in other words, or open the session without
+/// it.
+async fn requires(
+    reached: &Reached<'_>,
+    feature: DaemonFeature,
+    opens: &str,
+) -> Result<(), ControlError> {
+    let (named, machine) = match reached {
+        Reached::Local(daemon) => (daemon.link().await?.names(feature), "this machine"),
+        Reached::Peer { machine, link, .. } => (
+            link.client.daemon_features().contains(&feature),
+            machine.name.as_str(),
+        ),
     };
-    if takes {
+    if named {
         return Ok(());
     }
-    let machine = match reached {
-        Reached::Local(_) => "this machine".to_owned(),
-        Reached::Peer { machine, .. } => machine.name.clone(),
-    };
-    Err(ControlError::Invalid(format!(
-        "update rho on {machine} to open a session with runtime options"
-    )))
+    Err(update_first(machine, opens))
+}
+
+/// The refusal of what `opens` says, which the rho on `machine` predates.
+fn update_first(machine: &str, opens: &str) -> ControlError {
+    ControlError::Invalid(format!("update rho on {machine} to {opens}"))
 }
 
 /// Refuses a session this machine itself starts on `machine`, whose daemon
@@ -315,10 +333,10 @@ fn takes_machine_starters(
     if features.contains(&DaemonFeature::MachineStarter) {
         return Ok(());
     }
-    Err(ControlError::Invalid(format!(
-        "update rho on {} to start sessions there from outside a session",
-        machine.name
-    )))
+    Err(update_first(
+        &machine.name,
+        "start sessions there from outside a session",
+    ))
 }
 
 /// The model `wanted` names among `offered`, the models the session's

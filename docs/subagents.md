@@ -105,6 +105,8 @@ What it knows between turns is a file, `brief.md` in its working directory: the 
 
 It needs a running [daemon](/daemon) to start sessions, and a client that takes the daemon's turns to be told when one of them ends or asks a question; without that it only hears of them when you prompt it. It has a shell, to read git and GitHub state and to merge when the brief says it may. Its shell commands follow the [permission mode](/configuration/permissions) like any session's, so only its instructions keep it from changing code under Bypass. To change what it does, copy its prompt from `/agents` into `~/.rho/agents/lead.md` and edit that. An agent of your own with the id `lead` is offered to the `agent` tool like any other you define.
 
+A lead, its orchestrators and its workers can also run on Claude Code, through your Claude subscription: see [Leads and workers](/subagents/claude-cli#leads-and-workers).
+
 ## Delegating work
 
 Every `agent` call starts a background run and returns a six-character run ID immediately. There is no foreground mode or `background` parameter. Independent calls in the same batch run together.

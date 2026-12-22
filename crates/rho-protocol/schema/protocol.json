@@ -4902,6 +4902,11 @@
           "type": "string"
         },
         {
+          "const": "agent_runtimes",
+          "description": "It runs an agent written for rho's loop, such as `lead`, on another\nruntime: `rho/session/new` takes `runtime` with an `agent` that is\nnot the runtime's own, and [`super::AgentInfo::runtimes`] lists where\neach agent can run. An earlier daemon refuses the pair with\n[`crate::ErrorCode::InvalidParams`], so a client offers it only where\nthe daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AgentRuntimes feature gate; every daemon runs an agent on each runtime it lists.\n\nA daemon of an earlier minor refuses such a session, so a client\ntells one that opens it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

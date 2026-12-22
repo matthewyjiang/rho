@@ -69,3 +69,38 @@ fn a_machine_starts_sessions_only_where_rho_takes_a_machine_starter() {
         ]
     );
 }
+
+// Covers: `new` asks for a daemon that runs rho's agents on other runtimes
+// exactly when it names an agent of rho's with another runtime; a session
+// on rho's loop or as the runtime's own agent still opens on any daemon.
+// Owner: session-control new (the agent-runtimes feature gate).
+#[test]
+fn only_an_agent_on_another_runtime_needs_a_daemon_that_runs_it() {
+    let needs = |agent: Option<&str>, runtime: Option<&str>| {
+        let params: NewParams = serde_json::from_value(serde_json::json!({
+            "workspace": "/work",
+            "prompt": "go",
+            "agent": agent,
+            "runtime": runtime,
+        }))
+        .unwrap();
+        agent_on_another_runtime(&params).map(|(agent, runtime)| (agent.to_owned(), runtime))
+    };
+
+    assert_eq!(
+        [
+            needs(Some("lead"), Some("claude-cli")),
+            needs(Some("claude-cli"), Some("claude-cli")),
+            needs(None, Some("claude-cli")),
+            needs(Some("lead"), Some("rho")),
+            needs(Some("lead"), None),
+        ],
+        [
+            Some(("lead".to_owned(), AgentRuntime::ClaudeCli)),
+            None,
+            None,
+            None,
+            None,
+        ]
+    );
+}

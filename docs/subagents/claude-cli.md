@@ -121,6 +121,42 @@ A [daemon session](/daemon#external-agent-sessions) can run on Claude Code: name
 
 Unlike a delegated run, every Claude Code daemon session is served some of Rho's own tools (see [Execution details](#execution-details)). A session you open yourself is also attended: Claude's asks reach you, and Supervised is offered (see [Permission modes](#permission-modes)). [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions) covers the rest: its instructions, modes and models, and what only Rho's own loop does.
 
+## Leads and workers
+
+A daemon session on Claude Code can also run an agent written for Rho's loop, from the same definition: `lead`, `orchestrator`, `pr-worker` ([Leading a goal](/subagents#leading-a-goal)), or your own version of them. So a whole workstream can run through your Claude subscription. [Session runtimes](/protocol#session-runtimes) says which agents can run there; one that can't is refused before its session opens, with the reason.
+
+To start one, a client names both in `rho/session/new`, `agent: lead` and `runtime: claude-cli`, as an agent does in the `sessions` tool's `new`. The daemon must name `agent_runtimes` in its hello; the `sessions` tool asks you to update Rho on a machine whose daemon doesn't. `rho --agent lead` in a terminal always opens on Rho's loop. A session never moves between runtimes as a lead: to change, start a new lead in the same folder, and it reads the same `brief.md`.
+
+What the sessions of a tree run on, when the `new` that starts them names no runtime or model:
+
+| Session | Runs on |
+| --- | --- |
+| Orchestrator | Its starter's runtime, model and effort |
+| PR worker | The runtime and model [chosen for started sessions](/daemon#sessions-other-sessions-start) |
+
+A lead you open on Claude Code starts with Claude Code as that choice, and you can change it. Trees can mix: a lead on Claude Code can have workers on Rho's loop, and the other way around. On a linked machine, a started session runs on that machine's Rho loop unless the `new` names a runtime.
+
+What differs from Rho's loop:
+
+- **Tools.** Claude's own tools stand in for Rho's, such as `Bash` for `shell`, and Rho serves the listed tools Claude lacks, such as `sessions` and `report_to_starter`. A note after the agent's instructions gives the names. Nothing the definition leaves out is served, and Claude starts subagents of its own only when it lists `agent`.
+- **Compaction.** When Claude Code compacts its conversation, Rho tells the agent, in the same turn or with its next prompt, to reread the files its instructions name, so a lead reads its brief again.
+- **`quiet_handoff`** isn't offered. A lead uses an ordinary `prompt` and ends its turn in one line.
+- **Usage limits.** A turn that hits your Claude usage limit fails with Claude's message, and the session's starter hears it. Nothing retries by itself: prompt the session again after the reset.
+- Side chat, forking, rewinding and Rho's hooks on Claude's own tools don't work, as in every Claude Code session.
+
+Reports, questions and pull request news work as on Rho's loop, as does a [daemon restart](/daemon#sessions-other-sessions-start).
+
+Permission modes:
+
+| Rho mode | Lead you open | Orchestrators and workers |
+| --- | --- | --- |
+| Bypass | Works | Works. The few things Claude still asks about wait in that session for you |
+| Supervised | Works, and asks you | Works. Approvals wait in that session for you, and its starter isn't told |
+| Plan | Works, read only | Works, read only |
+| Auto, Allow edits | Refused | Refused |
+
+Auto and Allow edits are refused because Claude Code would run some shell commands without asking Rho. Started sessions take the mode chosen for them, or else your config's, never their starter's. So when your config's mode is Auto, choose another for the sessions the lead starts; otherwise each of them fails to open and names the modes that work.
+
 ## Quick checklist for delegated runs
 
 | Step | Command or field |
