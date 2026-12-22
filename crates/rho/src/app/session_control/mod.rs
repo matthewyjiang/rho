@@ -114,6 +114,7 @@ mod check;
 mod dispatch;
 mod driven;
 mod follow;
+mod lead_folder;
 mod list;
 mod new;
 mod params;
@@ -129,6 +130,7 @@ use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 use follow::Via;
 pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
+pub(crate) use lead_folder::{FolderMaker, LeadFolders};
 pub(crate) use params::{
     wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
@@ -155,6 +157,9 @@ pub(crate) enum ControlError {
     /// The call's arguments are not ones the action takes.
     #[error("{0}")]
     Invalid(String),
+    /// rho could not make a lead's folder.
+    #[error("could not make the lead's folder: {0}")]
+    Folder(String),
     /// A steer reached a session whose turn takes no input: none runs, or
     /// it is starting, ending, or running a command.
     #[error("session {0} has no running turn to steer; `prompt` starts one")]
@@ -183,6 +188,7 @@ impl ControlError {
             }
             Self::Refused(_)
             | Self::Invalid(_)
+            | Self::Folder(_)
             | Self::NotSteerable(_)
             | Self::PeerConversationLimit { .. }
             | Self::Machine(_)
@@ -228,7 +234,7 @@ impl ControlError {
                 ControlFailureKind::MachineUnavailable
             }
             Self::Machine(MachineError::Busy { .. }) => ControlFailureKind::Busy,
-            Self::Daemon(_) => ControlFailureKind::Daemon,
+            Self::Folder(_) | Self::Daemon(_) => ControlFailureKind::Daemon,
         }
     }
 }

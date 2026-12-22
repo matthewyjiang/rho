@@ -188,6 +188,7 @@ impl DaemonHost {
         let forges = ForgeRegistry::for_daemon();
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
         let uploads = sessions::uploads::Service::start(&sessions);
+        machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());

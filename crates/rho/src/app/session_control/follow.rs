@@ -202,6 +202,26 @@ pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, 
     Ok(transcript.text())
 }
 
+/// The agent the session runs as, by id, which its replay names first;
+/// `None` when the replay ends without naming one.
+pub(super) async fn agent(via: Via, session: &SessionId) -> Result<Option<String>, ControlError> {
+    let mut attached = Attached::open(via, session, None).await?;
+    let mut agent = None;
+    for _ in 0..attached.response.replay_events {
+        match attached.next().await {
+            Notice::Event(_, SessionEvent::Agent { id }) => {
+                agent = Some(id);
+                break;
+            }
+            Notice::Event(..) => {}
+            Notice::Detached(_) => break,
+            Notice::Closed => return Err(rho_protocol::ClientError::Closed.into()),
+        }
+    }
+    attached.detach().await;
+    Ok(agent)
+}
+
 /// Follows the session from `after` until it is done (see [`Watch::done`])
 /// or `timeout` passes, and reports where it is.
 pub(super) async fn wait(

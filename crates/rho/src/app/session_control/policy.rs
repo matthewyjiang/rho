@@ -319,6 +319,18 @@ pub(crate) enum Refusal {
         workspace: PathBuf,
         allowed: Vec<PathBuf>,
     },
+    /// A lead that named no workspace, whose folder rho would make in
+    /// `leads`.
+    #[error(
+        "{holder} may not reach {}, where rho makes a lead's folder; name a folder it may reach as `workspace`: {}",
+        leads.display(),
+        list_paths(allowed)
+    )]
+    LeadFolder {
+        holder: Holder,
+        leads: PathBuf,
+        allowed: Vec<PathBuf>,
+    },
     #[error(
         "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)",
         asked - 1

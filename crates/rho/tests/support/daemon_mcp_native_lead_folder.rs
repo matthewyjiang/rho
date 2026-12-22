@@ -1,0 +1,163 @@
+//! The folder a lead gets when another session starts it: one of its own in
+//! the rho home's `leads`, never its starting lead's.
+
+use std::path::PathBuf;
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::SessionAnswer, InputAnswer, InputRequestId, JobState, SessionAnswerParams,
+};
+use serde_json::json;
+
+use super::super::{answer, ask, native};
+use super::{children, new_lead, Children};
+use crate::{
+    mcp::{stdio_server, stopped, Sandbox},
+    sessions::settled_job,
+};
+
+/// The folders in the sandbox's `leads`, by name; none while it is not made.
+fn lead_folders(sandbox: &Sandbox) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(sandbox.isolated.rho_home().join("leads")) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<_> = entries
+        .map(|entry| entry.unwrap().path().canonicalize().unwrap())
+        .collect();
+    folders.sort();
+    folders
+}
+
+// Covers: a lead that starts two leads with the same prompt and no
+// `workspace` gives each a folder of its own, so neither reads or writes
+// another's `brief.md`; one that then fails to open leaves no folder.
+// Owner: session-control new, through the daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_lead_a_lead_starts_works_in_a_folder_of_its_own() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let lead = new_lead(&sandbox, &client).await.session;
+    let start = |id: &str, extra: serde_json::Value| {
+        let mut arguments = json!({"action": "new", "agent": "lead", "prompt": "Fix the parser!"});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let mut call = native(arguments);
+        call["id"] = json!(id);
+        call
+    };
+
+    let starts = json!([
+        start("first", json!({})),
+        start("second", json!({})),
+        // Its open fails on a model no provider has.
+        start(
+            "unopened",
+            json!({"model": "no-such-provider/no-such-model"})
+        ),
+    ]);
+    sandbox.prompt_tool_call(&client, &lead, &starts).await;
+    let started = children(&sandbox, &client, &lead, Children::Started, 2).await;
+    let mut workspaces: Vec<_> = started.into_iter().map(|job| job.workspace).collect();
+    workspaces.sort();
+
+    let leads = sandbox
+        .isolated
+        .rho_home()
+        .canonicalize()
+        .unwrap()
+        .join("leads");
+    let own = vec![leads.join("fix-the-parser"), leads.join("fix-the-parser-2")];
+    assert_eq!(
+        (workspaces, lead_folders(&sandbox)),
+        (own.clone(), own),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a lead may not start a lead in its own folder, where the second
+// would take or overwrite the first's `brief.md`; a session that is no lead
+// may start one in its folder, and a lead one of another agent.
+// Owner: session-control check, by the starter's agent as the daemon has it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_starts_no_lead_in_its_own_folder() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let lead = new_lead(&sandbox, &client).await.session;
+    let plain = sandbox.new_session(&client).await;
+    let here = |agent: &str| {
+        json!({
+            "action": "new",
+            "workspace": sandbox.workspace,
+            "agent": agent,
+            "prompt": "hello",
+        })
+    };
+
+    let refused = ask(&sandbox, &client, &host, &lead, here("lead")).await;
+    let by_plain = ask(&sandbox, &client, &host, &plain, here("lead")).await;
+    let of_another_agent = ask(&sandbox, &client, &host, &lead, here("default")).await;
+
+    assert_eq!(
+        (
+            refused.is_err(),
+            by_plain.map(|started| started["workspace"].clone()),
+            of_another_agent.map(|started| started["workspace"].clone()),
+        ),
+        (
+            true,
+            Ok(json!(sandbox.workspace)),
+            Ok(json!(sandbox.workspace)),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: the approval of a lead's start names the folder it would get, and
+// denying it leaves nothing on disk.
+// Owner: session-control check, which makes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_denied_lead_leaves_no_folder() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let agent = sandbox.new_session(&client).await;
+    let start = native(json!({"action": "new", "agent": "lead", "prompt": "Ship it"}));
+
+    sandbox.prompt_tool_call(&client, &agent, &start).await;
+    let asked = stopped(&host, &agent).await;
+    let request: InputRequestId = serde_json::from_value(asked["inputs"][0]["id"].clone()).unwrap();
+    client
+        .request::<SessionAnswer>(&SessionAnswerParams {
+            session: agent.clone(),
+            request,
+            answer: InputAnswer::Deny { reason: None },
+        })
+        .await
+        .unwrap();
+    let job = settled_job(&sandbox, &client, &agent).await;
+
+    let home = sandbox.isolated.rho_home().canonicalize().unwrap();
+    assert_eq!(
+        (
+            asked["inputs"][0]["ask"]["operation"]["workspace"].clone(),
+            job.state,
+            home.join("leads").exists(),
+        ),
+        (
+            json!(home.join("leads/ship-it")),
+            JobState::Completed,
+            false
+        ),
+        "answer: {}\nlog:\n{}",
+        answer(&host, &agent).await,
+        sandbox.isolated.daemon_log()
+    );
+}

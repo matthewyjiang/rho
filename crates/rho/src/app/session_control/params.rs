@@ -311,9 +311,14 @@ pub(crate) struct NewParams {
     /// when absent. Its workspace is then a path on that machine.
     #[serde(default)]
     pub(crate) machine: Option<String>,
-    /// The session's workspace, an absolute path to an existing directory.
-    pub(crate) workspace: PathBuf,
-    /// The first prompt, which starts the session's first turn.
+    /// The session's workspace, an absolute path to an existing directory;
+    /// for the agent `lead`, leave it out, and rho makes the lead a folder of
+    /// its own.
+    #[serde(default)]
+    pub(crate) workspace: Option<PathBuf>,
+    /// The first prompt, which starts the session's first turn; for the agent
+    /// `lead`, name in it the repositories the lead may work in, by absolute
+    /// path.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
     /// default agent when absent. Only an agent of rho's runtime: a session
@@ -357,7 +362,7 @@ pub(crate) struct NewParams {
 pub(crate) struct NewResult {
     /// The session, qualified as `<machine>:<id>` on another machine.
     pub(crate) session: SessionId,
-    /// The workspace the call named.
+    /// The workspace the call named, or the folder rho made for a lead.
     pub(crate) workspace: PathBuf,
     /// The worktree the session works in, for a call that asked for one:
     /// its branch, its directory, and the workspace it was added from.

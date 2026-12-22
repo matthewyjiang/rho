@@ -26,7 +26,8 @@ impl Action {
                  its turn in progress included. Pass `next_start` back as `start` to page on."
             }
             Self::New => {
-                "Start a rho session in a workspace and send it its first prompt. Returns the \
+                "Start a rho session in a workspace, or a `lead` in a folder of its own, and \
+                 send it its first prompt. Returns the \
                  session id at once; call `wait` to follow the turn."
             }
             Self::Prompt => "Start a new turn on a rho session whose last turn ended.",
