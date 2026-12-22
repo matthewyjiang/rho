@@ -120,7 +120,8 @@ async fn a_lead_starts_no_lead_in_its_own_folder() {
 
     let mut run = tokio::process::Command::from(sandbox.rho("tool-call"));
     run.args(["run", "--no-save", &native(here("lead")).to_string()])
-        .stdout(std::process::Stdio::piped());
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true);
     let by_run = tokio::time::timeout(DEADLINE, run.output())
         .await
         .expect("the run ends")
