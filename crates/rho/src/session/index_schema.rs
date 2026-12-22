@@ -7,8 +7,40 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 pub(super) const INDEX_SCHEMA_VERSION: u32 = 3;
 
+/// Brings the index's schema up to this build's. Every process runs this as
+/// it opens the index, so one already there is only read: it takes no write
+/// lock, which another process may hold.
 pub(super) fn migrate_index(connection: &mut Connection) -> anyhow::Result<()> {
+    if is_current(connection)? {
+        return Ok(());
+    }
     migrate_index_with_hook(connection, |_| Ok(()))
+}
+
+/// Whether the index has this build's version and everything a migration
+/// leaves, much of which came without a version bump. Compared with a fresh
+/// index in memory, so nothing added to the migration can be missed here.
+fn is_current(connection: &Connection) -> anyhow::Result<bool> {
+    let version: u32 = connection.query_row("pragma user_version", [], |row| row.get(0))?;
+    if version != INDEX_SCHEMA_VERSION {
+        return Ok(false);
+    }
+    let mut fresh = Connection::open_in_memory()?;
+    migrate_index_with_hook(&mut fresh, |_| Ok(()))?;
+    Ok(schema_parts(&fresh)?.is_subset(&schema_parts(connection)?))
+}
+
+/// Each table, index and trigger by type and name, and each table's columns.
+fn schema_parts(
+    connection: &Connection,
+) -> rusqlite::Result<HashSet<(String, String, Option<String>)>> {
+    connection
+        .prepare(
+            "select object.type, object.name, col.name
+             from sqlite_schema object left join pragma_table_info(object.name) col",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect()
 }
 
 pub(super) fn migrate_index_with_hook(

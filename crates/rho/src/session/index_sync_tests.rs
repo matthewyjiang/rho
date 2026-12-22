@@ -512,6 +512,9 @@ fn an_unchanged_list_does_not_need_the_write_lock() {
     let other_process = Connection::open(root.path().join("index.sqlite3")).unwrap();
     other_process.execute_batch("begin immediate").unwrap();
 
+    // A process that opens the index now, as each `rho sessions list` does.
+    let mut opening = Connection::open(root.path().join("index.sqlite3")).unwrap();
+    migrate_index(&mut opening).unwrap();
     assert_eq!(list_all_sessions(root.path()).unwrap(), listed);
     assert_eq!(
         list_workspace_sessions(root.path(), cwd.path()).unwrap(),
