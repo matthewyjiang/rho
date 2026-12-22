@@ -6,8 +6,9 @@ use super::*;
 // (`<root>/.agents/agents/<name>.md`) with the kept tools as its allowlist,
 // and the MCP servers the agent may use, none listed when it gets none,
 // under a name no other run (or project) shares. Kills: rho's server left
-// out of `mcpServers:` (agy hides its tools from the run's agent).
-// Owner: Antigravity agent file; the live agy E2E proves agy honors it.
+// out of `mcpServers:` (agy adds the person's own servers), or listed as a
+// plain name (agy rejects the file and runs its default agent).
+// Owner: Antigravity agent file; an offline run of the real agy proves agy takes it.
 #[test]
 fn writes_the_allowlist_where_agy_discovers_agents() {
     let run_dir = tempfile::tempdir().unwrap();
@@ -29,7 +30,7 @@ fn writes_the_allowlist_where_agy_discovers_agents() {
             ),
             (
                 root,
-                "---\nname: <name>\ndescription: Rho delegated run.\ntools:\n  - read_file\n  - run_command\nmcpServers:\n  - rho\n---\n".to_owned()
+                "---\nname: <name>\ndescription: Rho delegated run.\ntools:\n  - read_file\n  - run_command\nmcpServers:\n  - name: rho\n---\n".to_owned()
             ),
         ]
     );
