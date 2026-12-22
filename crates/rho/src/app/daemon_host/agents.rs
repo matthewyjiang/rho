@@ -26,8 +26,9 @@ use super::{configured::Place, settings::ConfigStore};
 use crate::{
     agent::{
         configured_model::{self, OverrideChange, OverrideRefusal, OverrideState},
-        internal_agent_accepts_claude_runtime, internal_agent_requires_model, AgentAccess,
-        AgentCatalog, AgentCatalogEntry, AgentOrigin, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
+        internal_agent_accepts_claude_runtime, internal_agent_requires_model, session_runtimes,
+        AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin, AgentRuntimeSpec, ModelPolicy,
+        PromptPolicy,
     },
     app::session_options::{reasoning_from_wire, reasoning_to_wire},
     config::Config,
@@ -249,6 +250,12 @@ impl Found {
             state.fast,
             inherits_claude_config,
             wire_prompt(&definition.prompt),
+        )
+        .with_runtimes(
+            session_runtimes(entry, &config.internal_agents)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
         )
     }
 }

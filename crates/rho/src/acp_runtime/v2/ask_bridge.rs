@@ -15,7 +15,7 @@
 
 use super::{bridge, tool_calls};
 use crate::acp_runtime::{
-    asks::{self, Asker, PendingAsk},
+    asks::{self, Asker, PendingAsk, Reply},
     deciders::Deciders,
     policy::AcpAgentPolicy,
 };
@@ -52,11 +52,14 @@ pub(super) fn answer<'a, P: AcpAgentPolicy>(
                 responder.respond(v2::RequestPermissionResponse::new(cancelled()))?;
                 return Ok(None);
             };
-            let reply = Box::new(move |response: v1::RequestPermissionResponse| {
-                responder.respond(v2::RequestPermissionResponse::new(v2_outcome(
-                    response.outcome,
-                )))
-            });
+            let reply = Reply::new(
+                responder.cancellation(),
+                move |response: v1::RequestPermissionResponse| {
+                    responder.respond(v2::RequestPermissionResponse::new(v2_outcome(
+                        response.outcome,
+                    )))
+                },
+            );
             asks::permission(request, reply, deciders, asker, rejected)
         }
         AgentAsk::Form(request, responder) => {
@@ -71,9 +74,12 @@ pub(super) fn answer<'a, P: AcpAgentPolicy>(
                         .map(|()| None)
                 }
             };
-            let reply = Box::new(move |response: v1::CreateElicitationResponse| {
-                responder.respond(bridge(&response)?)
-            });
+            let reply = Reply::new(
+                responder.cancellation(),
+                move |response: v1::CreateElicitationResponse| {
+                    responder.respond(bridge(&response)?)
+                },
+            );
             asks::form(&request, reply, asker)
         }
     }

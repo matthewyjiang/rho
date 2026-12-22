@@ -362,7 +362,7 @@ fn drawing() -> SessionSetup {
 
 /// A daemon session on Claude Code, opened by a person from `environment`
 /// on a client that draws surfaces.
-async fn new_drawn_claude_session(
+pub(super) async fn new_drawn_claude_session(
     sandbox: &Sandbox,
     client: &Client,
     environment: ClientEnvironment,

@@ -2,7 +2,7 @@
 
 use super::{
     agent_tools::{self, AgentTools, Served},
-    asks::{self, Asker, PendingAsk},
+    asks::{self, Asker, PendingAsk, Reply},
     connection,
     deciders::Deciders,
     handshake::{self, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
@@ -14,6 +14,7 @@ use super::{
     ExtensionAnswer,
 };
 use crate::cli_runtime::{
+    after_compaction::AfterCompaction,
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
@@ -138,12 +139,17 @@ pub(super) struct DriverContext<'a> {
     /// Who answers what the agent asks a person; `None` when nobody
     /// attends the run.
     pub(super) person: Option<&'a Person>,
-    /// Background results the first prompt carries, as a content block
-    /// ahead of `prompt`, delivered once it is sent
+    /// Messages the first prompt carries, each a content block ahead of
+    /// `prompt`, delivered once it is sent: the reminder owed after a
+    /// compaction, and background results
     /// ([`crate::cli_runtime::CliSessionOverrides::prompt_results`]).
     /// Taken by the prompt that carries them, so an agent process that
     /// never prompted leaves them for the next.
-    pub(super) prompt_results: &'a mut Option<ParentMessage>,
+    pub(super) prompt_results: &'a mut Vec<ParentMessage>,
+    /// What the run tells the agent after it compacted its conversation,
+    /// which only a v2 agent reports: a v1 run carries what an earlier run
+    /// left owed.
+    pub(super) after_compaction: Option<&'a mut AfterCompaction>,
     /// What the run does with work the agent leaves running (v2 only).
     pub(super) background_work: BackgroundWork,
     /// Who records the children the agent starts on its own (v2 only).
@@ -175,6 +181,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         sink,
         person,
         prompt_results,
+        after_compaction,
         background_work,
         // A v1 agent reports no children of its own.
         runtime_children: _,
@@ -271,7 +278,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     handshake::require_config(&session, &set_up, &policy, runtime_options).await
                 } => result?,
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
+            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, after_compaction, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
@@ -351,14 +358,16 @@ async fn turns<P: AcpAgentPolicy>(
         sink,
         person,
         prompt_results,
+        after_compaction,
         ..
     } = context;
+    let mut after_compaction = after_compaction;
     let session_id = session.session_id().to_string();
     sink.mark_running();
-    let prompt_results = prompt_results.take();
+    let prompt_results = std::mem::take(prompt_results);
     session.send_prompt_blocks(connection::v1_blocks(connection::first_prompt(
         prompt,
-        prompt_results.as_ref(),
+        &prompt_results,
     )))?;
     connection::prompt_sent(sink, prompt_results, &session_id);
     let connection = session.connection().clone();
@@ -421,6 +430,7 @@ async fn turns<P: AcpAgentPolicy>(
                 }
                 SessionMessage::PromptResponse(response) => {
                     let stop = response?.stop_reason;
+                    if let Some(after) = after_compaction.as_mut() { after.prompt_taken(); }
                     let classification = classify_stop(&stop, cancelled_by_us);
                     // A steer racing the end of a successful turn is settled
                     // first, so a declined message still becomes the next
@@ -557,14 +567,18 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
-            let reply = Box::new(move |response| responder.respond(response));
+            let reply = Reply::new(responder.cancellation(), move |response| {
+                responder.respond(response)
+            });
             *pending.lock().expect("pending ask") =
                 asks::permission(request, reply, deciders, asker, &mut tracking.rejected)?;
             Ok(())
         })
         .await
         .if_request(async |request: CreateElicitationRequest, responder| {
-            let reply = Box::new(move |response| responder.respond(response));
+            let reply = Reply::new(responder.cancellation(), move |response| {
+                responder.respond(response)
+            });
             *pending.lock().expect("pending ask") = asks::form(&request, reply, asker)?;
             Ok(())
         })

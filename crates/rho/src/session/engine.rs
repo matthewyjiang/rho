@@ -20,8 +20,11 @@ use rho_sdk::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    agent_identity, session_root, unix_timestamp_secs, Session, SessionProvenance, SessionStore,
+    agent_identity,
+    persistence::{ENGINE_CHANGE_VERSION, SESSION_VERSION},
+    session_root, unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
 };
+use crate::agent::AgentRuntime;
 
 /// What runs a session's turns, as its header records it. A header with
 /// none is a session of Rho's own loop.
@@ -50,9 +53,43 @@ pub(crate) enum SessionEngine {
         artifacts: RunArtifacts,
         permission_mode: rho_protocol::PermissionMode,
     },
+    /// As [`Self::AcpSession`], for an agent that isn't `runtime`'s own
+    /// ([`AgentRuntime::session_agent`]): the header names both, and keeps
+    /// the instructions the agent opened with. Its header is of version
+    /// [`ENGINE_CHANGE_VERSION`], and a release that knows no such engine
+    /// reads it as unknown: either refuses the file rather than run the
+    /// agent on Rho's own loop.
+    ///
+    /// A later Rho must not change these fields, as for [`Self::Acp`].
+    AgentSession {
+        artifacts: RunArtifacts,
+        permission_mode: rho_protocol::PermissionMode,
+        runtime: rho_protocol::AgentRuntime,
+    },
     /// An engine a later Rho records that this one does not know.
     #[serde(other)]
     Unknown,
+}
+
+impl SessionEngine {
+    /// The runtime the header names, for an engine that names one.
+    pub(super) fn runtime(&self) -> Option<rho_protocol::AgentRuntime> {
+        match self {
+            Self::AgentSession { runtime, .. } => Some(*runtime),
+            Self::Acp { .. } | Self::AcpSession { .. } | Self::Unknown => None,
+        }
+    }
+
+    /// The version of the header of a new file on `engine`: the oldest whose
+    /// releases do not misread it.
+    pub(super) fn header_version(engine: Option<&Self>) -> u32 {
+        match engine {
+            Some(Self::AgentSession { .. }) => ENGINE_CHANGE_VERSION,
+            Some(Self::Acp { .. } | Self::AcpSession { .. } | Self::Unknown) | None => {
+                SESSION_VERSION
+            }
+        }
+    }
 }
 
 /// The directory of a run's artifacts, its status and attach journal, as a
@@ -140,33 +177,69 @@ impl Session {
     }
 
     /// Creates the file of session `id` in `cwd`'s workspace, which came
-    /// from `provenance` and whose turns agent `agent` (its id and
-    /// fingerprint), on an external runtime, runs in `permission_mode`
-    /// ([`SessionEngine::AcpSession`]). Its artifacts are in the session's
+    /// from `provenance` and whose turns `agent` runs on `runtime`, an
+    /// external one, in `permission_mode`: [`SessionEngine::AcpSession`] for
+    /// the runtime's own agent, whose instructions the file leaves out, else
+    /// [`SessionEngine::AgentSession`]. Its artifacts are in the session's
     /// own folder, which its delete removes; returns their directory too.
     pub(crate) fn create_on_agent(
         cwd: &Path,
         id: &str,
-        agent: (&str, &str),
+        agent: SavedAgent,
+        runtime: AgentRuntime,
         provenance: SessionProvenance,
         permission_mode: rho_protocol::PermissionMode,
     ) -> anyhow::Result<(Self, PathBuf)> {
         let rho_home = crate::paths::rho_dir()?;
-        let session_root = super::layout::session_root_in(&rho_home);
+        Self::create_on_agent_in(
+            &rho_home,
+            cwd,
+            id,
+            agent,
+            runtime,
+            provenance,
+            permission_mode,
+        )
+    }
+
+    pub(super) fn create_on_agent_in(
+        rho_home: &Path,
+        cwd: &Path,
+        id: &str,
+        agent: SavedAgent,
+        runtime: AgentRuntime,
+        provenance: SessionProvenance,
+        permission_mode: rho_protocol::PermissionMode,
+    ) -> anyhow::Result<(Self, PathBuf)> {
+        let session_root = super::layout::session_root_in(rho_home);
         let created_at = unix_timestamp_secs();
         let path = SessionStore::new(&session_root, cwd).create_path(id, created_at)?;
         let artifacts = super::layout::SessionUnit::from_path(&path)
             .and_then(|unit| unit.agent_dir())
             .ok_or_else(|| anyhow::anyhow!("a new session at {} has no folder", path.display()))?;
-        let engine = SessionEngine::AcpSession {
-            artifacts: RunArtifacts::of(&artifacts, &rho_home)?,
-            permission_mode,
+        let kept = RunArtifacts::of(&artifacts, rho_home)?;
+        let (agent, engine) = match runtime.session_agent() == Some(agent.id.as_str()) {
+            true => (
+                SavedAgent::named(&agent.id, &agent.fingerprint),
+                SessionEngine::AcpSession {
+                    artifacts: kept,
+                    permission_mode,
+                },
+            ),
+            false => (
+                agent,
+                SessionEngine::AgentSession {
+                    artifacts: kept,
+                    permission_mode,
+                    runtime: runtime.into(),
+                },
+            ),
         };
         let session = Self::from_parts(&session_root, cwd, id.to_owned(), path)?;
         session.append_session_metadata(
             id.to_owned(),
             created_at,
-            Some(&super::SavedAgent::named(agent.0, agent.1)),
+            Some(&agent),
             provenance,
             Some(&engine),
         )?;

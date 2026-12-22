@@ -1,5 +1,6 @@
 //! Daemon sessions whose turns an agent on an external runtime (Claude
-//! Code, Antigravity) runs over ACP ([`SessionEngine::AcpSession`]). Each
+//! Code, Antigravity) runs over ACP ([`SessionEngine::AcpSession`], or
+//! [`SessionEngine::AgentSession`] for an agent of rho's there). Each
 //! turn is one run of the agent's process: the first starts the agent's own
 //! session, which keeps the conversation, and each later one reopens it
 //! (`session/resume` or `session/load`). Nothing runs between turns, so an
@@ -60,10 +61,9 @@ use crate::{
         agent_binding::{CliRunInputs, ExternalAgent},
         daemon_host::{jobs::JobRecord, wire::state_event},
         prompt_content::Prompt,
-        session_events::{external_options, runtime_model, ExternalEvents},
+        session_events::{runtime_model, ExternalEvents},
         session_runtime::{
-            first_user_message, stamp_origin, StartedSessionDefaults, StartedSessions, TitleJob,
-            TitleState,
+            first_user_message, stamp_origin, StartedSessions, TitleJob, TitleState,
         },
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
@@ -79,6 +79,7 @@ use crate::{
     subagent::{self, RunFailure, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
+mod attendance;
 mod children;
 mod daemon_turn;
 pub(super) mod handed_off;
@@ -86,40 +87,22 @@ pub(super) mod settings;
 pub(super) mod started;
 mod unsent;
 
+pub(super) use attendance::{attendance, Opener, StartedAs};
 use unsent::UnsentPrompt;
 
-/// Who opens a session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Opener {
-    /// A person, under no session-control limit.
-    Person,
-    /// An agent's session control, or a client under its limit.
-    SessionControl,
-}
-
-impl Opener {
-    /// Who opens a session under `grant`.
-    pub(super) fn of(grant: &crate::caller_context::CallerContext) -> Self {
-        match grant.is_root() {
-            true => Self::Person,
-            false => Self::SessionControl,
-        }
-    }
-}
-
 /// Opens what runs the turns of the session `opening` names, which `agent`,
-/// on an external runtime, runs, as `opener` opens it, serving the agent
-/// the tools `tools` sets up: a new session's file is written now. A mode
-/// the agent's runtime refuses, the one it was bound in, the one a new
-/// session's client asked for in its place, or one the session keeps, is
-/// refused here, not as each turn starts.
+/// on an external runtime, runs, as `opener` opens it, and `started` as it
+/// says, serving the agent the tools `tools` sets up: a new session's file
+/// is written now. A mode the agent's runtime refuses, the one it was bound
+/// in, the one a new session's client asked for in its place, or one the
+/// session keeps, is refused here, not as each turn starts.
 pub(super) fn open(
     opening: Opening,
     agent: ExternalAgent,
-    opener: Opener,
+    (opener, started): (Opener, StartedAs),
     tools: ToolsSetup<'_>,
 ) -> anyhow::Result<AcpTurns> {
-    let agent = agent.attended_as(attendance(opening.starter()?.is_some(), opener));
+    let agent = agent.attended_as(attendance(started, opener));
     let workspace = opening.cwd().to_path_buf();
     let mut turns = match opening {
         Opening::New {
@@ -128,7 +111,7 @@ pub(super) fn open(
             ..
         } => {
             // Checked before the file is written, which names it; the
-            // set-up keeps an asked one (`new.rs`).
+            // set-up keeps an asked or chosen one (`new.rs`).
             let mut agent = agent;
             let mode = permission_mode.unwrap_or(agent.permission_mode());
             if let Err(refused) = agent.set_permission_mode(mode) {
@@ -155,21 +138,13 @@ pub(super) fn open(
             "its agent, of another runtime, keeps the conversation, which Rho cannot fork"
         ),
     }?;
-    turns.children = tools.subagent_pool.child_observer();
+    // Without one, the agent's own subagent tools stay off.
+    turns.children = match turns.agent.starts_subagents() {
+        true => tools.subagent_pool.child_observer(),
+        false => None,
+    };
     turns.tools = tools.serve(&turns.id, &turns.file, &turns.agent);
     Ok(turns)
-}
-
-/// Whether a person attends a session `opener` opens, which another
-/// session started (`started`) or not: one a person opens that no session
-/// started, now or when it was saved. Its agent asks that person what its
-/// policy leaves to one; nobody answers in a session an agent started or
-/// opened.
-pub(super) fn attendance(started: bool, opener: Opener) -> Attendance {
-    match (opener, started) {
-        (Opener::Person, false) => Attendance::Attended,
-        (Opener::Person, true) | (Opener::SessionControl, _) => Attendance::Unattended,
-    }
 }
 
 /// A loaded session an agent on an external runtime runs.
@@ -220,10 +195,8 @@ impl AcpTurns {
         let (file, artifacts) = StoredSession::create_on_agent(
             &workspace,
             id.as_str(),
-            (
-                agent.agent().id().as_str(),
-                &agent.agent().fingerprint().to_string(),
-            ),
+            agent.agent().saved(),
+            agent.runtime(),
             provenance,
             agent.permission_mode().into(),
         )?;
@@ -259,6 +232,12 @@ impl AcpTurns {
             SessionEngine::AcpSession {
                 artifacts,
                 permission_mode,
+            }
+            // `agent` is bound to the runtime it names (`open.rs`).
+            | SessionEngine::AgentSession {
+                artifacts,
+                permission_mode,
+                ..
             } => (
                 artifacts.directory(&crate::paths::rho_dir()?),
                 permission_mode,
@@ -337,6 +316,11 @@ impl AcpTurns {
         &self.id
     }
 
+    /// The session's file.
+    pub(super) fn file(&self) -> &StoredSession {
+        &self.file
+    }
+
     /// The tools of rho's the session serves the agent, if any.
     pub(super) fn served(&self) -> Option<&ServedTools> {
         self.tools.as_ref()
@@ -367,24 +351,6 @@ impl AcpTurns {
         self.agent.runtime()
     }
 
-    /// The options the session shows: the agent's model, and its mode
-    /// among those its runtime's fence takes.
-    pub(super) fn options(&self) -> wire::SessionOptions {
-        let identity = self.agent.agent().artifact_identity();
-        let mut options = external_options(
-            &identity.provider,
-            identity.model.as_deref(),
-            self.agent.permission_mode().into(),
-        );
-        options.permission_mode.available = self
-            .agent
-            .permission_modes()
-            .into_iter()
-            .map(wire::PermissionMode::from)
-            .collect();
-        options
-    }
-
     /// Whether a turn of the session started its agent's work, which
     /// opened the agent's session on its runtime options: its prompt
     /// reached the agent. A turn that failed before then, as on an option
@@ -401,17 +367,6 @@ impl AcpTurns {
         if let Some(tools) = &mut self.tools {
             tools.reapply(self.agent.permission_mode(), config).await;
         }
-    }
-
-    /// Opens the sessions this session starts with `chosen`, a copy of the
-    /// choice that applied to it as it opened, saved in its folder first.
-    pub(super) fn keep_started_sessions(
-        &mut self,
-        chosen: StartedSessionDefaults,
-    ) -> anyhow::Result<()> {
-        started::write(&self.artifacts, &chosen)?;
-        self.started_sessions = StartedSessions::Chosen(chosen);
-        Ok(())
     }
 
     /// The feed of the session, its turns recorded on `job`: what it
@@ -484,14 +439,22 @@ impl AcpTurns {
     ) -> Result<Ran, wire::TurnError> {
         let Prompt { person, context } = prompt;
         let saved = Message::User(person.blocks().to_vec().into());
-        let sent = prompt_of(&context.before(stamp_origin(person, origin)))?;
+        let sent = prompt_of(&context.clone().before(stamp_origin(person.clone(), origin)))?;
+        // Clients see who wrote it elsewhere, not the line that tells the
+        // agent.
+        let record = match origin {
+            Some(_) => {
+                PromptRecord::ShownAs(prompt_of(&context.before(person))?.to_attachment_event())
+            }
+            None => PromptRecord::Shown,
+        };
         if cancel.is_cancelled() {
             return Ok(Ran::Cancelled);
         }
         let asked = TurnPrompt {
             save: PromptSave::First(saved),
             sent,
-            record: PromptRecord::Shown,
+            record,
         };
         // What the served tools' background work left rides ahead of it.
         let background = self.tools.as_mut().map(ServedTools::deliver_into_turn);
@@ -715,7 +678,10 @@ impl AcpTurns {
             }
             Attendance::Unattended => (None, None),
         };
-        let mut asks = TurnAsks::new(self.agent.agent().artifact_identity().runtime.as_str());
+        let mut asks = TurnAsks::new(
+            self.agent.agent().artifact_identity().runtime.as_str(),
+            Arc::clone(&view.session.model_slot),
+        );
         // What the served tools' background work left, and leaves while the
         // turn runs, reaches the agent.
         let (delivery, mailbox) = background.unzip();
@@ -775,20 +741,22 @@ impl AcpTurns {
                 Some(asked) = async { served.as_mut()?.next().await } => {
                     asks.put_served(&view.session, asked);
                 }
-                Some(answer) = asks.answer() => {
+                Some(answer) = asks.answer(&view.session) => {
                     // The calls of rho's tools the agent makes once it
                     // leaves plan mode run in the mode it leaves for.
                     if let Some(plan) = asks.answered(answer, allowed) {
                         if let Some(served) = served.as_mut() {
                             served.leave_plan(plan.mode()).await;
                         }
-                        plan.tell();
+                        asks.tell(plan);
                     }
                 }
                 ran = &mut run => break ran,
             }
         };
         let (ran, held) = ran;
+        // Answers that still wait for the turn's slot reach nobody.
+        drop(asks);
         view.session.acp_steers.close();
         drop(served);
         if let Some(tools) = &mut self.tools {

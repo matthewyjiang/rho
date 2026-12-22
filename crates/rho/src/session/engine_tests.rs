@@ -4,7 +4,10 @@ use rho_sdk::model::{Message, ModelIdentity};
 use std::path::PathBuf;
 
 use super::{PromptRow, RunArtifacts, SessionEngine};
-use crate::session::{agent_identity, Session, SessionOrigin, SessionProvenance, SessionTarget};
+use crate::agent::{AgentRuntime, PromptPolicy};
+use crate::session::{
+    agent_identity, SavedAgent, Session, SessionOrigin, SessionProvenance, SessionTarget,
+};
 use crate::session::{loaded_history::active_display_from_tree, tree::SessionTree};
 
 // Covers: an external run's session file names its engine in its header,
@@ -119,6 +122,62 @@ fn an_engine_sessions_reply_shows_under_its_prompt() {
     assert_eq!(
         [shown(PromptRow::Saved), shown(PromptRow::Unsaved)],
         [both.clone(), both]
+    );
+}
+
+// Covers: a runtime's own agent keeps the engine and format older releases
+// open, while any other agent on it gets a header that names the runtime,
+// in a format they refuse, and keeps the instructions it opened with.
+// Kills: an older rho running a Claude Code lead on its own loop.
+// Owner: session persistence (engine).
+#[test]
+fn a_header_names_the_runtime_of_an_agent_that_is_not_its_own() {
+    let workspace = tempfile::tempdir().unwrap();
+    let header = |id: &str| {
+        let home = tempfile::tempdir().unwrap();
+        let agent = SavedAgent {
+            prompt: Some(PromptPolicy::Extend("Lead.".to_owned())),
+            ..SavedAgent::named(id, "fingerprint")
+        };
+        let (session, _) = Session::create_on_agent_in(
+            home.path(),
+            workspace.path(),
+            "kept",
+            agent,
+            AgentRuntime::ClaudeCli,
+            SessionOrigin::Daemon.into(),
+            rho_protocol::PermissionMode::Plan,
+        )
+        .unwrap();
+        let file = std::fs::read_to_string(session.path()).unwrap();
+        let header: serde_json::Value = serde_json::from_str(file.lines().next().unwrap()).unwrap();
+        (
+            header["version"].as_u64().unwrap(),
+            header["engine"]["kind"].clone(),
+            header["engine"].get("runtime").cloned(),
+            session.runtime().unwrap(),
+            file.contains("Lead."),
+        )
+    };
+
+    assert_eq!(
+        [header("claude-cli"), header("lead")],
+        [
+            (
+                5,
+                "acp_session".into(),
+                None,
+                rho_protocol::AgentRuntime::ClaudeCli,
+                false
+            ),
+            (
+                6,
+                "agent_session".into(),
+                Some("claude-cli".into()),
+                rho_protocol::AgentRuntime::ClaudeCli,
+                true,
+            ),
+        ]
     );
 }
 

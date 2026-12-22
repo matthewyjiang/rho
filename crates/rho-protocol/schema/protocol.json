@@ -106,7 +106,15 @@
           "type": "boolean"
         },
         "runtime": {
-          "$ref": "#/$defs/AgentRuntime"
+          "$ref": "#/$defs/AgentRuntime",
+          "description": "The runtime its definition names."
+        },
+        "runtimes": {
+          "description": "The runtimes a session can run it on, each one [`super::SESSION_NEW`]\ntakes with it as `runtime` and `agent`. Absent from a daemon that\npredates the field, whose sessions run it on [`Self::runtime`] alone,\nand for an agent no session runs as, such as an internal one.",
+          "items": {
+            "$ref": "#/$defs/AgentRuntime"
+          },
+          "type": "array"
         },
         "tools": {
           "$ref": "#/$defs/AgentTools"
@@ -19810,7 +19818,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent, and on `model`, one of the models\n[`super::RUNTIME_LIST`] lists for it: for rho's own loop one of\n[`ModelOptions::available`], for a [`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`], and waiting for the turn under way.\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nor `agent` it names decides the runtime, and a chosen model of\nanother runtime then does not apply; a `model` it names, which is\nrho's, replaces the chosen model and runtime. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
+          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`], and waiting for the turn under way.\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nit names decides the runtime, and a chosen model of another runtime\nthen does not apply; a `model` it names, which is rho's, replaces\nthe chosen model and runtime. Of a `new` that names only an `agent`,\nan agent on its starter's model (`session_model: starter`) runs on\nits starter's runtime where that is rho's loop or Claude Code, one\nthat reports to its starter (`starter_hears: reports`) on `runtime`,\nand any other on rho's loop. An agent the runtime so decided cannot\nrun fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],\nsaying who decided it and why it cannot. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
           "properties": {
             "kind": {
               "const": "started_session_runtime",
@@ -22380,7 +22388,7 @@
       "description": "What [`SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and\nwhat that struct cannot take in a protocol minor. A client that sends\nonly [`SessionNewParams`] opens a session on the runtime its `agent`\nnames, rho's own loop by default; one that sends this type asks with\n[`super::SessionNewQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.\n\n`SessionNewParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_NEW`]'s params as this type.",
       "properties": {
         "agent": {
-          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]: open\non another runtime with [`SessionNewQuery::runtime`]. A session\nreopened later runs as the agent it was saved as.",
+          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What\nruns the agent is [`SessionNewQuery::runtime`]. A session reopened\nlater runs as the agent, and on the runtime, it was saved with.",
           "type": [
             "string",
             "null"
@@ -22436,7 +22444,7 @@
               "type": "null"
             }
           ],
-          "description": "What runs the session's turns ([`super::RUNTIME_LIST`] lists them).\n`rho` runs the agent `params` names on rho's own loop. Another\nruntime runs the session as its built-in agent, whose id is the\nruntime's name: `params.agent` must then be absent or name that\nagent, as it must not for `rho`, else\n[`crate::ErrorCode::InvalidParams`]. Absent, the agent `params`\nnames runs on its own runtime. An agent of the user's whose runtime\nis not rho never runs a session:\n[`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]."
+          "description": "What runs the session's turns ([`super::RUNTIME_LIST`] lists them).\n`rho` runs the agent `params` names on rho's own loop. Another\nruntime runs the session as its built-in agent, whose id is the\nruntime's name, when `params` names none, and `claude-cli` also as\nan agent of rho's that can run there\n([`super::AgentInfo::runtimes`]). An agent that cannot run on the\nruntime is [`crate::ErrorCode::InvalidParams`], whose message says\nwhy. Absent, the agent `params` names runs on its own runtime. An\nagent of the user's whose runtime is not rho never runs a session:\n[`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]."
         },
         "runtime_options": {
           "additionalProperties": {
@@ -24512,7 +24520,7 @@
               "type": "null"
             }
           ],
-          "description": "The runtime they run on, as its built-in agent; absent for rho's own\nloop, which the daemon never reports as `rho`, as from a daemon that\ndoes not name [`super::DaemonFeature::StartedSessionRuntimes`]. A\nclient reads `rho` as absent, and shows `Unknown`, a runtime a newer\ndaemon knows, as chosen but not one it can offer."
+          "description": "The runtime they run on, as its built-in agent or the agent that\nreports to its starter their `new` names; absent for rho's own\nloop, which the daemon never reports as `rho`, as from a daemon that\ndoes not name [`super::DaemonFeature::StartedSessionRuntimes`]. A\nclient reads `rho` as absent, and shows `Unknown`, a runtime a newer\ndaemon knows, as chosen but not one it can offer."
         }
       },
       "type": "object"

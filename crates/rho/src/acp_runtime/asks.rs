@@ -10,7 +10,7 @@ use agent_client_protocol::{
         CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
         RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, ToolCallId,
     },
-    Error,
+    Error, RequestCancellation,
 };
 use rho_tools::cancellation::RunCancellation;
 use serde_json::Value;
@@ -30,7 +30,28 @@ const PLAN_SHOWN_BEFORE: &str =
 
 /// Where the answer to one of the agent's requests goes, in v1 form: the
 /// v1 client responds with it, and the v2 client responds with its v2 form.
-pub(super) type Reply<T> = Box<dyn FnOnce(T) -> Result<(), Error> + Send>;
+pub(super) struct Reply<T> {
+    respond: Box<dyn FnOnce(T) -> Result<(), Error> + Send>,
+    /// Set once the agent no longer waits for the answer
+    /// (`$/cancel_request`), as when it aborts the tool call it asks for.
+    withdrawn: RequestCancellation,
+}
+
+impl<T> Reply<T> {
+    pub(super) fn new(
+        withdrawn: RequestCancellation,
+        respond: impl FnOnce(T) -> Result<(), Error> + Send + 'static,
+    ) -> Self {
+        Self {
+            respond: Box::new(respond),
+            withdrawn,
+        }
+    }
+
+    fn send(self, answer: T) -> Result<(), Error> {
+        (self.respond)(answer)
+    }
+}
 
 /// Who a session's asks go to while one message is dispatched.
 #[derive(Clone, Copy)]
@@ -118,11 +139,17 @@ impl<'a> Attended<'a> {
             cancellation,
         } = self;
         let answer = person.ask(ask);
+        let withdrawn = match &reply {
+            AskReply::Permission { responder, .. } => responder.withdrawn.clone(),
+            AskReply::Form { responder, .. } => responder.withdrawn.clone(),
+        };
         Box::pin(async move {
             let answer = tokio::select! {
                 biased;
                 // A stopped run takes no answer; the agent hears `cancelled`.
                 _ = cancellation.cancelled() => None,
+                // Dropping `answer` tells the person's side it is withdrawn.
+                () = withdrawn.cancelled() => None,
                 answer = answer => answer,
             };
             SettledAsk {
@@ -161,7 +188,7 @@ pub(super) fn permission<'a, P: AcpAgentPolicy>(
     if !is_allowed(&outcome, &request.options) {
         rejected.insert(request.tool_call.tool_call_id.clone());
     }
-    reply(RequestPermissionResponse::new(outcome))?;
+    reply.send(RequestPermissionResponse::new(outcome))?;
     Ok(None)
 }
 
@@ -174,13 +201,13 @@ pub(super) fn form<'a>(
     asker: Asker<'a>,
 ) -> Result<Option<PendingAsk<'a>>, Error> {
     let Some(attended) = asker.attended() else {
-        reply(CreateElicitationResponse::new(ElicitationAction::Cancel))?;
+        reply.send(CreateElicitationResponse::new(ElicitationAction::Cancel))?;
         return Ok(None);
     };
     match AgentForm::of(request) {
         Ok((form, ask)) => Ok(Some(attended.form(form, ask, reply))),
         Err(declined) => {
-            reply(declined)?;
+            reply.send(declined)?;
             Ok(None)
         }
     }
@@ -206,14 +233,14 @@ pub(super) fn settle<P: AcpAgentPolicy>(
             request,
             asking,
         } => (responder, request, asking),
-        AskReply::Form { responder, form } => return responder(form.response(answer)),
+        AskReply::Form { responder, form } => return responder.send(form.response(answer)),
     };
     let decision = match answer {
         Some(PersonAnswer::Allow) => PermissionDecision::AllowOnce,
         Some(PersonAnswer::Deny | PersonAnswer::Form(_)) => PermissionDecision::Reject,
         None => {
             rejected.insert(request.tool_call.tool_call_id.clone());
-            return responder(RequestPermissionResponse::new(
+            return responder.send(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
             ));
         }
@@ -229,7 +256,7 @@ pub(super) fn settle<P: AcpAgentPolicy>(
     if !is_allowed(&outcome, &request.options) {
         rejected.insert(request.tool_call.tool_call_id.clone());
     }
-    responder(RequestPermissionResponse::new(outcome))?;
+    responder.send(RequestPermissionResponse::new(outcome))?;
     if let Some(mode) = left_plan {
         person.left_plan(mode);
     }

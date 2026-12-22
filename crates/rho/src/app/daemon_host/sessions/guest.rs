@@ -74,6 +74,17 @@ impl Device {
     }
 }
 
+/// Where a guest link listens: [`ADDRESS`]. A debug build listens on
+/// `RHO_TUI_TEST_GUEST_ADDRESS` instead when it is set, so test runs at the
+/// same time on one machine don't meet on one port.
+fn address() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(address) = std::env::var("RHO_TUI_TEST_GUEST_ADDRESS") {
+        return address;
+    }
+    ADDRESS.into()
+}
+
 fn refused(reason: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::InvalidParams, reason.into())
 }
@@ -90,15 +101,16 @@ impl Sessions {
             access,
             ..
         } = params;
+        let address = address();
         let origin = origin.trim();
         let origin = origin.strip_suffix('/').unwrap_or(origin);
-        if origin != format!("http://{ADDRESS}")
+        if origin != format!("http://{address}")
             && !url::Url::parse(origin).is_ok_and(|url| {
                 url.scheme() == "https" && url.origin().ascii_serialization() == origin
             })
         {
             return Err(refused(format!(
-                "Enter a dedicated HTTPS origin or http://{ADDRESS}"
+                "Enter a dedicated HTTPS origin or http://{address}"
             )));
         }
         if !matches!(access, GuestAccess::View | GuestAccess::Prompt) {
@@ -141,9 +153,9 @@ impl Sessions {
                 let _ = old.task.await;
             }
         }
-        let socket = TcpListener::bind(ADDRESS)
+        let socket = TcpListener::bind(&address)
             .await
-            .map_err(|e| refused(format!("Can't listen on {ADDRESS}: {e}")))?;
+            .map_err(|e| refused(format!("Can't listen on {address}: {e}")))?;
         let mut turn = target
             .enter()
             .ok_or_else(|| refused("Session unloaded while starting guest sharing"))?;

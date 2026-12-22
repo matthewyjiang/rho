@@ -3,6 +3,8 @@
 //! plus what one run launches with, including the environment it runs in
 //! (#1659).
 
+use rho_sdk::ReasoningLevel;
+
 use super::{BoundAgent, BoundRuntime};
 use crate::{
     acp_runtime::person::Attendance,
@@ -65,6 +67,9 @@ impl BoundAgent {
             BoundRuntime::Rho { .. } => Launch::Rho(self),
             BoundRuntime::ClaudeCli {
                 tools,
+                // What a session serves, and whether it records subagents,
+                // which the run's caller sets.
+                rho_tools: _,
                 inherit_claude_config,
                 permission_mode,
                 max_turns,
@@ -150,6 +155,9 @@ impl BoundAgent {
 pub(crate) struct ExternalAgent {
     agent: BoundAgent,
     attendance: Attendance,
+    /// The effort it takes from its session's starter
+    /// ([`Self::follow_effort`]).
+    starters_effort: Option<ReasoningLevel>,
 }
 
 /// One run of an [`ExternalAgent`]: its runtime's session request.
@@ -173,6 +181,7 @@ impl BoundAgent {
                     agent: self,
                     // The safe default; a daemon session's open sets it.
                     attendance: Attendance::Unattended,
+                    starters_effort: None,
                 })
             }
         }
@@ -196,6 +205,15 @@ impl ExternalAgent {
     /// The runtime the agent runs on.
     pub(crate) fn runtime(&self) -> crate::agent::AgentRuntime {
         self.agent.runtime.runtime()
+    }
+
+    /// Whether the agent may start subagents of its runtime's own.
+    pub(crate) fn starts_subagents(&self) -> bool {
+        match &self.agent.runtime {
+            BoundRuntime::ClaudeCli { rho_tools, .. } => rho_tools.starts_subagents(),
+            BoundRuntime::Antigravity { .. } | BoundRuntime::Devin { .. } => true,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
     }
 
     /// The permission mode the agent's runs take: the one it was bound in,
@@ -275,6 +293,32 @@ impl ExternalAgent {
             | BoundRuntime::Devin { model: pinned, .. } => *pinned = Some(model),
             BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
         }
+    }
+
+    /// The level the agent reasons at: `None` for its runtime's default, or
+    /// a runtime that takes none.
+    pub(crate) fn reasoning(&self) -> Option<ReasoningLevel> {
+        match &self.agent.runtime {
+            BoundRuntime::ClaudeCli { reasoning, .. } => *reasoning,
+            BoundRuntime::Antigravity { .. } | BoundRuntime::Devin { .. } => None,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
+    }
+
+    /// Runs the agent's later runs at `effort`, that of the session that
+    /// started its own. An agent that names its own level keeps it.
+    pub(crate) fn follow_effort(&mut self, effort: ReasoningLevel) {
+        if let BoundRuntime::ClaudeCli { reasoning, .. } = &mut self.agent.runtime {
+            if reasoning.is_none() || self.starters_effort.is_some() {
+                *reasoning = Some(effort);
+                self.starters_effort = Some(effort);
+            }
+        }
+    }
+
+    /// The effort the agent took from its session's starter, if it did.
+    pub(crate) fn starters_effort(&self) -> Option<ReasoningLevel> {
+        self.starters_effort
     }
 
     /// Opens the agent's later sessions with `options`, in place of the

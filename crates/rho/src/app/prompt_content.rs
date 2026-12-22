@@ -56,7 +56,7 @@ pub(crate) struct Prompt {
 
 /// A prompt's context blocks, in order. They reach a turn's model only
 /// through [`Self::before`], never its saved message.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PromptContext(Vec<String>);
 
 impl PromptContext {

@@ -56,7 +56,7 @@ fn on_antigravity(
 
 /// A new daemon session on Claude Code in the sandbox's workspace, from
 /// `environment`, started by session `parent` if any.
-fn on_claude_code(
+pub(super) fn on_claude_code(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
@@ -297,7 +297,7 @@ fn heard(journal: &Path) -> Vec<String> {
 }
 
 /// The prompts and the agent's whole messages `events` show, in order.
-fn conversation(events: &[SessionEvent]) -> Vec<String> {
+pub(super) fn conversation(events: &[SessionEvent]) -> Vec<String> {
     let mut shown: Vec<String> = Vec::new();
     let mut in_message = false;
     for event in events {
@@ -1008,7 +1008,7 @@ pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<ser
 }
 
 /// The next input request `follower` sees open.
-async fn next_input(follower: &mut Follower) -> InputRequest {
+pub(super) async fn next_input(follower: &mut Follower) -> InputRequest {
     follower
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
         .await;
@@ -1018,7 +1018,12 @@ async fn next_input(follower: &mut Follower) -> InputRequest {
     }
 }
 
-async fn answer(client: &Client, session: &SessionId, request: &InputRequest, answer: InputAnswer) {
+pub(super) async fn answer(
+    client: &Client,
+    session: &SessionId,
+    request: &InputRequest,
+    answer: InputAnswer,
+) {
     client
         .request::<SessionAnswer>(&SessionAnswerParams {
             session: session.clone(),
@@ -1255,8 +1260,8 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
 // keeps the choice, so one it starts runs on Claude Code; on a client
 // whose machine lacks the Claude adapter the start is refused rather than
 // opened on rho's loop; and a `new` naming only an agent that reports to
-// its starter, which runs only on rho's loop, is refused rather than run
-// there on a model nobody chose, unless it names rho's runtime too.
+// its starter opens on Claude Code and that model too, unless it names
+// rho's runtime.
 // Owner: daemon sessions other sessions start (sessions/new.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_started_session_runs_on_the_runtime_a_person_chose() {
@@ -1388,10 +1393,10 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
         (
             Ok(opus.clone()),
             parents_model.clone(),
-            Ok(opus),
+            Ok(opus.clone()),
             Ok(parents_model.clone()),
             Err(Some(ErrorCode::SessionOpenFailed)),
-            Err(Some(ErrorCode::SessionOpenFailed)),
+            Ok(opus),
             Ok(parents_model),
         ),
         "log:\n{}",

@@ -1,5 +1,5 @@
 //! The definition a saved session reopens as: its agent's current
-//! definition, whose tools, model and runtime it runs with, and the
+//! definition, whose tools and model it runs with, and the
 //! instructions the session was created with, which its conversation was
 //! had under. The session's header keeps them (`SavedAgent::prompt`); a
 //! session saved before it did reads them back from its saved system

@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::{
     body, child_card, counted, quoted_first_line, result, session_arg, short_id, string_arg, Verb,
 };
-use crate::agent::{agent_display_name, AgentRuntime};
+use crate::agent::{agent_display_name_on, AgentRuntime};
 use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult,
@@ -107,21 +107,19 @@ pub(super) fn title_target(action: Action, arguments: &Value) -> Option<String> 
 }
 
 /// The agent a new session runs as, as a person is shown it: the agent the
-/// call names, else the runtime's own agent for the runtime it names; none
-/// for rho's default agent (see [`agent_display_name`]).
+/// call names, with the runtime it names, else that runtime's own agent;
+/// none for rho's default agent (see [`agent_display_name_on`]).
 fn agent_label(arguments: &Value) -> Option<std::borrow::Cow<'_, str>> {
-    let runtime = || {
-        arguments
-            .get("runtime")
-            .and_then(Value::as_str)
-            .and_then(|name| name.parse::<AgentRuntime>().ok())
-            .and_then(AgentRuntime::session_agent)
-    };
-    arguments
+    let runtime = arguments
+        .get("runtime")
+        .and_then(Value::as_str)
+        .and_then(|name| name.parse::<AgentRuntime>().ok())
+        .unwrap_or_default();
+    let agent = arguments
         .get("agent")
         .and_then(Value::as_str)
-        .or_else(runtime)
-        .and_then(agent_display_name)
+        .or(runtime.session_agent())?;
+    agent_display_name_on(agent, runtime)
 }
 
 /// The card of a call that succeeded with `content`, if it reads as the

@@ -80,6 +80,11 @@ mod runtime_switch;
 #[path = "support/daemon_acp_children.rs"]
 mod acp_children;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_acp_leads.rs"]
+mod acp_leads;
+
 #[path = "support/daemon_forks.rs"]
 mod forks;
 
