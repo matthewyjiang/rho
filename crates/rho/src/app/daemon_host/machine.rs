@@ -207,6 +207,19 @@ impl Machine {
         Self::with(rho_home, Environment::Given(environment), Daemon::idle())
     }
 
+    /// [`Self::without_login`], the machine of the daemon that hosts
+    /// `sessions`: for tests of what its calls leave the sessions.
+    #[cfg(test)]
+    pub(super) fn hosting(
+        rho_home: &Path,
+        sessions: &std::sync::Arc<super::sessions::Sessions>,
+    ) -> Self {
+        Self {
+            sessions: std::sync::Arc::downgrade(sessions),
+            ..Self::without_login(rho_home)
+        }
+    }
+
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
         let environment = match login {
             Some(login) => Environment::Login(login, OnceCell::new()),
@@ -307,6 +320,13 @@ impl Machine {
 }
 
 impl Machine {
+    /// The folders it made for sessions; `None` for a test's machine, which
+    /// has no sessions.
+    pub(super) fn made_folders(&self) -> Option<std::sync::Arc<super::machine_fs::MadeFolders>> {
+        let sessions = self.sessions.upgrade()?;
+        Some(std::sync::Arc::clone(sessions.made_folders()))
+    }
+
     fn sessions(&self) -> Result<std::sync::Arc<super::sessions::Sessions>, RpcError> {
         self.sessions
             .upgrade()

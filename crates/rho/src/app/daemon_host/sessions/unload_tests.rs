@@ -1,17 +1,25 @@
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{methods::FsMakeFolderParams, FsService as _};
 use tempfile::TempDir;
 
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobRecord, JobRegistry, JobStore},
+            jobs::{JobId, JobRecord, JobRegistry, JobStore},
+            machine::Machine,
+            machine_test_support::{caller, host},
             sessions::{
                 engine::Engine,
                 feed::ResumeFrom,
                 pull_request_wake::watch_for_tests,
-                test_sessions::{load, load_unsaved_in, Load},
+                test_sessions::{load, load_in, Load},
                 LoadedSession, Sessions,
             },
         },
@@ -185,35 +193,154 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
     );
 }
 
-// Covers: an empty workspace under leads can predate the session or be
-// replaced while it is open. Discard the job, not the directory (#2512).
-// Owner: daemon idle session unload.
-#[tokio::test]
-async fn discarding_unsaved_sessions_preserves_their_workspaces() {
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let home_path = crate::paths::canonicalize(home.path()).unwrap();
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home_path).unwrap()));
-    let sessions = Sessions::new(jobs, &home_path, ScriptedForge::new());
-    let leads = home_path.join("leads");
-    let existing = leads.join("existing");
-    let replaced = leads.join("replaced");
-    for folder in [&existing, &replaced] {
-        std::fs::create_dir_all(folder).unwrap();
-        load_unsaved_in(&sessions, &root, folder.clone()).await;
-    }
-    let original = leads.join("original");
-    std::fs::rename(&replaced, &original).unwrap();
-    std::fs::create_dir(&replaced).unwrap();
+/// What drops an unsaved session.
+#[derive(Clone, Copy, Debug)]
+enum Drops {
+    IdleSweep,
+    Stop,
+}
 
-    sessions.sweep(GRACE).await;
-    tokio::time::pause();
-    tokio::time::advance(GRACE).await;
-    tokio::time::resume();
-    sessions.sweep(GRACE).await;
+impl Drops {
+    async fn run(self, sessions: &Sessions) {
+        match self {
+            Self::IdleSweep => {
+                sessions.sweep(GRACE).await;
+                tokio::time::pause();
+                tokio::time::advance(GRACE).await;
+                tokio::time::resume();
+                sessions.sweep(GRACE).await;
+            }
+            Self::Stop => assert!(sessions.stop(tokio::time::Instant::now()).await),
+        }
+    }
+}
+
+/// The folder `rho/fs/make_folder` makes in `parent`, as `name`.
+async fn make_folder(machine: &Machine, parent: &Path, name: &str) -> PathBuf {
+    let params = FsMakeFolderParams::new(host(parent), Some(name.to_owned()));
+    let made = machine.make_folder(caller(), params).await.unwrap();
+    PathBuf::from(made.path.as_str())
+}
+
+// Covers: a session dropped unsaved, by the idle sweep or the daemon's stop,
+// takes the empty folder the daemon made for it in `leads` or `scratch`, and
+// no other: not one that was there before, one put in its place, one that
+// holds something, one made elsewhere, or one another job, a saved session,
+// an opening session or a client still uses (#2512, #2533).
+// Owner: daemon session teardown.
+#[tokio::test]
+async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
+    for drops in [Drops::IdleSweep, Drops::Stop] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let home = crate::paths::canonicalize(home.path()).unwrap();
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+        let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
+        let machine = Machine::hosting(&home, &sessions);
+        let (leads, scratch) = (home.join("leads"), home.join("scratch"));
+
+        let mut gone = Vec::new();
+        for parent in [&leads, &scratch] {
+            gone.push(make_folder(&machine, parent, "unused").await);
+        }
+        // Dropped together, two sessions leave nobody in it.
+        let both = make_folder(&machine, &leads, "both").await;
+        gone.push(both.clone());
+
+        let existing = leads.join("existing");
+        std::fs::create_dir(&existing).unwrap();
+        let replaced = make_folder(&machine, &leads, "replaced").await;
+        let remade = make_folder(&machine, &leads, "remade").await;
+        let filled = make_folder(&machine, &leads, "filled").await;
+        let elsewhere = make_folder(&machine, &home.join("projects"), "app").await;
+        let nested = make_folder(&machine, &leads.join("group"), "nested").await;
+        let shared = make_folder(&machine, &leads, "shared").await;
+        let saved_outside = make_folder(&machine, &leads, "saved-outside").await;
+        let opening = make_folder(&machine, &leads, "opening").await;
+        let mut kept = vec![
+            leads.clone(),
+            scratch.clone(),
+            existing,
+            replaced.clone(),
+            remade.clone(),
+            filled.clone(),
+            elsewhere,
+            nested,
+            shared.clone(),
+            saved_outside.clone(),
+            opening.clone(),
+        ];
+        for folder in gone.iter().chain([&both]).chain(&kept) {
+            load_in(&sessions, &root, Load::Unsaved, folder.clone()).await;
+        }
+        let saved = make_folder(&machine, &leads, "saved").await;
+        load_in(&sessions, &root, Load::Saved, saved.clone()).await;
+        let followed = make_folder(&machine, &leads, "followed").await;
+        let following = load_in(&sessions, &root, Load::Unsaved, followed.clone()).await;
+        let _follower = following.feed.attach(ResumeFrom::default());
+
+        let moved = leads.join("moved");
+        std::fs::rename(&replaced, &moved).unwrap();
+        std::fs::create_dir(&replaced).unwrap();
+        // Which a filesystem may give the removed one's inode.
+        std::fs::remove_dir(&remade).unwrap();
+        std::fs::create_dir(&remade).unwrap();
+        std::fs::write(filled.join("notes.md"), "").unwrap();
+        kept.extend([saved, followed, moved]);
+        let other = JobRecord::new_session(JobId::generate(), shared, rho_sdk::SessionId::new());
+        sessions.jobs.register(other).unwrap();
+        // As a rho outside the daemon saves one, which no job names.
+        let saved_in = crate::session::session_root_in(&home)
+            .join(crate::session::workspace_key(&saved_outside));
+        std::fs::create_dir_all(&saved_in).unwrap();
+        std::fs::write(saved_in.join("session.jsonl"), "").unwrap();
+        let (_, _opening) = sessions.workspace_to_open(&opening).unwrap();
+
+        drops.run(&sessions).await;
+
+        let there = |folders: &[PathBuf]| -> Vec<PathBuf> {
+            let there = folders.iter().filter(|folder| folder.is_dir());
+            there.cloned().collect()
+        };
+        assert_eq!(
+            (there(&gone), there(&kept)),
+            (Vec::new(), kept.clone()),
+            "{drops:?}"
+        );
+    }
+}
+
+// Covers: with `leads` a symlink out of the rho home, a folder made through
+// it stays, and so does one a symlink to it took the place of (#2533).
+// Owner: daemon session teardown.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dropped_session_never_takes_a_folder_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let (root, home, outside) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let home = crate::paths::canonicalize(home.path()).unwrap();
+    symlink(outside.path(), home.join("leads")).unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
+    let machine = Machine::hosting(&home, &sessions);
+    let through_root = make_folder(&machine, &home.join("leads"), "lead").await;
+    let linked = make_folder(&machine, &home.join("scratch"), "session").await;
+    for folder in [&through_root, &linked] {
+        load_in(&sessions, &root, Load::Unsaved, folder.clone()).await;
+    }
+    let moved = outside.path().join("moved");
+    std::fs::rename(&linked, &moved).unwrap();
+    symlink(&moved, &linked).unwrap();
+
+    Drops::IdleSweep.run(&sessions).await;
 
     assert!(sessions.loaded().is_empty());
-    assert!(sessions.jobs.list().is_empty());
-    for folder in [existing, replaced, original] {
-        assert!(folder.is_dir(), "missing workspace: {}", folder.display());
-    }
+    assert_eq!(
+        [&through_root, &moved, &linked].map(|folder| folder.is_dir()),
+        [true; 3]
+    );
 }

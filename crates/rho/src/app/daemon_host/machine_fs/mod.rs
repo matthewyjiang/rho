@@ -6,7 +6,7 @@
 //!
 //! This module answers the calls and keeps what other host calls on the
 //! machine share with them; `look`, `files`, `read` and `folders` do the
-//! work.
+//! work, and `made` remembers the folders made for sessions.
 
 use std::{
     ffi::OsStr,
@@ -37,7 +37,10 @@ use crate::{
 mod files;
 mod folders;
 mod look;
+mod made;
 mod read;
+
+pub(super) use made::{Discarded, MadeFolders, OpeningIn};
 
 /// What a `HEAD` holds in a reftable repository, which keeps its refs in
 /// tables: a stub naming a branch no ref can be, so older git fails on it.
@@ -105,9 +108,11 @@ impl FsService for Machine {
         if let Some(name) = &name {
             check_name(name)?;
         }
-        let path =
-            blocking(move || folders::make_folder(Path::new(parent.as_str()), name.as_deref()))
-                .await??;
+        let made = self.made_folders();
+        let path = blocking(move || {
+            folders::make_folder(Path::new(parent.as_str()), name.as_deref(), made.as_deref())
+        })
+        .await??;
         Ok(FsMakeFolderResponse::new(path))
     }
 
@@ -118,7 +123,8 @@ impl FsService for Machine {
     ) -> Result<FsRemoveEmptyFolderResponse, RpcError> {
         log_call(&caller, FS_REMOVE_EMPTY_FOLDER, [&params.path]);
         let FsRemoveEmptyFolderParams { path, .. } = params;
-        blocking(move || folders::remove_empty_folder(&path)).await??;
+        let made = self.made_folders();
+        blocking(move || folders::remove_empty_folder(&path, made.as_deref())).await??;
         Ok(FsRemoveEmptyFolderResponse::default())
     }
 }

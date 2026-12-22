@@ -215,7 +215,15 @@ After a session sits idle for 60 seconds, the daemon unloads it. It stops the se
 
 A session is not idle while a turn, subagent, workflow run, or background process of its own is running, or while a client follows it. That includes the work a Claude Code session started through the tools Rho serves it; results of that work no turn has delivered yet count only when the daemon will wake the session to deliver them (`idle_wake: turn`), and stop counting once it gives up waking for them, as for a Rho session.
 
-A session that never saved anything is discarded instead of unloaded, and can't be reopened. The daemon leaves a lead's folder in place, even if it's empty.
+A session that never saved anything is discarded instead of unloaded, and can't be reopened. If the daemon made a folder for that session, it removes the folder too, once it is empty and nothing else uses it. When the daemon stops or restarts, it does the same for each unsaved session no client is following; a folder whose session a client still follows stays, since the client may open a new session there.
+
+Only a folder that [`rho/fs/make_folder`](/protocol#files-on-the-daemon-s-machine) made directly in `<rho home>/leads` or `<rho home>/scratch` can go this way, so make a folder you want to keep somewhere else. The daemon never removes:
+
+- a folder it didn't make, or one that took the place of a folder it made
+- a folder that holds anything, hidden files included
+- a folder another job works in, or that has a saved session
+- `leads` and `scratch` themselves, or anything made through one that is a symlink
+- a folder it made before it last started, since it keeps no record of them on disk
 
 A reopened session reads the current `config.toml`. It keeps the model, reasoning level, fast mode, and permission mode you chose for it. Approvals you granted for the session reset.
 
