@@ -121,7 +121,7 @@ fn opened_pages<'a>(
 
 /// A call's hold on the session's context and tabs.
 pub(super) struct Held<'a> {
-    pub(super) context: Context,
+    pub(super) context: Arc<Context>,
     pub(super) tabs: tokio::sync::MutexGuard<'a, Tabs>,
     /// Set when the browser closed since the session's last call, taking
     /// its tabs.

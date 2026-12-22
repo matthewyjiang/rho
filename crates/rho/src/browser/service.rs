@@ -194,10 +194,12 @@ struct Control {
     /// drives and their client named one; the agent's otherwise. Set with
     /// the driver, so the size never outlives the person it was for.
     person_viewport: Option<Viewport>,
-    /// The context the person's take-over holds, which keeps the browser
-    /// open while they drive, as a watch's does, so idle unload cannot stop
-    /// it under them. Set with the driver, and dropped with it.
-    person_hold: Option<Context>,
+    /// The context a person who drives holds, which keeps the browser open,
+    /// as a watch's does, so idle unload cannot stop it under them. Set by
+    /// their take-over, then by each [`SessionBrowser::context`] while they
+    /// drive, so it follows the session to a browser started since. Dropped
+    /// with the driver.
+    person_hold: Option<Arc<Context>>,
 }
 
 impl Control {
@@ -211,9 +213,10 @@ impl Control {
 
 impl SessionBrowser {
     /// The session's browser context, starting the browser first if it is
-    /// not running. The browser stays open while the context is held. The
-    /// error says what to tell the agent, with the fix when rho knows one.
-    pub(crate) async fn context(&self) -> Result<Context, String> {
+    /// not running. The browser stays open while the context is held, and a
+    /// person who drives holds it too from here on. The error says what to
+    /// tell the agent, with the fix when rho knows one.
+    pub(crate) async fn context(&self) -> Result<Arc<Context>, String> {
         let before = self.view.borrow().state;
         if before != BrowserState::Running {
             self.show(|view| view.state = BrowserState::Starting);
@@ -222,12 +225,15 @@ impl SessionBrowser {
             view: &self.view,
             before: Some(before),
         };
-        let context = self.open_context().await;
-        if let Ok(context) = &context {
-            starting.before = None;
-            self.running(context);
+        let context = Arc::new(self.open_context().await?);
+        starting.before = None;
+        self.running(&context);
+        let mut control = lock(&self.control);
+        if control.person.is_some() {
+            control.person_hold = Some(Arc::clone(&context));
         }
-        context
+        drop(control);
+        Ok(context)
     }
 
     async fn open_context(&self) -> Result<Context, String> {
@@ -365,7 +371,8 @@ impl SessionBrowser {
     /// (never started, unloaded or crashed), as an agent's call does, with
     /// the same config and sandbox, so the tabs the person opens there open
     /// at the viewport. The person holds the browser it started or found
-    /// running until they hand it back or their connection leaves. Refused,
+    /// running, and any their actions start after it, until they hand it
+    /// back or their connection leaves. Refused,
     /// changing nothing, when the session is closing, its tabs gone, or the
     /// browser cannot start.
     pub(crate) async fn take_over(
@@ -376,9 +383,9 @@ impl SessionBrowser {
         self.person_tabs().ok_or(Refused::Closing)?;
         let hold = if self.view.borrow().state == BrowserState::Running {
             // Held as it runs, not restarted for a config edit as an agent's
-            // call would. `None` when it closed just now, before its view was
-            // told: the person's next action starts it again, unheld.
-            self.running_context().await
+            // call would. `None` when it is closing, its view not yet told:
+            // the person holds the one their next action starts.
+            self.running_context().await.map(Arc::new)
         } else {
             Some(self.context().await.map_err(Refused::Browser)?)
         };
@@ -424,7 +431,7 @@ impl SessionBrowser {
         driver: Driver,
         connection: ConnectionId,
         viewport: Option<Viewport>,
-        hold: Option<Context>,
+        hold: Option<Arc<Context>>,
     ) -> Viewport {
         let mut control = lock(&self.control);
         match driver {
@@ -434,7 +441,10 @@ impl SessionBrowser {
                 if viewport.is_some() {
                     control.person_viewport = viewport;
                 }
-                control.person_hold = hold;
+                // With none to hold, one a call set meanwhile stays.
+                if hold.is_some() {
+                    control.person_hold = hold;
+                }
             }
             Driver::Agent => control.person_let_go(),
         }
