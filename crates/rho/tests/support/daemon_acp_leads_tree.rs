@@ -90,6 +90,7 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
     let heard_again = stage.prompt_of(&lead_folder, 4).await;
     settled_job(&stage.sandbox, &client, &lead).await;
 
+    let after_restart = stage.prompt_of(&lead_folder, 3).await;
     // How many prompts, the first and each steer, each of the lead's turns
     // got.
     let lead_prompts = [1, 2, 3, 4].map(|turn| {
@@ -116,6 +117,7 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
             told(report),
             told(&heard_again),
             lead_prompts,
+            after_restart.as_str(),
             resumed,
         ),
         (
@@ -124,6 +126,7 @@ async fn a_claude_tree_reports_up_rereads_after_a_compaction_and_survives_a_rest
             reported(&orchestrator),
             reported(&orchestrator),
             [1, 2, 1, 1],
+            "Go on.",
             [1, 1],
         ),
         "{}",

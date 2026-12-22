@@ -30,7 +30,7 @@ use super::{
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, SessionControl,
 };
-use crate::agent::AgentRuntime;
+use crate::agent::session_agent_runtime;
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},
@@ -288,7 +288,8 @@ impl SessionControl {
     }
 }
 
-/// The agent `params` name, when it is one of rho's to run on Claude Code.
+/// The agent `params` name to run on Claude Code, when it is no runtime's
+/// own: one of rho's, or one the daemon refuses by its definition.
 /// The other runtimes run only their own agent, however new the daemon,
 /// which refuses any other itself.
 fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
@@ -296,7 +297,7 @@ fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
         params::Runtime::ClaudeCli => params
             .agent
             .as_deref()
-            .filter(|agent| AgentRuntime::ClaudeCli.session_agent() != Some(*agent)),
+            .filter(|agent| session_agent_runtime(agent).is_none()),
         params::Runtime::Rho | params::Runtime::Antigravity | params::Runtime::Devin => None,
     }
 }
