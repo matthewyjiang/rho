@@ -17,10 +17,6 @@ fn confirm_claude_code_login(harness: &mut PtyHarness) {
 }
 
 fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
-    // Resume re-enables bracketed paste. The status line can appear before the
-    // event loop is reading again; quitting then turns `\x1b[200~/exit` into
-    // literal `[200~/exit` and the child never leaves. A probe typed into the
-    // composer shows once the loop reads input again.
     harness
         .wait_for_text(
             "signed in as fake@example.com",
@@ -31,38 +27,6 @@ fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
         .wait_for_text(
             "Managed by Claude Code",
             WaitTimeout::secs(10, "ownership copy"),
-        )
-        .unwrap();
-    // The random workspace path can also contain "zq". Watch only the composer.
-    let before_probe = harness.screen().rows_text();
-    harness.type_text("zq").unwrap();
-    harness
-        .wait_for_screen(
-            "probe in composer",
-            WaitTimeout::secs(10, "input read after login"),
-            |screen| {
-                let (row, _) = screen.cursor();
-                screen
-                    .rows_text()
-                    .get(usize::from(row))
-                    .is_some_and(|line| line.contains("zq"))
-            },
-        )
-        .unwrap();
-    let row = usize::from(harness.screen().cursor().0);
-    let empty_composer = before_probe[row].trim_end();
-    harness.inject_key(&Key::Backspace).unwrap();
-    harness.inject_key(&Key::Backspace).unwrap();
-    harness
-        .wait_for_screen(
-            "composer restored after both backspaces",
-            WaitTimeout::secs(10, "probe cleared"),
-            |screen| {
-                screen
-                    .rows_text()
-                    .get(row)
-                    .is_some_and(|line| line.trim_end() == empty_composer)
-            },
         )
         .unwrap();
 }
@@ -261,6 +225,73 @@ auth = "api-key"
         !config.contains("credential_store"),
         "claude login must not write Rho credential_store:\n{config}"
     );
+}
+
+// Covers: the session takes input while Rho checks the sign-in after Claude
+// Code gives the terminal back. Input left unread until the check ends reaches
+// the parser in one piece, where an Esc before a paste garbles the paste.
+// Owner: interactive TUI terminal handoff (#2467)
+#[test]
+fn input_works_during_the_post_login_check() {
+    let home = IsolatedHome::new().unwrap();
+    let fake = claude_e2e::install_fake_claude_login();
+    // Hold the status check that follows the login until the test releases it.
+    let checking = fake.bin_dir.path().join("checking");
+    let release = fake.bin_dir.path().join("release");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&release)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    // Open for both, so neither this nor the release below waits for the
+    // check to open its end.
+    let mut release_check = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&release)
+        .unwrap();
+    let script = std::fs::read_to_string(&fake.adapter).unwrap();
+    let hold = format!(
+        "#!/bin/sh\nif [ \"$3\" = status ] && [ -f '{}' ]; then touch '{}'; read -r _ < '{}'; fi\n",
+        fake.marker.display(),
+        checking.display(),
+        release.display(),
+    );
+    std::fs::write(&fake.adapter, script.replacen("#!/bin/sh\n", &hold, 1)).unwrap();
+
+    let plan = ollama_plan(&home).with_env("PATH", &fake.path);
+    let mut harness =
+        PtyHarness::spawn_named(&plan, "input_works_during_post_login_check").unwrap();
+    harness
+        .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    harness.submit_text("/login claude-code").unwrap();
+    confirm_claude_code_login(&mut harness);
+    harness
+        .wait_for_screen(
+            "the check after the login",
+            WaitTimeout::secs(10, "post-login check"),
+            |_| checking.exists(),
+        )
+        .unwrap();
+
+    harness.paste("typed early").unwrap();
+    // Shorter than the 10 s after which Rho gives up on the check: input read
+    // only then must fail here.
+    harness
+        .wait_for_screen(
+            "the paste in the composer during the check",
+            WaitTimeout::secs(5, "input during the check"),
+            |screen| {
+                screen
+                    .rows_text()
+                    .iter()
+                    .any(|row| row.trim_end() == "> typed early")
+            },
+        )
+        .unwrap();
+    std::io::Write::write_all(&mut release_check, b"\n").unwrap();
+    wait_for_claude_code_login_complete(&mut harness);
 }
 
 // Covers: first-time /login claude-code cancel must not start the claude binary

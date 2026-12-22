@@ -527,7 +527,10 @@ pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitRec
     );
     // After the probe, before the event reader takes stdin.
     let claimed = match screen {
-        TerminalScreen::Main => synced_backend::claim_main_screen(&mut terminal),
+        TerminalScreen::Main => {
+            let cursor = terminal.get_cursor_position().ok();
+            synced_backend::claim_main_screen(&mut terminal, cursor)
+        }
         TerminalScreen::Alternate => Ok(()),
     };
     Theme::initialize_palette(probe.palette);

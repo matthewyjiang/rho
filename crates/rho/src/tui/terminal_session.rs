@@ -1,4 +1,4 @@
-use std::{future::Future, io};
+use std::{collections::VecDeque, future::Future, io};
 
 use crate::tui::DefaultTerminal;
 use anyhow::{anyhow, Context};
@@ -22,6 +22,8 @@ pub(super) struct SuspendedRun<T> {
 pub(super) struct TerminalSession {
     screen: TerminalScreen,
     events: Option<TerminalEvents>,
+    /// Input read while resuming, which the event loop takes first.
+    read_ahead: VecDeque<io::Result<Event>>,
     keyboard: Option<keyboard_modes::Enabled>,
     mouse_capture_enabled: bool,
     focus_change_enabled: bool,
@@ -34,6 +36,7 @@ impl TerminalSession {
         Self {
             screen,
             events: Some(TerminalEvents::new()),
+            read_ahead: VecDeque::new(),
             // Released crossterm replaces the Windows console mode when mouse
             // capture starts. Acquire VT input afterward so it is not cleared.
             mouse_capture_enabled: acquire_mouse_capture(screen),
@@ -52,6 +55,9 @@ impl TerminalSession {
     }
 
     pub(super) async fn next_event(&mut self) -> std::io::Result<Event> {
+        if let Some(event) = self.read_ahead.pop_front() {
+            return event;
+        }
         self.events
             .as_mut()
             .expect("terminal events active")
@@ -60,6 +66,11 @@ impl TerminalSession {
     }
 
     /// Run work with exclusive ownership of the user's terminal.
+    ///
+    /// Callers return to the event loop without waiting on anything slow:
+    /// only the loop reads input, and input left unread piles up into one
+    /// read, where crossterm takes `ESC ESC` as a single Esc. An Esc followed
+    /// by a paste then types the rest of the paste's escape code as text.
     ///
     /// `handoff_status` is printed on the main screen after leaving the
     /// alternate buffer so the caller can show what the terminal is waiting on.
@@ -141,8 +152,11 @@ impl TerminalSession {
             TerminalScreen::Alternate => {}
             // Keep what the handed-off program printed, as leaving the
             // alternate screen would; the event reader is not back yet.
-            TerminalScreen::Main => crate::tui::synced_backend::claim_main_screen(&mut resumed)
-                .context("claim the main screen")?,
+            TerminalScreen::Main => {
+                let cursor = super::terminal_events::cursor_after_reader(&mut self.read_ahead);
+                crate::tui::synced_backend::claim_main_screen(&mut resumed, cursor)
+                    .context("claim the main screen")?;
+            }
         }
         *terminal = resumed;
         self.mouse_capture_enabled = acquire_mouse_capture(self.screen);
