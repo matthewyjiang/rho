@@ -66,6 +66,8 @@ impl ShellService for Machine {
             environment,
             columns: columns.get(),
             rows: rows.get(),
+            #[cfg(unix)]
+            hangup_grace: terminal::HANGUP_GRACE,
         };
         let (terminal, handle) = blocking(move || {
             if !spawn.folder.is_dir() {
