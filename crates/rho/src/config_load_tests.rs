@@ -262,6 +262,10 @@ unload_idle_after = "90s"
 
 [forges."ghe.example.com"]
 gh = "~/bin/gh"
+
+[forges."git.example.com"]
+command = ["rho-forge-gitea", "--url", "https://git.example.com"]
+env_from_env = {{ GITEA_TOKEN = "WORK_TOKEN" }}
 "#,
         executable.display()
     ))

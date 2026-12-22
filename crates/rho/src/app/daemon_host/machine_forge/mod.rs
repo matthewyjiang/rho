@@ -3,7 +3,7 @@
 //! and fetching a forge's pictures, and the earlier check of `gh` alone.
 //! Which forge serves a host is the pull request service's to say
 //! (`ForgeRegistry`). Each call runs `gh` with the login environment, never
-//! letting it prompt, within [`FORGE_DEADLINE_SECS`] in all, and is logged
+//! letting it prompt, or the host's adapter (`pull_requests::adapter`), within [`FORGE_DEADLINE_SECS`] in all, and is logged
 //! with the pull request it names, or the scheme, host and path of a URL:
 //! never a URL's query, a comment's text or a token.
 //!
@@ -107,8 +107,8 @@ fn gh_command(program: &Path, environment: &ClientEnvironment) -> Command {
     command
 }
 
-/// Runs `call`, all of a forge call that runs `gh`, within
-/// [`FORGE_DEADLINE`]: past it, the `gh` running is killed and the call
+/// Runs `call`, all of a forge call that runs a program, within
+/// [`FORGE_DEADLINE`]: past it, the program running is killed and the call
 /// fails saying so.
 async fn within_deadline<T>(
     call: impl Future<Output = Result<T, RpcError>>,
@@ -118,7 +118,7 @@ async fn within_deadline<T>(
         Err(_) => {
             tracing::warn!(
                 deadline_secs = FORGE_DEADLINE_SECS,
-                "gh didn't answer in time, so it was killed"
+                "a forge's program didn't answer in time, so it was killed"
             );
             Err(out_of_time())
         }
@@ -128,7 +128,7 @@ async fn within_deadline<T>(
 /// What a call, or a forge of `rho/forge/list`, past [`FORGE_DEADLINE`] says.
 fn out_of_time() -> RpcError {
     failed(format!(
-        "gh didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS)."
+        "The forge didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS)."
     ))
 }
 

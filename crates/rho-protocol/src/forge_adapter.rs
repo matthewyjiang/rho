@@ -1,6 +1,5 @@
 //! The JSON a forge adapter speaks to rho: a program that connects a source
 //! control forge, such as Gitea or GitLab, by wrapping its API or its CLI.
-//! No released rho runs adapters yet.
 //!
 //! rho runs one process per call, `<command> <verb>`, writes one request to
 //! its stdin and reads one answer from its stdout:

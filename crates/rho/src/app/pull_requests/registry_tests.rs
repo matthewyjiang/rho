@@ -10,7 +10,7 @@ use rho_protocol::{methods::ForgeSource, PullRequestTrouble};
 use rho_sdk::SessionId;
 use tempfile::TempDir;
 
-use super::{ForgeRegistry, ReadForges};
+use super::{ForgeRegistry, ReadForges, Runs};
 use crate::{
     app::pull_requests::{
         checkout::{resolve, Worktree},
@@ -170,7 +170,10 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
         async move {
             let signed_in = || future::ready(Ok::<_, &str>(signed_in));
             let served = forges.serving(host, signed_in).await.unwrap()?;
-            Some((served.source, served.program))
+            match served.runs {
+                Runs::Gh(program) => Some((served.source, program)),
+                Runs::Adapter(_) => None,
+            }
         }
     };
     let gh = ForgeProgram::gh;

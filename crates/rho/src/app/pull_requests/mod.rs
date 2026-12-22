@@ -3,7 +3,9 @@
 //! - [`model`]: what a PR is, and what one batched read asks and answers.
 //! - [`gh_query`]: the GraphQL query for a read, and its parser.
 //! - [`gh`]: the [`gh::Forge`] seam and `GhCli`, which runs `gh` for it.
+//! - [`adapter`]: programs that connect other forges, run as another one.
 //! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
+//! - [`target`]: which pull request a text names.
 //! - [`watch`]: the pure evaluator of one watch against one read.
 //! - [`news`]: news as the model reads it and as clients show it.
 //! - [`record`]: what the daemon keeps for one session: links, watches, news.
@@ -22,6 +24,7 @@
 //! clients, which list and show a session's pull requests.
 
 // The daemon resolves each session's checkout as a client asks.
+pub(crate) mod adapter;
 pub(crate) mod checkout;
 mod due;
 mod gh;
@@ -38,6 +41,7 @@ mod registry;
 mod service;
 mod state;
 mod store;
+mod target;
 #[cfg(test)]
 mod test_forge;
 mod watch;
@@ -50,15 +54,16 @@ pub(crate) use self::{
         GH_TOKEN_DEADLINE,
     },
     inbox::{
-        resolve_pull_request, CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch,
-        PullRequestError, PullRequestInbox, Unlinked, Unwatched, Watched,
+        CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch, PullRequestError,
+        PullRequestInbox, Unlinked, Unwatched, Watched,
     },
-    model::{Mergeable, PrState, Rollup, GITHUB},
+    model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,
-    registry::{no_forge, ForgeRegistry, ReadForges, Served},
+    registry::{no_forge, ForgeRegistry, ReadForges, Runs, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
+    target::{adapter_url as url_on_adapter, Named},
 };
 #[cfg(test)]
 pub(crate) use test_forge::ScriptedForge;

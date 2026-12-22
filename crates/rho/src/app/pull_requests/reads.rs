@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
+    adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
     gh_query,
     model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
@@ -76,7 +77,18 @@ pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, re
         match reader.read(&plan).await {
             Ok(batch) => reads.extend(answer(&plan, batch)),
             Err(error) => {
-                tracing::warn!(host, %error, "could not read pull requests");
+                match &error {
+                    // Its message may hold what the adapter said.
+                    ReadError::Adapter(AdapterFailed { kind, .. }) => {
+                        tracing::warn!(host, error = %kind, "could not read pull requests");
+                    }
+                    ReadError::NotInstalled(_)
+                    | ReadError::SignedOut(_)
+                    | ReadError::NoForge(_)
+                    | ReadError::Failed(_) => {
+                        tracing::warn!(host, %error, "could not read pull requests");
+                    }
+                }
                 for branch in &plan.branches {
                     let failed = Err(Trouble::Failed(error.clone()));
                     reads.branches.insert(branch.clone(), failed);
@@ -134,6 +146,8 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         links,
         details,
         missing,
+        failed_branches,
+        failed_prs,
     } = batch;
     let refused = |repo: &RepoId| {
         missing
@@ -163,6 +177,9 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         }
         reads.branches.insert(branch.clone(), answered);
     }
+    for (branch, error) in failed_branches {
+        reads.branches.insert(branch, Err(trouble(error)));
+    }
     let mut answered: HashMap<PrId, Read> = HashMap::new();
     for (pr, found) in links {
         let read = match found {
@@ -176,6 +193,13 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
             || Read::Refused(no_such(&pr)),
             |detail| Read::Detail(Box::new(detail)),
         );
+        answered.insert(pr, read);
+    }
+    for (pr, error) in failed_prs {
+        let read = match trouble(error) {
+            Trouble::Refused(why) => Read::Refused(why),
+            Trouble::Failed(error) => Read::Failed(error),
+        };
         answered.insert(pr, read);
     }
     let mut asked = HashSet::new();
@@ -192,6 +216,18 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         reads.prs.insert(pr.clone(), read);
     }
     reads
+}
+
+/// Why one branch or PR failed alone. An adapter that says there is no such
+/// thing answered, as `gh` does without it.
+fn trouble(error: ReadError) -> Trouble {
+    match error {
+        ReadError::Adapter(AdapterFailed {
+            kind: FailedAs::NotFound,
+            message,
+        }) => Trouble::Refused(message),
+        error => Trouble::Failed(error),
+    }
 }
 
 fn no_such(pr: &PrId) -> String {

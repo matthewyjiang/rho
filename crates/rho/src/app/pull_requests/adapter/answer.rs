@@ -1,0 +1,330 @@
+//! An adapter's answers as the pull request service's model, and the rules
+//! of the format that no type holds. An error says what is wrong with the
+//! answer, for the person who wrote the adapter.
+
+use rho_protocol::{
+    forge_adapter::{self as format, ActionKind, Description, OptionalVerb, OrLater},
+    methods::PullRequestActionKind,
+};
+
+use crate::app::pull_requests::model::{
+    ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
+    PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+};
+
+/// The login rho shows for a deleted account, as GitHub does.
+const NO_ACCOUNT: &str = "ghost";
+
+/// What rho calls the one check that stands for all of a pull request's,
+/// when an adapter says how they stand and lists none.
+const ALL_CHECKS: &str = "all checks";
+
+/// What an adapter can do, of what this rho knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Offers {
+    /// The forge's name.
+    pub(crate) name: String,
+    pub(crate) detail: bool,
+    pub(crate) status: bool,
+    /// Without `merge` when there is no `detail`, which says how a
+    /// repository lets one merge.
+    pub(crate) actions: Vec<PullRequestActionKind>,
+}
+
+impl From<Description> for Offers {
+    fn from(description: Description) -> Self {
+        let has = |verb| description.verbs.contains(&OrLater::Known(verb));
+        let detail = has(OptionalVerb::Detail);
+        let kinds = [
+            (ActionKind::Comment, PullRequestActionKind::Comment),
+            (ActionKind::Ready, PullRequestActionKind::Ready),
+            (ActionKind::Draft, PullRequestActionKind::Draft),
+            (ActionKind::Merge, PullRequestActionKind::Merge),
+        ];
+        let actions = kinds
+            .into_iter()
+            .filter(|(kind, _)| description.actions.contains(&OrLater::Known(*kind)))
+            .filter(|(kind, _)| detail || *kind != ActionKind::Merge)
+            .map(|(_, action)| action)
+            .collect();
+        Self {
+            detail,
+            status: has(OptionalVerb::Status),
+            actions,
+            name: description.name,
+        }
+    }
+}
+
+impl Offers {
+    pub(crate) fn merges(&self) -> bool {
+        self.actions.contains(&PullRequestActionKind::Merge)
+    }
+}
+
+/// Which pull request an answer must be about.
+#[derive(Clone, Copy)]
+pub(crate) enum About<'a> {
+    /// The one asked for.
+    This(&'a PrId),
+    /// Any on this host, as the one a branch has.
+    AnyOn(&'a str),
+}
+
+pub(crate) fn summary(
+    about: About<'_>,
+    answer: format::Summary,
+    offers: &Offers,
+) -> Result<PrSummary, String> {
+    let host = match about {
+        About::This(pr) => pr.repo.host.as_str(),
+        About::AnyOn(host) => host,
+    };
+    let id = PrId {
+        repo: RepoId {
+            host: host.to_owned(),
+            owner: answer.repo.owner,
+            name: answer.repo.name,
+        },
+        number: answer.number,
+    };
+    if let About::This(pr) = about {
+        if id != *pr {
+            return Err(format!("it is about {id}, and rho asked for {pr}"));
+        }
+    }
+    let state = match answer.state {
+        format::PullRequestState::Open => PrState::Open,
+        format::PullRequestState::Draft => PrState::Draft,
+        format::PullRequestState::Merged => PrState::Merged,
+        format::PullRequestState::Closed => PrState::Closed,
+        _ => return Err("`state`: rho doesn't know that state".to_owned()),
+    };
+    let open = matches!(state, PrState::Open | PrState::Draft);
+    if open && offers.merges() && answer.head_oid.is_none() {
+        return Err(
+            "`head_oid`: missing, and an adapter that can merge gives it for every open pull request"
+                .to_owned(),
+        );
+    }
+    Ok(PrSummary {
+        id,
+        title: answer.title,
+        url: answer.url.into(),
+        state,
+        change: ChangeKey {
+            updated_at: answer.updated_at.map(String::from).unwrap_or_default(),
+            head_oid: answer.head_oid.map(String::from).unwrap_or_default(),
+            rollup: rollup(answer.rollup),
+        },
+        opened_at: answer.opened_at.map(|at| at.unix_seconds()),
+        merged_at: answer.merged_at.map(|at| at.unix_seconds()),
+    })
+}
+
+fn rollup(rollup: Option<format::Rollup>) -> Rollup {
+    match rollup {
+        Some(format::Rollup::None) => Rollup::None,
+        Some(format::Rollup::Pending) => Rollup::Pending,
+        Some(format::Rollup::Passing) => Rollup::Passing,
+        Some(format::Rollup::Failing) => Rollup::Failing,
+        None | Some(_) => Rollup::Unsaid,
+    }
+}
+
+/// The detail of the pull request `summary` is about, for an adapter that
+/// has no `detail`.
+pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
+    let checks = Checks::new(Vec::new(), None, &summary);
+    PrDetail {
+        summary,
+        author: String::new(),
+        head: String::new(),
+        base: String::new(),
+        body: String::new(),
+        additions: None,
+        deletions: None,
+        changed_files: None,
+        review: Review::Unsaid,
+        checks: checks.listed,
+        checks_total: checks.total,
+        queued_workflows: checks.to_come,
+        unread_suites: 0,
+        posts: Vec::new(),
+        older_posts: 0,
+        threads: Vec::new(),
+        older_threads: 0,
+        mergeable: Mergeable::Unknown,
+        merge_methods: Vec::new(),
+        viewer: None,
+        merged_by: None,
+        merge_commit: None,
+        actions: offers.actions.clone(),
+    }
+}
+
+pub(crate) fn detail(
+    pr: &PrId,
+    answer: format::Detail,
+    offers: &Offers,
+) -> Result<PrDetail, String> {
+    let summary = summary(About::This(pr), answer.summary, offers)?;
+    let checks = answer.checks.into_iter().map(check).collect();
+    let checks = Checks::new(checks, answer.checks_total, &summary);
+    let page = summary.url.clone();
+    let post = |answer| post(answer, &page);
+    Ok(PrDetail {
+        author: answer.author.unwrap_or_default(),
+        head: answer.head.unwrap_or_default(),
+        base: answer.base.unwrap_or_default(),
+        body: answer.body,
+        additions: answer.additions,
+        deletions: answer.deletions,
+        changed_files: answer.changed_files,
+        review: match answer.review {
+            Some(format::Review::None) => Review::None,
+            Some(format::Review::Required) => Review::Required,
+            Some(format::Review::ChangesRequested) => Review::ChangesRequested,
+            Some(format::Review::Approved) => Review::Approved,
+            None | Some(_) => Review::Unsaid,
+        },
+        checks: checks.listed,
+        checks_total: checks.total,
+        queued_workflows: checks.to_come,
+        unread_suites: 0,
+        posts: answer.posts.into_iter().map(post).collect(),
+        older_posts: answer.older_posts,
+        threads: answer
+            .threads
+            .into_iter()
+            .map(|thread| Thread {
+                id: thread.id,
+                path: thread.path,
+                line: thread.line,
+                state: match thread.state {
+                    format::ThreadState::Outdated => ThreadState::Outdated,
+                    format::ThreadState::Resolved => ThreadState::Resolved,
+                    _ => ThreadState::Open,
+                },
+                comments: thread.comments.into_iter().map(post).collect(),
+                more_comments: thread.more_comments,
+            })
+            .collect(),
+        older_threads: answer.older_threads,
+        mergeable: match answer.mergeable {
+            format::Mergeable::Clean => Mergeable::Yes,
+            format::Mergeable::Conflicting => Mergeable::Conflicting,
+            _ => Mergeable::Unknown,
+        },
+        merge_methods: answer
+            .merge_methods
+            .into_iter()
+            .filter_map(|method| match method {
+                OrLater::Known(format::MergeMethod::Merge) => Some(MergeMethod::Merge),
+                OrLater::Known(format::MergeMethod::Squash) => Some(MergeMethod::Squash),
+                OrLater::Known(format::MergeMethod::Rebase) => Some(MergeMethod::Rebase),
+                OrLater::Known(_) | OrLater::Later(_) => None,
+            })
+            .collect(),
+        viewer: answer.viewer,
+        merged_by: answer.merged_by,
+        merge_commit: answer.merge_commit.map(String::from),
+        actions: offers.actions.clone(),
+        summary,
+    })
+}
+
+/// A pull request's checks as the service judges them.
+struct Checks {
+    /// Those that need a look first.
+    listed: Vec<CheckRun>,
+    total: u32,
+    /// Counted as [`PrDetail::queued_workflows`]: checks no list names yet.
+    to_come: u32,
+}
+
+impl Checks {
+    /// Makes `listed`, of `total` when the adapter says, agree with the
+    /// rollup of `summary`: checks it says are pending are never read as
+    /// all passed, and with none listed one check stands for them all.
+    fn new(mut listed: Vec<CheckRun>, total: Option<u32>, summary: &PrSummary) -> Self {
+        let rollup = summary.change.rollup;
+        if listed.is_empty() {
+            let status = match rollup {
+                Rollup::None | Rollup::Unsaid => {
+                    return Self {
+                        listed,
+                        total: total.unwrap_or_default(),
+                        to_come: 0,
+                    }
+                }
+                Rollup::Pending => CheckStatus::Pending,
+                Rollup::Passing => CheckStatus::Passed,
+                Rollup::Failing => CheckStatus::Failed,
+            };
+            return Self {
+                listed: vec![CheckRun {
+                    name: ALL_CHECKS.to_owned(),
+                    workflow: None,
+                    status,
+                    url: Some(summary.url.clone()),
+                    required: None,
+                }],
+                total: 1,
+                to_come: 0,
+            };
+        }
+        // What needs a look first, as the service lists them.
+        listed.sort_by_key(|check| check.status);
+        let running = listed
+            .iter()
+            .any(|check| matches!(check.status, CheckStatus::Running | CheckStatus::Pending));
+        Self {
+            total: total.unwrap_or_default().max(count(listed.len())),
+            to_come: u32::from(rollup == Rollup::Pending && !running),
+            listed,
+        }
+    }
+}
+
+fn count(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
+}
+
+fn check(answer: format::Check) -> CheckRun {
+    CheckRun {
+        name: answer.name,
+        workflow: answer.workflow,
+        status: match answer.status {
+            format::CheckStatus::Failed => CheckStatus::Failed,
+            format::CheckStatus::Running => CheckStatus::Running,
+            format::CheckStatus::Cancelled => CheckStatus::Cancelled,
+            format::CheckStatus::Passed => CheckStatus::Passed,
+            format::CheckStatus::Neutral => CheckStatus::Neutral,
+            format::CheckStatus::Skipped => CheckStatus::Skipped,
+            _ => CheckStatus::Pending,
+        },
+        url: answer.url.map(String::from),
+        required: answer.required,
+    }
+}
+
+/// `answer`, showing at the pull request's `page` when it names no place of
+/// its own.
+fn post(answer: format::Post, page: &str) -> Post {
+    Post {
+        id: answer.id,
+        author: answer.author.unwrap_or_else(|| NO_ACCOUNT.to_owned()),
+        author_association: answer.author_association,
+        avatar_url: answer.avatar_url.map(String::from),
+        at: answer.at.unix_seconds(),
+        body: answer.body,
+        verdict: answer.verdict.map(|verdict| match verdict {
+            format::Verdict::Approved => Verdict::Approved,
+            format::Verdict::ChangesRequested => Verdict::ChangesRequested,
+            format::Verdict::Dismissed => Verdict::Dismissed,
+            _ => Verdict::Commented,
+        }),
+        url: answer.url.map_or_else(|| page.to_owned(), String::from),
+    }
+}

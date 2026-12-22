@@ -141,6 +141,11 @@ fn a_refused_change_names_its_entry_and_applies_nothing() {
         ),
         (
             EditableTable::Forges,
+            put("github.com", json!({"command": ["rho-forge-gitea"]})),
+            "forges.\"github.com\"",
+        ),
+        (
+            EditableTable::Forges,
             remove("ghe.example.com"),
             "forges.\"ghe.example.com\"",
         ),

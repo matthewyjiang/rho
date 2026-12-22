@@ -8,7 +8,7 @@ use std::{
 };
 
 use super::{
-    gh::{Forge, ReadError},
+    gh::{Forge, ReadError, GH_ACTIONS},
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod,
         Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
@@ -96,9 +96,9 @@ impl ScriptedForge {
             head: "feature".into(),
             base: "main".into(),
             body: String::new(),
-            additions: 1,
-            deletions: 1,
-            changed_files: 1,
+            additions: Some(1),
+            deletions: Some(1),
+            changed_files: Some(1),
             review: Review::None,
             checks_total: u32::try_from(checks.len()).expect("a few checks"),
             queued_workflows: 0,
@@ -113,6 +113,7 @@ impl ScriptedForge {
             viewer: Some("me".into()),
             merged_by: None,
             merge_commit: None,
+            actions: GH_ACTIONS.to_vec(),
         });
     }
 
@@ -225,6 +226,8 @@ impl ScriptedForge {
             links,
             details,
             missing: Vec::new(),
+            failed_branches: Vec::new(),
+            failed_prs: Vec::new(),
         })
     }
 }

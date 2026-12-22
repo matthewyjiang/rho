@@ -116,9 +116,9 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         head: "feature".into(),
         base: "main".into(),
         body: String::new(),
-        additions: 1,
-        deletions: 1,
-        changed_files: 1,
+        additions: Some(1),
+        deletions: Some(1),
+        changed_files: Some(1),
         review: Review::None,
         checks: vec![check("ci", ci)],
         checks_total: 1,
@@ -133,6 +133,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
         viewer: Some("me".into()),
         merged_by: None,
         merge_commit: None,
+        actions: Vec::new(),
     }
 }
 
@@ -838,6 +839,7 @@ async fn watching_again_keeps_the_watch_as_it_was() {
         },
         gate: Gate::All,
         gate_checks: 1,
+        rollup: Rollup::Pending,
         mergeable: Mergeable::Yes,
         comments: 0,
         unresolved_threads: 0,

@@ -226,6 +226,24 @@ impl SessionRecord {
         kept
     }
 
+    /// Takes the URL a read gave each linked pull request, `None` for one
+    /// not read, in place of the one the person named it by, which rho may
+    /// have had to make up. A URL of the form every GitHub host has
+    /// ([`PrId::url`]) stands as it is. Whether any changed.
+    pub(crate) fn keep_urls<'a>(&mut self, read: impl Fn(&PrId) -> Option<&'a str>) -> bool {
+        let mut changed = false;
+        for link in &mut self.links {
+            let Some(url) = read(&link.pr) else {
+                continue;
+            };
+            if link.url != url && link.url != link.pr.url() {
+                link.url = url.to_owned();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Whether every linked pull request the session's work waits on has
     /// merged, and one has: the session's work on them is over. A pull
     /// request of the session's branch that closed without merging does

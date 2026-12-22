@@ -73,9 +73,9 @@ fn quiet(number: u32) -> PrDetail {
         head: "feature".into(),
         base: "main".into(),
         body: String::new(),
-        additions: 1,
-        deletions: 1,
-        changed_files: 1,
+        additions: Some(1),
+        deletions: Some(1),
+        changed_files: Some(1),
         review: Review::None,
         checks: vec![CheckRun {
             name: "ci".into(),
@@ -96,6 +96,7 @@ fn quiet(number: u32) -> PrDetail {
         viewer: Some("me".into()),
         merged_by: None,
         merge_commit: None,
+        actions: Vec::new(),
     }
 }
 

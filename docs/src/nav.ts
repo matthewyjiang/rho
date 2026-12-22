@@ -116,6 +116,7 @@ const docsSidebar: Group[] = [
       { label: 'RTK', link: '/integrations/rtk' },
       { label: 'Model Context Protocol', link: '/integrations/mcp' },
       { label: 'OpenAPI', link: '/integrations/openapi' },
+      { label: 'Forge adapters', link: '/integrations/forge-adapters' },
       {
         label: 'Agent Client Protocol',
         collapsed: true,

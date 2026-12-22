@@ -328,8 +328,12 @@ impl Shared {
                 let summary = snapshot.summary.as_ref()?;
                 Some((Stood::from(summary.state), snapshot.read_at?))
             });
+            let named = entry.record.keep_urls(|pr| {
+                let summary = snapshots.get(pr)?.summary.as_ref()?;
+                Some(summary.url.as_str())
+            });
             let linked_merged = merged_on_branch.get(session).copied();
-            if changed || has_news || standing.changed || linked_merged.is_some() {
+            if changed || has_news || standing.changed || named || linked_merged.is_some() {
                 // A failed save is logged; the news stays queued in memory.
                 let _ = self.save(session, &entry.record);
             }
@@ -578,8 +582,8 @@ fn evaluate(
             let pushed = link
                 .told_head
                 .as_ref()
-                .is_some_and(|told| Some(told) != head.as_ref());
-            link.told_head.clone_from(&head);
+                .is_some_and(|told| head.as_ref().is_some_and(|head| head != told));
+            link.told_head = head.clone().or(link.told_head.take());
             let checks = match read {
                 Read::Detail(detail) => Some(CheckTally::of(detail)),
                 Read::Summary(_) | Read::Refused(_) | Read::Failed(_) => None,

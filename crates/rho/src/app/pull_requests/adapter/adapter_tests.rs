@@ -1,0 +1,575 @@
+use std::{
+    collections::HashMap,
+    fs::OpenOptions,
+    io::{BufRead as _, BufReader},
+    sync::{Arc, Mutex},
+};
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    forge_adapter::{read_detail, read_summary},
+    methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
+    ClientEnvironment, PullRequestDetail, PullRequestReview, PullRequestRollup, PullRequestTrouble,
+};
+use rho_sdk::SessionId;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+use super::{
+    answer::{detail, detail_of, summary, About, Offers},
+    run::{AdapterFailed, FailedAs, ANSWER_MAX_BYTES, CALL_DEADLINE},
+    *,
+};
+use crate::{
+    app::{
+        pull_requests::{
+            gh::{Forge as _, ReadError},
+            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, RepoId},
+            record::LinkOrigin,
+            registry::ForgeRegistry,
+            service::{Detailed, PullRequests},
+        },
+        user_login::UserLogin,
+    },
+    config::{ForgeConfig, ForgesConfig},
+    executable::write_program,
+    git::test_git::git,
+    process_tree::process_is_running,
+};
+
+const HOST: &str = "git.example.com";
+const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
+const PUSHED: &str = "0123456789abcdef0123456789abcdef01234567";
+/// In unix milliseconds.
+const NOW: u64 = 1_800_000_000_000;
+
+/// An adapter written in `sh`: what it does with the request in `$request`,
+/// by `$verb`. `describe` answers `offers`, and calls `$dir` its folder.
+struct Fake {
+    dir: TempDir,
+}
+
+impl Fake {
+    fn new(offers: &str, body: &str) -> Self {
+        let fake = Self {
+            dir: TempDir::new().unwrap(),
+        };
+        fake.write("adapter", offers, body);
+        fake
+    }
+
+    fn write(&self, name: &str, offers: &str, body: &str) {
+        let dir = self.dir.path().display();
+        let script = format!(
+            "#!/bin/sh\ndir='{dir}'\nrequest=$(cat)\nfor verb; do :; done\nif [ $verb = describe ]; then echo '{{\"protocol\":1,\"name\":\"Fake\"{offers}}}'; exit; fi\n{body}\n"
+        );
+        write_program(&self.dir.path().join(name), &script);
+    }
+
+    fn login(&self) -> Arc<UserLogin> {
+        let home = self.dir.path().to_str().unwrap();
+        let variables = [("HOME", home), ("PATH", "/usr/bin:/bin"), ("SECRET", "s3")];
+        let environment: ClientEnvironment = variables
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        Arc::new(UserLogin::given(environment))
+    }
+
+    /// Served as an entry whose `command` is `~/adapter` would be.
+    fn forge(&self) -> ExternalForge {
+        self.forge_of(json!({ "command": ["~/adapter"] }))
+    }
+
+    fn forge_of(&self, entry: Value) -> ExternalForge {
+        let ForgeConfig::Adapter(config) = serde_json::from_value(entry).unwrap() else {
+            panic!("not an adapter's entry");
+        };
+        ExternalForge::new(HOST.to_owned(), config, self.login())
+    }
+
+    /// What it wrote in its file `name`.
+    fn wrote(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(name)).unwrap()
+    }
+}
+
+fn repo() -> RepoId {
+    RepoId {
+        host: HOST.to_owned(),
+        owner: "group/sub".to_owned(),
+        name: "app".to_owned(),
+    }
+}
+
+fn pr(number: u32) -> PrId {
+    PrId {
+        repo: repo(),
+        number,
+    }
+}
+
+/// A summary of pull request `number` with `more` fields over the required
+/// ones.
+fn answer(number: u32, more: Value) -> Value {
+    let mut answer = json!({
+        "repo": { "owner": "group/sub", "name": "app" },
+        "number": number,
+        "title": "Fix login",
+        "url": format!("https://{HOST}/group/sub/app/pulls/{number}"),
+        "state": "open",
+    });
+    let fields = answer.as_object_mut().unwrap();
+    fields.extend(more.as_object().unwrap().clone());
+    answer
+}
+
+fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
+    Offers {
+        name: "Fake".to_owned(),
+        detail,
+        status: false,
+        actions: actions.to_vec(),
+    }
+}
+
+// Covers: a read asks for each branch, summary and detail on its own, a
+// nested owner included, and each failure is that one's alone, by its kind:
+// the errors the format has, one a later rho knows, stdout that isn't JSON
+// with the last line of stderr, an answer about another pull request, and
+// one with a wrong field, which it names.
+// Owner: forge adapters
+#[tokio::test]
+async fn a_read_asks_for_each_thing_and_keeps_each_failure_apart() {
+    let summary_of = |number| answer(number, json!({}));
+    let fake = Fake::new(
+        r#","verbs":["detail"]"#,
+        &format!(
+            r#"case "$verb $request" in
+branch*'"owner":"group/sub"'*fix/login*) echo '{branch}' ;;
+branch*) echo null ;;
+*'"number":1}}') echo '{ok}' ;;
+*'"number":2}}') echo '{{"error":{{"kind":"not_found","message":"No such pull request."}}}}'; exit 1 ;;
+*'"number":3}}') echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
+*'"number":4}}') echo '{{"error":{{"kind":"rate_limited","message":"Slow down."}}}}' ;;
+*'"number":5}}') echo oops; printf 'Traceback\nValueError: no\n\n' >&2; exit 1 ;;
+*'"number":6}}') echo '{ok}' ;;
+*'"number":7}}') echo '{opened}' ;;
+*'"number":8}}') exit 3 ;;
+detail*'"number":9}}') echo '{detail}' ;;
+esac"#,
+            branch = summary_of(1),
+            ok = summary_of(1),
+            opened = answer(7, json!({ "state": "opened" })),
+            detail = answer(9, json!({ "author": "ana" })),
+        ),
+    );
+    let branch = |name: &str| BranchId {
+        repo: repo(),
+        branch: name.to_owned(),
+    };
+    let plan = FetchPlan {
+        branches: vec![branch("fix/login"), branch("none")],
+        links: (1..=8).map(pr).collect(),
+        details: vec![pr(9)],
+    };
+
+    let batch = fake.forge().read(HOST, &plan).await.unwrap();
+
+    let branches: HashMap<String, Option<PrId>> = batch
+        .branches
+        .into_iter()
+        .map(|(branch, found)| match found {
+            Found::Pr(summary) => (branch.branch, Some(summary.id)),
+            Found::None | Found::OnlyForks(_) => (branch.branch, None),
+        })
+        .collect();
+    let expected = [("fix/login", Some(pr(1))), ("none", None)];
+    assert_eq!(
+        branches,
+        expected
+            .map(|(name, found)| (name.to_owned(), found))
+            .into()
+    );
+    let linked: Vec<PrId> = batch.links.into_iter().map(|(pr, _)| pr).collect();
+    assert_eq!(linked, [pr(1)]);
+    let authors: Vec<_> = batch
+        .details
+        .into_iter()
+        .map(|(pr, detail)| (pr, detail.unwrap().author))
+        .collect();
+    assert_eq!(authors, [(pr(9), "ana".to_owned())]);
+    assert_eq!(batch.failed_branches, []);
+    let mut failed: Vec<(u32, FailedAs, String)> = batch
+        .failed_prs
+        .into_iter()
+        .map(|(pr, error)| match error {
+            ReadError::Adapter(AdapterFailed { kind, message }) => (pr.number, kind, message),
+            error => panic!("{error:?}"),
+        })
+        .collect();
+    failed.sort_by_key(|(number, ..)| *number);
+    let wrong_field = failed.remove(5);
+    assert_eq!((wrong_field.0, wrong_field.1), (7, FailedAs::BadAnswer));
+    assert!(wrong_field.2.contains("`state`"), "{}", wrong_field.2);
+    let expected = [
+        (2, FailedAs::NotFound, "No such pull request."),
+        (3, FailedAs::SignedOut, "Set TOKEN."),
+        (4, FailedAs::Failed, "Slow down."),
+        (5, FailedAs::Failed, "ValueError: no"),
+        (
+            6,
+            FailedAs::BadAnswer,
+            "The adapter's summary answer is wrong: it is about group/sub/app#1, and rho asked for group/sub/app#6",
+        ),
+        (
+            8,
+            FailedAs::Failed,
+            "The adapter's summary exited with status 3 and didn't say why.",
+        ),
+    ];
+    assert_eq!(
+        failed,
+        expected.map(|(number, kind, message)| (number, kind, message.to_owned()))
+    );
+}
+
+// Covers: calls that hang are ended at the deadline with everything they
+// started, and while none came back the rest of the read fails without a
+// call, so a forge that is down holds up its host for one deadline.
+// Owner: forge adapters
+#[tokio::test]
+async fn hung_calls_are_killed_and_end_the_read() {
+    // Each starts a child, names it on the pipe, and waits for it.
+    let fake = Fake::new("", "sleep 1000 & echo $! > \"$dir/pids\"\nwait");
+    let pipe = fake.dir.path().join("pids");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    // Open to write too, so it never reads as ended between two writers.
+    let pids = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&pipe)
+        .unwrap();
+    let forge = fake.forge();
+    let plan = FetchPlan {
+        links: (1..=10).map(pr).collect(),
+        ..FetchPlan::default()
+    };
+
+    let started = tokio::task::spawn_blocking(move || {
+        let lines = BufReader::new(pids).lines().take(external::CALLS_AT_ONCE);
+        lines
+            .map(|pid| pid.unwrap().parse().unwrap())
+            .collect::<Vec<i32>>()
+    });
+    let hung = async {
+        let pids = started.await.unwrap();
+        tokio::time::pause();
+        tokio::time::advance(CALL_DEADLINE).await;
+        tokio::time::resume();
+        pids
+    };
+    let (batch, pids) = tokio::join!(forge.read(HOST, &plan), hung);
+
+    let failed = batch.unwrap().failed_prs;
+    let late = failed.iter().filter(|(_, error)| {
+        matches!(error, ReadError::Adapter(failed) if failed.kind == FailedAs::TimedOut)
+    });
+    assert_eq!((late.count(), failed.len()), (10, 10));
+    // Killed already; the kernel may take a moment to say so.
+    while pids.iter().any(|pid| process_is_running(*pid)) {
+        tokio::task::yield_now().await;
+    }
+}
+
+// Covers: an adapter runs in the home with only the base variables and those
+// its entry names, under the names it gives them, its arguments before the
+// verb and never through a shell; an entry whose program or variable is
+// missing says which; and an answer over the limit names it.
+// Owner: forge adapters
+#[tokio::test]
+async fn an_adapter_gets_what_its_entry_names_and_nothing_else() {
+    let fake = Fake::new(
+        "",
+        r#"[ "$1" = flood ] && exec head -c 9000000 /dev/zero
+printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
+    );
+    let plan = FetchPlan {
+        branches: vec![BranchId {
+            repo: repo(),
+            branch: "main".to_owned(),
+        }],
+        ..FetchPlan::default()
+    };
+    let command = |arg: &str, source: &str| json!({ "command": ["~/adapter", arg], "env_from_env": { "TOKEN": source } });
+
+    let forge = fake.forge_of(command("$(id) *", "SECRET"));
+    let batch = forge.read(HOST, &plan).await.unwrap();
+    assert_eq!(batch.failed_branches, []);
+    let home = std::fs::canonicalize(fake.dir.path()).unwrap();
+    assert_eq!(
+        fake.wrote("ran"),
+        format!("s3|unset|{}|$(id) *|branch|", home.display())
+    );
+
+    for (entry, kind, names) in [
+        (command("", "ABSENT"), FailedAs::NoVariable, "ABSENT"),
+        (
+            json!({ "command": ["no-such-adapter"] }),
+            FailedAs::NoProgram,
+            "no-such-adapter",
+        ),
+    ] {
+        match fake.forge_of(entry).read(HOST, &plan).await {
+            Err(ReadError::Adapter(failed)) => {
+                assert_eq!(failed.kind, kind);
+                assert!(failed.message.contains(names), "{}", failed.message);
+            }
+            read => panic!("{read:?}"),
+        }
+    }
+
+    let flood = fake.forge_of(command("flood", "SECRET"));
+    let failed = flood.read(HOST, &plan).await.unwrap().failed_branches;
+    let [(_, ReadError::Adapter(failed))] = &failed[..] else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(failed.kind, FailedAs::BadAnswer);
+    let limit = ANSWER_MAX_BYTES.to_string();
+    assert!(failed.message.contains(&limit), "{}", failed.message);
+}
+
+// Covers: a merge reads the summary again and runs `act` only while the head
+// is the commit the person saw, whatever the case of its hex, passing that
+// commit on; a head that moved, a pull request merged already and an action
+// the adapter doesn't list never reach `act`; and an error with exit 0 is a
+// failure.
+// Owner: forge adapters
+#[tokio::test]
+async fn a_merge_runs_only_at_the_commit_the_person_saw() {
+    let state = |number, more| answer(number, more).to_string();
+    let fake = Fake::new(
+        r#","verbs":["detail"],"actions":["merge","ready"]"#,
+        &format!(
+            r#"case "$verb $request" in
+act*'"number":4,'*) echo '{{"error":{{"kind":"failed","message":"Head changed."}}}}' ;;
+act*) printf %s "$request" > "$dir/acted"; echo '{{}}' ;;
+*'"number":1}}') echo '{open}' ;;
+*'"number":2}}') echo '{moved}' ;;
+*'"number":3}}') echo '{merged}' ;;
+esac"#,
+            open = state(1, json!({ "head_oid": HEAD })),
+            moved = state(2, json!({ "head_oid": PUSHED })),
+            merged = state(3, json!({ "state": "merged", "head_oid": HEAD })),
+        ),
+    );
+    let forge = fake.forge();
+    let merge = || ForgePullRequestAction::Merge {
+        method: PullRequestMergeMethod::Squash,
+        head_oid: HEAD.to_ascii_uppercase(),
+    };
+
+    let comment = ForgePullRequestAction::Comment { body: "hi".into() };
+    for (number, action, says) in [
+        (2, merge(), "0123456"),
+        (3, merge(), "merged already"),
+        (1, comment, "doesn't do that"),
+        (4, ForgePullRequestAction::Ready, "Head changed."),
+    ] {
+        let refused = forge.act(&pr(number), action).await.unwrap_err();
+        assert!(refused.message.contains(says), "{}", refused.message);
+        assert!(!fake.dir.path().join("acted").exists(), "{says}");
+    }
+
+    forge.act(&pr(1), merge()).await.unwrap();
+    let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
+    let expected = json!({
+        "host": HOST,
+        "repo": { "owner": "group/sub", "name": "app" },
+        "number": 1,
+        "action": { "kind": "merge", "method": "squash", "head_oid": HEAD.to_ascii_uppercase() },
+    });
+    assert_eq!(acted, expected);
+}
+
+// Covers: an adapter that can merge must give an open pull request's head,
+// which one that can't, or a merged pull request, may leave out.
+// Owner: forge adapters
+#[test]
+fn an_adapter_that_merges_gives_every_open_head() {
+    let merge = &[PullRequestActionKind::Merge][..];
+    for (actions, more, reads) in [
+        (merge, json!({}), false),
+        (merge, json!({ "state": "draft" }), false),
+        (merge, json!({ "head_oid": HEAD }), true),
+        (merge, json!({ "state": "merged" }), true),
+        (&[], json!({}), true),
+    ] {
+        let read = read_summary(answer(1, more.clone()).to_string().as_bytes()).unwrap();
+        let read = summary(About::This(&pr(1)), read, &offers(true, actions));
+        assert_eq!(read.is_ok(), reads, "{actions:?} {more}: {read:?}");
+    }
+}
+
+// Covers: checks agree with the rollup: with none listed, one check stands
+// for all of them; pending checks no list names are still to come, so listed
+// ones that all passed are never told as all; and an adapter that says
+// nothing about checks has none, without saying there are none.
+// Owner: forge adapters
+#[test]
+fn checks_never_read_better_than_the_rollup() {
+    let passed = json!([{ "name": "test", "status": "passed" }]);
+    let cases = [
+        (json!({}), vec![], false),
+        (json!({ "rollup": "none" }), vec![], false),
+        (
+            json!({ "rollup": "passing" }),
+            vec![CheckStatus::Passed],
+            false,
+        ),
+        (
+            json!({ "rollup": "failing", "checks_total": 9 }),
+            vec![CheckStatus::Failed],
+            false,
+        ),
+        (
+            json!({ "rollup": "pending", "checks": passed }),
+            vec![CheckStatus::Passed],
+            true,
+        ),
+        (
+            json!({ "rollup": "passing", "checks": passed, "checks_total": 2 }),
+            vec![CheckStatus::Passed],
+            true,
+        ),
+        (
+            json!({ "checks": [
+                { "name": "test", "status": "passed" },
+                { "name": "lint", "status": "running" },
+            ] }),
+            vec![CheckStatus::Running, CheckStatus::Passed],
+            false,
+        ),
+    ];
+    for (more, statuses, to_come) in cases {
+        let read = read_detail(answer(1, more.clone()).to_string().as_bytes()).unwrap();
+        let read = detail(&pr(1), read, &offers(true, &[])).unwrap();
+        let listed: Vec<_> = read.checks.iter().map(|check| check.status).collect();
+        assert_eq!(
+            (listed, read.checks_to_come()),
+            (statuses, to_come),
+            "{more}"
+        );
+        if more.get("checks").is_none() {
+            // An adapter without `detail` shows the same.
+            let read = detail_of(read.summary.clone(), &offers(false, &[]));
+            let listed: Vec<_> = read.checks.iter().map(|check| check.status).collect();
+            assert_eq!(listed.len(), read.checks_total as usize, "{more}");
+        }
+    }
+}
+
+/// A workspace whose `origin` is `group/sub/app` on [`HOST`].
+fn workspace() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "--quiet", "--initial-branch=fix"]);
+    let origin = format!("git@{HOST}:group/sub/app.git");
+    git(dir.path(), &["remote", "add", "origin", &origin]);
+    dir
+}
+
+// Covers: a pull request on an adapter's host, linked by `#N`, reads
+// through the adapter and then shows the URL the adapter gave, by which a
+// client names it again; one without checks reads as unknown, never as none;
+// a signed-out adapter's own words reach the client; and an entry's edit
+// applies to the next read, what `describe` had said before included.
+// Owner: PR service
+#[tokio::test]
+async fn a_linked_pull_request_reads_through_its_hosts_adapter() {
+    let shown = answer(7, json!({}));
+    let fake = Fake::new("", &format!("echo '{shown}'"));
+    fake.write(
+        "signed-out",
+        "",
+        r#"echo '{"error":{"kind":"signed_out","message":"Set TOKEN."}}'; exit 1"#,
+    );
+    let config = |program: &str| -> ForgesConfig {
+        let text = format!("\"{HOST}\".command = [\"~/{program}\"]");
+        toml_edit::de::from_str(&text).unwrap()
+    };
+    let entries = Arc::new(Mutex::new(config("adapter")));
+    let read = Arc::clone(&entries);
+    let forges = ForgeRegistry::for_daemon(fake.login()).following(Box::new(move || {
+        Box::pin(std::future::ready(read.lock().unwrap().clone()))
+    }));
+    let service = PullRequests::open(&fake.dir.path().join("state"), forges);
+    let (session, workspace) = (SessionId::new(), workspace());
+    let inbox = service.inbox(&session, workspace.path());
+    let link = |target: String| {
+        let inbox = inbox.clone();
+        async move { inbox.link(&target, LinkOrigin::User, NOW).await.unwrap() }
+    };
+    let url = format!("https://{HOST}/group/sub/app/pulls/7");
+
+    let linked = link("#7".to_owned()).await;
+    assert_eq!((linked.pr, linked.new), (pr(7), true));
+    assert!(!link(linked.url).await.new, "its first URL names it again");
+    service.tick(NOW).await;
+
+    let view = service.view(&session, NOW);
+    let shown = &view.linked[0];
+    assert_eq!(shown.url, url);
+    assert_eq!(shown.trouble, None);
+    let summary = shown.summary.as_ref().unwrap();
+    assert_eq!(
+        (summary.title.as_str(), summary.rollup),
+        ("Fix login", PullRequestRollup::Unknown)
+    );
+    assert!(!link(url).await.new, "the adapter's URL names it too");
+
+    *entries.lock().unwrap() = config("signed-out");
+    let later = NOW + 3_600_000;
+    service.tick(later).await;
+    assert_eq!(
+        service.view(&session, later).linked[0].trouble,
+        Some(PullRequestTrouble::Failed {
+            message: "Set TOKEN.".to_owned()
+        })
+    );
+}
+
+// Covers: what an adapter leaves out reaches clients as not said, never as
+// no checks, no review or no changes; counts it gives in full are sent as
+// they are.
+// Owner: forge adapters
+#[test]
+fn what_an_adapter_leaves_out_is_sent_as_not_said() {
+    let all = json!({
+        "additions": 3, "deletions": 0, "changed_files": 1, "rollup": "none", "review": "none",
+    });
+    let (unknown, none) = (PullRequestReview::Unknown, PullRequestReview::None);
+    for (more, rollup, review, counts, incomplete) in [
+        (
+            json!({ "changed_files": 1 }),
+            PullRequestRollup::Unknown,
+            unknown,
+            (0, 0, 1),
+            true,
+        ),
+        (all, PullRequestRollup::None, none, (3, 0, 1), false),
+    ] {
+        let read = read_detail(answer(1, more).to_string().as_bytes()).unwrap();
+        let detail = detail(&pr(1), read, &offers(true, &[])).unwrap();
+        let sent = PullRequestDetail::from(&Detailed { detail, at: NOW });
+        assert_eq!(
+            (
+                sent.summary.rollup,
+                sent.review,
+                (sent.additions, sent.deletions, sent.changed_files),
+                sent.counts_incomplete,
+            ),
+            (rollup, review, counts, incomplete)
+        );
+    }
+}

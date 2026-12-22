@@ -44,9 +44,9 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         head: "feature".into(),
         base: "main".into(),
         body: String::new(),
-        additions: 1,
-        deletions: 1,
-        changed_files: 1,
+        additions: Some(1),
+        deletions: Some(1),
+        changed_files: Some(1),
         review: Review::None,
         checks_total: u32::try_from(checks.len()).unwrap(),
         queued_workflows: 0,
@@ -61,6 +61,7 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         viewer: Some("me".into()),
         merged_by: None,
         merge_commit: None,
+        actions: Vec::new(),
     }
 }
 
@@ -904,5 +905,27 @@ fn refused_reads_end_the_watch_at_the_limit() {
         evaluate(&failing(last), &read(vec![]), NOW),
         quiet(watched()),
         "a good read starts the count over"
+    );
+}
+
+// Covers: a read from an adapter that gives no head is no push: what the
+// watch knew of the head and its checks stands, so a failure told already
+// is not told again.
+// Owner: watch evaluator
+#[test]
+fn a_read_without_a_head_is_no_push() {
+    let failing = || vec![check("test", CheckStatus::Failed)];
+    let first = evaluate(&WatchState::new(0), &read(failing()), 0).next;
+    assert!(first.head_oid.is_some());
+
+    let report = evaluate(&first, &with_head(read(failing()), ""), 0);
+
+    assert_eq!(
+        report,
+        Report {
+            changes: Vec::new(),
+            next: first,
+            end: None,
+        }
     );
 }

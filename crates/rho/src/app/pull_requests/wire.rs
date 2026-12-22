@@ -7,8 +7,9 @@ use rho_protocol as wire;
 use rho_sdk::SessionId;
 
 use super::{
+    adapter::run::{AdapterFailed, FailedAs},
     checkout::Checkout,
-    gh::{ReadError, GH_ACTIONS},
+    gh::ReadError,
     model::{
         Budget, ChangeKey, CheckRun, CheckStatus, Found, MergeMethod, Mergeable, Post, PrDetail,
         PrId, PrState, PrSummary, Review, Rollup, Thread, ThreadState, Verdict,
@@ -92,6 +93,10 @@ fn branch(
             let lookup = wire::BranchLookup::NoForge;
             return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
         }
+        Checkout::DefaultBranch { branch } => {
+            let lookup = wire::BranchLookup::DefaultBranch;
+            return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
+        }
         Checkout::Branch { branch, .. } => branch,
     };
     let name = Some(branch.branch.clone());
@@ -156,8 +161,16 @@ fn trouble(
         Trouble::Failed(ReadError::NoForge(_)) => wire::PullRequestTrouble::NoForge {
             host: host.to_owned(),
         },
-        Trouble::Failed(ReadError::Failed(why)) => wire::PullRequestTrouble::Failed {
-            message: why.clone(),
+        Trouble::Failed(ReadError::Adapter(AdapterFailed {
+            kind: FailedAs::NotFound,
+            message,
+        })) => wire::PullRequestTrouble::NotFound {
+            message: message.clone(),
+        },
+        Trouble::Failed(
+            ReadError::Failed(message) | ReadError::Adapter(AdapterFailed { message, .. }),
+        ) => wire::PullRequestTrouble::Failed {
+            message: message.clone(),
         },
     })
 }
@@ -225,15 +238,18 @@ impl From<&Detailed> for wire::PullRequestDetail {
             viewer,
             merged_by,
             merge_commit,
+            actions,
         } = detail;
         let mut sent = Self::new(summary.into(), at / 1000);
         sent.author.clone_from(author);
         sent.head.clone_from(head);
         sent.base.clone_from(base);
         sent.body.clone_from(body);
-        sent.additions = *additions;
-        sent.deletions = *deletions;
-        sent.changed_files = *changed_files;
+        let counts = [additions, deletions, changed_files];
+        sent.counts_incomplete = counts.iter().any(|count| count.is_none());
+        sent.additions = additions.unwrap_or_default();
+        sent.deletions = deletions.unwrap_or_default();
+        sent.changed_files = changed_files.unwrap_or_default();
         sent.review = (*review).into();
         sent.mergeable = (*mergeable).into();
         sent.merge_methods = merge_methods.iter().map(|&method| method.into()).collect();
@@ -246,8 +262,7 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.viewer.clone_from(viewer);
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
-        // `gh` is the only forge that reads one yet.
-        sent.actions = GH_ACTIONS.to_vec();
+        sent.actions.clone_from(actions);
         sent
     }
 }
@@ -340,6 +355,7 @@ impl From<Rollup> for wire::PullRequestRollup {
             Rollup::Pending => Self::Pending,
             Rollup::Passing => Self::Passing,
             Rollup::Failing => Self::Failing,
+            Rollup::Unsaid => Self::Unknown,
         }
     }
 }
@@ -351,6 +367,7 @@ impl From<Review> for wire::PullRequestReview {
             Review::Required => Self::Required,
             Review::ChangesRequested => Self::ChangesRequested,
             Review::Approved => Self::Approved,
+            Review::Unsaid => Self::Unknown,
         }
     }
 }

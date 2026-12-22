@@ -26,6 +26,15 @@ pub struct PullRequestDetail {
     pub additions: u32,
     pub deletions: u32,
     pub changed_files: u32,
+    /// Whether the forge left out any of `additions`, `deletions` and
+    /// `changed_files`, as GitLab does the lines. The ones it left out are
+    /// 0 here, so show none of the three. Absent when it gave them all.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): make PullRequestDetail::{additions, deletions, changed_files} optional and remove counts_incomplete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_incomplete: bool,
     pub review: PullRequestReview,
     pub mergeable: PullRequestMergeable,
     /// How the repository lets the reader merge it, the reader's default
@@ -74,6 +83,7 @@ impl PullRequestDetail {
             additions: 0,
             deletions: 0,
             changed_files: 0,
+            counts_incomplete: false,
             review: PullRequestReview::None,
             mergeable: PullRequestMergeable::Undetermined,
             merge_methods: Vec::new(),

@@ -6,11 +6,8 @@
 //! program `runtime_installs.rs`'s.
 
 use std::{
-    ffi::OsString,
     future::Future,
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
 
 use rho_protocol::{
@@ -23,7 +20,6 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, RpcError, RuntimeInstallParams, RuntimeInstallResponse, ShellService,
 };
-use tokio::sync::Mutex;
 
 use super::{
     devices::Devices,
@@ -35,54 +31,23 @@ use super::{
     sessions::session_environment,
 };
 use crate::{
-    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry},
+    app::{
+        mesh::identity::ThisMachine,
+        pull_requests::ForgeRegistry,
+        user_login::{Login, UserLogin},
+    },
     claude_runtime::install::has_npm,
 };
 
-/// How long the login shell may take to print its environment.
-//
-// rho-ui gives its ssh setup, which runs the same `$SHELL -l -c env`, 30 s.
-// Here `zsh -l -c env` took 10 ms or less (5 runs), and 2.1 s over a fresh
-// ssh connection; 30 s catches a login profile that waits for input or a
-// home directory that hangs.
-pub(super) const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
-
-/// What the login shell prints before its `env`, after whatever its login
-/// files print.
-const ENV_MARKER: &str = "--rho-login-environment--";
-
-/// The variables of the daemon's own environment a login shell starts
-/// with, as one sshd or login(1) starts would: who and where the user is,
-/// and the locale. The rest of the daemon's environment, such as a
-/// session's depth or trust when an agent started the daemon, is the
-/// daemon's and never a login's. `HOME` and `SHELL` come from the passwd
-/// database, and `PATH` is the system's ([`standard_path`]).
-const LOGIN_VARIABLES: &[&str] = &[
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LC_ALL",
-    "TZ",
-    "TMPDIR",
-    "XDG_RUNTIME_DIR",
-];
-
-/// The `PATH` a login shell starts from where `/etc/environment` sets none,
-/// on Unix but macOS: the system's own folders, which login files build on.
-/// Debian's login(1) and zsh fall back to these, plus games folders.
+pub(super) use crate::app::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 #[cfg(unix)]
-const FALLBACK_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
-
-/// launchd's `PATH` for a user's processes on macOS, which the system
-/// login files' `path_helper` puts `/etc/paths` and `/etc/paths.d` before.
-#[cfg(unix)]
-const MACOS_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+pub(super) use crate::process_tree::{kill_group, signal_group};
 
 /// The daemon's machine.
 pub(super) struct Machine {
     rho_home: PathBuf,
-    /// Where the environment its calls run programs with comes from.
-    environment: Environment,
+    /// Gives the environment its calls run programs with.
+    login: std::sync::Arc<UserLogin>,
     /// How `rho/forge/fetch` reaches the web, its client made on the first
     /// fetch.
     forge_web: Web,
@@ -138,82 +103,22 @@ impl Machine {
     }
 }
 
-/// Where the environment a machine's calls run programs with comes from.
-enum Environment {
-    /// The user's login, as the passwd database names it, which sshd starts
-    /// too: an auto-started daemon's environment has no `SHELL`. The lock
-    /// keeps what its shell printed the first time a call needed it, until
-    /// the daemon restarts or [`Machine::login_environment_finding`] reads it
-    /// anew. A shell that failed fast is asked again; one that hung keeps
-    /// its fallback, so no call waits on it twice.
-    Login(Login, Mutex<Option<(ClientEnvironment, Origin)>>),
-    /// No login, as on Windows or when the lookup failed: the daemon's own.
-    Daemon,
-    /// A test's, standing for what a login shell printed.
-    #[cfg(test)]
-    Given(ClientEnvironment),
-}
-
-/// Where a machine's environment came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Origin {
-    /// The login shell printed it, so its `PATH` finds what a login's
-    /// does.
-    LoginShell,
-    /// The login shell failed fast, and this is what it starts from, or
-    /// there is no login and this is the daemon's own: a terminal may find
-    /// programs this `PATH` doesn't, and the shell is asked again next time.
-    Fallback,
-    /// The login shell hung, and this is what it starts from until the
-    /// daemon restarts: only [`Machine::login_environment_finding`] asks that
-    /// shell again.
-    Hung,
-}
-
-/// Where the user logs in, and with what.
-#[derive(Clone)]
-struct Login {
-    home: PathBuf,
-    shell: PathBuf,
-    /// The `PATH` its shell starts from ([`standard_path`]), read once.
-    path: String,
-}
-
-/// Why the login shell printed no environment.
-enum ShellFailed {
-    /// It ran past [`LOGIN_SHELL_DEADLINE`]: asking again would wait as long.
-    Hung,
-    Failed(String),
-}
-
 impl Machine {
-    /// The machine of `daemon`, whose home is `rho_home`.
+    /// The machine of `daemon`, whose home is `rho_home` and whose user logs
+    /// in as `login`.
     pub(super) fn new(
         rho_home: &Path,
         daemon: Daemon,
         uploads: super::sessions::uploads::Service,
         sessions: &std::sync::Arc<super::sessions::Sessions>,
+        login: std::sync::Arc<UserLogin>,
     ) -> Self {
-        #[cfg(unix)]
-        let login = match crate::daemon::login_account() {
-            Ok(account) => Some(Login {
-                home: account.home,
-                shell: account.shell,
-                path: standard_path(),
-            }),
-            Err(error) => {
-                tracing::warn!("host info names no login shell: {error:#}");
-                None
-            }
-        };
-        #[cfg(not(unix))]
-        let login = None;
         Self {
             uploads,
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
             forges: std::sync::Arc::clone(sessions.forges()),
-            ..Self::with_login(rho_home, login, daemon)
+            ..Self::with(rho_home, login, daemon)
         }
     }
 
@@ -229,7 +134,8 @@ impl Machine {
     /// run programs the login's `PATH` finds, as `gh`.
     #[cfg(test)]
     pub(super) fn with_environment(rho_home: &Path, environment: ClientEnvironment) -> Self {
-        Self::with(rho_home, Environment::Given(environment), Daemon::idle())
+        let login = std::sync::Arc::new(UserLogin::given(environment));
+        Self::with(rho_home, login, Daemon::idle())
     }
 
     /// [`Self::without_login`], the machine of the daemon that hosts
@@ -246,21 +152,17 @@ impl Machine {
         }
     }
 
+    #[cfg(test)]
     fn with_login(rho_home: &Path, login: Option<Login>, daemon: Daemon) -> Self {
-        let environment = match login {
-            Some(login) => Environment::Login(login, Mutex::default()),
-            None => Environment::Daemon,
-        };
-        Self::with(rho_home, environment, daemon)
+        Self::with(rho_home, std::sync::Arc::new(UserLogin::new(login)), daemon)
     }
 
-    fn with(rho_home: &Path, environment: Environment, daemon: Daemon) -> Self {
+    fn with(rho_home: &Path, login: std::sync::Arc<UserLogin>, daemon: Daemon) -> Self {
         Self {
             rho_home: rho_home.to_path_buf(),
-            environment,
             forge_web: Web::public(),
             // Its own; the daemon's machine asks the sessions'.
-            forges: std::sync::Arc::new(ForgeRegistry::for_daemon()),
+            forges: std::sync::Arc::new(ForgeRegistry::for_daemon(std::sync::Arc::clone(&login))),
             // Its own; the daemon's machine is handed the daemon's.
             runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(
                 rho_home,
@@ -275,6 +177,7 @@ impl Machine {
             sessions: Default::default(),
             made_folders: std::sync::Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             uploads: super::sessions::uploads::Service::default(),
+            login,
         }
     }
 
@@ -285,10 +188,7 @@ impl Machine {
 
     /// The user's login, if the daemon knows it.
     fn login(&self) -> Option<&Login> {
-        match &self.environment {
-            Environment::Login(login, _) => Some(login),
-            _ => None,
-        }
+        self.login.account()
     }
 
     /// The shells `rho/host/shell/*` runs.
@@ -307,11 +207,12 @@ impl Machine {
         &self.forges
     }
 
-    /// This machine, asking `forges` which forge serves a host.
+    /// This machine, with the forges whose entries `config` reads.
     #[cfg(test)]
-    pub(super) fn with_forges(self, forges: ForgeRegistry) -> Self {
+    pub(super) fn with_forges(self, config: crate::app::pull_requests::ReadForges) -> Self {
+        let forges = ForgeRegistry::for_daemon(std::sync::Arc::clone(&self.login));
         Self {
-            forges: std::sync::Arc::new(forges),
+            forges: std::sync::Arc::new(forges.following(config)),
             ..self
         }
     }
@@ -321,81 +222,19 @@ impl Machine {
         &self.forge_web
     }
 
-    /// The environment a login shell starts with: what the user's login
-    /// shell printed or, when it failed, what it would have started from.
-    /// With no login shell, the daemon's own. The `rho/fs/*`, `rho/git/*`
-    /// and `rho/forge/*` calls run git and `gh` with it, so each is the one
-    /// the user's shell would find.
+    /// The environment its calls run programs with
+    /// ([`UserLogin::environment`]). The `rho/fs/*`, `rho/git/*` and
+    /// `rho/forge/*` calls run git and `gh` with it, so each is the one the
+    /// user's shell would find.
     pub(super) async fn login_environment(&self) -> ClientEnvironment {
-        self.login_environment_and_origin().await.0
+        self.login.environment().await
     }
 
     /// [`Self::login_environment`], and where it came from.
     pub(super) async fn login_environment_and_origin(&self) -> (ClientEnvironment, Origin) {
-        let (login, read) = match &self.environment {
-            Environment::Login(login, read) => (login, read),
-            Environment::Daemon => return (ClientEnvironment::of_this_process(), Origin::Fallback),
-            #[cfg(test)]
-            Environment::Given(environment) => return (environment.clone(), Origin::LoginShell),
-        };
-        // Held while the shell runs, so calls meanwhile wait for its answer.
-        let mut read = read.lock().await;
-        if let Some(read) = &*read {
-            return read.clone();
-        }
-        let answer = read_login(login).await;
-        if answer.1 != Origin::Fallback {
-            *read = Some(answer.clone());
-        }
-        answer
+        self.login.environment_and_origin().await
     }
 
-    /// The login's environment, for a call that needs a program in it. When
-    /// `finds` misses that program in the environment kept from an earlier
-    /// call, the login shell is asked anew, as the user may have installed
-    /// it since; later calls get what it prints now.
-    async fn login_environment_finding(
-        &self,
-        finds: impl Fn(&ClientEnvironment) -> bool,
-    ) -> (ClientEnvironment, Origin) {
-        let Environment::Login(login, read) = &self.environment else {
-            return self.login_environment_and_origin().await;
-        };
-        let kept = read.lock().await.clone();
-        match kept {
-            None => return self.login_environment_and_origin().await,
-            Some(kept) if finds(&kept.0) => return kept,
-            Some(_) => {}
-        }
-        // Not under the lock: calls meanwhile have the kept answer.
-        let answer = read_login(login).await;
-        if answer.1 == Origin::LoginShell {
-            *read.lock().await = Some(answer.clone());
-        }
-        answer
-    }
-}
-
-/// What `login`'s shell prints as its environment, or what it starts from
-/// when it prints none.
-async fn read_login(login: &Login) -> (ClientEnvironment, Origin) {
-    let (why, origin) = match login_shell_environment(login).await {
-        Ok(environment) => return (environment, Origin::LoginShell),
-        Err(ShellFailed::Hung) => (
-            format!("nothing within {} s", LOGIN_SHELL_DEADLINE.as_secs()),
-            Origin::Hung,
-        ),
-        Err(ShellFailed::Failed(why)) => (why, Origin::Fallback),
-    };
-    tracing::warn!(
-        shell = %login.shell.display(),
-        ?origin,
-        "the login shell printed no environment, so calls get the one it starts from: {why}"
-    );
-    (starting_environment(login), origin)
-}
-
-impl Machine {
     /// The folders it made for sessions.
     pub(super) fn made_folders(&self) -> &std::sync::Arc<super::machine_fs::MadeFolders> {
         &self.made_folders
@@ -517,7 +356,8 @@ impl HostService for Machine {
         RuntimeInstalls::check(params.runtime)?;
         // npm runs as in a login there, as an update's installer does.
         let (environment, origin) = self
-            .login_environment_finding(|environment| {
+            .login
+            .environment_finding(|environment| {
                 session_environment(environment).is_ok_and(|environment| has_npm(&environment))
             })
             .await;
@@ -663,27 +503,6 @@ where
     Ok(stream)
 }
 
-/// Kills the process group `leader` leads, with all it started in it: for
-/// a child started in a group or session of its own, by the id it had
-/// (`Child::id`, `None` once reaped), as the login shell and a clone stop.
-#[cfg(unix)]
-pub(super) fn kill_group(leader: Option<u32>) {
-    signal_group(leader, libc::SIGKILL);
-}
-
-/// Sends `signal` to the process group `leader` leads, as [`kill_group`]
-/// does; signal 0 sends none. Answers whether the group had a member.
-#[cfg(unix)]
-pub(super) fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
-    let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) else {
-        return false;
-    };
-    // SAFETY: killpg takes no pointers. The group is the child's: no
-    // process takes its id while the group has members, and once it has
-    // none, killpg finds nothing to signal.
-    unsafe { libc::killpg(group, signal) == 0 }
-}
-
 /// `path` as a path, refusing a relative one, which would name a file in
 /// wherever the daemon happens to run.
 pub(super) fn absolute(path: &HostPath) -> Result<&Path, RpcError> {
@@ -709,167 +528,6 @@ pub(super) fn host_path(path: &Path) -> Result<HostPath, RpcError> {
             ),
         )
     })
-}
-
-/// What a login shell for `login` starts with ([`LOGIN_VARIABLES`]).
-fn starting_variables(login: &Login) -> Vec<(OsString, OsString)> {
-    let mut variables: Vec<(OsString, OsString)> = LOGIN_VARIABLES
-        .iter()
-        .filter_map(|name| Some((OsString::from(name), std::env::var_os(name)?)))
-        .collect();
-    variables.push(("HOME".into(), login.home.clone().into()));
-    variables.push(("SHELL".into(), login.shell.clone().into()));
-    variables.push(("PATH".into(), login.path.clone().into()));
-    variables
-}
-
-/// The `PATH` a login shell starts from, as sshd and login(1) start one,
-/// for its login files to build on: never the daemon's own, which holds
-/// whatever the terminal that started the daemon had, such as a project's
-/// virtualenv. On macOS, launchd's ([`MACOS_PATH`]); elsewhere the one
-/// `/etc/environment` sets, which `pam_env` gives sshd's and login's
-/// sessions, else [`FALLBACK_PATH`].
-#[cfg(unix)]
-fn standard_path() -> String {
-    if cfg!(target_os = "macos") {
-        return MACOS_PATH.to_owned();
-    }
-    std::fs::read_to_string("/etc/environment")
-        .ok()
-        .and_then(|file| environment_file_path(&file))
-        .unwrap_or_else(|| FALLBACK_PATH.to_owned())
-}
-
-/// The `PATH` an `/etc/environment` sets, read as the plain `NAME=value`
-/// lines `pam_env` reads there: the last `PATH=value` line, `export `
-/// before it allowed, a `#` comment after it cut, and the value's enclosing
-/// quotes removed. `None` for no line, or an empty value.
-#[cfg(unix)]
-fn environment_file_path(file: &str) -> Option<String> {
-    file.lines()
-        .rev()
-        .find_map(|line| {
-            // A comment starts a line or follows a space.
-            let line = match line.find(" #").or_else(|| line.find("\t#")) {
-                Some(comment) => &line[..comment],
-                None => line,
-            };
-            let line = line.trim();
-            let line = line.strip_prefix("export ").unwrap_or(line);
-            line.strip_prefix("PATH=")
-        })
-        .map(|value| {
-            ['"', '\'']
-                .into_iter()
-                .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
-                .unwrap_or(value)
-                .to_owned()
-        })
-        .filter(|path| !path.is_empty())
-}
-
-/// [`starting_variables`] as a client sends them: a variable that is not
-/// UTF-8 is left out.
-fn starting_environment(login: &Login) -> ClientEnvironment {
-    starting_variables(login)
-        .into_iter()
-        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .collect()
-}
-
-/// What `login`'s shell prints as its environment, after [`ENV_MARKER`],
-/// started in the home with only [`starting_variables`], as a login is.
-/// `env -0` would be easier to read, but macOS and the BSDs lack it.
-#[cfg(unix)]
-async fn login_shell_environment(login: &Login) -> Result<ClientEnvironment, ShellFailed> {
-    let script = format!("printf '\\n%s\\n' {ENV_MARKER}; env");
-    let child = tokio::process::Command::new(&login.shell)
-        .arg("-l")
-        .arg("-c")
-        .arg(script)
-        .env_clear()
-        .envs(starting_variables(login))
-        .current_dir(&login.home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        // Its own group, so whatever its login files started goes with it.
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| ShellFailed::Failed(format!("it did not start: {error}")))?;
-    let group = child.id();
-    let output = match tokio::time::timeout(LOGIN_SHELL_DEADLINE, child.wait_with_output()).await {
-        Ok(output) => output.map_err(|error| ShellFailed::Failed(error.to_string()))?,
-        Err(_) => {
-            kill_group(group);
-            return Err(ShellFailed::Hung);
-        }
-    };
-    if !output.status.success() {
-        return Err(ShellFailed::Failed(format!(
-            "it exited with {}",
-            output.status
-        )));
-    }
-    let marker = format!("\n{ENV_MARKER}\n");
-    let start = output
-        .stdout
-        .windows(marker.len())
-        .position(|window| window == marker.as_bytes())
-        .ok_or_else(|| ShellFailed::Failed("its output was cut short".to_owned()))?;
-    Ok(parse_env(&output.stdout[start + marker.len()..]))
-}
-
-#[cfg(not(unix))]
-async fn login_shell_environment(_: &Login) -> Result<ClientEnvironment, ShellFailed> {
-    Err(ShellFailed::Failed("no login shell here".to_owned()))
-}
-
-/// Reads `env`'s output: `NAME=value` lines, where a line that does not
-/// start with a word and `=` continues the value before it, which held a
-/// newline. Entries whose name isn't a variable's, such as the
-/// `BASH_FUNC_name%%=() {` lines of functions bash exports, are dropped
-/// with the lines that continue them, and so are values that are not
-/// UTF-8, which the wire cannot carry. A value whose own lines look like
-/// `NAME=value` reads wrong; `env` gives no way to tell. rho-ui reads the
-/// same over ssh the same way.
-fn parse_env(output: &[u8]) -> ClientEnvironment {
-    // Each variable's name and value, the value `None` once a line of it
-    // was not UTF-8.
-    let mut variables: Vec<(String, Option<String>)> = Vec::new();
-    let output = output.strip_suffix(b"\n").unwrap_or(output);
-    for line in output.split(|&byte| byte == b'\n') {
-        let line = std::str::from_utf8(line).ok();
-        match line.and_then(|line| line.split_once('=')) {
-            Some((name, value)) if !name.is_empty() && !name.contains(char::is_whitespace) => {
-                variables.push((name.to_owned(), Some(value.to_owned())));
-            }
-            _ => {
-                if let Some((_, value)) = variables.last_mut() {
-                    *value = value.take().zip(line).map(|(mut value, line)| {
-                        value.push('\n');
-                        value.push_str(line);
-                        value
-                    });
-                }
-            }
-        }
-    }
-    variables
-        .into_iter()
-        .filter(|(name, _)| is_name(name))
-        .filter_map(|(name, value)| Some((name, value?)))
-        .collect()
-}
-
-/// Whether `name` is a shell variable name: `[A-Za-z_][A-Za-z0-9_]*`.
-fn is_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(all(test, unix))]

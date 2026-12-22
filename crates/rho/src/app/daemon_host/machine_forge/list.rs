@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use futures_util::future::join_all;
 use rho_protocol::{
     methods::{
-        ForgeKind, ForgeListParams, ForgeListResponse, ForgeSource, ForgeState, GhAccount,
-        GhFoundBy, GhState, ListedForge, FORGE_DEADLINE_SECS, FORGE_LIST,
+        ForgeKind, ForgeListParams, ForgeListResponse, ForgeSource, ForgeState, GhAccount, GhAuth,
+        GhFoundBy, GhState, HostPath, ListedForge, FORGE_DEADLINE_SECS, FORGE_LIST,
     },
     Caller, ClientEnvironment, RpcError,
 };
@@ -20,7 +20,13 @@ use super::{
     Machine, Origin, FORGE_DEADLINE,
 };
 use crate::{
-    app::pull_requests::{holds_sign_in, Served, GH_ACTIONS, GITHUB},
+    app::pull_requests::{
+        adapter::{
+            run::{AdapterFailed, FailedAs},
+            ExternalForge, Look,
+        },
+        holds_sign_in, Runs, Served, GH_ACTIONS, GITHUB,
+    },
     config::{ForgeHost, ForgeProgram},
 };
 
@@ -68,10 +74,74 @@ struct Said {
 impl Asked<'_> {
     /// The forge of a trusted host.
     async fn trusted(&self, served: &Served) -> ListedForge {
-        let of = Accounts::On(&served.host);
-        let mut said = self.ask(served.program.clone(), of).await;
-        let accounts = std::mem::take(&mut said.accounts);
-        listed(&served.host, served.source, &said, accounts)
+        let host = &served.host;
+        match &served.runs {
+            Runs::Gh(program) => {
+                let mut said = self.ask(program.clone(), Accounts::On(host)).await;
+                let accounts = std::mem::take(&mut said.accounts);
+                listed(host, served.source, &said, accounts)
+            }
+            Runs::Adapter(adapter) => self.adapter(host, served.source, adapter).await,
+        }
+    }
+
+    /// The entry of `host`, which `adapter` serves, as it says now.
+    async fn adapter(
+        &self,
+        host: &str,
+        source: ForgeSource,
+        adapter: &ExternalForge,
+    ) -> ListedForge {
+        let looked = timeout_at(self.deadline, adapter.look()).await;
+        let Look {
+            program,
+            offers,
+            status,
+        } = looked.unwrap_or_else(|_| Look {
+            program: None,
+            offers: None,
+            status: Err(AdapterFailed {
+                kind: FailedAs::TimedOut,
+                message: out_of_time().message,
+            }),
+        });
+        let program = program
+            .and_then(|program| host_path(&program).ok())
+            .unwrap_or_else(|| HostPath::new(adapter.named().to_string()));
+        let account = |login: String, active, refused: Option<String>| {
+            let auth = refused.map_or(GhAuth::SignedIn, |why| GhAuth::Refused { why });
+            GhAccount::new(host, login, active, auth)
+        };
+        let (state, accounts) = match status {
+            Ok(status) => {
+                let (version, accounts) = status
+                    .map_or_else(Default::default, |status| (status.version, status.accounts));
+                let accounts = accounts.into_iter();
+                let accounts = accounts.map(|said| account(said.login, said.active, said.error));
+                (ForgeState::Ready { version }, accounts.collect())
+            }
+            // It runs, and no sign-in of its works: an account without a
+            // login, as `gh` lists one whose token was refused.
+            Err(AdapterFailed {
+                kind: FailedAs::SignedOut,
+                message,
+            }) => (
+                ForgeState::Ready { version: None },
+                vec![account(String::new(), /*active*/ true, Some(message))],
+            ),
+            Err(AdapterFailed {
+                kind: FailedAs::NoProgram,
+                ..
+            }) => (ForgeState::Missing, Vec::new()),
+            Err(AdapterFailed { message, .. }) => (ForgeState::Broken { why: message }, Vec::new()),
+        };
+        let (label, actions) = offers.map_or_else(
+            || ("Forge adapter".to_owned(), Vec::new()),
+            |offers| (offers.name.clone(), offers.actions.clone()),
+        );
+        ListedForge::new(host, label, ForgeKind::Adapter { program }, source, state)
+            .with_accounts(accounts)
+            .with_actions(actions)
     }
 
     /// The forges of the hosts but `trusted` that the built-in `gh` holds a

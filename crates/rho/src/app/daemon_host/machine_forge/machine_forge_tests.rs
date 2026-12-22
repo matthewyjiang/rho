@@ -9,10 +9,7 @@ use rho_protocol::{
 
 use super::*;
 use crate::{
-    app::{
-        daemon_host::machine_test_support::*,
-        pull_requests::{ForgeRegistry, GH_ACTIONS},
-    },
+    app::{daemon_host::machine_test_support::*, pull_requests::GH_ACTIONS},
     config::ForgesConfig,
     executable::write_program,
 };
@@ -337,7 +334,7 @@ fn with_config(machine: Machine, text: &str) -> Machine {
     let read = move || -> futures_util::future::BoxFuture<'static, _> {
         Box::pin(std::future::ready(config.clone()))
     };
-    machine.with_forges(ForgeRegistry::for_daemon().following(Box::new(read)))
+    machine.with_forges(Box::new(read))
 }
 
 // Covers: `act_by_host` runs the gh that serves the pull request's host:
@@ -519,5 +516,109 @@ async fn list_answers_though_a_forge_hangs() {
             gh_forge("a.example.com", set, ForgeSource::Config, late),
             missing("z.example.com", ForgeSource::Config),
         ]
+    );
+}
+
+// Covers: an adapter's entry says what `describe` and `status` do: its name,
+// version, accounts, a refused one with why, and actions; one whose program
+// is missing, or whose variable is, says so in its own entry; one that is
+// signed out has an account refused in its own words; none shows its arguments; and `act_by_host` acts through it.
+// Owner: daemon host calls.
+#[tokio::test]
+async fn an_adapter_is_listed_and_acts_for_its_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = dir.path().join("adapter");
+    write_program(
+        &adapter,
+        &format!(
+            r#"#!/bin/sh
+case "$1 $2" in
+"--of=out status") echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
+*describe) echo '{{"protocol":1,"name":"Gitea","verbs":["status"],"actions":["comment"]}}' ;;
+*status) echo '{{"version":"0.1","accounts":[{{"login":"ana"}},{{"login":"ben","active":false,"error":"Expired."}}]}}' ;;
+*act) cat > '{}'; echo '{{}}' ;;
+esac
+"#,
+            dir.path().join("acted").display()
+        ),
+    );
+    let program = adapter.display();
+    let machine = with_config(
+        machine_in(&[
+            ("HOME", dir.path().to_str().unwrap()),
+            ("PATH", "/usr/bin:/bin"),
+        ]),
+        &format!(
+            r#"
+"a.example.com".command = ["{program}", "--of=in"]
+"b.example.com".command = ["{program}", "--of=out"]
+"c.example.com".command = ["no-such-adapter", "--secret"]
+"d.example.com" = {{ command = ["{program}", "--of=in"], env_from_env = {{ TOKEN = "UNSET_TOKEN" }} }}
+"#
+        ),
+    );
+
+    let entry = |host: &str, label: &str, program: HostPath, state| {
+        let kind = ForgeKind::Adapter { program };
+        ListedForge::new(host, label, kind, ForgeSource::Config, state)
+    };
+    let found = || self::host(&adapter);
+    let broken = |why: &str| ForgeState::Broken {
+        why: why.to_owned(),
+    };
+    let comments = || vec![rho_protocol::methods::PullRequestActionKind::Comment];
+    let refused = GhAuth::Refused {
+        why: "Expired.".to_owned(),
+    };
+    let signed_out = GhAuth::Refused {
+        why: "Set TOKEN.".to_owned(),
+    };
+    let ready = ForgeState::Ready {
+        version: Some("0.1".to_owned()),
+    };
+    let unset = "UNSET_TOKEN isn't set in your login environment, and the adapter needs it as TOKEN. Set it in a file your login shell reads.";
+    assert_eq!(
+        listed(&machine).await[1..],
+        [
+            entry("a.example.com", "Gitea", found(), ready)
+                .with_accounts(vec![
+                    GhAccount::new("a.example.com", "ana", true, GhAuth::SignedIn),
+                    GhAccount::new("a.example.com", "ben", false, refused),
+                ])
+                .with_actions(comments()),
+            entry(
+                "b.example.com",
+                "Gitea",
+                found(),
+                ForgeState::Ready { version: None }
+            )
+            .with_accounts(vec![GhAccount::new("b.example.com", "", true, signed_out)])
+            .with_actions(comments()),
+            entry(
+                "c.example.com",
+                "Forge adapter",
+                HostPath::new("no-such-adapter"),
+                ForgeState::Missing,
+            ),
+            entry("d.example.com", "Forge adapter", found(), broken(unset)),
+        ]
+    );
+
+    let pull_request = PullRequestId::new("a.example.com", "a/b", "app", 7);
+    let comment = ForgePullRequestAction::Comment {
+        body: "Hi".to_owned(),
+    };
+    let params = ForgeActParams::new(pull_request, comment);
+    machine.act_by_host(caller(), params).await.unwrap();
+    let acted = std::fs::read(dir.path().join("acted")).unwrap();
+    let acted: serde_json::Value = serde_json::from_slice(&acted).unwrap();
+    assert_eq!(
+        acted,
+        serde_json::json!({
+            "host": "a.example.com",
+            "repo": { "owner": "a/b", "name": "app" },
+            "number": 7,
+            "action": { "kind": "comment", "body": "Hi" },
+        })
     );
 }

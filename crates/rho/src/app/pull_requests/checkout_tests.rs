@@ -9,7 +9,7 @@ use crate::app::pull_requests::{
     registry::ForgeRegistry,
     test_forge::ScriptedForge,
 };
-use crate::git::test_git::git;
+use crate::{config::ForgesConfig, git::test_git::git};
 
 /// How a test's workspace is made.
 enum Given {
@@ -115,4 +115,53 @@ async fn a_workspace_names_its_checkout() {
             "{name}"
         );
     }
+}
+
+// Covers: on a host with an adapter, the owner is all of the path before the
+// repository's name, and the branch the clone keeps as `origin`'s default is
+// said to be it rather than looked up, as the adapter can't say so; another
+// branch is looked up.
+// Owner: OS/process (git)
+#[tokio::test]
+async fn an_adapters_checkout_has_a_nested_owner_and_gits_default_branch() {
+    let config: ForgesConfig =
+        toml_edit::de::from_str(r#""git.example.com".command = ["gitea"]"#).unwrap();
+    let forges = ForgeRegistry::from(ScriptedForge::new()).following(Box::new(move || {
+        Box::pin(std::future::ready(config.clone()))
+    }));
+    let dir = TempDir::new().unwrap();
+    let workspace = dir.path();
+    let origin = Some("git@git.example.com:group/sub/app.git");
+    make(workspace, &Given::OnFeature { origin });
+    let head = ["symbolic-ref", "refs/remotes/origin/HEAD"];
+
+    git(
+        workspace,
+        &[&head[..], &["refs/remotes/origin/main"]].concat(),
+    );
+    assert_eq!(
+        resolve(&forges, workspace, Worktree::Shared).await,
+        Checkout::Branch {
+            branch: BranchId {
+                repo: RepoId {
+                    host: "git.example.com".to_owned(),
+                    owner: "group/sub".to_owned(),
+                    name: "app".to_owned(),
+                },
+                branch: "feature".to_owned(),
+            },
+            worktree: Worktree::Shared,
+        }
+    );
+
+    git(
+        workspace,
+        &[&head[..], &["refs/remotes/origin/feature"]].concat(),
+    );
+    assert_eq!(
+        resolve(&forges, workspace, Worktree::Shared).await,
+        Checkout::DefaultBranch {
+            branch: "feature".to_owned()
+        }
+    );
 }

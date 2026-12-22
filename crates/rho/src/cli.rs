@@ -11,6 +11,8 @@ use crate::{
 
 #[path = "cli_daemon.rs"]
 mod daemon;
+#[path = "cli_forge.rs"]
+mod forge;
 #[path = "cli_machines.rs"]
 mod machines;
 #[path = "cli_mcp.rs"]
@@ -20,6 +22,7 @@ pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
     DaemonTokenCommand, ProxyMonitorCommand,
 };
+pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, VouchSetting};
 pub use mcp::{
     McpCommand, McpRemoteCommand, McpSecretCommand, McpServeArgs, McpTokenCommand, McpTokenScope,
@@ -403,6 +406,11 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
         /// Print the list as one JSON document instead of text.
         #[arg(long)]
         json: bool,
+    },
+    /// Check programs that connect a source control forge to rho.
+    Forge {
+        #[command(subcommand)]
+        command: ForgeCommand,
     },
     /// Inspect and clean up the git worktrees under the rho home.
     #[command(alias = "worktree")]

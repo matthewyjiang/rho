@@ -1,11 +1,6 @@
 ---
 title: Forge adapters
-pagefind: false
 ---
-
-:::caution[Not available yet]
-No released rho runs forge adapters. This page describes the format so that it can be reviewed first, and it may still change.
-:::
 
 A forge adapter connects a source control forge, such as Gitea, GitLab or Bitbucket, to rho. It is a program you write in any language. It wraps the forge's API or CLI and prints a fixed JSON format, and rho shows the forge's pull requests from that. "Pull request" here also means a GitLab merge request.
 
@@ -16,10 +11,10 @@ The whole format is in one JSON Schema, [`forge-adapter.json`](https://github.co
 rho starts one process for each call. It runs your command with the verb as the last argument, writes one JSON object to its stdin, and reads one JSON value from its stdout:
 
 ```bash
-echo '{"host": "git.example.com"}' | rho-forge-gitea describe
+echo '{"host": "git.example.com"}' | rho-forge-gitea --url https://git.example.com describe
 ```
 
-An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds.
+An adapter that answers exits 0. One that can't answer exits nonzero and prints an [error](#errors). A call has 60 seconds, and an answer may be up to 8 MiB. rho then stops the adapter and everything it started. It runs up to 8 calls of one adapter at once.
 
 You add an adapter under its host in `~/.rho/config.toml`, on the machine whose sessions use it:
 
@@ -35,7 +30,9 @@ env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
 - **Logs.** rho logs the host, the verb, the pull request, how long the call took and the kind of error. It never logs stdin, stdout, stderr or the command's arguments.
 - **github.com.** rho reads github.com itself and refuses an adapter for it.
 
-A forge runs in the background, with no client connected, so an adapter must never ask a question.
+An edit of the entry applies to the next call. rho reads your login environment once, so after you change the value of a variable, restart the daemon with `rho daemon stop`. A variable or program that was missing is looked for again.
+
+An adapter runs in the background, with no client connected, so an adapter must never ask a question.
 
 ## Verbs
 
@@ -277,13 +274,14 @@ The person sees `message`, so say what to do about it, and never put a token in 
 
 ## The smallest useful adapter
 
-This Python program answers the three required verbs for a Gitea or Forgejo host:
+This Python program answers the three required verbs for a Gitea or Forgejo server. It takes the server's address as `--url`:
 
 ```python
 #!/usr/bin/env python3
 import json, os, sys, urllib.error, urllib.parse, urllib.request
 
 request = json.load(sys.stdin)
+server = sys.argv[sys.argv.index("--url") + 1].rstrip("/")
 
 
 def fail(kind, message):
@@ -292,7 +290,7 @@ def fail(kind, message):
 
 
 def get(path):
-    call = urllib.request.Request(f"https://{request['host']}/api/v1/{path}")
+    call = urllib.request.Request(f"{server}/api/v1/{path}")
     if token := os.environ.get("GITEA_TOKEN"):
         call.add_header("Authorization", f"token {token}")
     try:
@@ -302,9 +300,9 @@ def get(path):
         kind = {401: "signed_out", 404: "not_found"}.get(error.code, "failed")
         fail(kind, f"Gitea answered {error.code} {error.reason}.")
     except OSError as error:
-        fail("failed", f"Could not reach {request['host']}: {error}")
+        fail("failed", f"Could not reach {server}: {error}")
     except ValueError:
-        fail("failed", f"{request['host']} did not answer with JSON.")
+        fail("failed", f"{server} did not answer with JSON.")
 
 
 def summary(pull):
@@ -355,17 +353,43 @@ match sys.argv[-1]:
 print(json.dumps(answer))
 ```
 
-With only these verbs rho shows the pull request's title, state and link. Add `detail` to show its description, checks and conversation, then `act`.
+With only these verbs rho shows the pull request's title, state and link, and can tell a session when it merges or closes. Add `detail` to show its description, checks and conversation, then `act`.
 
-## Checking your output
+## What rho does with it
+
+- **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
+- **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
+- **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
+- **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
+
+## Checking an adapter
+
+`rho forge check` runs an adapter as the daemon would, against a pull request you give:
+
+```bash
+rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
+```
+
+It runs `describe`, then each verb that `describe` lists. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
+
+It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
 
 Any JSON Schema validator that knows draft 2020-12 can check an adapter. The schema has a definition for what each verb reads and prints, such as `summary_input` and `summary_output`, and one for an error, `failure`. The file as a whole accepts anything, so point a small schema at the definition you want:
 
 ```bash
 echo '{ "$ref": "forge-adapter.json#/$defs/summary_output" }' > summary.json
 echo '{"host": "gitea.com", "repo": {"owner": "gitea", "name": "tea"}, "number": 1}' \
-  | rho-forge-gitea summary > answer.json
+  | rho-forge-gitea --url https://gitea.com summary > answer.json
 check-jsonschema --schemafile summary.json answer.json
 ```
 
 A schema can't check the rules that span two answers: `head_oid` when the adapter can merge, and a `repo` and `number` that match the request.
+
+## What was tried
+
+One adapter was tried with rho, on Gitea 28.5.0. It answered every verb, and rho showed, commented on, drafted, readied and squash-merged its pull requests. Gitea refused a merge when a commit was pushed after rho looked. The small program above was tried there too.
+
+Nothing else was tried:
+
+- No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
+- On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.
