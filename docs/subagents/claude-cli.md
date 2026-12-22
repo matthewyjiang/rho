@@ -48,14 +48,14 @@ flowchart TD
     launch --> watch[attach cancel resume]
 ```
 
-1. **Install the adapter** (Rho does not ship it). It needs Node.js or Bun:
+1. **Install the adapter** (Rho does not ship it). It needs Node.js:
 
    ```bash
    npm install -g @agentclientprotocol/claude-agent-acp
    claude-agent-acp --cli --version
    ```
 
-   `bun add -g @agentclientprotocol/claude-agent-acp` works too. See [Claude Code adapter](/installation#claude-code-binary-optional).
+   A frontend such as Rho UI can also have the daemon install it, into `~/.rho/runtimes/claude-agent-acp`, which Rho uses when `PATH` has no adapter. For that copy, updating it, and installing with Bun, see [Claude Code adapter](/installation#claude-code-binary-optional).
 
 2. **Sign in from Rho** so Claude Code stores the subscription credential:
 
@@ -125,7 +125,7 @@ Unlike a delegated run, every Claude Code daemon session is served some of Rho's
 
 | Step | Command or field |
 | --- | --- |
-| Install | `claude-agent-acp` on `PATH` (`npm install -g @agentclientprotocol/claude-agent-acp`) |
+| Install | `claude-agent-acp` on `PATH` (`npm install -g @agentclientprotocol/claude-agent-acp`), or Rho's own copy |
 | Sign in | `/login claude-code` |
 | Define | `runtime: claude-cli` + Claude `tools:` / `model:` |
 | Permission mode | Plan or Bypass. Auto / Allow edits only with proven no-prompt `tools:` for that Rho class and `inherit_claude_config: false`. Unknown names fail closed |
@@ -151,7 +151,7 @@ A [daemon session you open yourself](/daemon#external-agent-sessions) is attende
 
 ## Execution details
 
-Rho runs `claude-agent-acp` with no arguments in the project directory. Rho owns the parent tree node; Claude owns the child loop and credential. Each ACP setup step (`initialize`, `session/new`, `session/set_mode`) has a 10 s budget. In a [daemon](/daemon#environment) session, Rho finds `claude-agent-acp` on the `PATH` of the client you prompted from and runs it with that client's whole environment, credentials included.
+Rho runs `claude-agent-acp` with no arguments in the project directory. Rho owns the parent tree node; Claude owns the child loop and credential. Each ACP setup step (`initialize`, `session/new`, `session/set_mode`) has a 10 s budget. In a [daemon](/daemon#environment) session, Rho finds `claude-agent-acp` on the `PATH` of the client you prompted from, or else uses [its own copy](/installation#claude-code-binary-optional), and runs it with that client's whole environment, credentials included.
 
 Everything Claude-specific travels in `session/new` `_meta`:
 
@@ -192,7 +192,7 @@ Parents can message a running Claude-cli child with the `agents` action `message
 
 ### Resources
 
-Each delegated run is one adapter process (Node.js or Bun) driving the bundled Claude CLI. Measured right after `session/new`, a run used about 330 MB resident under Bun and 380 MB under Node.js.
+Each delegated run is one adapter process driving the bundled Claude CLI. Measured right after `session/new`, a run used about 330 MB resident under Bun and 380 MB under Node.js.
 
 ## Usage, limits, and resume
 
