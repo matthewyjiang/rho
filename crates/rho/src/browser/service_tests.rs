@@ -156,13 +156,13 @@ async fn the_agent_waits_while_a_person_drives() {
     };
 
     turn(waits(&session)).await;
-    session.control(Driver::Person, person);
+    session.drive_unheld(person);
     let handed_back = waits(&session);
     tokio::task::yield_now().await;
     let waiting = !handed_back.is_finished();
-    session.control(Driver::Agent, person);
+    session.hand_back();
     turn(handed_back).await;
-    session.control(Driver::Person, person);
+    session.drive_unheld(person);
     let left = waits(&session);
     session.connection_left(other);
     tokio::task::yield_now().await;
@@ -175,9 +175,3 @@ async fn the_agent_waits_while_a_person_drives() {
         (true, true, Driver::Agent)
     );
 }
-
-/// The hold a person who drives has on the browser. It runs a bash fake
-/// ([`fake_browser`](super::super::fake_browser)) over the real CDP pipe.
-#[cfg(unix)]
-#[path = "service_hold_tests.rs"]
-mod hold;

@@ -256,7 +256,6 @@ async fn tabs_that_close_themselves_are_forgotten() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn an_agent_call_learns_a_person_drove() {
-    use crate::browser::view::Driver;
     use rho_protocol::ConnectionId;
     use std::sync::Arc;
     let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
@@ -286,8 +285,8 @@ async fn an_agent_call_learns_a_person_drove() {
         }
     };
 
-    session.browser.control(Driver::Person, person);
-    session.browser.control(Driver::Agent, person);
+    session.browser.drive_unheld(person);
+    session.browser.hand_back();
     let failed = session.hold().await.is_err();
     config.lock().unwrap().executable = Some(executable.into());
     let after_takeover = call(&session).await;

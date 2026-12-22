@@ -1,7 +1,7 @@
 use super::super::{lock, Browsers, SessionBrowser};
 use crate::browser::config::BrowserConfig;
 use crate::browser::drive::{PersonTabs, Refused};
-use crate::browser::view::{Driver, ViewTab};
+use crate::browser::view::ViewTab;
 use crate::browser::watch::Pointer;
 use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
@@ -112,7 +112,7 @@ fn driven(home: &tempfile::TempDir, tabs: &Arc<dyn PersonTabs>) -> SessionBrowse
             loading: false,
         });
     });
-    session.control(Driver::Person, ConnectionId::new(1));
+    session.drive_unheld(ConnectionId::new(1));
     session
 }
 
@@ -217,22 +217,22 @@ async fn a_cursor_shows_once_and_only_in_the_turn_it_came_in() {
     move_to(2.0).await.unwrap();
     drained(&session).await;
     let shown_again = pointer.has_changed().unwrap();
-    session.control(Driver::Agent, connection);
+    session.hand_back();
     let handed_back = pointer.borrow_and_update().clone();
 
     // The page answers a move's cursor after a hand-back, then after a
     // hand-back and a new takeover.
     let mut late = Vec::new();
     for retake in [false, true] {
-        session.control(Driver::Person, connection);
+        session.drive_unheld(connection);
         pointer.borrow_and_update();
         move_to(3.0).await.unwrap();
         soon(gated.dispatching.notified())
             .await
             .expect("the move reaches the tab");
-        session.control(Driver::Agent, connection);
+        session.hand_back();
         if retake {
-            session.control(Driver::Person, connection);
+            session.drive_unheld(connection);
         }
         gated.gate.add_permits(1);
         drained(&session).await;

@@ -1,5 +1,8 @@
-use super::super::super::fake_browser::{install, OnClose};
-use super::super::*;
+//! The hold a person who drives has on the browser, a fake one
+//! ([`fake_browser`](super::super::fake_browser)).
+
+use super::super::fake_browser::{install, OnClose};
+use super::*;
 use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use rho_protocol::{BrowserCursor, BrowserInput};
@@ -51,9 +54,15 @@ impl PersonTabs for Tabs {
 enum LetGo {
     HandBack,
     ConnectionLeaves,
+    /// The session's last tool set shuts down, as when it unloads.
+    SessionCloses,
 }
 
-const LET_GO: [LetGo; 2] = [LetGo::HandBack, LetGo::ConnectionLeaves];
+const LET_GO: [LetGo; 3] = [
+    LetGo::HandBack,
+    LetGo::ConnectionLeaves,
+    LetGo::SessionCloses,
+];
 
 /// A session on a fake browser, and the person who drives it.
 struct Driven {
@@ -61,7 +70,7 @@ struct Driven {
     session: SessionBrowser,
     config: Arc<Mutex<BrowserConfig>>,
     person: ConnectionId,
-    _tabs: Arc<dyn PersonTabs>,
+    tabs: Arc<dyn PersonTabs>,
     _home: tempfile::TempDir,
 }
 
@@ -88,7 +97,7 @@ impl Driven {
             session,
             config,
             person: ConnectionId::new(1),
-            _tabs: tabs,
+            tabs,
             _home: home,
         }
     }
@@ -107,8 +116,9 @@ impl Driven {
         tokio::time::sleep(IDLE * 2).await;
         let while_driven = self.runs().await;
         match let_go {
-            LetGo::HandBack => self.session.control(Driver::Agent, self.person),
+            LetGo::HandBack => self.session.hand_back(),
             LetGo::ConnectionLeaves => self.session.connection_left(self.person),
+            LetGo::SessionCloses => self.session.stop_driving(&Arc::downgrade(&self.tabs)),
         }
         // timing-ok: runs on tokio's paused clock, past the idle unload's check
         tokio::time::sleep(IDLE * 2).await;
@@ -130,7 +140,7 @@ enum AtTakeOver {
 // Covers: a person who takes the browser over holds it open, as a watch
 // does, whether the take-over started it or found it running: idle unload
 // cannot stop it under them, and it unloads once idle again after they hand
-// it back or their connection leaves. Otherwise the unload races a person's
+// it back, their connection leaves or the session closes. Otherwise the unload races a person's
 // first tab (#2466), or a browser no one uses stays up.
 // Owner: daemon browser service
 #[tokio::test]

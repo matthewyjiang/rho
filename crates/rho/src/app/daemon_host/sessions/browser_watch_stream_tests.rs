@@ -5,7 +5,7 @@
 use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_browser::{tab::Viewport, Connection};
+use rho_browser::tab::Viewport;
 use rho_protocol::{
     self as wire,
     methods::{BrowserFrameAck, BrowserUnwatch, BrowserWatch},
@@ -34,6 +34,9 @@ use crate::{
 /// once a test moves tokio's clock past it.
 const IDLE: Duration = Duration::from_secs(60 * 60);
 
+/// Bounds the calls a watch that ends may have left to make: it makes two.
+const ROUNDS: usize = 100;
+
 /// A session on a fake browser, and a client connected to its daemon.
 struct Watched {
     sessions: Arc<Sessions>,
@@ -48,8 +51,9 @@ impl Watched {
     async fn new() -> Self {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let executable = install(home.path(), OnClose::Exit);
+        let idle = IDLE.as_secs();
         let config =
-            format!("[browser]\nexecutable = {executable:?}\nunload_idle_after = \"1h\"\n");
+            format!("[browser]\nexecutable = {executable:?}\nunload_idle_after = \"{idle}s\"\n");
         std::fs::write(home.path().join("config.toml"), config).unwrap();
         let sessions = Sessions::new(
             Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
@@ -160,22 +164,6 @@ async fn a_watch_streams_frames_at_its_clients_size_as_it_acks() {
     }
 }
 
-/// Waits until `browser` has answered what a watch that was ended had still
-/// to ask it. The browser answers calls in the order they come, so the first
-/// answer here comes after that of any frame ack under way, the second after
-/// that of the detach that follows it, and by the third the watch is gone.
-async fn answered(browser: &Connection) {
-    for _ in 0..3 {
-        browser
-            .call_raw("Browser.getVersion", serde_json::json!({}))
-            .await
-            .unwrap();
-        // An answer may wake this test before the watch it woke first has
-        // run; a yield runs every task that is ready.
-        tokio::task::yield_now().await;
-    }
-}
-
 // Covers: a watch holds the browser open past its idle unload, and once its
 // client unwatches, the browser unloads when idle again. Otherwise it
 // unloads under a person watching it, or stays up for no one.
@@ -204,12 +192,23 @@ async fn a_watch_holds_the_browser_until_its_client_unwatches() {
         .request::<BrowserUnwatch>(&BrowserUnwatchParams::new(watch))
         .await
         .unwrap();
-    answered(&connection).await;
-    // Past the idle unload in one step, then on the real clock, which the
-    // browser needs to exit on its own.
-    tokio::time::pause();
-    tokio::time::advance(IDLE * 2).await;
-    tokio::time::resume();
+    // The watch lets go once the browser answers its last calls. Until then
+    // each round moves the clock past the idle unload, then lets the browser
+    // answer a call, by when the watch has gone on and the unload's check has
+    // run. No round follows the check that begins the unload, so the browser
+    // has its time to exit.
+    for _ in 0..ROUNDS {
+        tokio::time::pause();
+        tokio::time::advance(IDLE * 2).await;
+        tokio::time::resume();
+        // Refused once the browser is closing.
+        let _ = connection
+            .call_raw("Browser.getVersion", serde_json::json!({}))
+            .await;
+        if watched.browser.running_context().await.is_none() {
+            break;
+        }
+    }
     let unloaded = tokio::time::timeout(
         BUDGET,
         view.wait_for(|view| view.state == BrowserState::Unloaded),

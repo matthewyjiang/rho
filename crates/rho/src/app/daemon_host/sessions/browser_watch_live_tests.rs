@@ -18,7 +18,7 @@ use crate::{
         daemon_host::jobs::{JobRegistry, JobStore},
         pull_requests::ScriptedForge,
     },
-    browser::{drive::PersonTabs, view::Driver, Browsers},
+    browser::{drive::PersonTabs, Browsers},
 };
 
 fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
@@ -75,7 +75,7 @@ async fn a_watch_sends_the_cursor_under_the_persons_pointer() {
     }
     let first = watch("tab-1").await;
     let _elsewhere = watch("tab-2").await;
-    browser.control(Driver::Person, ConnectionId::new(1));
+    browser.take_over(ConnectionId::new(1), None).await.unwrap();
     let moved = BrowserInput::Mouse {
         action: BrowserMouseAction::Moved,
         x: 10.0,

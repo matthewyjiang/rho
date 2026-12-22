@@ -762,6 +762,10 @@ pub(super) fn execution(message: impl Into<String>) -> ToolError {
 #[path = "tabs_tests.rs"]
 mod tests;
 
+#[cfg(all(test, unix))]
+#[path = "tabs_turn_tests.rs"]
+mod turn_tests;
+
 #[cfg(test)]
 #[path = "tabs_live_tests.rs"]
 mod live_tests;
