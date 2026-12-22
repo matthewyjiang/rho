@@ -24803,6 +24803,485 @@
       ],
       "type": "object"
     },
+    "SkillAccess": {
+      "anyOf": [
+        {
+          "const": "editable",
+          "description": "A [`SkillSource::User`] skill whose folder and `SKILL.md` are no\nlinks, whose folder's name can be a skill's, and whose text\n[`SKILLS_FILE_GET`] gives: [`SKILLS_FILE_SET`].",
+          "type": "string"
+        },
+        {
+          "const": "read_only",
+          "description": "Any other. [`SKILLS_DELETE`] still deletes a\n[`SkillSource::User`] one.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a client may change a listed skill's `SKILL.md`."
+    },
+    "SkillFile": {
+      "description": "A file of a skill's folder other than its `SKILL.md`.",
+      "properties": {
+        "path": {
+          "description": "Its path from the skill's folder, with `/` between names on every\nplatform.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Its size in bytes; a link's own, not its target's.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size"
+      ],
+      "type": "object"
+    },
+    "SkillFolder": {
+      "anyOf": [
+        {
+          "const": "rho",
+          "description": "`~/.rho/skills`, which only rho reads.",
+          "type": "string"
+        },
+        {
+          "const": "agents",
+          "description": "`~/.agents/skills`, shared with other agents.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A folder of the user's own skills."
+    },
+    "SkillInfo": {
+      "description": "One skill, used or not.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/SkillAccess",
+          "description": "Whether [`SKILLS_FILE_SET`] may change it."
+        },
+        "description": {
+          "description": "What its `SKILL.md` says it is for; absent for a skipped one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "How many files its folder holds, `SKILL.md` and those in folders\nbelow included, which is what [`SKILLS_DELETE`] would delete. Present\nonly for a [`SkillSource::User`] one whose folder is no link and whose\nfiles can all be listed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "link": {
+          "description": "Where the link leads, when its folder or its `SKILL.md` is one and\nthat is Unicode.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_invocation": {
+          "description": "Whether the model may load it itself; false when its `SKILL.md` says\n`disable-model-invocation`, so only a person can. Absent for a\nskipped one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What follows `$` in a prompt. For a skipped one, its folder's name.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its `SKILL.md`, for showing; absent for a built-in one, which rho\nembeds, and for one whose path is not Unicode. A link there is not\nresolved. A skipped one may have none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource",
+          "description": "Where it comes from."
+        },
+        "status": {
+          "$ref": "#/$defs/SkillStatus",
+          "description": "Whether a session uses it."
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "access",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SkillOverride": {
+      "description": "The skill that wins over an overridden one.",
+      "properties": {
+        "path": {
+          "description": "Its [`SkillInfo::path`]; absent for a built-in one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "SkillSource": {
+      "anyOf": [
+        {
+          "description": "Ships with rho. Nothing overrides it.",
+          "properties": {
+            "type": {
+              "const": "built_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of the user's own, in one of the two user folders.",
+          "properties": {
+            "folder": {
+              "$ref": "#/$defs/SkillFolder"
+            },
+            "type": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "folder"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The workspace's project's.",
+          "properties": {
+            "directory": {
+              "description": "The `.agents/skills` it is in; a project has one for each\ndirectory from the workspace up to the repository's root.",
+              "type": "string"
+            },
+            "type": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "directory"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An enabled plugin's.",
+          "properties": {
+            "directory": {
+              "description": "The skill's folder in the plugin's `skills`, which may differ\nfrom the skill's name when it is a link.",
+              "type": "string"
+            },
+            "plugin": {
+              "description": "The plugin's name.",
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/$defs/PluginScope",
+              "description": "Whose plugins root the plugin is in."
+            },
+            "type": {
+              "const": "plugin",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "plugin",
+            "scope",
+            "directory"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a listed skill comes from. With the skill's name it names one\nentry of [`SkillsListResponse::skills`]; send it back as listed."
+    },
+    "SkillStatus": {
+      "anyOf": [
+        {
+          "description": "`$<name>` loads it.",
+          "properties": {
+            "type": {
+              "const": "used",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another skill of the same name wins over it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/SkillOverride"
+            },
+            "type": {
+              "const": "overridden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "rho cannot use it; `message` says why, for people.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "skipped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a session uses a listed skill."
+    },
+    "SkillsDeleteParams": {
+      "description": "Params of [`SKILLS_DELETE`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/SkillFolder",
+          "description": "The user folder the skill is in."
+        },
+        "name": {
+          "description": "The skill's [`SkillInfo::name`]: the name of an entry of the folder,\nnever a path.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The skill's revision when read. When its `SKILL.md`, the list of its\nfiles, or any file's size or modification time has changed since, or\nwhere its link leads, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and nothing is deleted."
+        }
+      },
+      "required": [
+        "folder",
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "SkillsDeleteResponse": {
+      "description": "Result of [`SKILLS_DELETE`].",
+      "type": "object"
+    },
+    "SkillsFileGetParams": {
+      "description": "Params of [`SKILLS_FILE_GET`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "As for [`SkillsListParams::environment`]."
+        },
+        "name": {
+          "description": "The skill's [`SkillInfo::name`]. One [`SKILLS_LIST`] would not list\nwith this `source`, `workspace` and `environment` is refused with\n[`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource",
+          "description": "The skill's [`SkillInfo::source`]."
+        },
+        "workspace": {
+          "description": "As for [`SkillsListParams::workspace`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SkillsFileGetResponse": {
+      "description": "Result of [`SKILLS_FILE_GET`].",
+      "properties": {
+        "files": {
+          "description": "The other files of its folder and of the folders below, in path\norder. A link is listed as itself and never followed.",
+          "items": {
+            "$ref": "#/$defs/SkillFile"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "As [`SkillInfo::path`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it to change or delete the skill."
+        },
+        "text": {
+          "description": "The whole `SKILL.md`, frontmatter included; absent when there is none\nthat can be read as UTF-8 text. Such a skill can still be deleted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "files"
+      ],
+      "type": "object"
+    },
+    "SkillsFileSetParams": {
+      "description": "Params of [`SKILLS_FILE_SET`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/SkillFolder",
+          "description": "The user folder the skill is in, or is added to."
+        },
+        "name": {
+          "description": "The skill's name, which is its folder's and the one `text` gives it.",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The skill's revision when read; only its `SKILL.md` is compared, and\na stale one is refused with [`crate::ErrorCode::ConfigConflict`].\nAbsent adds a skill, refused with\n[`crate::ErrorCode::InvalidParams`] when either user folder has one\nof the name."
+        },
+        "text": {
+          "description": "The whole new `SKILL.md`, written as sent. Text a session would skip\nis refused with [`crate::ErrorCode::InvalidParams`] and the reason.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SkillsFileSetResponse": {
+      "description": "Result of [`SKILLS_FILE_SET`].",
+      "properties": {
+        "path": {
+          "description": "The skill's `SKILL.md`, for showing.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The skill's revision with the new text. For an edit, it stands for\nthe other files as the params' revision did, so a\n[`SKILLS_DELETE`] with it still refuses one changed since that read."
+        }
+      },
+      "required": [
+        "path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "SkillsListParams": {
+      "description": "Params of [`SKILLS_LIST`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_PLUGINS`\ndecides whether the project's plugins' skills are found, as for a\nsession that client opens. Absent, they are not. A project's own\nskills need no trust."
+        },
+        "workspace": {
+          "description": "The absolute path of a directory a session would open in, whose\nproject's skills are listed with the user's. Absent, the daemon\nuser's home directory, which has no project's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SkillsListResponse": {
+      "description": "Result of [`SKILLS_LIST`].",
+      "properties": {
+        "skills": {
+          "description": "Highest precedence first: built-in, `~/.rho/skills`,\n`~/.agents/skills`, the project's from the nearest folder up, the\nproject's plugins', the user's plugins'; by folder name within each.\nNo two have the same `source` and `name`.",
+          "items": {
+            "$ref": "#/$defs/SkillInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills"
+      ],
+      "type": "object"
+    },
     "SkippedAgentFile": {
       "description": "A definition file discovery skipped.",
       "properties": {
@@ -29874,6 +30353,38 @@
       },
       "result": {
         "$ref": "#/$defs/SessionControlActResponse"
+      }
+    },
+    "rho/skills/delete": {
+      "params": {
+        "$ref": "#/$defs/SkillsDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsDeleteResponse"
+      }
+    },
+    "rho/skills/file/get": {
+      "params": {
+        "$ref": "#/$defs/SkillsFileGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsFileGetResponse"
+      }
+    },
+    "rho/skills/file/set": {
+      "params": {
+        "$ref": "#/$defs/SkillsFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsFileSetResponse"
+      }
+    },
+    "rho/skills/list": {
+      "params": {
+        "$ref": "#/$defs/SkillsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsListResponse"
       }
     },
     "rho/sync/compare": {

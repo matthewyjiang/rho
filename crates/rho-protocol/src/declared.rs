@@ -301,6 +301,10 @@ const NEEDS_ANSWER: &[&str] = &[
     SESSION_EXPORT_READ,
     SESSION_HOLD,
     SESSION_SURFACE_ACTION,
+    // A skill tells every later session what to do, so a model must not write
+    // one for itself, and deleting one cannot be undone.
+    SKILLS_DELETE,
+    SKILLS_FILE_SET,
     // Exporting hands saved keys to whoever made the recipient key, and
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,

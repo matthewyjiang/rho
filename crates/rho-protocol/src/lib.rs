@@ -134,6 +134,7 @@ mod server_read;
 mod server_route;
 mod server_session_order;
 mod server_settings;
+mod server_skills;
 mod server_streams;
 mod server_sync;
 mod server_upload;

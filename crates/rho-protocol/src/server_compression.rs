@@ -19,6 +19,7 @@ use crate::{
     server_host::HostCall,
     server_host_fs::FsCall,
     server_mesh::MeshCall,
+    server_skills::SkillsCall,
     server_sync::SyncCall,
     Compression,
 };
@@ -143,9 +144,10 @@ pub(crate) fn choose(
 /// Methods whose answers, and notifications, may carry credentials:
 /// host details, streams and files, auth, settings sync, configuration,
 /// hooks, whose commands can hold tokens, the user's global instructions,
-/// prompt templates and per-model prompts, whose text may, MCP servers'
-/// configuration and secrets, device pairings, and machines' link codes.
-const SEALED_PREFIXES: [&str; 14] = [
+/// prompt templates, per-model prompts and skills, whose text may, MCP
+/// servers' configuration and secrets, device pairings, and machines' link
+/// codes.
+const SEALED_PREFIXES: [&str; 15] = [
     "rho/auth/",
     "rho/config/",
     DeviceCall::PREFIX,
@@ -159,6 +161,7 @@ const SEALED_PREFIXES: [&str; 14] = [
     GlobalFilesCall::MODEL_PROMPTS,
     GlobalFilesCall::PROMPT_TEMPLATES,
     "rho/session/export/",
+    SkillsCall::PREFIX,
     SyncCall::PREFIX,
 ];
 
