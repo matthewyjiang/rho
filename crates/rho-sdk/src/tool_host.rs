@@ -516,6 +516,19 @@ impl ToolHost {
         self.core.authorization.session_id()
     }
 
+    /// Handle for the events of the host's session that only its owner can
+    /// observe, as [`crate::Rho::hooks`] is of a runtime's: what it reports
+    /// reaches the hooks the host's calls run under.
+    pub fn hooks(&self) -> crate::hooks::HookDispatcher {
+        crate::hooks::HookDispatcher::new(
+            self.core.authorization.hooks().clone(),
+            self.core
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.root().to_path_buf()),
+        )
+    }
+
     pub fn tool_specs(&self) -> Vec<crate::model::ToolSpec> {
         self.core.tools.specs()
     }

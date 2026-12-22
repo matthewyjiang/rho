@@ -2,7 +2,7 @@
 
 use super::{
     agent_tools::{self, AgentTools, Served},
-    asks::{self, Asker, PendingAsk},
+    asks::{self, Asker, PendingAsk, Reply},
     connection,
     deciders::Deciders,
     handshake::{self, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
@@ -567,14 +567,18 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
-            let reply = Box::new(move |response| responder.respond(response));
+            let reply = Reply::new(responder.cancellation(), move |response| {
+                responder.respond(response)
+            });
             *pending.lock().expect("pending ask") =
                 asks::permission(request, reply, deciders, asker, &mut tracking.rejected)?;
             Ok(())
         })
         .await
         .if_request(async |request: CreateElicitationRequest, responder| {
-            let reply = Box::new(move |response| responder.respond(response));
+            let reply = Reply::new(responder.cancellation(), move |response| {
+                responder.respond(response)
+            });
             *pending.lock().expect("pending ask") = asks::form(&request, reply, asker)?;
             Ok(())
         })

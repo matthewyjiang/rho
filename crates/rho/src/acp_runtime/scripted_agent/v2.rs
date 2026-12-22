@@ -120,6 +120,14 @@ pub(crate) enum V2Step {
         #[serde(default)]
         call: Option<Box<v2::ToolCallUpdate>>,
     },
+    /// Ask permission as [`Self::Permission`] does, then stop waiting for
+    /// the answer (`$/cancel_request`), as Claude does for a call it
+    /// aborts, and play on.
+    WithdrawnPermission {
+        title: String,
+        #[serde(default)]
+        call: Option<Box<v2::ToolCallUpdate>>,
+    },
     /// Signal readiness, then await a steering prompt, taken or refused.
     AwaitSteer,
     /// Ask the form `request` (`elicitation/create`), recording the answer.
@@ -450,36 +458,19 @@ async fn play_turn(
                 };
             }
             V2Step::Permission { title, call } => {
-                let subject = call.map(|call| {
-                    v2::RequestPermissionSubject::ToolCall(Box::new(
-                        v2::ToolCallPermissionSubject::new(*call),
-                    ))
-                });
                 let answer = cx
-                    .send_request(
-                        v2::RequestPermissionRequest::new(
-                            SESSION.to_owned(),
-                            title,
-                            vec![
-                                v2::PermissionOption::new(
-                                    "allow",
-                                    "Allow",
-                                    v2::PermissionOptionKind::AllowOnce,
-                                ),
-                                v2::PermissionOption::new(
-                                    "reject",
-                                    "Reject",
-                                    v2::PermissionOptionKind::RejectOnce,
-                                ),
-                            ],
-                        )
-                        .subject(subject),
-                    )
+                    .send_request(permission_ask(title, call))
                     .block_task()
                     .await?;
                 record.lock().expect("script record").push_reply(
                     serde_json::json!({"method": "session/request_permission", "result": answer}),
                 );
+            }
+            V2Step::WithdrawnPermission { title, call } => {
+                let asked = cx.send_request(permission_ask(title, call));
+                asked.cancellation_handle().cancel()?;
+                // However it is answered, nobody reads it.
+                let _ = asked.block_task().await;
             }
             V2Step::Form { request } => {
                 let answer = cx.send_request(*request).block_task().await?;
@@ -493,4 +484,19 @@ async fn play_turn(
         }
     }
     Err(fake_error("script turn has no idle step"))
+}
+
+/// The ask to allow or reject once what `title` names, about `call`.
+fn permission_ask(
+    title: String,
+    call: Option<Box<v2::ToolCallUpdate>>,
+) -> v2::RequestPermissionRequest {
+    let subject = call.map(|call| {
+        v2::RequestPermissionSubject::ToolCall(Box::new(v2::ToolCallPermissionSubject::new(*call)))
+    });
+    let options = vec![
+        v2::PermissionOption::new("allow", "Allow", v2::PermissionOptionKind::AllowOnce),
+        v2::PermissionOption::new("reject", "Reject", v2::PermissionOptionKind::RejectOnce),
+    ];
+    v2::RequestPermissionRequest::new(SESSION.to_owned(), title, options).subject(subject)
 }

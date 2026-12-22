@@ -9,7 +9,6 @@ use rho_protocol::{
 use serde_json::{json, Value};
 use std::{fs, io::Write, net::TcpListener, path::Path};
 
-const ADDRESS: &str = "127.0.0.1:8788";
 const ORIGIN: &str = "https://guest.example";
 
 fn install(path: &Path) {
@@ -39,23 +38,72 @@ fn install(path: &Path) {
     zip.finish().unwrap();
 }
 
-fn feed(
-    http: &reqwest::Client,
-    token: &str,
-    origin: &str,
-    prompt: Option<&str>,
-) -> reqwest::RequestBuilder {
-    http.post(format!("http://{ADDRESS}/guest/feed"))
-        .header("origin", origin)
-        .json(&json!({"token":token,"prompt":prompt}))
+/// A loopback port for this run's daemon, which no other run on the machine
+/// uses at the same time.
+struct GuestPort {
+    address: String,
+    /// Listens on the next port up. Holding that is what claims `address`,
+    /// also while no link listens there.
+    _claim: TcpListener,
+}
+
+impl GuestPort {
+    /// Claims a port, and the listener that keeps it busy until dropped.
+    ///
+    /// Not a free port the system picks: the daemon gives the port up between
+    /// links, and the system could hand it to another process. These are below
+    /// the ones Linux, macOS and Windows hand out by default, so only a
+    /// program that names one can take it.
+    fn claim() -> (Self, TcpListener) {
+        const PORTS: std::ops::Range<u16> = 28_700..28_900;
+        PORTS
+            .step_by(2)
+            .find_map(|port| {
+                let claim = TcpListener::bind(("127.0.0.1", port + 1)).ok()?;
+                let busy = TcpListener::bind(("127.0.0.1", port)).ok()?;
+                let address = format!("127.0.0.1:{port}");
+                let claimed = Self {
+                    address,
+                    _claim: claim,
+                };
+                Some((claimed, busy))
+            })
+            .unwrap_or_else(|| panic!("no free pair of loopback ports in {PORTS:?}"))
+    }
+}
+
+/// A guest's browser, on the link at `address`.
+struct Browser {
+    http: reqwest::Client,
+    address: String,
+}
+
+impl Browser {
+    fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.get(format!("http://{}/{path}", self.address))
+    }
+
+    fn feed(&self, token: &str, origin: &str, prompt: Option<&str>) -> reqwest::RequestBuilder {
+        self.http
+            .post(format!("http://{}/guest/feed", self.address))
+            .header("origin", origin)
+            .json(&json!({"token":token,"prompt":prompt}))
+    }
 }
 
 // Covers: owner disconnect, idle unload, a stale revoke or running out of open files must not
 // break the current link.
-// Owner: daemon lifecycle and browser HTTP boundary. One test owns the production port.
+// Owner: daemon lifecycle and browser HTTP boundary.
 #[tokio::test]
 async fn guest_link_outlives_the_owner_but_not_revocation() {
+    // Claimed before the sandbox, so its daemon is gone when the claim ends.
+    let (port, busy) = GuestPort::claim();
     let sandbox = Sandbox::new();
+    let rho = || {
+        let mut command = sandbox.rho("fixed");
+        command.env("RHO_TUI_TEST_GUEST_ADDRESS", &port.address);
+        command
+    };
     let workflow = sandbox.workspace.join(".rho/workflows/daemon-run");
     fs::create_dir_all(workflow.join("agents")).unwrap();
     fs::write(workflow.join("workflow.star"), super::sessions::WORKFLOW).unwrap();
@@ -64,7 +112,7 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         super::sessions::WORKFLOW_AGENT,
     )
     .unwrap();
-    let owner = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let owner = sandbox.spawn_daemon(rho(), &UNLOAD_SOON).await.1;
     assert!(owner.daemon_features().contains(&DaemonFeature::GuestHost));
     let status = owner
         .request::<GuestStatus>(&Default::default())
@@ -96,14 +144,16 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         ))
         .await
         .is_err());
-    let busy = TcpListener::bind(ADDRESS).unwrap();
     assert!(owner.request::<GuestCreate>(&create).await.is_err());
     drop(busy);
     let viewer = owner.request::<GuestCreate>(&create).await.unwrap();
     assert!(owner.request::<GuestCreate>(&create).await.is_err());
     let token = viewer.url.split_once('#').unwrap().1;
     rho_providers::ensure_rustls_ring_provider();
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let browser = Browser {
+        http: reqwest::Client::builder().no_proxy().build().unwrap(),
+        address: port.address.clone(),
+    };
     for (path, code) in [
         ("guest", 200),
         ("rho-ui_bg.wasm", 200),
@@ -112,20 +162,16 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         ("rho/hello", 404),
         ("guest/feed", 405),
     ] {
-        let response = http
-            .get(format!("http://{ADDRESS}/{path}"))
-            .send()
-            .await
-            .unwrap();
+        let response = browser.get(path).send().await.unwrap();
         assert_eq!(response.status().as_u16(), code, "{path}");
         if code == 200 {
             assert_eq!(response.headers()["content-encoding"], "gzip");
         }
     }
     for request in [
-        feed(&http, token, ORIGIN, Some("deny")),
-        feed(&http, token, "https://wrong.example", None),
-        feed(&http, "wrong", ORIGIN, None),
+        browser.feed(token, ORIGIN, Some("deny")),
+        browser.feed(token, "https://wrong.example", None),
+        browser.feed("wrong", ORIGIN, None),
     ] {
         assert_eq!(request.send().await.unwrap().status(), 403);
     }
@@ -141,7 +187,8 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .unwrap();
     let key = prompt.url.split_once('#').unwrap().1;
     assert_eq!(
-        feed(&http, token, ORIGIN, None)
+        browser
+            .feed(token, ORIGIN, None)
             .send()
             .await
             .unwrap()
@@ -156,7 +203,8 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     drop(owner);
     sandbox.wait_unloaded(&other, 1).await;
     assert_eq!(
-        feed(&http, key, ORIGIN, Some("test"))
+        browser
+            .feed(key, ORIGIN, Some("test"))
             .send()
             .await
             .unwrap()
@@ -165,7 +213,7 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
     );
     let next = sandbox.connect().await;
     settled_job(&sandbox, &next, &session).await;
-    let response = feed(&http, key, ORIGIN, None).send().await.unwrap();
+    let response = browser.feed(key, ORIGIN, None).send().await.unwrap();
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(
         response.json::<Value>().await.unwrap(),
@@ -176,7 +224,8 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .await
         .unwrap();
     settled_job(&sandbox, &next, &session).await;
-    let after = feed(&http, key, ORIGIN, None)
+    let after = browser
+        .feed(key, ORIGIN, None)
         .send()
         .await
         .unwrap()
@@ -192,20 +241,13 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .unwrap();
     assert!(status.pack_error.is_some());
     assert_eq!(status.active.as_ref(), Some(&prompt.grant));
-    assert_eq!(
-        http.get(format!("http://{ADDRESS}/guest"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        200
-    );
+    assert_eq!(browser.get("guest").send().await.unwrap().status(), 200);
     #[cfg(target_os = "linux")]
-    guest_waits_for_open_files(&sandbox, &http).await;
+    guest_waits_for_open_files(&sandbox, &browser).await;
     next.request::<GuestRevoke>(&GuestRevokeParams::new(prompt.grant.id))
         .await
         .unwrap();
-    assert!(feed(&http, key, ORIGIN, None).send().await.is_err());
+    assert!(browser.feed(key, ORIGIN, None).send().await.is_err());
     assert!(next
         .request::<GuestStatus>(&Default::default())
         .await
@@ -215,14 +257,14 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
 
     install(&pack);
     #[cfg(unix)]
-    device_rotation(&sandbox, &next, &http).await;
+    device_rotation(&sandbox, &next, &browser).await;
     let session = sandbox.new_session(&next).await;
-    next.request::<GuestCreate>(&GuestCreateParams::new(session, ORIGIN, GuestAccess::View))
+    let local = format!("http://{}", port.address);
+    next.request::<GuestCreate>(&GuestCreateParams::new(session, local, GuestAccess::View))
         .await
         .unwrap();
     drop(next);
-    assert!(sandbox
-        .rho("fixed")
+    assert!(rho()
         .args(["daemon", "restart"])
         .output()
         .unwrap()
@@ -235,21 +277,17 @@ async fn guest_link_outlives_the_owner_but_not_revocation() {
         .unwrap()
         .active
         .is_none());
-    assert!(http
-        .get(format!("http://{ADDRESS}/guest"))
-        .send()
-        .await
-        .is_err());
+    assert!(browser.get("guest").send().await.is_err());
 }
 
 /// The guest who comes while the daemon is out of open files is served once
 /// some are free, and the link stays.
 #[cfg(target_os = "linux")]
-async fn guest_waits_for_open_files(sandbox: &Sandbox, http: &reqwest::Client) {
+async fn guest_waits_for_open_files(sandbox: &Sandbox, browser: &Browser) {
     use super::open_files::set_open_file_limit;
     let pid = sandbox.isolated.daemon_pid().unwrap();
     let limit = set_open_file_limit(pid, 0);
-    let (response, ()) = tokio::join!(http.get(format!("http://{ADDRESS}/guest")).send(), async {
+    let (response, ()) = tokio::join!(browser.get("guest").send(), async {
         sandbox
             .poll_until("the guest link to run out of open files", async || {
                 let log = sandbox.isolated.daemon_log();
@@ -262,7 +300,7 @@ async fn guest_waits_for_open_files(sandbox: &Sandbox, http: &reqwest::Client) {
 }
 
 #[cfg(unix)]
-async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, http: &reqwest::Client) {
+async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, browser: &Browser) {
     use super::devices::{connect_over_bridge, serve_bridge};
     let (_bridge, address) = serve_bridge(sandbox).await;
     let pair = || {
@@ -290,7 +328,12 @@ async fn device_rotation(sandbox: &Sandbox, owner: &rho_protocol::Client, http: 
     drop(device);
     let key = viewer.url.split_once('#').unwrap().1;
     assert_eq!(
-        feed(http, key, ORIGIN, None).send().await.unwrap().status(),
+        browser
+            .feed(key, ORIGIN, None)
+            .send()
+            .await
+            .unwrap()
+            .status(),
         200
     );
     drop(pair());

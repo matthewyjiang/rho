@@ -47,9 +47,9 @@ pub(super) const STARTED_SESSION_DEFAULTS_METADATA: &str = "rho.session.started_
 pub(crate) struct StartedSessionDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) permission_mode: Option<StartedMode>,
-    /// The runtime they run on, as its built-in agent for another than
-    /// rho's; saved only then, so a choice of rho's loop reads in a rho that
-    /// predates the field.
+    /// The runtime they run on, on another than rho's as its built-in agent
+    /// or the agent that reports to its starter; saved only then, so a
+    /// choice of rho's loop reads in a rho that predates the field.
     #[serde(default, skip_serializing_if = "is_rho")]
     pub(crate) runtime: AgentRuntime,
     /// One of `runtime`'s models.
@@ -190,6 +190,62 @@ impl StartedSessions {
         };
         snapshot.with_metadata(STARTED_SESSION_DEFAULTS_METADATA, record)
     }
+
+    /// This choice with `mode` as its permission mode, the config's when
+    /// `None`. One that did not read is replaced whole, its model and
+    /// reasoning level included.
+    pub(crate) fn with_permission_mode(&self, mode: Option<PermissionMode>) -> Self {
+        let kept = match self {
+            Self::Chosen(defaults) => defaults.clone(),
+            Self::Unreadable(_) => StartedSessionDefaults::default(),
+        };
+        Self::Chosen(StartedSessionDefaults {
+            permission_mode: mode.map(StartedMode::Known),
+            ..kept
+        })
+    }
+
+    /// This choice with `runtime`, and `model` as its model there, that
+    /// runtime's default when `None`, as [`Self::updated`] takes it.
+    pub(crate) fn with_runtime(
+        &self,
+        runtime: AgentRuntime,
+        model: Option<StartedModel>,
+    ) -> Result<Self, SettingChangeError> {
+        self.updated(|defaults| StartedSessionDefaults {
+            runtime,
+            model,
+            ..defaults
+        })
+    }
+
+    /// This choice with `reasoning` as its level, the config's when `None`,
+    /// as [`Self::updated`] takes it.
+    pub(crate) fn with_reasoning(
+        &self,
+        reasoning: Option<ReasoningLevel>,
+    ) -> Result<Self, SettingChangeError> {
+        self.updated(|defaults| StartedSessionDefaults {
+            reasoning,
+            ..defaults
+        })
+    }
+
+    /// The choice `update` makes of this one. One that did not read is
+    /// [`SettingChangeError::Unsupported`]: keeping its mode is not
+    /// possible, and dropping it could loosen it; only a permission mode
+    /// replaces it.
+    fn updated(
+        &self,
+        update: impl FnOnce(StartedSessionDefaults) -> StartedSessionDefaults,
+    ) -> Result<Self, SettingChangeError> {
+        match self {
+            Self::Chosen(defaults) => Ok(Self::Chosen(update(defaults.clone()))),
+            Self::Unreadable(_) => Err(SettingChangeError::Unsupported(
+                UNREADABLE_CHOICE_CHANGE.to_owned(),
+            )),
+        }
+    }
 }
 
 /// Why a change to part of the choice for started sessions, other than
@@ -244,14 +300,7 @@ impl SessionRuntime {
         if let Some(mode) = mode {
             self.config_for_mode(mode, process_config)?;
         }
-        let kept = match &self.started_sessions {
-            StartedSessions::Chosen(defaults) => defaults.clone(),
-            StartedSessions::Unreadable(_) => StartedSessionDefaults::default(),
-        };
-        self.change_started_sessions(StartedSessions::Chosen(StartedSessionDefaults {
-            permission_mode: mode.map(StartedMode::Known),
-            ..kept
-        }))
+        self.change_started_sessions(self.started_sessions.with_permission_mode(mode))
     }
 
     /// Opens the sessions this session starts on `runtime` and on `model`,
@@ -265,11 +314,7 @@ impl SessionRuntime {
         runtime: AgentRuntime,
         model: Option<StartedModel>,
     ) -> Result<(), SettingChangeError> {
-        self.change_chosen(|defaults| StartedSessionDefaults {
-            runtime,
-            model,
-            ..defaults
-        })
+        self.change_started_sessions(self.started_sessions.with_runtime(runtime, model)?)
     }
 
     /// Runs the sessions this session starts at `level`, or the config's
@@ -280,27 +325,7 @@ impl SessionRuntime {
         &mut self,
         level: Option<ReasoningLevel>,
     ) -> Result<(), SettingChangeError> {
-        self.change_chosen(|defaults| StartedSessionDefaults {
-            reasoning: level,
-            ..defaults
-        })
-    }
-
-    /// Saves the choice `update` makes of the one the session has. While a
-    /// saved choice does not read, [`SettingChangeError::Unsupported`]:
-    /// keeping its mode is not possible, and dropping it could loosen it;
-    /// only a permission mode replaces it.
-    fn change_chosen(
-        &mut self,
-        update: impl FnOnce(StartedSessionDefaults) -> StartedSessionDefaults,
-    ) -> Result<(), SettingChangeError> {
-        let StartedSessions::Chosen(defaults) = &self.started_sessions else {
-            return Err(SettingChangeError::Unsupported(
-                UNREADABLE_CHOICE_CHANGE.to_owned(),
-            ));
-        };
-        let defaults = update(defaults.clone());
-        self.change_started_sessions(StartedSessions::Chosen(defaults))
+        self.change_started_sessions(self.started_sessions.with_reasoning(level)?)
     }
 
     /// Takes `started` and saves it, unless it is what the session has: a

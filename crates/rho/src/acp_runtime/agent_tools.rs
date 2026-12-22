@@ -33,6 +33,7 @@
 //! the card the agent shows for it.
 
 use std::{
+    collections::HashSet,
     future::Future,
     sync::{Arc, OnceLock},
 };
@@ -117,7 +118,7 @@ const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::V_2026_07_28;
 /// future being polled.
 ///
 /// The owner also hears what the agent waits on: each of its requests to
-/// the tools, while it is blocked on it ([`Self::request`]), and how many
+/// the tools, while it is blocked on it ([`Self::request`]), and which
 /// tool calls of its own it has in progress ([`Self::agent_calls`]).
 pub(crate) trait AgentTools: Send + Sync {
     /// The tools, as `tools/list` lists them.
@@ -142,11 +143,11 @@ pub(crate) trait AgentTools: Send + Sync {
         AgentRequest::ready()
     }
     /// The agent's own tool calls in progress, of tools other than these,
-    /// now number `running`: each from its announcement until the agent
+    /// are now `running`: each from its announcement until the agent
     /// ends it, and none once the run ends. Such a call may go on while the
     /// agent waits on these tools, as a Claude Code Task subagent does,
     /// making model requests of its own. The default ignores it.
-    fn agent_calls(&self, _running: usize) {}
+    fn agent_calls(&self, _running: HashSet<ToolCallId>) {}
 }
 
 /// One of the agent's requests to its run's tools, outstanding: the agent
@@ -353,7 +354,7 @@ pub(super) struct Served {
     /// The stdio bridge, once the run opened one in place of serving over
     /// the connection.
     bridge: OnceLock<bridge::Bridge>,
-    /// The agent's tool calls of its own in progress, whose count the
+    /// The agent's tool calls of its own in progress, which the
     /// tools hear ([`AgentTools::agent_calls`]).
     own_calls: OwnCalls,
 }
@@ -369,7 +370,7 @@ pub(super) struct EndsCalls {
 impl Drop for EndsCalls {
     fn drop(&mut self) {
         self.over.cancel();
-        self.tools.agent_calls(0);
+        self.tools.agent_calls(HashSet::new());
     }
 }
 
@@ -435,8 +436,8 @@ impl Served {
     /// The agent's `update`, `tool` being the served tool it announces a
     /// call of, if any. The bridge's MCP calls, which name no tool call,
     /// draw their cards under these announcements (see [`announced`]);
-    /// over the connection, each call names its own. The tools hear how
-    /// many calls of its own the agent has in progress as that changes
+    /// over the connection, each call names its own. The tools hear which
+    /// calls of its own the agent has in progress as that changes
     /// ([`OwnCalls`]).
     pub(super) fn heard(&self, update: &SessionUpdate, tool: Option<&str>) {
         if let Some(bridge) = self.bridge.get() {

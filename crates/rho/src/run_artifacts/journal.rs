@@ -124,12 +124,15 @@ pub(crate) enum JournalStart {
 /// What a run's attach journal records for the run's prompt, which a live
 /// observer hears first and a replay shows as the journal has it, so both
 /// agree.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum PromptRecord {
     /// The prompt itself ([`AttachmentEvent::Prompt`]), which clients show
     /// as a user message: someone's words.
     #[default]
     Shown,
+    /// This in its place, as the prompt was written, where the agent is sent
+    /// more than that, as who wrote it.
+    ShownAs(AttachmentEvent),
     /// Not the prompt, which is its host's own and nobody's message, as a
     /// turn a daemon starts on its own sends: the notice that stands for it
     /// ([`AttachmentEvent::Notice`]), if any, else nothing.
@@ -141,6 +144,7 @@ impl PromptRecord {
     pub(crate) fn event(&self, shown: AttachmentEvent) -> Option<AttachmentEvent> {
         match self {
             Self::Shown => Some(shown),
+            Self::ShownAs(written) => Some(written.clone()),
             Self::Hidden { notice } => notice.clone().map(AttachmentEvent::Notice),
         }
     }
