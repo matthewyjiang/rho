@@ -32,29 +32,6 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  clippy:
-    name: macOS clippy
-    runs-on: macos-latest
-    steps:
-      - name: Link the merges this run covers
-        if: inputs.since
-        env:
-          RANGE: ${{ github.server_url }}/${{ github.repository }}/compare/${{ inputs.since }}...${{ github.sha }}
-        run: |
-          echo "Merges since the last macOS run on main: $RANGE" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          # Its own key: two jobs saving one key keep only the first's, and
-          # Clippy's check build shares little with the test build.
-          shared-key: clippy-macos-latest
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
   build:
     name: macOS build
     # Cross-builds the Apple Silicon tests. rustc needs 7 to 10 GiB for each of
@@ -72,51 +49,41 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: workspace-tests-macos-cross
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: false
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - name: Build the workspace tests
-        run: >-
-          cargo nextest archive --workspace --all-targets --locked --build-jobs 8
-          --target aarch64-apple-darwin --archive-file nextest-archive.tar.zst
-      - name: Upload the test archive
-        uses: actions/upload-artifact@v7
-        with:
-          name: nextest-archive-macos
-          path: nextest-archive.tar.zst
-          retention-days: 1
-          # Already zstd-compressed.
-          compression-level: 0
-
-  tests:
-    name: macOS workspace
-    needs: build
-    runs-on: macos-latest
-    steps:
-      # Tests read fixtures from the source tree.
-      - uses: actions/checkout@v7
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - uses: actions/download-artifact@v8
-        with:
-          name: nextest-archive-macos
-      - name: Run workspace tests
-        # Extracts into this checkout so that the CARGO_BIN_EXE_rho path
-        # compiled into the tests resolves.
-        env:
-          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
-        run: >-
-          cargo nextest run --archive-file nextest-archive.tar.zst
-          --workspace-remap . --extract-to . --extract-overwrite
-          --profile ci-unix --test-threads 6 --no-fail-fast
-      - name: Upload native PTY failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-pty-macos-latest-1-artifacts
-          path: ${{ runner.temp }}/rho-pty-native-artifacts/
-          if-no-files-found: ignore
+      - name: Timed builds
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; uptime
+          speed() {
+            python3 - "$1" <<'PY'
+          import os, sys, time
+          t = time.time(); x = 0
+          for i in range(30_000_000): x += i
+          cpu = time.time() - t
+          b = os.urandom(1 << 20); t = time.time()
+          with open("speed.bin", "wb") as f:
+              for _ in range(1024): f.write(b)
+              os.fsync(f.fileno())
+          disk = time.time() - t; os.remove("speed.bin")
+          print(f"SPEED {sys.argv[1]} cpu={cpu:.1f}s disk1GiB={disk:.1f}s", flush=True)
+          PY
+          }
+          sample() {
+            while sleep 20; do
+              echo "SAMPLE $(date +%s) $(sysctl -n vm.swapusage) $(vm_stat | awk '/Pages free|occupied by compressor|Decompressions|Pageins|Pageouts|zero filled/{gsub(/\./,""); printf "%s ", $0}' | tr -s ' ')"
+              iostat -d -c 2 -w 2 | tail -1 | sed 's/^/IO /'
+              top -l 2 -s 3 -o cpu -n 7 -stats command,cpu,rsize | awk '/^Processes/{n++} n==2 && (/^CPU usage/ || seen){print "TOP " $0} /^COMMAND/{seen=(n==2)}'
+            done
+          }
+          speed before
+          for pass in first second; do
+            [ "$pass" = second ] && cargo clean --target aarch64-apple-darwin -p rho-sdk -p rho-tui-pty -p rho-protocol -p rho-a2ui -p rho-browser -p rho-coding-agent -p rho-providers -p rho-agent-tools
+            sample & sampler=$!
+            echo "PROBE start $pass $(date +%s)"
+            cargo nextest archive --workspace --all-targets --locked --build-jobs 8 --target aarch64-apple-darwin --archive-file nextest-archive.tar.zst
+            echo "PROBE done $pass $(date +%s)"
+            kill "$sampler"; speed "after-$pass"
+          done
