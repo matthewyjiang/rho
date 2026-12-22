@@ -113,12 +113,13 @@ impl DaemonSession {
     /// daemon read as it opened the session. One carried from the session
     /// `/new` replaced keeps the new session's own when the daemon
     /// refuses it, but for a model it knows and can't open the session on,
-    /// as when that model's prompt file is broken or its provider has no
-    /// credentials: that fails the open, as a chosen one does, rather than
-    /// run the prompt on another model unsaid. A chosen one the daemon
-    /// refuses fails the open and leaves the draft, so no turn runs on
-    /// settings nobody chose, and the session it made, which nothing
-    /// follows or saved, is discarded at the daemon's next idle sweeps.
+    /// as when that model's prompt file is broken: that fails the open, as
+    /// a chosen one does, rather than run the prompt on another model
+    /// unsaid. A carried model without credentials stays too, and asks for
+    /// a login. A chosen one the daemon refuses fails the open and leaves
+    /// the draft, so no turn runs on settings nobody chose, and the session
+    /// it made, which nothing follows or saved, is discarded at the
+    /// daemon's next idle sweeps.
     pub(in crate::tui) async fn open_drafted(&mut self) -> anyhow::Result<()> {
         let Following::Draft(draft) = &self.following else {
             return Ok(());

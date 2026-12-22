@@ -177,6 +177,28 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("could not keep xai/grok-4.6", STREAM)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the TUI exited with code {code}");
+
+        // One `/new` carried its model to opened on it, not on the config's.
+        REPLACEMENT.write(&home.home)?;
+        harness = spawn()?;
+        harness.set_phase("restart_unsaved_on_a_carried_model");
+        harness.wait_for_text("gpt-5.5", STARTUP)?;
+        harness.submit_text("/model xai/grok-4.6")?;
+        harness.wait_for_text("model switched to xai/grok-4.6", SETTLE)?;
+        harness.submit_text("run on the picked model")?;
+        harness.wait_for_text("fixture response: run on the picked model", STREAM)?;
+        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        harness.submit_text("/new")?;
+        harness.wait_for_text("new session", SETTLE)?;
+        harness.submit_text("/context")?;
+        harness.wait_for_text("System prompt", SETTLE)?;
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        REPLACEMENT.write_broken(&home.home)?;
+        restart()?;
+        harness.wait_for_text("could not keep xai/grok-4.6", STREAM)?;
+        let code = harness.quit_with_exit_command()?;
+        ensure!(code == 0, "the TUI exited with code {code}");
         Ok(())
     })();
 

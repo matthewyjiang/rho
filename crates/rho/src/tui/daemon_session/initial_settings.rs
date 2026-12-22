@@ -13,8 +13,8 @@ use crate::app::daemon_client::Link;
 
 /// Opens a new session with `params`, for one that runs on `model`, if that
 /// was picked. The model `params` opens it on, such as the config's, may be
-/// one no session can open on, as when its prompt file is broken; that need
-/// not stop one on `model`, so the setup then names `model`, as `params`
+/// one no session can open on, as when its prompt file is broken, or there
+/// may be none; that need not stop one on `model`, so the setup then names `model`, as `params`
 /// afterwards says.
 pub(super) async fn open_new(
     link: &Link,
@@ -25,8 +25,10 @@ pub(super) async fn open_new(
         Ok(created) => return Ok(created),
         Err(error) => error,
     };
-    if error.error_code() != Some(ErrorCode::SessionOpenFailed)
-        || model.is_none()
+    if !matches!(
+        error.error_code(),
+        Some(ErrorCode::SessionOpenFailed | ErrorCode::ModelRequired)
+    ) || model.is_none()
         || model == params.setup.model
         || !link.applies_setup_models()
     {

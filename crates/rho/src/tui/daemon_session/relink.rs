@@ -4,7 +4,7 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, ErrorCode, SessionAttachParams,
+    methods::SessionAttach, ClientEnvironment, ErrorCode, ModelRef, SessionAttachParams,
     SessionAttachResponse, SessionChange, SessionId, SessionNewParams, SessionOptions, SetupModel,
 };
 use tokio::sync::mpsc;
@@ -104,7 +104,22 @@ impl Relink {
                         SetupModel::new(carried.model.current.clone())
                             .with_auth(carried.model.auth.clone())
                     });
-                    let created = open_new(&link, &mut opened, model).await?;
+                    let mut created = open_new(&link, &mut opened, model.clone()).await;
+                    // The model it first opened on may be gone or broken by
+                    // now, or not the one it ran on since: the config's
+                    // then, which the session's own is switched to below.
+                    if let Err(refused) = &created {
+                        if opened.setup.model.is_some()
+                            && matches!(
+                                refused.error_code(),
+                                Some(ErrorCode::InvalidParams | ErrorCode::SessionOpenFailed)
+                            )
+                        {
+                            opened.setup.model = None;
+                            created = open_new(&link, &mut opened, model).await;
+                        }
+                    }
+                    let created = created?;
                     let session = created.session;
                     // The settings the person changed carry over; one the
                     // restarted daemon refuses keeps its default.
@@ -115,14 +130,20 @@ impl Relink {
                         .unwrap_or_default();
                     let refused = carry(&link, &session, changes).await;
                     let lost_model = refused.iter().find_map(|refused| match &refused.change {
-                        SessionChange::Model { model, .. } => {
-                            let runs_on = &created.options.model.current;
+                        SessionChange::Model { model, auth, .. } => {
+                            let runs_on = &created.options.model;
+                            let named =
+                                |model: &ModelRef| format!("{}/{}", model.provider, model.model);
+                            let (lost, instead) = if *model == runs_on.current {
+                                let auth = auth.as_deref().unwrap_or_default();
+                                let on =
+                                    |auth: &str| format!("{} on the auth {auth}", named(model));
+                                (on(auth), on(&runs_on.auth))
+                            } else {
+                                (named(model), named(&runs_on.current))
+                            };
                             Some(format!(
-                                "could not keep {}/{}, so this session runs on {}/{}: {}",
-                                model.provider,
-                                model.model,
-                                runs_on.provider,
-                                runs_on.model,
+                                "could not keep {lost}, so this session runs on {instead}: {}",
                                 refused.error
                             ))
                         }
