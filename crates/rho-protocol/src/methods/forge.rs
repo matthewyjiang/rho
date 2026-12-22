@@ -1,25 +1,51 @@
-//! A person's frontend using the forge CLI on the daemon's machine, `gh`:
-//! whether it is there and signed in ([`FORGE_STATUS`]), acting on a pull
-//! request through it ([`FORGE_PULL_REQUEST_ACT`]), and fetching a forge's
-//! pictures with its token ([`FORGE_FETCH`]), as rho-ui's scripts did over
-//! ssh. A daemon that serves them names [`super::DaemonFeature::HostForge`].
+//! A person's frontend using the source control forges of the daemon's
+//! machine: which there are and whether each works ([`FORGE_LIST`]), acting
+//! on a pull request through its host's forge ([`FORGE_ACT`]), and fetching
+//! a forge's pictures ([`FORGE_FETCH`]). A daemon that serves the first two
+//! names [`super::DaemonFeature::Forges`].
+//!
+//! [`FORGE_STATUS`] and [`FORGE_PULL_REQUEST_ACT`] are the earlier calls,
+//! which know only `gh` and take its path from the client. A daemon that
+//! serves them and [`FORGE_FETCH`] names
+//! [`super::DaemonFeature::HostForge`].
 //!
 //! They are host calls ([`super::host`]): each needs
-//! [`super::ClientCapability::Answer`] and runs `gh` with the login
-//! environment of [`super::HOST_INFO`], never prompting, and runs the
-//! program a call names as `gh`, which a client takes from
-//! [`FORGE_STATUS`]. Each call has [`FORGE_DEADLINE_SECS`] in all. The
-//! daemon logs each with the pull request it names, or the scheme, host and
-//! path of the URL, never a URL's query, a comment's text or a token.
+//! [`super::ClientCapability::Answer`] and runs the forge's program with
+//! the login environment of [`super::HOST_INFO`], never prompting. A call
+//! that takes a `gh` runs that program, which a client takes from
+//! [`FORGE_LIST`] or [`FORGE_STATUS`]. Each call has
+//! [`FORGE_DEADLINE_SECS`] in all. The daemon logs each with the pull
+//! request it names, or the scheme, host and path of the URL, never a URL's
+//! query, a comment's text or a token.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{HostPath, HostStreamId, PullRequestId, PullRequestMergeMethod};
+use super::{HostPath, HostStreamId, PullRequestActionKind, PullRequestId, PullRequestMergeMethod};
 
+/// List the forges the daemon's machine reads and acts on pull requests
+/// through, each with its host and whether it works.
+pub const FORGE_LIST: &str = "rho/forge/list";
+/// Act on a pull request through the forge that serves its host: comment,
+/// mark ready or draft, merge.
+pub const FORGE_ACT: &str = "rho/forge/act";
 /// Find `gh`, and say whether it runs and which accounts it is signed in to.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove FORGE_STATUS with its params, GhStatus and GhState; FORGE_LIST answers it for every forge.
+///
+/// Clients of a daemon without [`super::DaemonFeature::Forges`] still call
+/// it, and a method cannot go in a minor.
 pub const FORGE_STATUS: &str = "rho/forge/status";
 /// Act on a pull request through `gh`: comment, mark ready or draft, merge.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove FORGE_PULL_REQUEST_ACT with its params and response; FORGE_ACT takes no program.
+///
+/// Clients of a daemon without [`super::DaemonFeature::Forges`] still call
+/// it, and neither the method nor its `gh` can go in a minor.
 pub const FORGE_PULL_REQUEST_ACT: &str = "rho/forge/pull_request/act";
 /// Fetch a picture from a forge or its image hosts, signed in where it is
 /// the forge's own.
@@ -48,6 +74,173 @@ pub const FORGE_FETCH_MAX_REDIRECTS: u32 = 3;
 // 4.9 s on 2026-11-22, and 10 MiB of picture comes within it on a link of
 // 210 kB/s or more.
 pub const FORGE_DEADLINE_SECS: u64 = 60;
+
+/// Params of [`FORGE_LIST`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeListParams {}
+
+/// Result of [`FORGE_LIST`]: a forge that is missing, broken or too slow
+/// says so in its own entry and hides no other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeListResponse {
+    /// `github.com` first, then the others by host.
+    pub forges: Vec<ListedForge>,
+}
+
+impl ForgeListResponse {
+    pub fn new(forges: Vec<ListedForge>) -> Self {
+        Self { forges }
+    }
+}
+
+/// The forge that serves one host on the daemon's machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ListedForge {
+    /// Such as `github.com`, in lowercase: the
+    /// [`PullRequestId::host`] of the pull requests it serves.
+    pub host: String,
+    /// What people call it, such as `GitHub`.
+    pub label: String,
+    pub kind: ForgeKind,
+    pub source: ForgeSource,
+    pub state: ForgeState,
+    /// The accounts it is signed in to on `host`. Empty when it has none or
+    /// did not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<GhAccount>,
+    /// What it can do to a pull request. Empty when it only reads them, or
+    /// did not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PullRequestActionKind>,
+}
+
+impl ListedForge {
+    /// The forge of `host`, with no accounts or actions.
+    pub fn new(
+        host: impl Into<String>,
+        label: impl Into<String>,
+        kind: ForgeKind,
+        source: ForgeSource,
+        state: ForgeState,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            label: label.into(),
+            kind,
+            source,
+            state,
+            accounts: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    /// The same forge, signed in to `accounts`.
+    pub fn with_accounts(mut self, accounts: Vec<GhAccount>) -> Self {
+        self.accounts = accounts;
+        self
+    }
+
+    /// The same forge, able to do `actions`.
+    pub fn with_actions(mut self, actions: Vec<PullRequestActionKind>) -> Self {
+        self.actions = actions;
+        self
+    }
+}
+
+/// What a forge runs. Protocol minors may add kinds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ForgeKind {
+    /// GitHub's CLI, which rho knows how to run.
+    Gh {
+        /// The `gh` found, which [`FORGE_FETCH`] takes to sign a fetch.
+        /// Absent when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<HostPath>,
+        /// How it was found. Absent when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found_by: Option<GhFoundBy>,
+    },
+    /// A program someone wrote to connect another forge.
+    Adapter {
+        /// The program, or its name as the config gives it when it was not
+        /// found; never its arguments.
+        program: HostPath,
+    },
+    /// A kind a newer daemon names that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Why a host has a forge. Protocol minors may add sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ForgeSource {
+    /// It is `github.com`, which rho serves with no config.
+    BuiltIn,
+    /// Its entry in `[forges]` of `config.toml`
+    /// ([`super::ConfigTable::Forges`]).
+    Config,
+    /// It has no entry, and `gh` holds a sign-in for it.
+    SignedIn,
+    /// A source a newer daemon names that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Whether a forge's program runs. Protocol minors may add states.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ForgeState {
+    /// It runs. [`ListedForge::accounts`] says whether it is signed in.
+    Ready {
+        /// The program's version, such as `2.99.0`, when it gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    /// Its program was not found.
+    Missing,
+    /// It does not run, is too old, or did not answer in time: `why` says
+    /// so, for people.
+    Broken { why: String },
+    /// A state a newer daemon names that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
+/// Params of [`FORGE_ACT`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeActParams {
+    /// The pull request, whose host says which forge acts on it.
+    pub pull_request: PullRequestId,
+    pub action: ForgePullRequestAction,
+}
+
+impl ForgeActParams {
+    pub fn new(pull_request: PullRequestId, action: ForgePullRequestAction) -> Self {
+        Self {
+            pull_request,
+            action,
+        }
+    }
+}
+
+/// Result of [`FORGE_ACT`]: the forge did it. When it fails, or no forge
+/// serves the pull request's host, the call gets
+/// [`crate::ErrorCode::HostCallFailed`] saying why, for people.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeActResponse {}
 
 /// Params of [`FORGE_STATUS`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -242,7 +435,8 @@ impl ForgePullRequestActParams {
     }
 }
 
-/// What to do to a pull request. Protocol minors may add actions.
+/// What to do to a pull request. Protocol minors may add actions, each with
+/// its [`PullRequestActionKind`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -287,7 +481,8 @@ pub struct ForgeFetchParams {
     /// The forge the picture is for, such as `github.com`: which hosts may
     /// be fetched from, and the one `gh`'s token goes to.
     pub host: String,
-    /// The `gh` signed in to `host`, as [`FORGE_STATUS`] found it, whose
+    /// The `gh` signed in to `host`, as [`FORGE_LIST`]
+    /// ([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose
     /// token signs a fetch from `host` exactly, its case aside, and from no
     /// other host, a subdomain of it included: a picture's URL comes from
     /// text anyone may write. Absent, or when `gh` gives no token within

@@ -845,6 +845,8 @@ protocol! {
         GitRepos = GIT_REPOS: GitReposParams => GitReposResponse,
         GitDiffMethod = GIT_DIFF: GitDiffParams => GitDiff,
         GitClone = GIT_CLONE: GitCloneParams => GitCloneResponse,
+        ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
+        ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,

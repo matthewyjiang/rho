@@ -251,6 +251,9 @@ image_generation = true
 executable = '{}'
 sandbox = false
 unload_idle_after = "90s"
+
+[forges."ghe.example.com"]
+gh = "~/bin/gh"
 "#,
         executable.display()
     ))

@@ -180,10 +180,13 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("DeviceKind", reads_as(unseen(), DeviceKind::Unknown)),
         ("DiffRowKind", reads_as(unseen(), DiffRowKind::Unknown)),
         ("ExcerptRole", reads_as(unseen(), ExcerptRole::Unknown)),
+        ("ForgeKind", reads_as(unseen_kind(), ForgeKind::Unknown)),
         (
             "ForgePullRequestAction",
             reads_as(unseen_kind(), ForgePullRequestAction::Unknown),
         ),
+        ("ForgeSource", reads_as(unseen(), ForgeSource::Unknown)),
+        ("ForgeState", reads_as(unseen_kind(), ForgeState::Unknown)),
         ("FsListing", reads_as(unseen_kind(), FsListing::Unknown)),
         ("FsRead", reads_as(unseen_kind(), FsRead::Unknown)),
         (
@@ -370,6 +373,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen(), PromptSourceKind::Unknown),
         ),
         ("PromptedBy", reads_as(unseen(), PromptedBy::Unknown)),
+        (
+            "PullRequestActionKind",
+            reads_as(unseen(), PullRequestActionKind::Unknown),
+        ),
         (
             "PullRequestCheckStatus",
             reads_as(unseen(), PullRequestCheckStatus::Unknown),

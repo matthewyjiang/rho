@@ -1422,7 +1422,7 @@
           "type": "object"
         },
         {
-          "description": "The repository has no `origin` on github.com, the one host whose\nbranches the daemon looks up.",
+          "description": "The repository has no `origin` on a host whose branches the daemon\nlooks up: github.com, and each with an entry in `[forges]` of\n`config.toml`.",
           "properties": {
             "kind": {
               "const": "no_forge",
@@ -3919,6 +3919,11 @@
           "type": "string"
         },
         {
+          "const": "forges",
+          "description": "`[forges]`, by host; each value says what serves the host, such as\n`{\"gh\": \"gh\"}`. Only a daemon that names\n[`super::DaemonFeature::Forges`] knows it.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -3942,7 +3947,7 @@
       "description": "Result of [`CONFIG_TABLE_GET`].",
       "properties": {
         "entries": {
-          "description": "Provider profiles and aliases by key; favorites in the file's\norder.",
+          "description": "Provider profiles, aliases and forges by key; favorites in the\nfile's order.",
           "items": {
             "$ref": "#/$defs/TableEntry"
           },
@@ -4728,7 +4733,7 @@
         },
         {
           "const": "host_forge",
-          "description": "It serves the `rho/forge/*` host calls, such as\n[`super::FORGE_STATUS`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`],\n[`super::FORGE_PULL_REQUEST_ACT`] and [`super::FORGE_FETCH`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -4869,6 +4874,11 @@
         {
           "const": "prompted_by",
           "description": "It says who is behind each session's turn\n([`super::JobSummary::prompted_by`]). An earlier daemon never does,\nso a client that alerts a person only for the turns they wait on\ntells one that does by this name.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptedBy feature gate; every daemon says who is behind a session's turn.\n\nThe field is absent from a daemon of an earlier minor, as it is for a\nsession without a turn, so a client tells the two apart by this name\nuntil then.",
+            "type": "string"
+          },
+          {
+          "const": "forges",
+          "description": "It chooses the forge that serves a pull request's host: it serves\n[`super::FORGE_LIST`] and [`super::FORGE_ACT`], gives\n[`super::PullRequestDetail::actions`], and edits\n[`super::ConfigTable::Forges`]. An earlier daemon answers the methods\nwith [`crate::ErrorCode::MethodNotFound`], so a client that needs\nthem asks for rho to be updated.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Forges and HostForge feature gates; every daemon serves rho/forge/*.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -6023,6 +6033,27 @@
         }
       ]
     },
+    "ForgeActParams": {
+      "description": "Params of [`FORGE_ACT`].",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ForgePullRequestAction"
+        },
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge acts on it."
+        }
+      },
+      "required": [
+        "pull_request",
+        "action"
+      ],
+      "type": "object"
+    },
+    "ForgeActResponse": {
+      "description": "Result of [`FORGE_ACT`]: the forge did it. When it fails, or no forge\nserves the pull request's host, the call gets\n[`crate::ErrorCode::HostCallFailed`] saying why, for people.",
+      "type": "object"
+    },
     "ForgeFetchParams": {
       "description": "Params of [`FORGE_FETCH`].",
       "properties": {
@@ -6035,7 +6066,7 @@
               "type": "null"
             }
           ],
-          "description": "The `gh` signed in to `host`, as [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
+          "description": "The `gh` signed in to `host`, as [`FORGE_LIST`]\n([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
         },
         "host": {
           "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to.",
@@ -6069,6 +6100,97 @@
       },
       "required": [
         "stream"
+      ],
+      "type": "object"
+    },
+    "ForgeKind": {
+      "anyOf": [
+        {
+          "description": "GitHub's CLI, which rho knows how to run.",
+          "properties": {
+            "found_by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GhFoundBy"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How it was found. Absent when there is none."
+            },
+            "kind": {
+              "const": "gh",
+              "type": "string"
+            },
+            "program": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HostPath"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `gh` found, which [`FORGE_FETCH`] takes to sign a fetch.\nAbsent when there is none."
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A program someone wrote to connect another forge.",
+          "properties": {
+            "kind": {
+              "const": "adapter",
+              "type": "string"
+            },
+            "program": {
+              "$ref": "#/$defs/HostPath",
+              "description": "The program, or its name as the config gives it when it was not\nfound; never its arguments."
+            }
+          },
+          "required": [
+            "kind",
+            "program"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a forge runs. Protocol minors may add kinds."
+    },
+    "ForgeListParams": {
+      "description": "Params of [`FORGE_LIST`].",
+      "type": "object"
+    },
+    "ForgeListResponse": {
+      "description": "Result of [`FORGE_LIST`]: a forge that is missing, broken or too slow\nsays so in its own entry and hides no other.",
+      "properties": {
+        "forges": {
+          "description": "`github.com` first, then the others by host.",
+          "items": {
+            "$ref": "#/$defs/ListedForge"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "forges"
       ],
       "type": "object"
     },
@@ -6178,7 +6300,100 @@
           "x-rho-other": true
         }
       ],
-      "description": "What to do to a pull request. Protocol minors may add actions."
+      "description": "What to do to a pull request. Protocol minors may add actions, each with\nits [`PullRequestActionKind`]."
+    },
+    "ForgeSource": {
+      "anyOf": [
+        {
+          "const": "built_in",
+          "description": "It is `github.com`, which rho serves with no config.",
+          "type": "string"
+        },
+        {
+          "const": "config",
+          "description": "Its entry in `[forges]` of `config.toml`\n([`super::ConfigTable::Forges`]).",
+          "type": "string"
+        },
+        {
+          "const": "signed_in",
+          "description": "It has no entry, and `gh` holds a sign-in for it.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a host has a forge. Protocol minors may add sources."
+    },
+    "ForgeState": {
+      "anyOf": [
+        {
+          "description": "It runs. [`ListedForge::accounts`] says whether it is signed in.",
+          "properties": {
+            "kind": {
+              "const": "ready",
+              "type": "string"
+            },
+            "version": {
+              "description": "The program's version, such as `2.99.0`, when it gives one.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its program was not found.",
+          "properties": {
+            "kind": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It does not run, is too old, or did not answer in time: `why` says\nso, for people.",
+          "properties": {
+            "kind": {
+              "const": "broken",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a forge's program runs. Protocol minors may add states."
     },
     "ForgeStatusParams": {
       "description": "Params of [`FORGE_STATUS`].",
@@ -10697,6 +10912,50 @@
         "item",
         "title",
         "status"
+      ],
+      "type": "object"
+    },
+    "ListedForge": {
+      "description": "The forge that serves one host on the daemon's machine.",
+      "properties": {
+        "accounts": {
+          "description": "The accounts it is signed in to on `host`. Empty when it has none or\ndid not say.",
+          "items": {
+            "$ref": "#/$defs/GhAccount"
+          },
+          "type": "array"
+        },
+        "actions": {
+          "description": "What it can do to a pull request. Empty when it only reads them, or\ndid not say.",
+          "items": {
+            "$ref": "#/$defs/PullRequestActionKind"
+          },
+          "type": "array"
+        },
+        "host": {
+          "description": "Such as `github.com`, in lowercase: the\n[`PullRequestId::host`] of the pull requests it serves.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ForgeKind"
+        },
+        "label": {
+          "description": "What people call it, such as `GitHub`.",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ForgeSource"
+        },
+        "state": {
+          "$ref": "#/$defs/ForgeState"
+        }
+      },
+      "required": [
+        "host",
+        "label",
+        "kind",
+        "source",
+        "state"
       ],
       "type": "object"
     },
@@ -16070,6 +16329,25 @@
       ],
       "type": "object"
     },
+    "PullRequestActionKind": {
+      "anyOf": [
+        {
+          "enum": [
+            "comment",
+            "ready",
+            "draft",
+            "merge"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "An action a forge can do to a pull request: the `kind` of a\n[`super::ForgePullRequestAction`]. Protocol minors may add values."
+    },
     "PullRequestCheck": {
       "description": "One check run on a pull request's head.",
       "properties": {
@@ -16132,6 +16410,13 @@
     "PullRequestDetail": {
       "description": "One pull request as the daemon last read it whole.",
       "properties": {
+        "actions": {
+          "description": "What the forge that read it can do to it with [`super::FORGE_ACT`],\nso a client offers nothing else. Empty when it can do nothing, and\nfrom a daemon that does not name [`super::DaemonFeature::Forges`].",
+          "items": {
+            "$ref": "#/$defs/PullRequestActionKind"
+          },
+          "type": "array"
+        },
         "additions": {
           "format": "uint32",
           "minimum": 0,
@@ -16640,7 +16925,7 @@
     "PullRequestTrouble": {
       "anyOf": [
         {
-          "description": "The daemon's machine has no `gh`.",
+          "description": "The daemon's machine has no `gh`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace PullRequestTrouble::NotInstalled with a kind that names the host whose forge's program is missing.\n\nIt names no host, since `gh` was the only forge, and a field cannot\njoin it in a minor.",
           "properties": {
             "kind": {
               "const": "not_installed",
@@ -16734,6 +17019,23 @@
           "required": [
             "kind",
             "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No forge on the daemon's machine serves `host`: it has no entry in\n`[forges]` of `config.toml`, and `gh` holds no sign-in for it.",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "no_forge",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "host"
           ],
           "type": "object"
         },
@@ -27645,12 +27947,28 @@
         "$ref": "#/$defs/VouchedPairing"
       }
     },
+    "rho/forge/act": {
+      "params": {
+        "$ref": "#/$defs/ForgeActParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeActResponse"
+      }
+    },
     "rho/forge/fetch": {
       "params": {
         "$ref": "#/$defs/ForgeFetchParams"
       },
       "result": {
         "$ref": "#/$defs/ForgeFetchResponse"
+      }
+    },
+    "rho/forge/list": {
+      "params": {
+        "$ref": "#/$defs/ForgeListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeListResponse"
       }
     },
     "rho/forge/pull_request/act": {

@@ -130,6 +130,21 @@ fn a_refused_change_names_its_entry_and_applies_nothing() {
             "providers.custom.opencode",
         ),
         (
+            EditableTable::Forges,
+            put("https://ghe.example.com", json!({"gh": "gh"})),
+            "forges.\"https://ghe.example.com\"",
+        ),
+        (
+            EditableTable::Forges,
+            put("ghe.example.com", json!({"gh": "gh", "token": "t"})),
+            "forges.\"ghe.example.com\"",
+        ),
+        (
+            EditableTable::Forges,
+            remove("ghe.example.com"),
+            "forges.\"ghe.example.com\"",
+        ),
+        (
             EditableTable::ModelAliases,
             put("fast", json!({"model": "gpt-5.5"})),
             "model.aliases.fast",
