@@ -208,7 +208,17 @@ impl SessionStore {
         self.ensure_dir()?;
         match index::list_workspace_sessions(&self.root, &self.cwd) {
             Ok(summaries) => Ok(summaries),
-            Err(_) => self.list_by_scan(),
+            Err(error) => {
+                let sqlite_code = crate::sqlite_support::extended_code(&error);
+                tracing::warn!(
+                    operation = "list a workspace's sessions",
+                    database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                    sqlite_code,
+                    error = %format_args!("{error:#}"),
+                    "the session index failed; listing transcripts without titles or marks"
+                );
+                self.list_by_scan()
+            }
         }
     }
 

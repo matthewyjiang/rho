@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use super::{
     matching_sessions_any_workspace, migrate_index, migrate_index_with_hook, open_index,
-    validate_index_columns, INDEX_SCHEMA_VERSION,
+    schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION,
 };
 
 /// Commits one minimal session row, to force a WAL write or seed a migration.
@@ -60,6 +60,32 @@ fn every_supported_index_fixture_migrates_transactionally() {
             "migrating index version {source_version}"
         );
         validate_index_columns(&connection).unwrap();
+    }
+}
+
+// Covers: an index of the current version that an older build made, without
+// the parts added since under the same version, still gets them.
+// Owner: session index
+#[test]
+fn a_current_version_index_gains_its_missing_parts() {
+    let mut fresh = Connection::open_in_memory().unwrap();
+    migrate_index(&mut fresh).unwrap();
+    let complete = schema_parts(&fresh).unwrap();
+
+    for missing in [
+        "alter table sessions drop column mark",
+        "drop trigger search_session_update",
+        "drop table search_journal_identity",
+        "drop index sessions_parent_idx",
+    ] {
+        let mut older = Connection::open_in_memory().unwrap();
+        migrate_index(&mut older).unwrap();
+        older.execute_batch(missing).unwrap();
+        assert_ne!(schema_parts(&older).unwrap(), complete, "{missing}");
+
+        migrate_index(&mut older).unwrap();
+
+        assert_eq!(schema_parts(&older).unwrap(), complete, "{missing}");
     }
 }
 

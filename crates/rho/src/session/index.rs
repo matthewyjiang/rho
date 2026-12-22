@@ -1,15 +1,11 @@
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::id_match::{path_id, prefer_exact};
 use super::persistence::{
-    clamp_u64_to_i64, read_session_cwd, session_dir_in_root, session_file_stats,
-    session_id_from_path, summarize_session_file, workspace_key, SessionUnit,
+    clamp_u64_to_i64, session_file_stats, session_id_from_path, summarize_session_file,
+    workspace_key,
 };
 use super::{
     Session, SessionIndexRecord, SessionMark, SessionOrigin, SessionProvenance, SessionSummary,
@@ -22,11 +18,14 @@ pub(super) use connection::{open_index, sync_committed_writes};
 #[path = "index_list.rs"]
 mod list;
 pub(super) use list::{child_summaries, list_all_sessions, summaries_matching_id_prefix};
+#[path = "index_reconcile.rs"]
+mod reconcile;
+pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;
 #[cfg(test)]
-use schema::{migrate_index_with_hook, validate_index_columns, INDEX_SCHEMA_VERSION};
+use schema::{migrate_index_with_hook, schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION};
 
 /// The binding already known to this daemon, without reconciliation, opening
 /// SQLite, or choosing between two workspaces. The file must still prove it.
@@ -167,209 +166,6 @@ fn query_existing_paths(
         .collect())
 }
 
-pub(super) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
-    reconcile_sessions(
-        session_root,
-        ReconcileScope::Workspace {
-            workspace_key: workspace_key(cwd),
-            dir: session_dir_in_root(session_root, cwd),
-        },
-    )
-}
-
-pub(super) fn reconcile_all_workspaces(session_root: &Path) -> anyhow::Result<()> {
-    reconcile_sessions(session_root, ReconcileScope::All)
-}
-
-/// `(workspace_key, id)`: one index row.
-pub(super) type IndexKey = (String, String);
-
-enum ReconcileScope {
-    Workspace { workspace_key: String, dir: PathBuf },
-    All,
-}
-
-struct ScannedSession {
-    key: IndexKey,
-    transcript: PathBuf,
-    cwd: PathBuf,
-}
-
-fn reconcile_sessions(session_root: &Path, scope: ReconcileScope) -> anyhow::Result<()> {
-    reconcile_sessions_with_hook(session_root, scope, || Ok(()))
-}
-
-fn reconcile_sessions_with_hook<F>(
-    session_root: &Path,
-    scope: ReconcileScope,
-    before_transaction: F,
-) -> anyhow::Result<()>
-where
-    F: FnOnce() -> anyhow::Result<()>,
-{
-    let connection = open_index(session_root)?;
-    let indexed_files = {
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
-        indexed_files_for_scope(&connection, &scope)?
-    };
-
-    let scanned = scan_sessions(session_root, &scope)?;
-    let seen = scanned
-        .iter()
-        .map(|session| session.key.clone())
-        .collect::<HashSet<_>>();
-    let changed = scanned.into_iter().filter(|session| {
-        let (file_size, file_mtime) = session_file_stats(&session.transcript);
-        !indexed_files.get(&session.key).is_some_and(|indexed| {
-            indexed.cwd == session.cwd.to_string_lossy()
-                && indexed_record_belongs_to_workspace(session_root, &session.key, indexed)
-                && indexed.is_current(&session.transcript, file_size, file_mtime)
-        })
-    });
-
-    // Transcript parsing stays outside the index lock.
-    let mut records = Vec::new();
-    for session in changed {
-        if let Ok(record) = summarize_session_file(&session.transcript, &session.cwd) {
-            if record.summary.cwd == session.cwd {
-                records.push((session.key, record));
-            }
-        }
-    }
-
-    let refreshed = records
-        .iter()
-        .map(|(key, _)| key.clone())
-        .collect::<HashSet<_>>();
-    let mut stale_keys = stale_index_keys(&indexed_files, &seen, &refreshed);
-    stale_keys.extend(
-        indexed_files
-            .iter()
-            .filter(|(key, indexed)| {
-                !refreshed.contains(*key)
-                    && !indexed_record_belongs_to_workspace(session_root, key, indexed)
-            })
-            .map(|(key, _)| key.clone()),
-    );
-    stale_keys.sort();
-    stale_keys.dedup();
-
-    before_transaction()?;
-    let mut connection = connection
-        .lock()
-        .expect("session index connection poisoned");
-    // IMMEDIATE excludes writers from other Rho processes too. Keep transcript
-    // parsing above this point, then revalidate the index and filesystem while
-    // the write claim prevents a stale snapshot from deleting a concurrent sync.
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current_indexed = indexed_files_for_scope(&transaction, &scope)?;
-    records.retain(|(key, record)| {
-        let path = &record.summary.path;
-        let (file_size, file_mtime) = session_file_stats(path);
-        record.file_size == file_size
-            && record.file_mtime == file_mtime
-            && transcript_matches_workspace(session_root, key, path, &record.summary.cwd)
-            && !current_indexed.get(key).is_some_and(|indexed| {
-                indexed.cwd == record.summary.cwd.to_string_lossy()
-                    && indexed_record_belongs_to_workspace(session_root, key, indexed)
-                    && indexed.is_current(path, file_size, file_mtime)
-            })
-    });
-    let refreshed = records
-        .iter()
-        .map(|(key, _)| key.clone())
-        .collect::<HashSet<_>>();
-
-    let current_seen = scan_sessions(session_root, &scope)?
-        .into_iter()
-        .map(|session| session.key)
-        .collect::<HashSet<_>>();
-    stale_keys.retain(|key| !current_seen.contains(key));
-    stale_keys.extend(
-        indexed_files
-            .iter()
-            .filter(|(key, indexed)| {
-                !refreshed.contains(*key)
-                    && (!current_seen.contains(*key)
-                        || !indexed_record_belongs_to_workspace(session_root, key, indexed))
-            })
-            .map(|(key, _)| key.clone()),
-    );
-    stale_keys.sort();
-    stale_keys.dedup();
-    let stale_keys = stale_keys
-        .into_iter()
-        .filter(|key| current_indexed.get(key) == indexed_files.get(key))
-        .collect::<Vec<_>>();
-
-    apply_reconciliation_transaction(transaction, &records, &stale_keys)
-}
-
-fn scan_sessions(
-    session_root: &Path,
-    scope: &ReconcileScope,
-) -> anyhow::Result<Vec<ScannedSession>> {
-    let mut scanned = Vec::new();
-    match scope {
-        ReconcileScope::Workspace {
-            workspace_key, dir, ..
-        } => scan_workspace_dir(dir, workspace_key, &mut scanned)?,
-        ReconcileScope::All => {
-            if !session_root.is_dir() {
-                return Ok(scanned);
-            }
-            for entry in fs::read_dir(session_root)? {
-                let workspace_dir = entry?.path();
-                if !workspace_dir.is_dir() {
-                    continue;
-                }
-                let Some(workspace_key) = workspace_dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_owned)
-                else {
-                    continue;
-                };
-                scan_workspace_dir(&workspace_dir, &workspace_key, &mut scanned)?;
-            }
-        }
-    }
-    Ok(scanned)
-}
-
-fn scan_workspace_dir(
-    dir: &Path,
-    expected_workspace_key: &str,
-    scanned: &mut Vec<ScannedSession>,
-) -> anyhow::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let Some(unit) = SessionUnit::from_path(&path) else {
-            continue;
-        };
-        let Some(id) = unit.id() else {
-            continue;
-        };
-        let transcript = unit.transcript_path();
-        let Ok(cwd) = read_session_cwd(&transcript) else {
-            continue;
-        };
-        if workspace_key(&cwd) != expected_workspace_key {
-            continue;
-        }
-        scanned.push(ScannedSession {
-            key: (expected_workspace_key.to_owned(), id),
-            transcript,
-            cwd,
-        });
-    }
-    Ok(())
-}
 pub(super) fn sync_session_file(
     session_root: &Path,
     cwd: &Path,
@@ -569,8 +365,6 @@ struct IndexedFile {
     path: String,
     file_size: Option<i64>,
     file_mtime: Option<i64>,
-    message_count: i64,
-    first_user_message: Option<String>,
     /// The transcript stamp `added_dirs` was read at, if it was.
     added_dirs_read_at: Option<FileStamp>,
     /// The transcript stamp `agent_starter` was read at, if it was.
@@ -582,7 +376,6 @@ impl IndexedFile {
         self.path == path.to_string_lossy().as_ref()
             && self.file_size == file_size
             && self.file_mtime == file_mtime
-            && (self.message_count == 0 || self.first_user_message.is_some())
             && self.added_dirs_read_at == Some(FileStamp(file_size, file_mtime))
             && self.agent_starter_read_at == Some(FileStamp(file_size, file_mtime))
     }
@@ -677,32 +470,6 @@ impl StampedAgentStarter {
     }
 }
 
-fn indexed_files_for_scope(
-    connection: &Connection,
-    scope: &ReconcileScope,
-) -> rusqlite::Result<HashMap<IndexKey, IndexedFile>> {
-    match scope {
-        ReconcileScope::Workspace { workspace_key, .. } => {
-            let mut statement = connection.prepare(
-                "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        message_count, first_user_message, added_dirs, agent_starter
-                 from sessions where workspace_key = ?1",
-            )?;
-            let rows = statement.query_map(params![workspace_key], indexed_file_from_row)?;
-            rows.collect()
-        }
-        ReconcileScope::All => {
-            let mut statement = connection.prepare(
-                "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        message_count, first_user_message, added_dirs, agent_starter
-                 from sessions",
-            )?;
-            let rows = statement.query_map([], indexed_file_from_row)?;
-            rows.collect()
-        }
-    }
-}
-
 fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey, IndexedFile)> {
     Ok((
         (row.get(0)?, row.get(1)?),
@@ -711,13 +478,28 @@ fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey,
             path: row.get(3)?,
             file_size: row.get(4)?,
             file_mtime: row.get(5)?,
-            message_count: row.get(6)?,
-            first_user_message: row.get(7)?,
-            added_dirs_read_at: StampedDirs::decode(row.get(8)?).map(|dirs| dirs.read_at),
-            agent_starter_read_at: StampedAgentStarter::decode(row.get(9)?)
+            added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
+            agent_starter_read_at: StampedAgentStarter::decode(row.get(7)?)
                 .and_then(StampedAgentStarter::current_at),
         },
     ))
+}
+
+/// The index row `workspace_key` and `id` name, if there is one.
+fn indexed_file(
+    connection: &Connection,
+    workspace_key: &str,
+    id: &str,
+) -> rusqlite::Result<Option<IndexedFile>> {
+    connection
+        .prepare_cached(
+            "select workspace_key, id, cwd, path, file_size, file_mtime,
+                    added_dirs, agent_starter
+             from sessions where workspace_key = ?1 and id = ?2",
+        )?
+        .query_row(params![workspace_key, id], indexed_file_from_row)
+        .optional()
+        .map(|row| row.map(|(_, indexed)| indexed))
 }
 
 fn indexed_file_is_current(
@@ -729,30 +511,11 @@ fn indexed_file_is_current(
     file_size: Option<i64>,
     file_mtime: Option<i64>,
 ) -> rusqlite::Result<bool> {
-    let current = connection
-        .query_row(
-            "select cwd, path, file_size, file_mtime, message_count, first_user_message,
-                    added_dirs, agent_starter
-             from sessions where workspace_key = ?1 and id = ?2",
-            params![workspace_key, id],
-            |row| {
-                Ok(IndexedFile {
-                    cwd: row.get(0)?,
-                    path: row.get(1)?,
-                    file_size: row.get(2)?,
-                    file_mtime: row.get(3)?,
-                    message_count: row.get(4)?,
-                    first_user_message: row.get(5)?,
-                    added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
-                    agent_starter_read_at: StampedAgentStarter::decode(row.get(7)?)
-                        .and_then(StampedAgentStarter::current_at),
-                })
-            },
-        )
-        .optional()?;
-    Ok(current.is_some_and(|indexed| {
-        indexed.cwd == cwd.to_string_lossy() && indexed.is_current(path, file_size, file_mtime)
-    }))
+    Ok(
+        indexed_file(connection, workspace_key, id)?.is_some_and(|indexed| {
+            indexed.cwd == cwd.to_string_lossy() && indexed.is_current(path, file_size, file_mtime)
+        }),
+    )
 }
 
 fn upsert_record(
@@ -838,75 +601,6 @@ fn upsert_record(
             StampedAgentStarter::of(record).encode(),
         ],
     )?;
-    Ok(())
-}
-
-fn stale_index_keys(
-    indexed_files: &HashMap<IndexKey, IndexedFile>,
-    seen: &HashSet<IndexKey>,
-    refreshed: &HashSet<IndexKey>,
-) -> Vec<IndexKey> {
-    indexed_files
-        .iter()
-        .filter(|(key, indexed)| {
-            !seen.contains(*key)
-                || (!Path::new(&indexed.path).exists() && !refreshed.contains(*key))
-        })
-        .map(|(key, _)| key.clone())
-        .collect()
-}
-
-fn indexed_record_belongs_to_workspace(
-    session_root: &Path,
-    key: &IndexKey,
-    indexed: &IndexedFile,
-) -> bool {
-    let expected_dir = session_root.join(&key.0);
-    session_dir_in_root(session_root, Path::new(&indexed.cwd)) == expected_dir
-        && Path::new(&indexed.path).starts_with(expected_dir)
-}
-
-fn transcript_matches_workspace(
-    session_root: &Path,
-    key: &IndexKey,
-    path: &Path,
-    expected_cwd: &Path,
-) -> bool {
-    let expected_dir = session_root.join(&key.0);
-    session_dir_in_root(session_root, expected_cwd) == expected_dir
-        && path.starts_with(expected_dir)
-        && read_session_cwd(path).is_ok_and(|cwd| cwd == expected_cwd)
-}
-
-/// Applies upserts and stale deletes in one SQLite transaction.
-#[cfg(test)]
-fn apply_reconciliation_updates(
-    connection: &mut Connection,
-    records: &[(IndexKey, SessionIndexRecord)],
-    stale_keys: &[IndexKey],
-) -> anyhow::Result<()> {
-    if records.is_empty() && stale_keys.is_empty() {
-        return Ok(());
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    apply_reconciliation_transaction(transaction, records, stale_keys)
-}
-
-fn apply_reconciliation_transaction(
-    transaction: Transaction<'_>,
-    records: &[(IndexKey, SessionIndexRecord)],
-    stale_keys: &[IndexKey],
-) -> anyhow::Result<()> {
-    for ((workspace_key, _), record) in records {
-        upsert_record(&transaction, workspace_key, record)?;
-    }
-    for (workspace_key, id) in stale_keys {
-        transaction.execute(
-            "delete from sessions where workspace_key = ?1 and id = ?2",
-            params![workspace_key, id],
-        )?;
-    }
-    transaction.commit()?;
     Ok(())
 }
 

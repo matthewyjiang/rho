@@ -48,6 +48,7 @@ use crate::{
         catalog::{self, CatalogError},
         ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin, SessionSummary,
     },
+    sqlite_support::extended_code,
 };
 
 /// The most sessions one `rho/session/list` or `rho/session/list_detailed`
@@ -632,13 +633,23 @@ fn page_size(limit: Option<NonZeroU32>) -> Result<NonZeroUsize, RpcError> {
         })
 }
 
-/// `summary` as `rho/session/list_detailed` sends it; its `summary` is what
-/// `rho/session/list` sends.
 /// The error a listing that failed to `action` answers.
 fn catalog_failed(action: &'static str) -> impl Fn(CatalogError) -> RpcError {
     move |error| match error {
         CatalogError::RelativeCwd | CatalogError::UnknownCursor(_) => invalid(error.to_string()),
-        CatalogError::Store(error) => store_failed(action, &error),
+        CatalogError::Store(error) => {
+            // The client may show the refusal only until its next list
+            // succeeds, so the log is where its cause can still be found.
+            let sqlite_code = extended_code(&error);
+            tracing::warn!(
+                operation = action,
+                database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                sqlite_code,
+                error = %format_args!("{error:#}"),
+                "a session list failed"
+            );
+            store_failed(action, &error)
+        }
     }
 }
 
