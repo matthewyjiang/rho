@@ -18,8 +18,9 @@ use rho_protocol::{
     LinkedMachine, MeshListParams, PairRequest, PairResponse,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines},
+    io::{AsyncBufReadExt, BufReader, Lines},
     process::{Child, ChildStdout},
+    sync::watch,
 };
 
 use super::{
@@ -90,11 +91,11 @@ fn timeless(text: &str) -> String {
 }
 
 /// A `rho machines` command left running: its stdout line by line, and
-/// its stderr, read whole as it ends.
+/// what it said on stderr so far.
 struct Running {
     child: Child,
     stdout: Lines<BufReader<ChildStdout>>,
-    stderr: tokio::task::JoinHandle<String>,
+    stderr: watch::Receiver<String>,
 }
 
 impl Running {
@@ -103,11 +104,15 @@ impl Running {
         command.stdin(Stdio::null());
         let mut child = command.spawn().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut stderr = child.stderr.take().unwrap();
-        let stderr = tokio::spawn(async move {
-            let mut said = String::new();
-            stderr.read_to_string(&mut said).await.unwrap();
-            said
+        let mut said = BufReader::new(child.stderr.take().unwrap()).lines();
+        let (says, stderr) = watch::channel(String::new());
+        tokio::spawn(async move {
+            while let Some(line) = said.next_line().await.unwrap() {
+                says.send_modify(|said| {
+                    said.push_str(&line);
+                    said.push('\n');
+                });
+            }
         });
         Self {
             child,
@@ -118,11 +123,35 @@ impl Running {
 
     /// Its next line on stdout.
     async fn line(&mut self, what: &str) -> String {
-        tokio::time::timeout(DEADLINE, self.stdout.next_line())
+        let line = tokio::time::timeout(DEADLINE, self.stdout.next_line())
             .await
-            .unwrap_or_else(|_| panic!("rho machines prints {what}"))
-            .unwrap()
-            .unwrap_or_else(|| panic!("rho machines ended before printing {what}"))
+            .unwrap_or_else(|_| panic!("no {what} in time; it said:\n{}", *self.stderr.borrow()))
+            .unwrap();
+        match line {
+            Some(line) => line,
+            None => panic!(
+                "rho machines ended before printing {what}; it said:\n{}",
+                self.all_said().await
+            ),
+        }
+    }
+
+    /// Waits until it said `words` on stderr.
+    async fn says(&mut self, words: &str) {
+        let said =
+            tokio::time::timeout(DEADLINE, self.stderr.wait_for(|said| said.contains(words)))
+                .await
+                .is_ok_and(|said| said.is_ok());
+        assert!(said, "no {words:?}; it said:\n{}", *self.stderr.borrow());
+    }
+
+    /// All it said on stderr, once it closed it.
+    async fn all_said(&mut self) -> String {
+        // Fails, as it should, once the reader is done and gone.
+        let closed = tokio::time::timeout(DEADLINE, self.stderr.wait_for(|_| false)).await;
+        assert!(closed.is_ok(), "rho machines closes stderr");
+        drop(closed);
+        self.stderr.borrow().clone()
     }
 
     /// Whether it succeeded, and what it said on stderr, once it ends.
@@ -131,7 +160,7 @@ impl Running {
             .await
             .expect("rho machines ends")
             .unwrap();
-        let stderr = self.stderr.await.unwrap();
+        let stderr = self.all_said().await;
         print!("{stderr}");
         (status.success(), stderr)
     }
@@ -245,14 +274,14 @@ async fn three() -> (Machine, Machine, Machine, Joined) {
 
 /// Runs `rho machines pair --all` on workstation for `app`, which redeems
 /// each string it prints as it prints it, the first at workstation; then
-/// `early` machines' strings, then runs `meanwhile`, then `late` machines'
-/// strings. The device's tokens in that order, whether the command
+/// `early` machines' strings, then runs `meanwhile` with the command, then
+/// `late` machines' strings. The device's tokens in that order, whether the command
 /// succeeded, and what it said on stderr.
 async fn pair_all(
     workstation: &Machine,
     app: &App,
     (early, late): (usize, usize),
-    meanwhile: impl AsyncFnOnce(),
+    meanwhile: impl AsyncFnOnce(&mut Running),
 ) -> (Vec<String>, bool, String) {
     let mut pairing = Running::start(workstation, &["pair", "--all"]);
     let here = pairing.line("the pairing string").await;
@@ -263,7 +292,7 @@ async fn pair_all(
     for _ in 0..early {
         tokens.push(app.pair(&pairing.line("a machine's string").await).await);
     }
-    meanwhile().await;
+    meanwhile(&mut pairing).await;
     for _ in 0..late {
         tokens.push(
             app.pair(&pairing.line("a late machine's string").await)
@@ -277,8 +306,9 @@ async fn pair_all(
 // Covers: `rho machines link STRING --all` links lab with workstation,
 // then with mac, which workstation is linked with, saying so. `pair
 // --all` on workstation, while rho is stopped on lab, pairs the device
-// there, prints mac's string for it, says it waits for lab and why, and
-// prints lab's once lab is back: the device redeems each at that
+// there, prints mac's string for it, says it waits for lab and why, then,
+// lab connected again but its bridge not running yet, that it waits for
+// that and what to do, and prints lab's once lab's bridge is back: the device redeems each at that
 // machine's own bridge, and each token works. The same `link STRING
 // --all` again only says lab is linked with both. Once mac turns vouches off,
 // the next device gets lab's string and a line naming mac, why and what
@@ -291,8 +321,11 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
 
     let phone = App::new("matts-phone-0001", "Phone");
     let (tokens, paired_all, said_while_pairing) =
-        pair_all(&workstation, &phone, (1, 1), async || {
-            start_rho(&mut lab).await
+        pair_all(&workstation, &phone, (1, 1), async |pairing| {
+            // lab's daemon connects before its bridge runs.
+            lab.start_daemon().await;
+            pairing.says("waiting for a bridge").await;
+            lab.start_bridge().await;
         })
         .await;
     let mut answers = Vec::new();
@@ -304,7 +337,7 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
     let vouches_off = said(&mac, "mac", &["allow-vouched", "off"]).await;
     let tablet = App::new("matts-tablet-0001", "Tablet");
     let (_, tablet_paired_all, said_for_tablet) =
-        pair_all(&workstation, &tablet, (1, 0), async || {}).await;
+        pair_all(&workstation, &tablet, (1, 0), async |_| {}).await;
 
     assert_eq!(
         (
@@ -330,6 +363,7 @@ waiting for a device… (Ctrl+C stops waiting; the string stays good until HH:MM
 adding Phone to the machines workstation is linked with: lab, mac
 waiting for lab (rho stopped there since HH:MM) to come online; Phone gets its string then (Ctrl+C stops waiting)
 mac: give Phone this string; it works once, until HH:MM
+waiting for a bridge to add Phone to lab: lab: no bridge that records which credential store it reads its tokens from runs on this rho home, so a device could not redeem a pairing code here; start the bridge, or restart it if it runs an earlier rho, or set one up with `rho daemon bridge setup`; Phone gets its string once a bridge can hand one out (Ctrl+C stops waiting, as when you pair by hand instead)
 lab: give Phone this string; it works once, until HH:MM
 "
             .to_owned(),
@@ -360,7 +394,7 @@ Error: could not add Tablet to mac, as said above
 async fn a_device_and_a_machine_leave_every_machine_from_one() {
     let (workstation, mac, mut lab, _) = three().await;
     let phone = App::new("matts-phone-0001", "Phone");
-    let (tokens, _, _) = pair_all(&workstation, &phone, (2, 0), async || {}).await;
+    let (tokens, _, _) = pair_all(&workstation, &phone, (2, 0), async |_| {}).await;
     stop_rho(&mut lab, "lab", &[&workstation, &mac]).await;
 
     let revoked = said(
