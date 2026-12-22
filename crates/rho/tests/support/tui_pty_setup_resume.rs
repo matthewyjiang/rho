@@ -9,6 +9,14 @@ use super::{acp_e2e, claude_e2e::FAKE_CLAUDE};
 /// The turn's approval prompt, which names the call the fake Claude asks for.
 const APPROVAL: &str = "wants to use its tool";
 
+fn write_config_without_model(home: &IsolatedHome) {
+    std::fs::write(
+        &home.config_path,
+        "web_search.mode = \"off\"\n\n[behavior]\npermission_mode = \"supervised\"\ncredential_store = \"file\"\n",
+    )
+    .unwrap();
+}
+
 /// Starts a Claude Code session whose turn asks before a tool call, with no
 /// client attached, as `rho run --detach` does.
 fn start_asking_session(home: &IsolatedHome, binary: &Path, path: &str) -> String {
@@ -32,11 +40,7 @@ fn setup_leaves_a_resumed_sessions_approval_on_screen() {
     let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
     for picked in [false, true] {
         let home = IsolatedHome::new().unwrap();
-        std::fs::write(
-            &home.config_path,
-            "web_search.mode = \"off\"\n\n[behavior]\npermission_mode = \"supervised\"\ncredential_store = \"file\"\n",
-        )
-        .unwrap();
+        write_config_without_model(&home);
         let fake = FAKE_CLAUDE.install_script(
             &home.path().join("fake-claude"),
             &binary,
@@ -80,4 +84,31 @@ fn setup_leaves_a_resumed_sessions_approval_on_screen() {
             .unwrap();
         harness.kill().unwrap();
     }
+}
+
+// Covers: `--resume` with no saved session to pick still offers setup, which
+// Esc leaves for the new session.
+// Owner: interactive setup and startup.
+#[test]
+fn setup_opens_when_resume_has_no_session_to_pick() {
+    let home = IsolatedHome::new().unwrap();
+    write_config_without_model(&home);
+    let size = PtySize {
+        rows: 32,
+        cols: 100,
+    };
+    let plan = RhoLaunchPlan::matrix(PathBuf::from(env!("CARGO_BIN_EXE_rho")), &home, size)
+        .with_arg("--resume");
+    let mut harness = PtyHarness::spawn_named(&plan, "setup_resume_nothing").unwrap();
+    harness
+        .wait_for_text(
+            "Select provider to login",
+            WaitTimeout::secs(20, "setup's sign-in step"),
+        )
+        .unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness
+        .wait_for_text("Type a message", WaitTimeout::secs(10, "the new session"))
+        .unwrap();
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
