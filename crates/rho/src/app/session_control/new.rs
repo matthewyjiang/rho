@@ -14,7 +14,7 @@
 //! token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::collections::BTreeSet;
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
@@ -24,6 +24,7 @@ use rho_protocol::{
 };
 
 use super::{
+    lead_folder::NewWorkspace,
     params::{self, NewParams, NewResult},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
@@ -48,14 +49,15 @@ enum PeerStarter {
 }
 
 impl SessionControl {
-    /// Opens a session in `workspace`, the params' canonical, on `target`,
-    /// and starts its first turn.
+    /// Opens a session in `workspace` on `target`, making a lead's own
+    /// folder first, and starts its first turn. The folder goes again if
+    /// the session does not open.
     pub(super) async fn new_session(
         &self,
         caller: &Caller,
         params: NewParams,
         target: Target,
-        workspace: PathBuf,
+        workspace: NewWorkspace,
     ) -> Result<NewResult, ControlError> {
         // What it may do there: its folders on that machine, there.
         let caller = &*caller.on(&target);
@@ -122,6 +124,8 @@ impl SessionControl {
             }
             (Some(wanted), false) => (None, Some(wanted)),
         };
+        let folder = workspace.ready().await?;
+        let workspace = folder.path().to_path_buf();
         let mut query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: workspace.clone(),
@@ -151,9 +155,16 @@ impl SessionControl {
             }
             None => {}
         }
-        let opened = reached
+        let opened = match reached
             .request_unbounded::<SessionNewQueried>(&query, "opened the session")
-            .await?;
+            .await
+        {
+            Ok(opened) => opened,
+            Err(error) => {
+                folder.discard_unopened(&error).await;
+                return Err(error);
+            }
+        };
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.
         crate::worktree::require(params.worktree, opened.worktree.as_ref())

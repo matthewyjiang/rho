@@ -6,7 +6,8 @@
 //!
 //! This module answers the calls and keeps what other host calls on the
 //! machine share with them; `look`, `files`, `read` and `folders` do the
-//! work, and `made` remembers the folders made for sessions.
+//! work, `made` remembers the folders made for sessions, and `lead_folders`
+//! makes those of leads other sessions start.
 
 use std::{
     ffi::OsStr,
@@ -36,6 +37,7 @@ use crate::{
 
 mod files;
 mod folders;
+pub(super) mod lead_folders;
 mod look;
 mod made;
 mod read;

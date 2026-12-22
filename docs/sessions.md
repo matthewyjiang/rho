@@ -271,7 +271,7 @@ into the current turn, use [subagents](/subagents) instead.
 | Action | What it does |
 | --- | --- |
 | `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), and the `parent` session that started them. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
-| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). Returns the session id right away. |
+| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` ([below](#starting-a-lead)). Returns the session id right away. |
 | `prompt` | Starts the session's next turn with `prompt`. |
 | `steer` | Adds `prompt` to the running turn's next model request. |
 | `cancel` | Cancels the turn in progress. |
@@ -355,6 +355,21 @@ Limits apply:
 - A session can have at most 64 sessions it started or prompted running or
   queued at once.
 - The tool needs a daemon that is already running. It never starts one.
+
+### Starting a lead
+
+A `lead` keeps its goal and decisions in `brief.md` in its workspace, so each lead needs a folder of its own. Leave `workspace` out, and Rho makes one, `~/.rho/leads/<name>/`:
+
+```json
+{"action":"new","agent":"lead","prompt":"Fix the flaky tests in /home/me/src/app"}
+```
+
+- `<name>` comes from the prompt, here `fix-the-flaky-tests-in-home-me-src-app`, with `-2`, `-3` and so on after it when that is taken. The result's `workspace` names the folder.
+- The approval shows the folder. Rho makes it only once the start is approved, and removes it again if the session doesn't open.
+- Name the repositories the lead may work in in the prompt, by absolute path. It gets no other access to them, and asks before it works in any other.
+- A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `brief.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
+- Rho makes the folder on this machine only: with `machine`, or with `worktree`, name a `workspace`. So must a session that runs outside the daemon, such as a foreground `rho run`. Rho doesn't check that folder, so a lead there must name one other than its own.
+- An agent limited to some folders gets a lead's folder only if it may reach `~/.rho/leads`.
 
 ### Sessions on another machine
 

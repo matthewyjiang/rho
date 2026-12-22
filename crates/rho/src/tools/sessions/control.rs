@@ -497,6 +497,7 @@ fn tool_error(error: ControlError) -> ToolError {
         ControlError::Invalid(_) => ToolErrorKind::InvalidArguments,
         ControlError::Refused(_)
         | ControlError::UnknownSession(_)
+        | ControlError::Folder(_)
         | ControlError::NotSteerable(_)
         | ControlError::PeerConversationLimit { .. }
         | ControlError::Machine(_)

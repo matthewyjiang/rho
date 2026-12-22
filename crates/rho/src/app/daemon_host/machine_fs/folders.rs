@@ -1,7 +1,10 @@
 //! The folders `rho/fs/make_folder` makes and `rho/fs/remove_empty_folder`
 //! removes.
 
-use std::{io::ErrorKind, path::Path};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use rho_protocol::{methods::HostPath, RpcError};
 
@@ -15,6 +18,24 @@ use super::{failed, host_path, make_root, MadeFolders};
 // practice. It only stops a filesystem that answers "already exists" for
 // every name from looping forever.
 const MAX_NAME_TRIES: u32 = 10_000;
+
+/// The names `make_folder` tries for `name`, in order.
+fn candidates(name: &str) -> impl Iterator<Item = String> + '_ {
+    (1..=MAX_NAME_TRIES).map(move |n| match n {
+        1 => name.to_owned(),
+        n => format!("{name}-{n}"),
+    })
+}
+
+/// The folder `make_folder` would make in `root` for `name` now. Makes
+/// nothing, so another may take it first.
+pub(super) fn first_free(root: &Path, name: &str) -> PathBuf {
+    candidates(name)
+        .map(|name| root.join(name))
+        // Anything there takes a name, a dangling symlink included.
+        .find(|folder| folder.symlink_metadata().is_err())
+        .unwrap_or_else(|| root.join(name))
+}
 
 /// Makes `parent` with its parents and, with a `name`, the first of
 /// `name`, `name-2`, `name-3`, … free in it, each taken by making it so
@@ -35,12 +56,8 @@ pub(super) fn make_folder(
     };
     // First: on Windows a removed folder may keep its name while held open.
     made.prune();
-    for n in 1..=MAX_NAME_TRIES {
-        let dest = if n == 1 {
-            root.join(name)
-        } else {
-            root.join(format!("{name}-{n}"))
-        };
+    for candidate in candidates(name) {
+        let dest = root.join(candidate);
         match std::fs::create_dir(&dest) {
             Ok(()) => {
                 made.record(&root, &dest);
