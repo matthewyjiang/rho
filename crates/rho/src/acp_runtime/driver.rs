@@ -6,6 +6,7 @@ use super::{
     connection,
     deciders::Deciders,
     handshake::{self, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
+    latest_options::LatestOptions,
     person::{Attendance, Person},
     policy::{AcpAgentPolicy, NestedAgents},
     reopen::{self, Replay},
@@ -195,9 +196,20 @@ pub(super) async fn run<P: AcpAgentPolicy>(
     let extension_tx = events_tx.clone();
     let replay = Replay::default();
     let replayed = replay.clone();
+    let latest = LatestOptions::new(resume);
+    let is_new = resume.is_none();
+    let (heard, heard_policy) = (latest.clone(), Arc::clone(&policy));
     let outcome = Client.v1()
         .name("rho")
         .on_receive_dispatch(async move |message: v1::Dispatch, _cx| {
+            let told_options = heard.hear(&message);
+            if let v1::Dispatch::Notification(told) = &message {
+                let mut policy = heard_policy.lock().expect("ACP policy");
+                policy.hear(told.method(), told.params());
+            }
+            if told_options && is_new {
+                heard.with_current(|options| heard_policy.lock().expect("ACP policy").new_session_told(options));
+            }
             if replayed.drops(&message) {
                 return Ok(Handled::Yes);
             }
@@ -209,9 +221,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 return Ok(Handled::Yes);
             }
             // Static handlers run BEFORE ActiveSession's dynamic handler.
-            // Decline all session-scoped requests so permissions and scoped
-            // extensions arrive through read_update, never this catch-all.
-            if request.params.get("sessionId").and_then(serde_json::Value::as_str).is_some() {
+            // Decline session-scoped requests so permissions and forms arrive
+            // through read_update, never this catch-all. An extension's
+            // (`_…`) is answered here: an agent can wait on one while its
+            // session sets up, when nothing reads the updates yet.
+            let scoped = request.params.get("sessionId").and_then(Value::as_str).is_some();
+            if scoped && !request.method.starts_with('_') {
                 return Ok(Handled::No { message: (request, responder), retry: false });
             }
             answer_extension(&extension_policy, request, responder, &extension_tx)?;
@@ -255,23 +270,28 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                         reopened = reopen::reopen(&cx, how, id, cwd, mcp_servers, &policy, &replay) => reopened?,
                     };
-                    reopened.map_err(|refused| connection::reopen_refused(sink, how.method(), refused))?
+                    reopened.map_err(|refused| connection::reopen_refused(&policy, sink, how.method(), refused))?
                 }
             };
             if let Some(served) = served {
                 served.set_up(session.session_id().clone());
             }
-            tokio::select! {
+            let left_out = tokio::select! {
                 biased;
                 // Before its prompt: nothing resumes a session that never
                 // took one (see `turns`).
                 _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
                 result = async {
                     handshake::require_mode(&session, &set_up, &policy).await?;
-                    handshake::require_config(&session, &set_up, &policy, runtime_options).await
+                    handshake::require_config(&session, &latest, &policy, runtime_options).await
                 } => result?,
+            };
+            for option in left_out {
+                let agent = policy.lock().expect("ACP policy").label().program;
+                render(renderer, sink, AgentEvent::Notice(format!("{agent}: running without `{option}`, which its model does not take")));
             }
-            turns(session, &policy, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
+            let fenced = Fenced { policy: &policy, latest: &latest };
+            turns(session, fenced, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
@@ -280,6 +300,25 @@ pub(super) async fn run<P: AcpAgentPolicy>(
 /// 10 s as each ACP setup request; claude-agent-acp answers a steer after one
 /// queue check, without waiting on the model.
 const STEER_REPLY_BUDGET: std::time::Duration = HANDSHAKE_STEP_BUDGET;
+
+/// The run's policy, with the agent's select options it checks its fence
+/// against.
+struct Fenced<'a, P> {
+    policy: &'a Mutex<P>,
+    latest: &'a LatestOptions,
+}
+
+impl<P: AcpAgentPolicy> Fenced<'_, P> {
+    /// Fails unless the agent runs `session` as the policy fences it.
+    fn check(&self, session: &str) -> Result<(), Error> {
+        self.latest
+            .with_current(|options| {
+                let policy = self.policy.lock().expect("ACP policy");
+                policy.check_fence(session, options)
+            })
+            .map_err(handshake::refusal)
+    }
+}
 
 type SteerReply = Pin<Box<dyn Future<Output = Result<Value, Error>> + Send>>;
 
@@ -292,8 +331,11 @@ enum Steering {
     Off,
     /// Ready for the next parent message.
     Idle,
-    /// A `_session/steering` request in flight, with the message it carries.
+    /// The steer request in flight, with the message it carries.
     InFlight(ParentMessage, SteerReply),
+    /// In the agent's queue under this id, until it says what became of it.
+    /// `None` when the agent never answered the steer, so it may be there.
+    Queued(ParentMessage, Option<String>),
     /// Declined while Rho's prompt was still running, so the agent had not
     /// queued its turn yet. Steered again on the turn's next output, or sent
     /// as the next turn if the turn ends first.
@@ -323,9 +365,91 @@ impl Steering {
         }
     }
 
+    /// Settles a queued message whose fate the agent told.
+    fn settle_queued<P: AcpAgentPolicy>(&mut self, policy: &Mutex<P>, sink: &mut StatusSink) {
+        let Self::Queued(_, Some(id)) = &*self else {
+            return;
+        };
+        let Some(fate) = policy.lock().expect("ACP policy").steer_fate(id) else {
+            return;
+        };
+        if let Self::Queued(text, _) = std::mem::replace(self, Self::Idle) {
+            match fate {
+                steering::Fate::Injected => connection::delivered(sink, text, Delivered::Steered),
+                steering::Fate::Dropped => *self = Self::Declined(text),
+            }
+        }
+    }
+
+    /// Settles a message still in the agent's hands when its turn ended well:
+    /// in the turn, or left for [`Self::take_declined`]. `true` when the run
+    /// was cancelled meanwhile.
+    async fn settle_ended<P: AcpAgentPolicy>(
+        &mut self,
+        dialect: steering::Dialect,
+        session: &ActiveSession<'_, Agent>,
+        policy: &Mutex<P>,
+        cancellation: &RunCancellation,
+        renderer: &mut EventRenderer,
+        sink: &mut StatusSink,
+    ) -> Result<bool, Error> {
+        let budget = STEER_REPLY_BUDGET.as_secs();
+        if let Some((text, reply)) = self.take_in_flight() {
+            let reply = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Ok(true),
+                reply = tokio::time::timeout(STEER_REPLY_BUDGET, reply) => reply,
+            };
+            *self = match (reply, dialect) {
+                (Ok(reply), _) => settle_steer(dialect, text, reply, renderer, sink),
+                // Taken back below.
+                (Err(_), steering::Dialect::Queued) => Self::Queued(text, /*id*/ None),
+                (Err(_), steering::Dialect::Answered) => {
+                    let late = error(format!(
+                        "{} reply exceeded budget {budget} s",
+                        dialect.method()
+                    ));
+                    settle_steer(dialect, text, Err(late), renderer, sink)
+                }
+            };
+        }
+        // The agent tells every fate before it ends the turn, so one still
+        // queued then is taken back, to go out as the next turn once and not
+        // in it a second time.
+        self.settle_queued(policy, sink);
+        if !matches!(self, Self::Queued(..)) {
+            return Ok(false);
+        }
+        let clear = session
+            .connection()
+            .send_request(steering::clear(session.session_id())?)
+            .block_task();
+        let cleared = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Ok(true),
+            cleared = tokio::time::timeout(STEER_REPLY_BUDGET, clear) => cleared,
+        };
+        let failed = match cleared {
+            Ok(Ok(_)) => None,
+            Ok(Err(source)) => Some(source.to_string()),
+            Err(_) => Some(format!("no reply within budget {budget} s")),
+        };
+        if let Some(why) = failed {
+            let notice = format!(
+                "acp: {}: {why}; the agent may read the queued message twice",
+                steering::CLEAR
+            );
+            render(renderer, sink, AgentEvent::Notice(notice));
+        }
+        self.settle_queued(policy, sink);
+        Ok(false)
+    }
+
+    /// The message to send as the next turn, or that no turn will carry
+    /// when the run ends here.
     fn take_declined(&mut self) -> Option<ParentMessage> {
         match std::mem::replace(self, Self::Idle) {
-            Self::Held(text) | Self::Declined(text) => Some(text),
+            Self::Held(text) | Self::Declined(text) | Self::Queued(text, _) => Some(text),
             other => {
                 *self = other;
                 None
@@ -336,7 +460,7 @@ impl Steering {
 
 async fn turns<P: AcpAgentPolicy>(
     mut session: ActiveSession<'_, Agent>,
-    policy: &Mutex<P>,
+    fenced: Fenced<'_, P>,
     features: AgentFeatures,
     served: Option<&Served>,
     context: DriverContext<'_>,
@@ -353,7 +477,9 @@ async fn turns<P: AcpAgentPolicy>(
         prompt_results,
         ..
     } = context;
+    let policy = fenced.policy;
     let session_id = session.session_id().to_string();
+    fenced.check(&session_id)?;
     sink.mark_running();
     let prompt_results = prompt_results.take();
     session.send_prompt_blocks(connection::v1_blocks(connection::first_prompt(
@@ -367,7 +493,8 @@ async fn turns<P: AcpAgentPolicy>(
     let mut tracking = UpdateTracking::default();
     // What the agent asked the person and waits on, answered as each settles.
     let mut asks = FuturesUnordered::new();
-    let mut steering = if features.steering && inbox.is_some() {
+    let dialect = features.steering.unwrap_or(steering::Dialect::Answered);
+    let mut steering = if features.steering.is_some() && inbox.is_some() {
         Steering::Idle
     } else {
         Steering::Off
@@ -387,7 +514,8 @@ async fn turns<P: AcpAgentPolicy>(
             }
             reply = async { match &mut steering { Steering::InFlight(_, reply) => reply.as_mut().await, _ => std::future::pending().await } }, if matches!(steering, Steering::InFlight(..)) => {
                 if let Some((text, _)) = steering.take_in_flight() {
-                    steering = settle_steer(text, reply, renderer, sink);
+                    steering = settle_steer(dialect, text, reply, renderer, sink);
+                    steering.settle_queued(policy, sink);
                     if matches!(steering, Steering::Held(_)) {
                         // Retry only after output that follows the decline.
                         tracking.turn_live = false;
@@ -395,8 +523,11 @@ async fn turns<P: AcpAgentPolicy>(
                 }
             }
             text = async { inbox.as_mut().expect("steering needs an inbox").recv().await }, if matches!(steering, Steering::Idle) && tracking.turn_live && !cancelled_by_us => match text {
+                // A v1 steer carries text alone, so images wait for the next
+                // turn's prompt.
+                Some(text) if text.has_images() => steering = Steering::Declined(text),
                 Some(text) => {
-                    let request = steering::request(session.session_id(), &text.framed())?;
+                    let request = dialect.request(session.session_id(), &text.framed())?;
                     steering = Steering::InFlight(text, Box::pin(connection.send_request(request).block_task()));
                 }
                 None => steering = Steering::Off,
@@ -410,35 +541,27 @@ async fn turns<P: AcpAgentPolicy>(
                     // answer, so its cards are queued by the time this
                     // message is read.
                     while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
+                    fenced.check(&session_id)?;
                     let asking = Asker { person, cancellation, cancelled_by_us };
                     asks.extend(dispatch_update(dispatch.into_raw(), &Deciders::new(policy, served), renderer, sink, &mut tracking, asking, events_tx).await?);
+                    steering.settle_queued(policy, sink);
                     if tracking.turn_live && !cancelled_by_us {
                         if let Some(text) = steering.take_held() {
-                            let request = steering::request(session.session_id(), &text.framed())?;
+                            let request = dialect.request(session.session_id(), &text.framed())?;
                             steering = Steering::InFlight(text, Box::pin(connection.send_request(request).block_task()));
                         }
                     }
                 }
                 SessionMessage::PromptResponse(response) => {
-                    let stop = response?.stop_reason;
+                    let response = response.map_err(|refused| connection::explained(policy, refused))?;
+                    let stop = response.stop_reason;
                     let classification = classify_stop(&stop, cancelled_by_us);
                     // A steer racing the end of a successful turn is settled
                     // first, so a declined message still becomes the next
                     // turn. Any other ending sends no next turn, so it does not
                     // wait. A cancel during the wait stops the run instead.
-                    let mut cancelled_while_settling = false;
-                    if let Some((text, reply)) = steering.take_in_flight() {
-                        if classification == TurnClassification::Success {
-                            tokio::select! {
-                                biased;
-                                _ = cancellation.cancelled() => cancelled_while_settling = true,
-                                reply = tokio::time::timeout(STEER_REPLY_BUDGET, reply) => {
-                                    let reply = reply.unwrap_or_else(|_| Err(error(format!("{} reply exceeded budget {} s", steering::METHOD, STEER_REPLY_BUDGET.as_secs()))));
-                                    steering = settle_steer(text, reply, renderer, sink);
-                                }
-                            }
-                        }
-                    }
+                    let cancelled_while_settling = classification == TurnClassification::Success
+                        && steering.settle_ended(dialect, &session, policy, cancellation, renderer, sink).await?;
                     while let Ok(event) = events_rx.try_recv() { render(renderer, sink, event); }
                     render(renderer, sink, AgentEvent::TurnEnded(Some(stop)));
                     if cancelled_while_settling {
@@ -452,7 +575,7 @@ async fn turns<P: AcpAgentPolicy>(
                         if let Some(text) = steering.take_declined().or_else(|| inbox.as_mut().and_then(ParentMessageInbox::take_next_or_close)) {
                             // The run's answer is the last turn's reply; the host keeps this one too.
                             sink.turn_replied(renderer.result_text());
-                            session.send_prompt(text.framed())?;
+                            session.send_prompt_blocks(connection::v1_blocks(text.content()))?;
                             tracking.turn_live = false;
                             connection::delivered(sink, text, Delivered::NextTurn);
                             continue;
@@ -475,24 +598,26 @@ async fn turns<P: AcpAgentPolicy>(
 
 /// Journal an injected message, or keep it for the next turn.
 fn settle_steer(
+    dialect: steering::Dialect,
     text: ParentMessage,
     reply: Result<Value, Error>,
     renderer: &mut EventRenderer,
     sink: &mut StatusSink,
 ) -> Steering {
-    match reply.as_ref().map(steering::delivery) {
+    match reply.as_ref().map(|reply| dialect.delivery(reply)) {
         Ok(steering::Delivery::Injected) => {
             connection::delivered(sink, text, Delivered::Steered);
             Steering::Idle
         }
         Ok(steering::Delivery::NextTurn) => Steering::Held(text),
+        Ok(steering::Delivery::Queued(id)) => Steering::Queued(text, Some(id)),
         Err(source) => {
             render(
                 renderer,
                 sink,
                 AgentEvent::Notice(format!(
                     "acp: {}: {source}; sending the message as the next turn",
-                    steering::METHOD
+                    dialect.method()
                 )),
             );
             Steering::Declined(text)
@@ -551,8 +676,14 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         .if_notification(async |notification: SessionNotification| {
             let required_mode = policy.lock().expect("ACP policy").session_mode();
             handshake::check_mode_update(&notification.update, required_mode.as_ref())?;
-            tracking.turn_live |= is_turn_content(&notification.update);
-            deciders.show(notification.update, &tracking.rejected, renderer, sink);
+            if policy
+                .lock()
+                .expect("ACP policy")
+                .shows(&notification.update)
+            {
+                tracking.turn_live |= is_turn_content(&notification.update);
+                deciders.show(notification.update, &tracking.rejected, renderer, sink);
+            }
             Ok(())
         })
         .await

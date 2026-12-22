@@ -77,7 +77,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | --- | --- | --- |
 | `id` | no | Stable lowercase identifier; defaults to the file name |
 | `description` | yes | Description shown by the `agent` tool |
-| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, `antigravity`, or `devin` ([a preview](/subagents/devin)) |
+| `runtime` | no | Execution harness: `rho` (default), `claude-cli`, `antigravity`, `devin` ([a preview](/subagents/devin)), or `kiro` ([a preview](/subagents/kiro)) |
 | `prompt` | no | `extend` (default) or `replace` |
 | `model-policy` | no | For `runtime: rho`: `inherit`, `prefer`, `require`, or `select`. For `runtime: claude-cli`: omit, `inherit`, or `select` |
 | `model` | policy-dependent | Model selected by non-inherit policies. On `runtime: rho`, use `@name` to reference a [model alias](/configuration#model-aliases). On `runtime: claude-cli`, the value is passed through as the Claude session `model` option and must be a Claude model name or Claude alias such as `claude-opus-5` (Rho `@alias` references are rejected) |
@@ -87,7 +87,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)) |
 | `inherit_claude_config` | no | `true` or `false` (default). Opt in only with `runtime: claude-cli` to load the user's full Claude settings (`user,project,local`). Default stays closed |
 | `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts, and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
-| `options` | no | For `runtime: claude-cli`, `antigravity`, or `devin`: the agent's own session options, one indented `id: value` per line, such as Devin's `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)) |
+| `options` | no | For `runtime: claude-cli`, `antigravity`, `devin`, or `kiro`: the agent's own session options, one indented `id: value` per line, such as Devin's `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)) |
 | `session_model` | no | `started_sessions` (default) or `starter`, with `runtime: rho` and no `model` or `reasoning` of its own. With `starter`, a session another session starts as this agent opens on its starter's own model and reasoning instead of the model chosen for the sessions its starter starts |
 
 ## Leading a goal
@@ -181,7 +181,7 @@ session; switching sessions does not transfer their notifications to the new one
 
 Parents can steer a running Rho-runtime child with `agents` action `message`, applied at the child's next provider turn. Claude children have neither `message_parent` nor `request_parent_action`.
 
-ACP children (Claude Code and Antigravity) take parent messages the same way. An agent on ACP v2 (Claude Code), or one on v1 that advertises steering (`_session/steering` in `initialize`), receives each message inside the turn that is running, and the attach view shows it as received. Otherwise, or when the agent declines because no turn is running, Rho sends the message as the child's next turn.
+ACP children (Claude Code, Antigravity, Devin and Kiro) take parent messages the same way. An agent on ACP v2 (Claude Code), or one on v1 that advertises steering (`_session/steering` in `initialize`), and Kiro, receives each message inside the turn that is running, and the attach view shows it as received. Otherwise, or when the agent declines because no turn is running, Rho sends the message as the child's next turn.
 
 In Supervised mode, Rho-runtime-delegated Write and Process operations fail closed. Claude-cli agents refuse to spawn under Supervised mode because Rho cannot ask a human to approve a Claude tool call. Auto and Allow edits spawn only when `tools:` are bare names and `inherit_claude_config` is false. Claude auto-approves read-only Bash and `allowedTools` entries, so a specifier such as `Bash(git *)` (which exposes the Bash base tool) or inherited Claude settings would run actions outside the bound set and is refused. Those runs load no Claude settings (`settingSources: []`) so project hooks cannot widen the child, and Rho rejects every permission request. See [Claude permission modes](/subagents/claude-cli#permission-modes). Interactive permission-mode changes apply to delegated agents launched after the change. An already-running delegated agent keeps the launch-time mode because it cannot be retroactively sandboxed; future launches receive the changed mode.
 

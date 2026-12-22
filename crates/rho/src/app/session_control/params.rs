@@ -119,6 +119,8 @@ pub(crate) enum Runtime {
     Antigravity,
     /// Devin, on its own Devin Cloud VM.
     Devin,
+    /// Kiro, through `kiro-cli`.
+    Kiro,
 }
 
 impl From<Runtime> for rho_protocol::AgentRuntime {
@@ -128,6 +130,7 @@ impl From<Runtime> for rho_protocol::AgentRuntime {
             Runtime::ClaudeCli => Self::ClaudeCli,
             Runtime::Antigravity => Self::Antigravity,
             Runtime::Devin => Self::Devin,
+            Runtime::Kiro => Self::Kiro,
         }
     }
 }

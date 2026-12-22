@@ -441,6 +441,40 @@ fn closed_tool_runtime_frontmatter_rules() {
     }
 }
 
+// Covers: a Kiro definition lists no tools (the permission mode decides
+// them), passes its model and effort option through, and is refused what
+// Kiro takes another way or not at all.
+// Owner: agent parser
+#[test]
+fn kiro_runtime_frontmatter_rules() {
+    let source =
+        |extra: &str| format!("---\ndescription: demo\nruntime: kiro\n{extra}\n---\nbody\n");
+    let definition = parse(&source(
+        "tools: all\nmodel: m\noptions:\n  effortLevel: high",
+    ))
+    .expect("valid");
+    assert_eq!(
+        definition.runtime,
+        AgentRuntimeSpec::Kiro(crate::agent::KiroAgentConfig {
+            model: Some("m".into()),
+            options: std::collections::BTreeMap::from([(
+                "effortLevel".to_owned(),
+                "high".to_owned()
+            )])
+            .into(),
+        })
+    );
+    for (extra, field) in [
+        ("tools: [shell]", "tools"),
+        ("reasoning: high", "reasoning"),
+        ("prompt: replace", "prompt"),
+        ("options:\n  mode: vibe", "options"),
+    ] {
+        let error = parse(&source(extra)).expect_err(extra);
+        assert_eq!(error.field.as_deref(), Some(field), "{extra:?}: {error}");
+    }
+}
+
 // Covers: a Devin definition lists no tools (`all` is the only value, as
 // Devin runs its own on its VM), passes its model through byte-for-byte as
 // the `devin_version` it runs, takes runtime options as an indented block

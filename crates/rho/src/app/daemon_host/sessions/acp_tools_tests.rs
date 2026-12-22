@@ -226,7 +226,11 @@ fn every_served_tool_fits_the_description_claude_code_keeps() {
 // Owner: daemon sessions on an external runtime (served tools' results).
 #[test]
 fn the_ui_notation_fits_the_results_each_runtime_keeps() {
-    for (client, count) in [(McpClient::ClaudeCode, 1), (McpClient::Antigravity, 2)] {
+    for (client, count) in [
+        (McpClient::ClaudeCode, 1),
+        (McpClient::Antigravity, 2),
+        (McpClient::Kiro, 1),
+    ] {
         let limit = client.result_limit();
         let parts: Vec<String> = (1..)
             .map_while(|part| notation_part(Some(limit), part).ok())

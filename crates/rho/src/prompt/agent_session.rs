@@ -1,5 +1,5 @@
 //! The instructions rho gives an agent that runs a daemon session on
-//! another runtime (Claude Code, Antigravity): its session definition's
+//! another runtime (Claude Code, Antigravity, Kiro): its session definition's
 //! own text, then how to write for rho's clients, then how to use the
 //! tools rho serves it, if any, then the AGENTS.md files the agent does not
 //! read itself, then the skills it does not find itself.

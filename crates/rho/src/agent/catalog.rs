@@ -76,6 +76,7 @@ const BUILTINS: &[(&str, &str)] = &[
         include_str!("../builtin_agents/antigravity.md"),
     ),
     ("devin", include_str!("../builtin_agents/devin.md")),
+    ("kiro", include_str!("../builtin_agents/kiro.md")),
 ];
 
 /// The definition file rho embeds for the built-in agent `id`.

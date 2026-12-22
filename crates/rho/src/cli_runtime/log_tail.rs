@@ -14,6 +14,19 @@ pub(crate) async fn read_log_tail(path: &Path) -> String {
     let Ok(contents) = tokio::fs::read_to_string(path).await else {
         return String::new();
     };
+    tail(&contents)
+}
+
+/// [`read_log_tail`] of what `path` holds from byte `from` on.
+pub(crate) async fn read_log_from(path: &Path, from: u64) -> String {
+    let contents = tokio::fs::read(path).await.unwrap_or_default();
+    let from = usize::try_from(from).unwrap_or(usize::MAX);
+    tail(&String::from_utf8_lossy(
+        contents.get(from..).unwrap_or_default(),
+    ))
+}
+
+fn tail(contents: &str) -> String {
     let trimmed = contents.trim();
     if trimmed.len() <= LOG_TAIL_BYTES {
         return trimmed.to_string();

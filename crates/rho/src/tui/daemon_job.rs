@@ -105,7 +105,8 @@ impl ChildAgent {
             Some(Ok(
                 runtime @ (AgentRuntime::ClaudeCli
                 | AgentRuntime::Antigravity
-                | AgentRuntime::Devin),
+                | AgentRuntime::Devin
+                | AgentRuntime::Kiro),
             )) => Some(runtime.display_label()),
             Some(Err(_)) => Some("another runtime".into()),
         };

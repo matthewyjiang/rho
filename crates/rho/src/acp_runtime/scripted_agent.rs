@@ -32,9 +32,11 @@ use std::{
 };
 use tokio::sync::{mpsc, Notify};
 
+mod kiro;
 mod load;
 mod stdio_mcp;
 mod v2;
+pub(crate) use kiro::KiroScript;
 pub(crate) use load::LoadScript;
 use stdio_mcp::SharedStdio;
 #[cfg(test)]
@@ -119,6 +121,10 @@ pub(crate) struct Script {
     /// above is the v1 dialect's.
     #[serde(default)]
     pub(crate) v2: Option<V2Script>,
+    /// Answer as `kiro-cli acp` does, as this script says, instead of the
+    /// generic v1 agent above, whose `turns` it plays.
+    #[serde(default)]
+    pub(crate) kiro: Option<KiroScript>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -292,6 +298,9 @@ impl ScriptedAgent {
         } = self;
         if let Some(v2) = script.v2 {
             return v2::run(v2, record, signals, transport).await;
+        }
+        if let Some(kiro) = script.kiro {
+            return kiro::run(kiro, script.turns, record, signals, transport).await;
         }
         let closed = RunCancellation::new();
         let cancelled = RunCancellation::new();

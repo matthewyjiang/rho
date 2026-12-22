@@ -4,6 +4,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use agent_client_protocol::{
@@ -26,6 +27,9 @@ pub(crate) struct LoadScript {
     /// Refuse it with this error, and replay nothing.
     #[serde(default)]
     pub(crate) refuse: Option<Error>,
+    /// How long it takes before it does anything.
+    #[serde(default)]
+    pub(crate) takes: Duration,
     /// The conversation so far, sent before the answer.
     #[serde(default)]
     pub(crate) replay: Vec<SessionUpdate>,
@@ -72,6 +76,7 @@ impl Loader {
         let connection = cx.clone();
         // Off the dispatch loop, as the stdio server's start waits on Rho.
         cx.spawn(async move {
+            tokio::time::sleep(script.takes).await; // timing-ok: only a paused-clock test sets it
             if let Some(script) = stdio_script {
                 stdio_mcp::start(&stdio, &record, &request.mcp_servers, script).await?;
             }

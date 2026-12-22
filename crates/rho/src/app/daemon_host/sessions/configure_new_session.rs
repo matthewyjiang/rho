@@ -213,9 +213,13 @@ pub(in super::super) async fn set_up_new_session(
     let on_model =
         |model: &wire::ModelRef| format!("on the model {}/{}", model.provider, model.model);
     let kept = match (chosen_runtime, &model, new_model) {
-        (on @ (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin), ..) => {
-            Some(format!("on {}", on.display_name()))
-        }
+        (
+            on @ (AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro),
+            ..,
+        ) => Some(format!("on {}", on.display_name())),
         (AgentRuntime::Rho, Some(model), NewModel::Starters) => Some(on_model(model)),
         (AgentRuntime::Rho, Some(model), NewModel::Asked(_) | NewModel::Chosen)
             if runtime.agent_pins_model() =>

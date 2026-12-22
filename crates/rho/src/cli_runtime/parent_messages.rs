@@ -108,14 +108,19 @@ impl ParentMessage {
     }
 
     /// The message's text as the agent reads it. A steer's is its text
-    /// blocks alone, which an ACP v1 run would send; a session steers only
-    /// over v2, which takes [`Self::content`].
+    /// blocks alone, which is all an ACP v1 steer carries: one with images
+    /// ([`Self::has_images`]) goes as a prompt of its [`Self::content`].
     pub(crate) fn framed(&self) -> String {
         match &self.0 {
             MessageKind::Parent(text) => frame_parent_message(text),
             MessageKind::Hosted { framed, .. } => framed.clone(),
             MessageKind::Steer { content, .. } => super::prompt::text_of(content),
         }
+    }
+
+    pub(crate) fn has_images(&self) -> bool {
+        let is_image = |block: &PromptBlock| matches!(block, PromptBlock::Image { .. });
+        self.content().iter().any(is_image)
     }
 
     /// The message as the agent reads it, images included.

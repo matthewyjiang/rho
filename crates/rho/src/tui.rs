@@ -128,6 +128,7 @@ mod info_command;
 mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
+mod kiro_login;
 mod proxy_monitor;
 pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;

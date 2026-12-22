@@ -1008,7 +1008,7 @@ pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<ser
 }
 
 /// The next input request `follower` sees open.
-async fn next_input(follower: &mut Follower) -> InputRequest {
+pub(super) async fn next_input(follower: &mut Follower) -> InputRequest {
     follower
         .read_until(|event| matches!(event, SessionEvent::InputRequested { .. }))
         .await;
@@ -1018,7 +1018,12 @@ async fn next_input(follower: &mut Follower) -> InputRequest {
     }
 }
 
-async fn answer(client: &Client, session: &SessionId, request: &InputRequest, answer: InputAnswer) {
+pub(super) async fn answer(
+    client: &Client,
+    session: &SessionId,
+    request: &InputRequest,
+    answer: InputAnswer,
+) {
     client
         .request::<SessionAnswer>(&SessionAnswerParams {
             session: session.clone(),
@@ -1531,7 +1536,7 @@ async fn a_claude_session_is_titled_from_its_first_prompt() {
 // Covers: the runtime list says which runtimes the client's machine can
 // run a session on, with why not, where each one's models come from,
 // found on the client's `PATH`: here one with `agy` and no Claude adapter,
-// which ship as a preview: Devin alone, and the permission modes a person's
+// which ship as a preview: Devin and Kiro, and the permission modes a person's
 // new session on each takes, whether the machine runs it or not.
 // Owner: daemon runtime list (runtimes.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1623,6 +1628,18 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 true,
                 Some(vec![PermissionMode::Bypass]),
             ),
+            (
+                AgentRuntime::Kiro,
+                false,
+                "unlisted".into(),
+                None,
+                true,
+                Some(vec![
+                    PermissionMode::Plan,
+                    PermissionMode::Supervised,
+                    PermissionMode::Bypass
+                ]),
+            ),
         ]
     );
 }
@@ -1660,6 +1677,7 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         (AgentRuntime::ClaudeCli, "claude-agent-acp"),
         (AgentRuntime::Antigravity, "agy"),
         (AgentRuntime::Devin, "devin"),
+        (AgentRuntime::Kiro, "kiro-cli"),
     ] {
         assert!(
             reasons.get(&runtime).is_some_and(|reason| {

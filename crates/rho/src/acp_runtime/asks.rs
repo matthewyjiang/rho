@@ -19,7 +19,7 @@ use super::{
     deciders::Deciders,
     elicitation::AgentForm,
     permission::{choose_option, is_allowed, Asking, PermissionDecision},
-    person::{Person, PersonAnswer, PersonAsk},
+    person::{AskedCall, Person, PersonAnswer, PersonAsk},
     policy::AcpAgentPolicy,
 };
 
@@ -86,14 +86,16 @@ impl<'a> Asker<'a> {
 }
 
 impl<'a> Attended<'a> {
-    /// Puts `request` to the person, as `asking` says.
+    /// Puts `request`, of the tool call `asked`, to the person, as `asking`
+    /// says.
     pub(super) fn permission(
         self,
         request: RequestPermissionRequest,
         responder: Reply<RequestPermissionResponse>,
         asking: Asking,
+        asked: AskedCall,
     ) -> PendingAsk<'a> {
-        let ask = person_ask(&request, asking);
+        let ask = person_ask(&request, asking, asked);
         let reply = AskReply::Permission {
             responder,
             request: Box::new(request),
@@ -148,7 +150,8 @@ pub(super) fn permission<'a, P: AcpAgentPolicy>(
     let outcome = match (decision, asker.attended()) {
         _ if asker.cancelled_by_us => RequestPermissionOutcome::Cancelled,
         (PermissionDecision::AskPerson(asking), Some(attended)) => {
-            return Ok(Some(attended.permission(request, reply, asking)));
+            let asked = deciders.asked_call(&request);
+            return Ok(Some(attended.permission(request, reply, asking, asked)));
         }
         // Nobody attends to ask: it fails closed.
         (
@@ -236,15 +239,13 @@ pub(super) fn settle<P: AcpAgentPolicy>(
     Ok(())
 }
 
-/// What the person is asked for `request`, as `asking` says.
-fn person_ask(request: &RequestPermissionRequest, asking: Asking) -> PersonAsk {
+/// What the person is asked for `request`, of the tool call `asked`, as
+/// `asking` says.
+fn person_ask(request: &RequestPermissionRequest, asking: Asking, asked: AskedCall) -> PersonAsk {
     let call = &request.tool_call;
     let tool_call = call.tool_call_id.to_string();
     match asking {
-        Asking::Tool => PersonAsk::Tool {
-            tool_call,
-            title: call.fields.title.clone(),
-        },
+        Asking::Tool => PersonAsk::Tool { tool_call, asked },
         Asking::PlanExit { to } => PersonAsk::PlanExit {
             tool_call,
             plan: call

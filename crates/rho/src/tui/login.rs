@@ -177,6 +177,10 @@ impl App {
                 self.report_devin_logout_unsupported();
                 Ok(())
             }
+            login_target::SignInTarget::Kiro => {
+                self.report_kiro_logout_unsupported();
+                Ok(())
+            }
             // Nothing is stored for a host that was never created.
             login_target::SignInTarget::NewCustomHost { .. } => Ok(()),
             login_target::SignInTarget::Provider(provider) => self.logout_provider(&provider).await,
@@ -290,6 +294,7 @@ impl App {
                 self.execute_antigravity_login(terminal).await
             }
             login_target::SignInTarget::Devin => self.execute_devin_login(terminal).await,
+            login_target::SignInTarget::Kiro => self.execute_kiro_login(terminal).await,
             login_target::SignInTarget::NewCustomHost { api } => {
                 self.start_custom_provider_onboarding(api);
                 Ok(())

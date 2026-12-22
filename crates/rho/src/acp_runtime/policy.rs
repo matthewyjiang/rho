@@ -1,6 +1,8 @@
 //! Agent-owned decisions consumed by the generic ACP driver.
 
-use super::permission::PermissionDecision;
+use super::{
+    handshake::HANDSHAKE_STEP_BUDGET, permission::PermissionDecision, person::AskedCall, steering,
+};
 use crate::{
     cli_runtime::{
         agent_event::AgentEvent,
@@ -10,14 +12,19 @@ use crate::{
     },
     session_environment::Ambient,
 };
-use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigId, SessionConfigOption,
-    SessionConfigValueId, SessionModeId, SessionUpdate, ToolCall, ToolCallUpdate, ToolKind,
+use agent_client_protocol::{
+    v1::schema::{
+        AuthMethod, AuthMethodId, InitializeResponse, Meta, RequestPermissionRequest,
+        SessionConfigId, SessionConfigOption, SessionConfigValueId, SessionModeId, SessionUpdate,
+        ToolCall, ToolCallUpdate, ToolKind,
+    },
+    Error, ErrorCode,
 };
 use serde_json::Value;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// What [`AcpAgentPolicy::agent_tool`] reads one of the agent's tool calls
@@ -27,7 +34,10 @@ use std::{
 pub(crate) struct AgentToolCallRef<'a> {
     pub(crate) meta: Option<&'a Meta>,
     pub(crate) name: Option<&'a str>,
+    pub(crate) title: Option<&'a str>,
     pub(crate) kind: Option<ToolKind>,
+    /// The `_meta` of the permission ask itself, beside the call's.
+    pub(crate) ask: Option<&'a Meta>,
 }
 
 impl<'a> From<&'a ToolCall> for AgentToolCallRef<'a> {
@@ -35,7 +45,9 @@ impl<'a> From<&'a ToolCall> for AgentToolCallRef<'a> {
         Self {
             meta: call.meta.as_ref(),
             name: call.name.as_deref(),
+            title: Some(&call.title),
             kind: Some(call.kind),
+            ask: None,
         }
     }
 }
@@ -45,7 +57,18 @@ impl<'a> From<&'a ToolCallUpdate> for AgentToolCallRef<'a> {
         Self {
             meta: update.meta.as_ref(),
             name: update.fields.name.as_deref(),
+            title: update.fields.title.as_deref(),
             kind: update.fields.kind,
+            ask: None,
+        }
+    }
+}
+
+impl<'a> From<&'a RequestPermissionRequest> for AgentToolCallRef<'a> {
+    fn from(request: &'a RequestPermissionRequest) -> Self {
+        Self {
+            ask: request.meta.as_ref(),
+            ..Self::from(&request.tool_call)
         }
     }
 }
@@ -85,6 +108,26 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn protocol(&self) -> AcpProtocol {
         AcpProtocol::V1
     }
+    /// How long each setup step may take, prompts aside, on ACP v1.
+    fn step_budget(&self) -> Duration {
+        HANDSHAKE_STEP_BUDGET
+    }
+    /// Whether the agent that sent this v1 `initialize` answer is the one
+    /// the policy speaks to; the error, for people, says what to do.
+    fn recognize(&self, _answer: &InitializeResponse) -> Result<(), String> {
+        Ok(())
+    }
+    /// How a person signs in, when `refused`, the agent's v1 answer to a
+    /// request, says nobody is; `None` for any other refusal.
+    fn wants_sign_in(&self, refused: &Error) -> Option<String> {
+        (refused.code == ErrorCode::AUTH_REQUIRED).then(|| refused.to_string())
+    }
+    /// What to do about an agent process whose run failed, when `log`, the
+    /// end of what it wrote to stderr, says; the run then fails with it.
+    /// `None` fails the run with the log itself.
+    fn explain_exit(&self, _log: &str) -> Option<String> {
+        None
+    }
     /// Asked on protocol v1 only: a runtime that asks for v2 signs in
     /// outside its runs, so the driver sends no v2 `auth/login`.
     fn auth_method(&self, advertised: &[AuthMethod]) -> Option<AuthMethodId>;
@@ -110,6 +153,54 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn session_config(&self) -> Vec<SessionConfigChoice> {
         Vec::new()
     }
+    /// Whether the agent offers the select option `id` only on some of its
+    /// models, on ACP v1, so that a run that asks for it on another goes on
+    /// without it, saying so.
+    fn offers_by_model(&self, _id: &str) -> bool {
+        false
+    }
+    /// Whether the agent may offer the select option `id` only some time
+    /// after it answers `session/new`, on ACP v1, so that a run setting it
+    /// waits for it, for a step's budget.
+    fn offers_late(&self, _id: &str) -> bool {
+        false
+    }
+    /// Like [`Self::session_config`]'s, but each is left out where the
+    /// agent does not offer the option. Asked on ACP v1 only.
+    fn config_if_offered(&self) -> Vec<SessionConfigChoice> {
+        Vec::new()
+    }
+    /// Takes in a notification the agent sent on a v1 connection, `method`
+    /// with `params`, whichever session it is about: every one, in order,
+    /// before anything else reads it.
+    fn hear(&mut self, _method: &str, _params: &Value) {}
+    /// The agent told the run's new session's select options, which are now
+    /// `options`: each time, its answer to `session/new` included, in the
+    /// order it sent them. Unlike [`Self::config_seen`], it tells those the
+    /// agent offers late. Called on ACP v1 only, in a run that is no
+    /// one-shot; it may keep a cache as that one may.
+    fn new_session_told(&mut self, _options: &[SessionConfigOption]) {}
+    /// Fails unless the agent runs `session`, whose select options are now
+    /// `options`, as this policy fences it, for a policy that takes no
+    /// answer of the agent's for it. Asked on ACP v1, in a run that is no
+    /// one-shot: before the first prompt, and on each message after it.
+    fn check_fence(&self, _session: &str, _options: &[SessionConfigOption]) -> Result<(), String> {
+        Ok(())
+    }
+    /// How the agent takes a message into its running turn, on ACP v1.
+    fn steering(&self) -> steering::Dialect {
+        steering::Dialect::Answered
+    }
+    /// What became of the message the agent queued as `id`
+    /// ([`steering::Dialect::Queued`]), once [`Self::hear`] was told.
+    fn steer_fate(&self, _id: &str) -> Option<steering::Fate> {
+        None
+    }
+    /// Whether the run shows `update`, or drops it as no part of its
+    /// agent's own turn. Asked on ACP v1 only.
+    fn shows(&self, _update: &SessionUpdate) -> bool {
+        true
+    }
     /// Select options a new ACP v2 session sets first, each unless the
     /// run's runtime options name it, from every value the option offers, its
     /// later pages included ([`Self::next_page`]). Not asked for a resumed
@@ -127,12 +218,22 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// The select options a new session of the agent offered, before Rho
     /// set any: what it would run on unasked. Not called for a resumed
     /// session, whose options are what an earlier run left them at. Called
-    /// with the policy's lock held. The one place besides `prepare` a
-    /// policy may do I/O, to keep a cache of its runtime's own, such as the
+    /// with the policy's lock held. With
+    /// [`Self::new_session_told`], the one place besides `prepare` a policy
+    /// may do I/O, to keep a cache of its runtime's own, such as the
     /// models it offers; failing to is the policy's to log, never the
     /// run's.
     fn config_seen(&self, _options: &[SessionConfigOption]) {}
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
+    /// The tool call `request` asks for, as a person is asked about it: by
+    /// its title, for an agent whose titles name all a call does.
+    fn asked_call(&self, request: &RequestPermissionRequest) -> AskedCall {
+        let title = request.tool_call.fields.title.clone();
+        AskedCall {
+            covers: title.clone(),
+            title,
+        }
+    }
     /// The tool of the server [`super::agent_tools::SERVER_NAME`], by the
     /// name the server lists, that the agent's tool call `call` runs, on
     /// its permission ask or its `tool_call` update, read the way this

@@ -7,6 +7,7 @@ use super::{
     agent_tools::Served,
     driver::{render, DriverOutcome},
     handshake::error,
+    policy::AcpAgentPolicy,
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
@@ -15,8 +16,9 @@ use crate::cli_runtime::{
     stream_effect::{StatusPatch, StreamEffect},
     CliPrompt, PromptBlock,
 };
-use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
+use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error};
 use rho_tools::cancellation::RunCancellation;
+use std::sync::Mutex;
 
 /// The tools the run serves its agent, declared over the connection when
 /// the agent takes them there (`takes_over_connection`, the capability
@@ -45,11 +47,27 @@ pub(super) fn serve<'s>(
 /// The run's error for a request to reopen the session, `method`, that the
 /// agent refused. Its own refusal, not a sign-in it wants, says the
 /// conversation is not there to reopen.
-pub(super) fn reopen_refused(sink: &mut StatusSink, method: &str, refused: Error) -> Error {
-    if refused.code != ErrorCode::AUTH_REQUIRED {
+pub(super) fn reopen_refused<P: AcpAgentPolicy>(
+    policy: &Mutex<P>,
+    sink: &mut StatusSink,
+    method: &str,
+    refused: Error,
+) -> Error {
+    let sign_in = policy.lock().expect("ACP policy").wants_sign_in(&refused);
+    if sign_in.is_none() {
         sink.conversation_not_restored();
     }
-    error(format!("acp: {method}: {refused}"))
+    let why = sign_in.unwrap_or_else(|| refused.to_string());
+    error(format!("acp: {method}: {why}"))
+}
+
+/// `refused`, the agent's answer to a request, saying how to sign in when it
+/// is for want of that.
+pub(super) fn explained<P: AcpAgentPolicy>(policy: &Mutex<P>, refused: Error) -> Error {
+    match policy.lock().expect("ACP policy").wants_sign_in(&refused) {
+        Some(sign_in) => error(sign_in),
+        None => refused,
+    }
 }
 
 /// The blocks of the run's first prompt, in order: the background results

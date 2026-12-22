@@ -299,7 +299,8 @@ pub enum Command {
         /// `cliproxyapi` to set up an API base and optional key,
         /// or `antigravity` to run agy's own sign-in for Antigravity subagents,
         /// or `devin` to run the Devin CLI's (`--device-auth` then pastes a
-        /// token instead of opening a browser).
+        /// token instead of opening a browser),
+        /// or `kiro` to run `kiro-cli login`.
         #[arg(value_name = "PROVIDER")]
         provider: String,
         /// Use device-code login instead of opening a local browser callback.

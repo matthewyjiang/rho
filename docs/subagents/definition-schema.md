@@ -15,6 +15,7 @@ flowchart TD
     runtime -->|claude-cli| claudeRules[Claude model and tool rules]
     runtime -->|antigravity| agyRules[Antigravity model and tool rules]
     runtime -->|devin| devinRules[Devin model rules, no tool list]
+    runtime -->|kiro| kiroRules[Kiro model rules, no tool list]
     body --> prompt{prompt}
     prompt -->|extend| base[Base coding prompt plus body]
     prompt -->|replace| full[Body is full system prompt]
@@ -41,25 +42,25 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `id` | string | no | file stem (`name` in `name.md`) | 1-64 chars; lowercase ASCII letters, digits, single hyphens only; no leading/trailing/double hyphen |
 | `description` | string | yes | - | 1-1024 Unicode characters after trim; empty rejected |
-| `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity` \| `devin` ([a preview](/subagents/devin)). `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
-| `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (agy only appends to its system prompt; use `extend`) and on `devin` (Devin takes no system prompt; Rho sends the instructions ahead of the first prompt) |
+| `runtime` | enum | no | `rho` | `rho` \| `claude-cli` \| `antigravity` \| `devin` ([a preview](/subagents/devin)) \| `kiro` ([a preview](/subagents/kiro)). `cursor` was removed in rho 3.10 and is a parse error that names `claude-cli` and `antigravity` |
+| `prompt` | enum | no | `extend` | `extend` \| `replace`. `replace` requires a non-empty Markdown body. `replace` is rejected on `antigravity` (agy only appends to its system prompt; use `extend`) and on `devin` (Devin takes no system prompt; Rho sends the instructions ahead of the first prompt), and on `kiro` (Kiro only adds to its system prompt; use `extend`) |
 | `model-policy` | enum | no | see model rules | Depends on `runtime` (below) |
-| `model` | string | policy-dependent | unset | Non-empty; no whitespace. Rho may use `@alias`. Claude, Antigravity, and Devin reject `@alias`; Claude passes the value as the session `model` option, Antigravity sets it as the session `model` option, Devin sets it as the session `devin_version` option (unset runs Devin's own default) |
-| `provider` | string | no | unset | Non-empty; no whitespace. **Rho only**. Rejected on `claude-cli`, `antigravity`, and `devin` |
-| `auth` | string | no | unset | Auth profile id (for example `xai-oauth`, `xai-api-key`). **Rho only**. Rejected on `claude-cli`, `antigravity`, `devin`, and with `model-policy: inherit`. Must be a known profile; when set with `provider`, must be valid for that provider |
-| `reasoning` | enum | no | unset (inherit) | Rho: `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`. Claude: `low` \| `medium` \| `high` \| `xhigh` \| `max` only (maps to Claude `effort`). `off` / `minimal` rejected on Claude. Rejected on `antigravity` (runs use agy's default thinking level) and `devin` |
+| `model` | string | policy-dependent | unset | Non-empty; no whitespace. Rho may use `@alias`. Claude, Antigravity, Devin, and Kiro reject `@alias`; Claude passes the value as the session `model` option, Antigravity sets it as the session `model` option, Devin sets it as the session `devin_version` option (unset runs Devin's own default), Kiro sets it as the session `model` option |
+| `provider` | string | no | unset | Non-empty; no whitespace. **Rho only**. Rejected on `claude-cli`, `antigravity`, `devin`, and `kiro` |
+| `auth` | string | no | unset | Auth profile id (for example `xai-oauth`, `xai-api-key`). **Rho only**. Rejected on `claude-cli`, `antigravity`, `devin`, `kiro`, and with `model-policy: inherit`. Must be a known profile; when set with `provider`, must be valid for that provider |
+| `reasoning` | enum | no | unset (inherit) | Rho: `off` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`. Claude: `low` \| `medium` \| `high` \| `xhigh` \| `max` only (maps to Claude `effort`). `off` / `minimal` rejected on Claude. Rejected on `antigravity` (runs use agy's default thinking level), `devin`, and `kiro` (set its `effortLevel` under `options`) |
 | `fast` | bool | no | `false` | `true` \| `false`. **Rho only**, and requires a pinned model (not `model-policy: inherit`). Turns on fast serving for this agent, independent of the parent's `/fast`. Bind fails when the resolved provider, model, and auth do not support fast mode (Codex GPT-5.5+/GPT-6, SpaceXSI OAuth `grok-4.7`). For SpaceXSI, pin `auth: xai-oauth`; with `auth` unset bind may select the API-key login |
-| `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity`. On `devin` only `all` or absent: Devin runs its own tools on its cloud VM |
+| `tools` | `all` or string list | no | runtime-specific | See tool vocabulary. Mixing Rho, Claude, and Antigravity names is a parse error. Required and nonempty on `antigravity`. On `devin` only `all` or absent: Devin runs its own tools on its cloud VM. On `kiro` only `all` or absent: the permission mode decides which tools run |
 | `inherit_claude_config` | bool | no | `false` | `true` \| `false`. `true` only with `runtime: claude-cli` |
 | `starter_hears` | enum | no | `turn_ends` | `turn_ends` \| `reports`. `reports` only with `runtime: rho`. A session another session starts as an agent with `reports` runs on the daemon's turns and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent is not offered to the `agent` tool |
 | `session_model` | enum | no | `started_sessions` | `started_sessions` \| `starter`. `starter` only with `runtime: rho` and no `model` or `reasoning` of its own. A session another session starts as an agent with `starter` opens on its starter's own model, auth and reasoning, rather than the model chosen for the sessions its starter starts, and keeps it when it reopens. The sessions it starts still open on the chosen model and reasoning level. A `model` the `new` call names replaces it; a starter that is not loaded or runs on another runtime leaves it on the chosen model |
-| `options` | map of strings | no | unset | Indented `id: value` lines under `options:`, one per option. **Claude Code, Antigravity, and Devin only**; rejected on `rho`. The agent's own session options, such as Devin's `platform: macos`: see [runtime options](#runtime-options) |
+| `options` | map of strings | no | unset | Indented `id: value` lines under `options:`, one per option. **Claude Code, Antigravity, Devin, and Kiro only**; rejected on `rho`. The agent's own session options, such as Devin's `platform: macos`: see [runtime options](#runtime-options) |
 
 Scalars are plain or single/double quoted. Booleans are only `true` / `false`. Lists use `[a, b]` form (comma-separated). Nested YAML maps/objects are not accepted, except `options`, whose lines are each indented two spaces.
 
 ## Model rules by runtime
 
-Model selection depends on `runtime`. Rho can inherit or pin host models. Claude-cli, Antigravity, and Devin pass model names through and reject Rho-only fields.
+Model selection depends on `runtime`. Rho can inherit or pin host models. Claude-cli, Antigravity, Devin, and Kiro pass model names through and reject Rho-only fields.
 
 **`runtime: rho` (default)**
 
@@ -106,9 +107,21 @@ Antigravity has no reasoning setting; runs use agy's default thinking level. `mo
 
 Devin has no reasoning setting. `model` is a Devin `devin_version` such as `devin-2-5`. A value Devin does not offer fails the run before the prompt and lists the offered values.
 
+**`runtime: kiro`**
+
+| `model-policy` | `model` | `provider` / `auth` | Result |
+| --- | --- | --- | --- |
+| omitted / `inherit`, no `model` | omitted | must omit | Kiro's default model |
+| omitted / `select`, with `model` | required | must omit | session `model` option set before the prompt |
+| `prefer` \| `require` | - | - | rejected |
+| any | `@...` | - | rejected (no Rho alias resolution) |
+| any | any | set | rejected |
+
+Kiro has no `reasoning` setting: set its `effortLevel` under `options`, with a `model`. A model Kiro does not offer fails the run before the prompt and lists the offered values.
+
 ## Runtime options
 
-An agent on `claude-cli`, `antigravity`, or `devin` can set its agent's own session options, the ACP select config options the agent offers, by id:
+An agent on `claude-cli`, `antigravity`, `devin`, or `kiro` can set its agent's own session options, the ACP select config options the agent offers, by id:
 
 ```markdown
 ---
@@ -119,7 +132,7 @@ options:
 ---
 ```
 
-Each run sets them before its prompt. An option left out keeps the agent's default; Rho sets none it was not given. An option the agent does not offer, or a value it does not take, fails the run before the prompt and lists the values it takes. The option the runtime's model is (Claude's and Antigravity's `model`, Devin's `devin_version`) is refused at parse, and an option the agent marks as of the model or mode category fails the run before the prompt: set `model`, and the permission mode, instead. A workflow plan freezes the options with the agent. A daemon session opened on such a runtime sets its own instead ([runtime options](/protocol#runtime-options)); `rho/runtime/list` lists the ones a person chooses among those each agent last offered (for Devin, only `platform`), and a definition may still set any option its agent offers.
+Each run sets them before its prompt. An option left out keeps the agent's default; Rho sets none it was not given. An option the agent does not offer, or a value it does not take, fails the run before the prompt and lists the values it takes. The option the runtime's model is (Claude's, Antigravity's and Kiro's `model`, Devin's `devin_version`) is refused at parse, as are Kiro's `mode`, `autopilot` and `contentCollection`, and an option the agent marks as of the model or mode category fails the run before the prompt: set `model`, and the permission mode, instead. A workflow plan freezes the options with the agent. A daemon session opened on such a runtime sets its own instead ([runtime options](/protocol#runtime-options)); `rho/runtime/list` lists the ones a person chooses among those each agent last offered (for Devin, only `platform`; for Kiro, only `effortLevel`), and a definition may still set any option its agent offers.
 
 ## Tool vocabulary by runtime
 
@@ -224,16 +237,23 @@ Names from the earlier `agy_acp_server` runtime (`view_file`, `create_file`, `re
 | omitted or `tools: all` | every tool Devin runs on its own cloud VM |
 | `tools: [name, ...]` | rejected. Rho cannot narrow the tools Devin runs on its VM |
 
+**`runtime: kiro`**
+
+| Form | Meaning |
+| --- | --- |
+| omitted or `tools: all` | the tools the [permission mode](/subagents/kiro#permission-modes) leaves Kiro |
+| `tools: [name, ...]` | rejected. The permission mode decides which of Kiro's tools run |
+
 ## Body / prompt semantics
 
 | `prompt` | Body empty | Body non-empty |
 | --- | --- | --- |
 | `extend` (default) | keep base coding prompt only | append body to base coding prompt |
-| `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity` and `runtime: devin` |
+| `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity`, `runtime: devin`, and `runtime: kiro` |
 
 ## JSON Schema (frontmatter)
 
-Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude, Antigravity, and Devin, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity and Devin, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity and Devin, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
+Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude, Antigravity, Devin, and Kiro, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity, Devin, and Kiro, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity, Devin, and Kiro, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
 
 ```json
 {
@@ -257,7 +277,7 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
     },
     "runtime": {
       "type": "string",
-      "enum": ["rho", "claude-cli", "antigravity", "devin"],
+      "enum": ["rho", "claude-cli", "antigravity", "devin", "kiro"],
       "default": "rho"
     },
     "prompt": {
@@ -401,7 +421,7 @@ Machine-readable shape for the frontmatter object after parse. Runtime-specific 
     },
     {
       "if": {
-        "properties": { "runtime": { "const": "devin" } },
+        "properties": { "runtime": { "enum": ["devin", "kiro"] } },
         "required": ["runtime"]
       },
       "then": {

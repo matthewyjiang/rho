@@ -223,6 +223,10 @@ impl AppWorkflowToolService {
                             executables
                                 .insert(crate::devin_runtime::executable::DEVIN_PROGRAM.to_owned());
                         }
+                        crate::agent::AgentRuntimeSpec::Kiro(_) => {
+                            executables
+                                .insert(crate::kiro_runtime::executable::KIRO_PROGRAM.to_owned());
+                        }
                         crate::agent::AgentRuntimeSpec::Rho { .. } => {}
                     }
                 }

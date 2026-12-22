@@ -690,7 +690,8 @@ impl Change {
                     (
                         on @ (AgentRuntime::ClaudeCli
                         | AgentRuntime::Antigravity
-                        | AgentRuntime::Devin),
+                        | AgentRuntime::Devin
+                        | AgentRuntime::Kiro),
                         Some(model),
                     ) => {
                         runtimes::check_listed_model(on, &model).map_err(invalid)?;

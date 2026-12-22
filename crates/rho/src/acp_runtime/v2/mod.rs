@@ -216,7 +216,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                             Ok(updates.ask(cx.resume_session_from(request).start_session()).await)
                         }) => match setup? {
                             Ok(setup) => setup,
-                            Err(refused) => return Err(connection::reopen_refused(sink, "session/resume", refused)),
+                            Err(refused) => return Err(connection::reopen_refused(&policy, sink, "session/resume", refused)),
                         },
                     };
                     let offered = updates

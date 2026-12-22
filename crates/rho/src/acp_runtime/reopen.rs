@@ -3,7 +3,7 @@
 //! conversation never reaches the run.
 
 use super::{
-    handshake::{bounded, SetUp},
+    handshake::{bounded_by, step_budget, SetUp},
     policy::{AcpAgentPolicy, NestedAgents},
 };
 use agent_client_protocol::{
@@ -76,8 +76,8 @@ impl Replay {
     }
 }
 
-/// Reopens the agent's session `id` as `how` says, within the setup step's
-/// budget. The inner error is the agent's own refusal.
+/// Reopens the agent's session `id` as `how` says, within the policy's
+/// step budget. The inner error is the agent's own refusal.
 pub(super) async fn reopen<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     how: Reopen,
@@ -89,7 +89,7 @@ pub(super) async fn reopen<P: AcpAgentPolicy>(
 ) -> Result<Result<(ActiveSession<'static, Agent>, SetUp), Error>, Error> {
     // A v1 agent reports no children it starts.
     let nested = NestedAgents::Off;
-    bounded(how.method(), async {
+    bounded_by(step_budget(policy), how.method(), async {
         Ok(match how {
             Reopen::Resume => {
                 let meta = policy.lock().expect("ACP policy").session_meta(nested);

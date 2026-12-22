@@ -229,7 +229,8 @@ impl Found {
             AgentRuntimeSpec::ClaudeCli(config) => config.inherit_claude_config,
             AgentRuntimeSpec::Rho { .. }
             | AgentRuntimeSpec::Antigravity(_)
-            | AgentRuntimeSpec::Devin(_) => false,
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => false,
         };
         let path = entry.metadata.path.clone();
         AgentInfo::new(

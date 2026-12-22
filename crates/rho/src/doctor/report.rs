@@ -80,6 +80,7 @@ pub(crate) enum DoctorCheckId {
     ClaudeBinary,
     Antigravity,
     Devin,
+    Kiro,
     Rtk,
     Herdr,
     ConfigPath,
@@ -108,6 +109,7 @@ impl DoctorCheckId {
             | Self::ClaudeBinary
             | Self::Antigravity
             | Self::Devin
+            | Self::Kiro
             | Self::Rtk
             | Self::Herdr => DoctorSectionId::Runtimes,
             Self::ConfigPath | Self::SessionRoot | Self::ClipboardText | Self::ClipboardImage => {

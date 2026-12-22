@@ -12,7 +12,7 @@ use super::claude_login::CLAUDE_CODE_TARGET;
 /// A runtime whose vendor is also a model provider nests under that
 /// vendor's login group, since it is not a model provider for Rho's own
 /// agent loop; one whose vendor is not stands as its own row.
-pub(super) fn external_login_methods() -> [ExternalLoginMethod; 3] {
+pub(super) fn external_login_methods() -> [ExternalLoginMethod; 4] {
     [
         ExternalLoginMethod {
             placement: LoginPlacement::InGroup("anthropic"),
@@ -37,6 +37,14 @@ agy manages credentials, not Rho.",
             name: "Devin",
             detail: "Uses the devin CLI and your Devin plan's quota. \
 The Devin CLI manages credentials, not Rho.",
+        },
+        ExternalLoginMethod {
+            placement: LoginPlacement::OwnRow,
+            runtime: AgentRuntime::Kiro,
+            value: AgentRuntime::Kiro.as_str(),
+            name: "Kiro",
+            detail: "Uses kiro-cli and your Kiro plan's credits. \
+kiro-cli manages credentials, not Rho.",
         },
     ]
 }
@@ -87,6 +95,8 @@ pub(super) enum SignInTarget {
     Antigravity,
     /// The Devin CLI, which owns its Devin sign-in.
     Devin,
+    /// `kiro-cli`, which owns its Kiro sign-in.
+    Kiro,
     /// Onboarding for a host that does not exist yet.
     NewCustomHost { api: OpenAiCompatibleApi },
     /// A Rho provider credential.
@@ -102,6 +112,8 @@ impl SignInTarget {
             Self::Antigravity
         } else if value.eq_ignore_ascii_case(AgentRuntime::Devin.as_str()) {
             Self::Devin
+        } else if value.eq_ignore_ascii_case(AgentRuntime::Kiro.as_str()) {
+            Self::Kiro
         } else if let Some(api) = super::custom_provider_login::parse_custom_host_api(value) {
             Self::NewCustomHost { api }
         } else {

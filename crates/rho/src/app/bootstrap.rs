@@ -282,10 +282,13 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         return Ok(EarlyDispatch::Handled(result));
     }
     if let Some(command) = login::command(&cli.command) {
-        // agy and the Devin CLI own their sign-ins; Rho config and the
+        // agy, the Devin CLI and kiro-cli own their sign-ins; Rho config and the
         // credential store are not involved.
         let antigravity = |provider: &str| {
             provider.eq_ignore_ascii_case(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
+        };
+        let kiro = |provider: &str| {
+            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Kiro.as_str())
         };
         let devin = |provider: &str| {
             provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Devin.as_str())
@@ -306,6 +309,23 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             {
                 return Ok(EarlyDispatch::Handled(
                     crate::antigravity_runtime::auth::login().await,
+                ));
+            }
+            login::LoginCommand::Cli {
+                provider,
+                device_auth: true,
+            } if kiro(provider) => anyhow::bail!(
+                "kiro login has no device flow in rho; `kiro-cli login` chooses how it signs in"
+            ),
+            login::LoginCommand::Cli {
+                provider,
+                device_auth: false,
+            }
+            | login::LoginCommand::AcpTerminal { auth: provider }
+                if kiro(provider) =>
+            {
+                return Ok(EarlyDispatch::Handled(
+                    crate::kiro_runtime::auth::login().await,
                 ));
             }
             login::LoginCommand::Cli { provider, .. }

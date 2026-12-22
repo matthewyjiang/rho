@@ -11,9 +11,10 @@
 //!
 //! The agent is only ever answered `allow_once`, so nothing it would keep
 //! (Claude writes `allow_always` into its settings) outlives the session.
-//! An approval for the session is kept here instead, by the tool call's
-//! title, for the session's later turns while the daemon has it loaded; a
-//! tool call the agent gave no title is asked about every time.
+//! An approval for the session is kept here instead, by what it covers
+//! ([`AskedCall::covers`]), such as the tool call's title, for the session's
+//! later turns while the daemon has it loaded; a tool call that says nothing
+//! to go by is asked about every time.
 
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
@@ -26,7 +27,7 @@ use super::{
     LoadedSession,
 };
 use crate::{
-    acp_runtime::person::{Asked, PersonAnswer, PersonAsk},
+    acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk},
     app::session_runtime::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SessionEvent, TurnControl,
     },
@@ -34,7 +35,7 @@ use crate::{
     tools::plan_exit::PlanExitDecision,
 };
 
-/// The tool calls a person allowed for the session, by title.
+/// What a person allowed for the session ([`AskedCall::covers`]).
 #[derive(Default)]
 pub(super) struct AllowedForSession(HashSet<String>);
 
@@ -67,9 +68,8 @@ enum ApprovalWaiter {
     /// The agent's own.
     Agent {
         reply: oneshot::Sender<PersonAnswer>,
-        /// The title an approval for the session keeps: none for a tool
-        /// call the agent gave no title.
-        title: Option<String>,
+        /// What an approval for the session keeps ([`AskedCall::covers`]).
+        covers: Option<String>,
     },
     /// A served call's.
     Served(Box<ServedApproval>),
@@ -169,11 +169,19 @@ impl TurnAsks {
         let now = SystemTime::now();
         match ask {
             PersonAsk::Tool {
-                title: Some(title), ..
-            } if allowed.0.contains(&title) => {
+                asked:
+                    AskedCall {
+                        covers: Some(covers),
+                        ..
+                    },
+                ..
+            } if allowed.0.contains(&covers) => {
                 let _ = reply.send(PersonAnswer::Allow);
             }
-            PersonAsk::Tool { tool_call, title } => {
+            PersonAsk::Tool {
+                tool_call,
+                asked: AskedCall { title, covers },
+            } => {
                 let id = ApprovalId::nth(self.approvals);
                 self.approvals += 1;
                 let ask = wire::ApprovalAsk {
@@ -181,7 +189,7 @@ impl TurnAsks {
                         runtime: self.runtime.clone(),
                     },
                     operation: wire::Operation::AgentTool {
-                        title: title.clone().unwrap_or_else(|| UNTITLED.to_owned()),
+                        title: title.unwrap_or_else(|| UNTITLED.to_owned()),
                     },
                     reason: "the agent asks before this tool call".to_owned(),
                 };
@@ -197,7 +205,7 @@ impl TurnAsks {
                 });
                 self.open
                     .approvals
-                    .push((id, ApprovalWaiter::Agent { reply, title }));
+                    .push((id, ApprovalWaiter::Agent { reply, covers }));
             }
             PersonAsk::PlanExit {
                 tool_call,
@@ -300,15 +308,15 @@ impl TurnAsks {
         // A run that stopped asking takes no answer.
         match answer {
             Answer::Approval(id, decision) => match take(&mut self.open.approvals, &id) {
-                Some(ApprovalWaiter::Agent { reply, title }) => {
+                Some(ApprovalWaiter::Agent { reply, covers }) => {
                     let (answer, keep) = match decision {
                         ApprovalDecision::AllowOnce => (PersonAnswer::Allow, false),
                         ApprovalDecision::AllowForSession => (PersonAnswer::Allow, true),
                         // Deny, or a decision a newer SDK adds.
                         _ => (PersonAnswer::Deny, false),
                     };
-                    if let (true, Some(title)) = (keep, title) {
-                        allowed.0.insert(title);
+                    if let (true, Some(covers)) = (keep, covers) {
+                        allowed.0.insert(covers);
                     }
                     let _ = reply.send(answer);
                 }

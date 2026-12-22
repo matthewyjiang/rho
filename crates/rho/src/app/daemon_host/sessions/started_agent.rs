@@ -184,7 +184,10 @@ impl Sessions {
                     }),
                 })
             }
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {
                 tracing::info!(%choosing, "the starter runs on another runtime; the session opens on the chosen model");
                 None
             }
