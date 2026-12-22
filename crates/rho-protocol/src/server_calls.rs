@@ -13,6 +13,7 @@ use crate::{
     server_browser::BrowserCall,
     server_codec::{decode_params, encode_result},
     server_control::ControlService as _,
+    server_global_files::GlobalFilesCall,
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
@@ -116,6 +117,7 @@ pub(crate) enum ServiceCall {
     GetConfigTable(ConfigTableGetParams),
     SetConfigTable(ConfigTableSetParams),
     RefreshModels(ModelRefreshParams),
+    GlobalFiles(GlobalFilesCall),
     Sync(SyncCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
@@ -143,6 +145,9 @@ impl ServiceCall {
     /// the protocol does not define.
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
+            method if GlobalFilesCall::handles(method) => {
+                GlobalFilesCall::decode(method, params).map(Self::GlobalFiles)
+            }
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
             }
@@ -433,6 +438,7 @@ impl ServiceCall {
             | Self::RefreshModels(_)
             // Tells the change in the job list, not the session's events.
             | Self::SeeSession(_)
+            | Self::GlobalFiles(_)
             | Self::Sync(_) => None,
         }
     }
@@ -550,6 +556,7 @@ impl ServiceCall {
             | Self::GetConfigTable(_)
             | Self::SetConfigTable(_)
             | Self::RefreshModels(_)
+            | Self::GlobalFiles(_)
             | Self::Sync(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
@@ -867,6 +874,7 @@ impl ServiceCall {
             Self::RefreshModels(params) => {
                 encode_result::<ModelRefresh>(&service.refresh_models(params).await?)
             }
+            Self::GlobalFiles(call) => call.run(service).await,
             Self::Sync(call) => call.run(service).await,
             Self::Mesh(call) => call.run(service.host().mesh(), caller).await,
             Self::Browser(call) => call.run(service, caller.connection).await,

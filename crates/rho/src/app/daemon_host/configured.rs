@@ -86,7 +86,7 @@ impl Place {
     }
 }
 
-fn no_home() -> RpcError {
+pub(super) fn no_home() -> RpcError {
     RpcError::new(
         ErrorCode::InternalError,
         "could not determine the daemon user's home directory",

@@ -119,6 +119,7 @@ mod server_connection;
 mod server_control;
 mod server_device;
 mod server_export;
+mod server_global_files;
 mod server_host;
 mod server_host_forge;
 mod server_host_fs;

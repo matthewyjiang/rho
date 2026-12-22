@@ -53,6 +53,7 @@ mod compression;
 mod configured;
 mod devices;
 mod features;
+mod global_files;
 mod hooks_config;
 mod hooks_file;
 mod hooks_store;
@@ -87,6 +88,7 @@ mod settings_service;
 mod store;
 mod subagents;
 mod sync;
+mod text_file;
 mod upgrade;
 mod wire;
 mod work;
@@ -144,6 +146,8 @@ pub(super) struct DaemonHost {
     plugins: plugins::Plugins,
     /// The hooks files `rho/hooks/file/*` and `rho/hooks/config/*` write.
     hooks_store: hooks_store::HooksStore,
+    /// The user's global instructions and prompt templates.
+    global_files: Arc<global_files::GlobalFiles>,
     /// Shared with the machine's updates, which answer from a replacement
     /// the watch already probed.
     upgrades: Arc<Upgrades>,
@@ -229,6 +233,7 @@ impl DaemonHost {
             logins,
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
             hooks_store: hooks_store::HooksStore::new(rho_home),
+            global_files: Arc::new(global_files::GlobalFiles::new(rho_home)),
             upgrades,
             clients: AtomicU64::new(0),
             shutdown,

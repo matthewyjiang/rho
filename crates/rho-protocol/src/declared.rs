@@ -240,6 +240,9 @@ const NEEDS_ANSWER: &[&str] = &[
     // whenever its event fires, so a model must not add one for itself.
     HOOKS_CONFIG_SET,
     HOOKS_FILE_SET,
+    // The global instructions join every later session's system prompt, so a
+    // model must not write them for itself.
+    INSTRUCTIONS_FILE_SET,
     // Only a local frontend may configure the daemon monitor.
     LIMITS_CLIPROXYAPI_ENABLE,
     LIMITS_CLIPROXYAPI_GET,
@@ -274,6 +277,10 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_REMOVE_EVERYWHERE,
     MESH_RENAME,
     MESH_UNLINK,
+    // A person sends a template's text as their own prompt, so a model must
+    // not choose what it says.
+    PROMPT_TEMPLATES_FILE_DELETE,
+    PROMPT_TEMPLATES_FILE_SET,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,
     SESSION_EXPORT_BEGIN,

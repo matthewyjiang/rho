@@ -64,6 +64,19 @@ pub(crate) fn replace_regular_file_atomically(path: &Path, contents: &[u8]) -> s
     )
 }
 
+/// Fails when the permissions of the file at `path` refuse a write, which
+/// replacing it through its writable folder would get around.
+pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {
+    if fs::metadata(path)?.permissions().readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the file is read-only",
+        ));
+    }
+    // Also what an ACL or another owner refuses.
+    OpenOptions::new().write(true).open(path).map(drop)
+}
+
 fn write_bytes_atomically_with_permissions(
     path: &Path,
     contents: &[u8],

@@ -250,6 +250,11 @@ pub(crate) fn user_agents_md(home: &Path) -> PathBuf {
     home.join(".rho").join("AGENTS.md")
 }
 
+/// Global prompt templates, each a file: `~/.rho/prompts`.
+pub(crate) fn user_prompts_dir(home: &Path) -> PathBuf {
+    home.join(".rho").join("prompts")
+}
+
 /// Loose user skill trees: `~/.rho/skills`, then `~/.agents/skills`.
 pub(crate) fn user_skill_dirs(home: &Path) -> [PathBuf; 2] {
     [

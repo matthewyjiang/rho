@@ -1,6 +1,14 @@
+//! Prompt templates: the texts `/prompt:<name>` expands, from the user's
+//! `~/.rho/prompts/`, the project's `.rho/prompts/` and `config.toml`.
+//!
+//! [`Definitions`] is the one account of which files count and which of two
+//! templates of a name wins. A session takes the winners from it, and the
+//! daemon's `rho/prompt_templates/list` shows all of it.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    io,
+    path::{Path, PathBuf},
 };
 
 pub type PromptTemplates = BTreeMap<String, String>;
@@ -12,58 +20,183 @@ pub(crate) fn load(
     home: Option<&Path>,
     configured: PromptTemplates,
 ) -> PromptTemplates {
-    let mut templates = discover_with_home(cwd, home);
-    merge(&mut templates, configured);
-    templates
+    Definitions::find(Some(cwd), home, configured).into_templates()
 }
 
-fn discover_with_home(cwd: &Path, home: Option<&Path>) -> PromptTemplates {
-    let mut roots = Vec::new();
-    if let Some(home) = home {
-        roots.push(home.join(".rho").join("prompts"));
-    }
-    roots.extend(
-        crate::workspace::project_ancestor_dirs(cwd)
+/// Every prompt template a session finds, used or not.
+pub(crate) struct Definitions {
+    /// Lowest precedence first.
+    all: Vec<Definition>,
+    /// The index in `all` of the usable definition that wins each name, by
+    /// the name in lower case.
+    used: BTreeMap<String, usize>,
+}
+
+/// One prompt template, as its file or `config.toml` holds it.
+pub(crate) struct Definition {
+    /// What follows `/prompt:`, whether or not rho can use it.
+    pub(crate) name: String,
+    pub(crate) origin: Origin,
+    pub(crate) contents: Contents,
+    /// Why rho skips it, when it does.
+    pub(crate) skipped: Option<String>,
+}
+
+/// Where a prompt template comes from.
+pub(crate) enum Origin {
+    /// A file of [`crate::paths::user_prompts_dir`].
+    Global(PathBuf),
+    /// A file of the project's.
+    Project(PathBuf),
+    /// `config.toml`'s `[prompt_templates]`.
+    Config,
+}
+
+/// What a prompt template's file held.
+pub(crate) enum Contents {
+    Text(String),
+    NotUtf8(Vec<u8>),
+    Unreadable(io::Error),
+}
+
+impl Definitions {
+    /// The templates a session in `cwd` finds, or without one those no
+    /// project adds to.
+    pub(crate) fn find(
+        cwd: Option<&Path>,
+        home: Option<&Path>,
+        configured: PromptTemplates,
+    ) -> Self {
+        let global = home.map(crate::paths::user_prompts_dir);
+        let is_global = |folder: &Path| {
+            global
+                .as_deref()
+                .is_some_and(|global| crate::plugins::state::same_location(folder, global))
+        };
+        let mut folders: Vec<PathBuf> = cwd
+            .map(crate::workspace::project_ancestor_dirs)
+            .unwrap_or_default()
             .into_iter()
             .rev()
-            .map(|path| path.join(".rho").join("prompts")),
-    );
+            .map(|dir| dir.join(".rho").join("prompts"))
+            .collect();
+        // A session in the home, or below it in one repository, finds the
+        // global folder again as a project's, at that precedence.
+        if !folders.iter().any(|folder| is_global(folder)) {
+            folders.splice(0..0, global.clone());
+        }
 
-    let mut templates = PromptTemplates::new();
-    for root in roots {
-        for path in template_paths(&root) {
-            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
-                continue;
+        let mut found = Self {
+            all: Vec::new(),
+            used: BTreeMap::new(),
+        };
+        for folder in &folders {
+            let origin = if is_global(folder) {
+                Origin::Global
+            } else {
+                Origin::Project
             };
-            let Ok(template) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if validate_entry(name, &template).is_ok() {
-                insert_override(
-                    &mut templates,
-                    name.to_string(),
-                    template.trim().to_string(),
-                );
+            for path in template_paths(folder) {
+                if let Some(definition) = Definition::read(path, origin) {
+                    found.add(definition);
+                }
             }
         }
+        for (name, text) in configured {
+            // Checked as the config loaded.
+            found.add(Definition {
+                name,
+                origin: Origin::Config,
+                contents: Contents::Text(text),
+                skipped: None,
+            });
+        }
+        found
     }
-    templates
+
+    fn add(&mut self, definition: Definition) {
+        if definition.skipped.is_none() {
+            self.used
+                .insert(definition.name.to_ascii_lowercase(), self.all.len());
+        }
+        self.all.push(definition);
+    }
+
+    /// Each definition, lowest precedence first, with the one that wins its
+    /// name, which may be itself. A skipped one has none.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Definition, Option<&Definition>)> {
+        self.all.iter().map(|definition| {
+            let winner = definition
+                .skipped
+                .is_none()
+                .then(|| &self.all[self.used[&definition.name.to_ascii_lowercase()]]);
+            (definition, winner)
+        })
+    }
+
+    /// The templates in use, as a session expands them: a file's without
+    /// the whitespace around it.
+    fn into_templates(self) -> PromptTemplates {
+        let used: BTreeSet<usize> = self.used.into_values().collect();
+        self.all
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| used.contains(index))
+            .filter_map(
+                |(_, definition)| match (definition.contents, definition.origin) {
+                    (Contents::Text(text), Origin::Config) => Some((definition.name, text)),
+                    (Contents::Text(text), Origin::Global(_) | Origin::Project(_)) => {
+                        Some((definition.name, text.trim().to_owned()))
+                    }
+                    (Contents::NotUtf8(_) | Contents::Unreadable(_), _) => None,
+                },
+            )
+            .collect()
+    }
 }
 
-fn template_paths(root: &Path) -> Vec<std::path::PathBuf> {
+impl Definition {
+    /// The template in the file at `path`; `None` when its name is not
+    /// Unicode, so nothing could name it.
+    fn read(path: PathBuf, origin: fn(PathBuf) -> Origin) -> Option<Self> {
+        let name = file_template_name(&path)?.to_owned();
+        let contents = match std::fs::read(&path).map(String::from_utf8) {
+            Ok(Ok(text)) => Contents::Text(text),
+            Ok(Err(error)) => Contents::NotUtf8(error.into_bytes()),
+            Err(error) => Contents::Unreadable(error),
+        };
+        let skipped = match &contents {
+            Contents::Text(text) => validate_entry(&name, text)
+                .err()
+                .map(|error| error.to_string()),
+            Contents::NotUtf8(_) => Some("the file is not UTF-8 text".to_owned()),
+            Contents::Unreadable(error) => Some(format!("could not read the file: {error}")),
+        };
+        Some(Self {
+            name,
+            origin: origin(path),
+            contents,
+            skipped,
+        })
+    }
+}
+
+/// The name of the template the file at `path` makes: its own without the
+/// `.md` or `.txt` a template file ends in.
+pub(crate) fn file_template_name(path: &Path) -> Option<&str> {
+    matches!(path.extension()?.to_str()?, "md" | "txt")
+        .then(|| path.file_stem()?.to_str())
+        .flatten()
+}
+
+fn template_paths(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut paths = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && matches!(
-                    path.extension().and_then(|ext| ext.to_str()),
-                    Some("md" | "txt")
-                )
-        })
+        .filter(|path| file_template_name(path).is_some() && path.is_file())
         .collect::<Vec<_>>();
     paths.sort();
     paths
@@ -82,24 +215,8 @@ pub fn validate(templates: &PromptTemplates) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn merge(templates: &mut PromptTemplates, overrides: PromptTemplates) {
-    for (name, template) in overrides {
-        insert_override(templates, name, template);
-    }
-}
-
-fn insert_override(templates: &mut PromptTemplates, name: String, template: String) {
-    if let Some(existing) = templates
-        .keys()
-        .find(|existing| existing.eq_ignore_ascii_case(&name))
-        .cloned()
-    {
-        templates.remove(&existing);
-    }
-    templates.insert(name, template);
-}
-
-fn validate_entry(name: &str, template: &str) -> anyhow::Result<()> {
+/// Whether a template file or `config.toml` may define `name` as `template`.
+pub(crate) fn validate_entry(name: &str, template: &str) -> anyhow::Result<()> {
     if name.is_empty()
         || !name
             .chars()

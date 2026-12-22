@@ -372,6 +372,18 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "PromptSourceKind",
             reads_as(unseen(), PromptSourceKind::Unknown),
         ),
+        (
+            "PromptTemplateOverride",
+            reads_as(unseen_tag(), PromptTemplateOverride::Unknown),
+        ),
+        (
+            "PromptTemplateSource",
+            reads_as(unseen_tag(), PromptTemplateSource::Unknown),
+        ),
+        (
+            "PromptTemplateStatus",
+            reads_as(unseen_tag(), PromptTemplateStatus::Unknown),
+        ),
         ("PromptedBy", reads_as(unseen(), PromptedBy::Unknown)),
         (
             "PullRequestActionKind",
