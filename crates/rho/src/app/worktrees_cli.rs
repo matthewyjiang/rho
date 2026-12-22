@@ -4,6 +4,8 @@
 //! with each, or with `--dry-run` what it would do; `status` lists each
 //! with the space it takes and what pruning would free.
 
+use std::io::IsTerminal as _;
+
 use rho_protocol::{methods, WorktreePruneParams, WorktreeReport, WorktreeVerdict};
 
 use super::daemon_cli::{self, Reach};
@@ -34,6 +36,11 @@ async fn ask(dry_run: bool, measure: bool) -> anyhow::Result<Vec<WorktreeReport>
         false => Reach::StartIfNeeded,
     };
     let connection = daemon_cli::connect_with(reach, ConnectAs::Command).await?;
+    // The daemon answers once it has checked them all, which takes seconds
+    // when git's files are not in the disk cache.
+    if std::io::stderr().is_terminal() {
+        eprintln!("checking worktrees...");
+    }
     let pruned = connection
         .client
         .request::<methods::WorktreePrune>(&WorktreePruneParams { dry_run, measure })

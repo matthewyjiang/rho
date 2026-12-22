@@ -88,7 +88,7 @@ fn repository(home: &Path) -> std::path::PathBuf {
 // changes as holding changes, also when the repository's config hides
 // untracked files from `git status` and `git worktree remove`, one whose
 // commit its origin's HEAD lacks as unmerged, and one with nothing new, or
-// whose commit was merged, as merged at its commit, naming the origin's
+// whose commit was undone or merged, as merged at its commit, naming the origin's
 // branch, or the origin's commit when detached.
 // Owner: session worktrees (git plumbing under the daemon's cleanup).
 #[tokio::test]
@@ -112,7 +112,7 @@ async fn inspect_reads_what_removing_a_worktree_would_lose() {
     let changes: Finds = |_| Holds::Changes;
     // What a case does in its new worktree before the check.
     type Arrange<'a> = &'a dyn Fn(&Path);
-    let cases: [(&str, Arrange, Finds); 7] = [
+    let cases: [(&str, Arrange, Finds); 8] = [
         ("nothing new", &|_| {}, main),
         (
             "untracked",
@@ -135,6 +135,15 @@ async fn inspect_reads_what_removing_a_worktree_would_lose() {
         ("unmerged commit", &commit, |_| Holds::Unmerged {
             base: "main".to_owned(),
         }),
+        // The origin has no commit the worktree lacks, but every change.
+        (
+            "undone commit",
+            &|path| {
+                commit(path);
+                git(path, &["revert", "--no-edit", "HEAD"]);
+            },
+            main,
+        ),
         (
             "merged commit",
             &|path| {

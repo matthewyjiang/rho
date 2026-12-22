@@ -142,11 +142,12 @@ async fn prune_removes_only_clean_merged_worktrees_and_keeps_their_branches() {
     );
 }
 
-/// `rho worktrees status` against the fixture in `mode`.
+/// `rho worktrees status` against the fixture in `mode`, by the command's
+/// other name, `rho worktree`.
 fn status(sandbox: &Sandbox, mode: &str) -> Output {
     sandbox
         .rho(mode)
-        .args(["worktrees", "status"])
+        .args(["worktree", "status"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

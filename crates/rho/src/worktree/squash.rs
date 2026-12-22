@@ -7,7 +7,7 @@ use std::{path::Path, process::Stdio};
 
 use tokio::io::AsyncWriteExt as _;
 
-use super::{answered, command, WorktreeError};
+use super::{command, WorktreeError};
 
 /// What every patch here is printed with, whatever the person's config
 /// sets: color, external diffs, text conversion, rename detection, or a
@@ -28,20 +28,18 @@ const PLAIN: [&str; 7] = [
     "--unified=1",
 ];
 
-/// Whether a commit on `base` since it and `commit` parted makes exactly
-/// the changes `commit` has since then, in the files it changed, as the
-/// squash commit a forge makes of a pull request does, both in the
-/// repository at `dir`. Patch IDs ignore line numbers, so the squash commit
+/// Whether a commit on `base` since it and `commit` parted, at `fork`,
+/// makes exactly the changes `commit` has since then, in the files it
+/// changed, as the squash commit a forge makes of a pull request does, all
+/// in the repository at `dir`. Patch IDs ignore line numbers, so the squash commit
 /// matches however far `base` moved on before or after.
 pub(super) async fn squashed_into(
     dir: &Path,
+    fork: &str,
     base: &str,
     commit: &str,
 ) -> Result<bool, WorktreeError> {
-    let Some(fork) = answered(dir, "merge-base", ["merge-base", base, commit]).await? else {
-        return Ok(false);
-    };
-    let Some(wanted) = patch_ids(dir, "diff", &[fork.as_str(), commit], None)
+    let Some(wanted) = patch_ids(dir, "diff", &[fork, commit], None)
         .await?
         .into_iter()
         .next()
@@ -57,7 +55,7 @@ pub(super) async fn squashed_into(
     // in it leaves the commits unlimited. `-z` keeps names unquoted, and
     // they stay bytes, untrimmed, as git wrote them.
     let names = ["diff", "--name-only", "-z", "--no-renames", "--no-relative"];
-    let names = command(dir, [&names[..], &[fork.as_str(), commit]].concat(), &[])
+    let names = command(dir, [&names[..], &[fork, commit]].concat(), &[])
         .output()
         .await
         .map_err(WorktreeError::NoGit)?;
