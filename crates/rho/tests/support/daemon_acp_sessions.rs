@@ -274,9 +274,9 @@ pub(super) async fn prompt(
 }
 
 /// The ACP methods the scripted agent heard, in order, with the session
-/// each `session/resume` or `session/load` named. A last line without its newline is one the
-/// agent is still writing, and is left out: the agent appends each line in
-/// one write, so every line before it is whole.
+/// each `session/resume` or `session/load` named. A last line without its
+/// newline is one the agent is still writing, and is left out: the agent
+/// appends each line in one write, so every line before it is whole.
 fn heard(journal: &Path) -> Vec<String> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
@@ -683,8 +683,8 @@ async fn a_users_agent_of_another_runtime_runs_no_session() {
 
 // Covers: a turn whose agent cannot resume the session's conversation
 // fails as `conversation_not_restored`, so a client can offer to start
-// fresh; here the agent advertises neither
-// `session/resume` nor `session/load`.
+// fresh; here the agent advertises neither `session/resume` nor
+// `session/load`.
 // Owner: daemon sessions on an external runtime (acp_turns).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_conversation_the_agent_cannot_resume_fails_typed() {

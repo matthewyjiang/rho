@@ -25565,7 +25565,7 @@
         },
         {
           "const": "conversation_not_restored",
-          "description": "The agent of another runtime that runs the session could not bring\nback its conversation, which it keeps itself: it could not resume\nits own session (`session/resume`), as when its copy was cleaned up\nor is on another machine. The turn's prompt never reached the agent.\nA later turn tries to resume again, which fails the same way unless\nthe agent's copy comes back, so a client offers to start a new\nsession on the same runtime and workspace; the transcript stays to\nread.",
+          "description": "The agent of another runtime that runs the session could not bring\nback its conversation, which it keeps itself: it could not reopen\nits own session (`session/resume` or `session/load`), as when its\ncopy was cleaned up or is on another machine. The turn's prompt never reached the agent.\nA later turn tries to resume again, which fails the same way unless\nthe agent's copy comes back, so a client offers to start a new\nsession on the same runtime and workspace; the transcript stays to\nread.",
           "type": "string"
         },
         {

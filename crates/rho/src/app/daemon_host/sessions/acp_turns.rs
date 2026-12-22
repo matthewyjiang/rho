@@ -1,9 +1,9 @@
 //! Daemon sessions whose turns an agent on an external runtime (Claude
 //! Code, Antigravity) runs over ACP ([`SessionEngine::AcpSession`]). Each
 //! turn is one run of the agent's process: the first starts the agent's own
-//! session, which keeps the conversation, and each later one resumes it
-//! (`session/resume`). Nothing runs between turns, so an unload or a daemon
-//! restart needs nothing but what the turns saved.
+//! session, which keeps the conversation, and each later one reopens it
+//! (`session/resume` or `session/load`). Nothing runs between turns, so an
+//! unload or a daemon restart needs nothing but what the turns saved.
 //!
 //! The session's file holds each prompt and reply, for listings, search and
 //! reading. Its folder holds the agent's status, which names the agent's

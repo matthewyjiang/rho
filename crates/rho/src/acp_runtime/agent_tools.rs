@@ -3,8 +3,8 @@
 //! `mcpCapabilities.acp`), or over a stdio bridge to an agent that takes no
 //! server there ([`bridge`]).
 //!
-//! The run declares the server on `session/new` and on `session/resume`,
-//! as an `acp` transport with an id of its own, since each run is a new
+//! The run declares the server on `session/new`, `session/resume` and
+//! `session/load`, as an `acp` transport with an id of its own, since each run is a new
 //! agent process. The agent then sends each MCP request to Rho as an
 //! `mcp/message` request on the connection the driver already owns, so
 //! that transport needs no listener, socket or token: only the agent this
