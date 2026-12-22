@@ -71,11 +71,8 @@ impl AfterCompaction {
     /// refuse a prompt, or a cancel drop it. Returns whether the message was
     /// what it took.
     pub(crate) fn prompt_taken(&mut self) -> bool {
-        if !self
-            .sent
-            .as_mut()
-            .is_some_and(|sent| sent.try_recv().is_ok())
-        {
+        let sent = self.sent.as_mut().map(DeliveryReceipt::try_recv);
+        if !matches!(sent, Some(Ok(()))) {
             return false;
         }
         self.sent = None;
