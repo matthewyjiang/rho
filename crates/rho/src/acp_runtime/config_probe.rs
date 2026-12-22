@@ -78,5 +78,5 @@ async fn open_session<P: AcpAgentPolicy>(
             Ok(())
         })
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| super::connection::failure(&error))
 }

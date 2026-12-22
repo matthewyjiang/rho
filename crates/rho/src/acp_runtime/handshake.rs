@@ -38,8 +38,9 @@ pub(super) fn error(message: impl Into<String>) -> Error {
 /// carry it too, which only drops the `acp:` prefix from its message.
 const REFUSAL: &str = "rho/refusal";
 
-/// An error that tells people why the run can't start and what to do, as a
-/// policy's [`super::policy::SessionDefault`] gives it: the run reports its
+/// An error that tells people why the run can't start and what to do, in the
+/// words of its policy, such as a [`super::policy::SessionDefault`]'s or
+/// [`AcpAgentPolicy::opened`]'s: the run reports its
 /// message without the `acp:` prefix of the driver's own errors.
 pub(super) fn refusal(message: String) -> Error {
     error(message).data(serde_json::json!({ REFUSAL: true }))
@@ -96,7 +97,8 @@ pub(super) fn initialize_request(attendance: Attendance) -> InitializeRequest {
     }
 }
 
-/// Optional agent extensions the driver uses, read from `initialize`.
+/// What the driver uses of the agent's `initialize`: its version and optional
+/// extensions.
 #[derive(Clone, Debug, Default)]
 pub(super) struct AgentFeatures {
     /// The version the agent named itself with.
@@ -163,7 +165,7 @@ pub(super) async fn new_session<P: AcpAgentPolicy>(
     )
     .await?;
     let offered = setup.response.config_options.as_deref().unwrap_or_default();
-    let mut policy = policy.lock().expect("ACP policy");
+    let policy = policy.lock().expect("ACP policy");
     policy.config_seen(offered);
     policy
         .opened(

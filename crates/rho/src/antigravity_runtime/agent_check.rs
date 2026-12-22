@@ -66,12 +66,12 @@ impl AgentCheck {
         let log = String::from_utf8_lossy(&log);
         if log.contains(agent) {
             return Err(format!(
-                "antigravity: {agy} did not accept the agent rho wrote for this run, so rho did not send the prompt. Update rho, or report this if it is up to date"
+                "antigravity: {agy} did not accept the agent rho wrote for this run, so rho stopped before any prompt. Update rho, or report this if it is up to date"
             ));
         }
         if !log.contains("session/new") {
             return Err(format!(
-                "antigravity: rho could not confirm that {agy} runs the agent it wrote for this run, so it did not send the prompt. Update rho, or report this if it is up to date"
+                "antigravity: rho could not confirm that {agy} runs the agent it wrote for this run, so it stopped before any prompt. Update rho, or report this if it is up to date"
             ));
         }
         std::fs::write(&self.record, conversation).map_err(|error| {

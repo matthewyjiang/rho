@@ -63,8 +63,9 @@ pub(crate) enum NestedAgents {
 }
 
 /// What one ACP agent needs from Rho, and how Rho answers agent requests.
-/// Implementors supply synchronous policy; only executable resolution and
-/// `prepare` may perform I/O. `prepare` must only write per-run configuration
+/// Implementors supply synchronous policy; only executable resolution,
+/// `prepare`, `config_seen`, `opened` and `may_reopen` may perform I/O, the
+/// last three briefly. `prepare` must only write per-run configuration
 /// under `run_dir`. Never mutate process environment or await another ACP
 /// request while answering a request.
 /// The driver owns process supervision, timeout budgets, rendering, and terminal
@@ -128,23 +129,21 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// The select options a new session of the agent offered, before Rho
     /// set any: what it would run on unasked. Not called for a resumed
     /// session, whose options are what an earlier run left them at. Called
-    /// with the policy's lock held. The one place besides `prepare` a
-    /// policy may do I/O, to keep a cache of its runtime's own, such as the
-    /// models it offers; failing to is the policy's to log, never the
+    /// with the policy's lock held. May keep a cache of the runtime's own,
+    /// such as the models it offers; failing to is the policy's to log, never the
     /// run's.
     fn config_seen(&self, _options: &[SessionConfigOption]) {}
     /// Whether the session `session` the agent just opened, before anything
     /// is set or sent in it, is one the run may prompt. `agent_version` is
     /// what `initialize` named. An `Err`, a message for people, fails the
-    /// run. Asked on ACP v1 only; may do short file I/O under the run's
-    /// directory.
+    /// run. Asked on ACP v1 only.
     fn opened(&self, _session: &str, _agent_version: Option<&str>) -> Result<(), String> {
         Ok(())
     }
     /// Whether the run may reopen the agent's session `session`, asked
     /// before it does. An `Err`, a message for people, fails the run as one
-    /// whose conversation could not be restored. As [`Self::opened`]
-    /// otherwise.
+    /// whose conversation could not be restored. Asked on
+    /// ACP v1 only.
     fn may_reopen(&self, _session: &str) -> Result<(), String> {
         Ok(())
     }

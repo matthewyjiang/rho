@@ -238,14 +238,12 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
             .opened(&prepared.agent.name, session, agent_version)
     }
 
-    /// Only a run that serves rho's tools wrote an agent agy rejects, before
-    /// rho 3.30, so any other conversation is on its own agent.
     fn may_reopen(&self, session: &str) -> Result<(), String> {
-        match (self.rho_tools, &self.prepared) {
-            (RhoTools::Unserved, _) => Ok(()),
-            (RhoTools::Served, Some(prepared)) => prepared.check.may_reopen(session),
-            (RhoTools::Served, None) => Err("antigravity: run was not prepared".into()),
-        }
+        self.prepared
+            .as_ref()
+            .ok_or("antigravity: run was not prepared")?
+            .check
+            .may_reopen(session)
     }
 
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision {
@@ -263,8 +261,8 @@ impl AcpAgentPolicy for AntigravityAcpPolicy {
     /// read as rho's `watch_pull_request`. That is safe only while agy runs
     /// the run's own agent, whose file lists no server but `rho`
     /// ([`RhoTools::mcp_servers`]), so that every MCP call agy makes is to
-    /// the run's. The default agent, which agy falls back to when it can't
-    /// load that file, sees the servers of the user's agy config too.
+    /// the run's. `agent_check` refuses a run on agy's default agent, which
+    /// sees the servers of the user's agy config too.
     fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
         if call.kind != Some(ToolKind::Other) {
             return None;
