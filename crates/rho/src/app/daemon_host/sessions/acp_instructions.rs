@@ -35,7 +35,8 @@ use crate::{
 const INSTRUCTIONS_FILE: &str = "instructions.md";
 
 /// Marks that a turn's prompt carried instructions, which the conversation
-/// alone then holds.
+/// alone then holds. A session whose prompts did before rho kept the mark
+/// lacks it until they next change.
 const IN_PROMPT_FILE: &str = "instructions-in-prompt";
 
 /// Marks that the agent compacted its conversation and has yet to hear what

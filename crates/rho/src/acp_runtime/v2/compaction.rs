@@ -57,7 +57,7 @@ impl<'a> Compactions<'a> {
     /// else's, which gives it something new to do.
     pub(super) fn prompt_taken(&mut self) {
         if let Some(after) = &mut self.after {
-            self.rereading &= after.prompt_taken();
+            self.rereading = after.prompt_taken();
         }
     }
 
