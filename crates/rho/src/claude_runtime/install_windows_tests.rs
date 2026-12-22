@@ -17,9 +17,12 @@ const ADAPTER: &str = "@ECHO off\r\n\
     ECHO unexpected arguments: %* >&2\r\n\
     EXIT /b 1\r\n";
 
-/// An npm that installs what is in the `package` folder beside it.
+/// An npm that installs what is in the `package` folder beside it, and takes
+/// no verbatim path as its prefix.
 const NPM_SCRIPT: &str = "@ECHO off\r\n\
     IF NOT \"%~1 %~2 %~3\"==\"install -g --prefix\" EXIT /b 1\r\n\
+    SET \"prefix=%~4\"\r\n\
+    IF \"%prefix:~0,4%\"==\"\\\\?\\\" EXIT /b 1\r\n\
     MKDIR \"%~4\\node_modules\" || EXIT /b 1\r\n\
     COPY /y \"%~dp0package\\claude-agent-acp.cmd\" \"%~4\\claude-agent-acp.cmd\" || EXIT /b 1\r\n\
     COPY /y \"%~dp0package\\node_modules\\adapter.cmd\" \"%~4\\node_modules\\adapter.cmd\" || EXIT /b 1\r\n\
