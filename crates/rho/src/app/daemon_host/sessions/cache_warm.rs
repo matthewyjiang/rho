@@ -35,6 +35,10 @@ use crate::{
     usage::pricing::catalog_cost_usd_micros,
 };
 
+mod clock;
+
+use clock::now;
+
 /// How often the watcher looks again while a process holds the cache: for
 /// the turn that paused the warming to end, the setting to change, or the
 /// process to exit.
@@ -257,7 +261,9 @@ async fn watch(session: Weak<LoadedSession>, changed: Arc<Notify>) {
             Some(next) => {
                 tokio::select! {
                     () = changed.notified() => {}
-                    () = tokio::time::sleep_until(next.into()) => {}
+                    // A duration, not `sleep_until`: a stepped clock stands
+                    // still while tokio's runs on.
+                    () = tokio::time::sleep(next.saturating_duration_since(now())) => {}
                 }
             }
             // Nothing holds the cache; only a turn starts a process.
@@ -399,16 +405,19 @@ impl LoadedSession {
             }
             self.feed.publish(usage);
         }
+        let mut halted = None;
         if warming.warmer.is_current(sent.generation) {
             let result = PingResult::classify(outcome);
             if result == PingResult::Read {
                 warming.record_prefix_read(sent.sent_at);
             }
-            if let Some(halt) = warming.warmer.ping_finished(result) {
-                self.tell_cache_warm_halt(halt, outcome.error.as_deref(), warming.limits.max_pings);
-            }
+            halted = warming.warmer.ping_finished(result);
         }
+        // The spend first, so a client told of the halt has its last ping.
         self.report_cache_warm(&mut warming, now());
+        if let Some(halt) = halted {
+            self.tell_cache_warm_halt(halt, outcome.error.as_deref(), warming.limits.max_pings);
+        }
         drop(warming);
         // The next ping is due from this one's read.
         keep.changed.notify_one();
@@ -478,9 +487,4 @@ fn ping_cost(usage: &ModelUsage, metadata: Option<&ModelMetadata>) -> Option<u64
     usage
         .cost_usd_micros
         .or_else(|| catalog_cost_usd_micros(usage, metadata?).filter(|micros| *micros > 0))
-}
-
-/// Now, on the clock the watcher sleeps on.
-fn now() -> Instant {
-    tokio::time::Instant::now().into_std()
 }

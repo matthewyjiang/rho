@@ -1503,11 +1503,28 @@ fn pending_input_stays_below_the_activity_rail() {
 }
 
 // Covers: with `behavior.keep_cache_warm` off, `process start` offers no
-// `keep_warm`. The ping schedule is unit-tested on a fake clock.
+// `keep_warm`.
 // Owner: interactive UX (PTY)
 #[test]
 fn keep_warm_is_not_offered_when_the_setting_is_off() {
     assert_pass("keep_warm_off");
+}
+
+// Covers: the daemon pings an idle session's prompt cache as its schedule
+// comes due, a ping that read the cache earns another, one that missed stops
+// the warming with a notice, and `/info` totals the spend.
+// Owner: interactive UX (PTY)
+#[test]
+fn keep_warm_pings_the_prompt_cache_while_a_process_holds_it() {
+    assert_pass("keep_warm_pings");
+}
+
+// Covers: Esc cancels an inline shell, idle or during a model turn, which goes
+// on, and `!!` and `!` commands run to their end during one.
+// Owner: interactive UX (PTY)
+#[test]
+fn inline_shells_run_and_cancel_during_a_turn() {
+    assert_pass("inline_shell_during_turn");
 }
 
 // Covers: resuming a saved session follows it in the daemon and shows its
