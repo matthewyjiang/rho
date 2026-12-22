@@ -1,5 +1,7 @@
 //! How a run says that it failed because nobody is signed in to its agent.
 
+use std::path::Path;
+
 use rho_tools::cancellation::RunCancellation;
 
 use super::{driver::DriverOutcome, turn::TurnClassification};
@@ -17,6 +19,7 @@ pub(super) async fn say_signed_out(
     outcome: Result<DriverOutcome, String>,
     sign_in: SignIn,
     executable: Option<&CliExecutable>,
+    workspace: &Path,
     environment: &Ambient,
     cancellation: &RunCancellation,
     sink: &mut StatusSink,
@@ -32,6 +35,8 @@ pub(super) async fn say_signed_out(
         (true, _, _) => true,
         // It failed for a reason already known, or cannot be asked.
         (false, Some(_), _) | (false, None, None) => false,
+        // The project may have credentials the check does not see.
+        (false, None, Some(_)) if sign_in.project_may_replace_it(workspace, environment) => false,
         (false, None, Some(executable)) => tokio::select! {
             biased;
             () = cancellation.cancelled() => false,

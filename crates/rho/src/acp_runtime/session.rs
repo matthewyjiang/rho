@@ -167,13 +167,12 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     match sign_in {
         Some(sign_in) => {
             // A frozen executable runs only as its launch checked it.
-            let checkable = (cached
-                && !sign_in.project_may_replace_it(&request.cwd, &request.environment))
-            .then_some(&executable);
+            let checkable = cached.then_some(&executable);
             say_signed_out(
                 outcome,
                 sign_in,
                 checkable,
+                &request.cwd,
                 &request.environment,
                 &request.cancellation,
                 sink,
@@ -486,6 +485,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                         outcome,
                         sign_in,
                         /*executable*/ None,
+                        &request.cwd,
                         &request.environment,
                         &request.cancellation,
                         &mut sink,
