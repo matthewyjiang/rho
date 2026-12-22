@@ -29,6 +29,7 @@
 
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -77,7 +78,7 @@ impl Subagents {
     /// the config.
     pub(super) fn new(jobs: Arc<JobRegistry>, stopping: CancellationToken) -> Self {
         Self {
-            concurrency: AgentConcurrency::from_config(DEFAULT_AGENT_CONCURRENCY),
+            concurrency: AgentConcurrency::from_config(Some(DEFAULT_AGENT_CONCURRENCY)),
             jobs,
             queues: Queues::default(),
             feeds: ChildFeeds::default(),
@@ -168,8 +169,9 @@ impl TurnLine {
         (queued, listing)
     }
 
-    /// The budget's limit now: `behavior.agent_concurrency`.
-    pub(super) fn limit(&self) -> usize {
+    /// The budget's limit now, `behavior.agent_concurrency`; `None` for no
+    /// cap.
+    pub(super) fn limit(&self) -> Option<NonZeroUsize> {
         self.concurrency.total_limit()
     }
 }

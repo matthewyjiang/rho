@@ -76,9 +76,24 @@ pub trait SettingsService: Send + Sync {
         unsupported(AUTH_CLIPROXYAPI_SET)
     }
 
-    /// Answers `rho/config/schema`: every agent setting.
+    /// Answers `rho/config/schema`, every agent setting, unless
+    /// [`Self::answer_config_schema`] is overridden.
     fn config_schema(&self) -> impl Future<Output = Result<ConfigSchema, RpcError>> + Send {
         unsupported(CONFIG_SCHEMA)
+    }
+
+    /// Answers `rho/config/schema` as [`Self::config_schema`] does, also
+    /// naming the settings that take no cap ([`ConfigSchemaAnswer`]). By
+    /// default, the answer of [`Self::config_schema`], which names none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+    fn answer_config_schema(
+        &self,
+    ) -> impl Future<Output = Result<ConfigSchemaAnswer, RpcError>> + Send {
+        let schema = self.config_schema();
+        async move { Ok(ConfigSchemaAnswer::new(schema.await?, Vec::new())) }
     }
 
     /// Handles `rho/config/register`: replace the client's settings schema.

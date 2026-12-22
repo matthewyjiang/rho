@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fmt,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -166,12 +167,14 @@ pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT
 /// Receipt: 4 serialized a 6-way background fan-out behind a permit queue.
 /// 10 is the asked default; each slot is a full child agent, so this stays a
 /// tripwire rather than a hardware measurement.
-pub const DEFAULT_AGENT_CONCURRENCY: usize = 10;
-/// Named ceiling for `behavior.agent_concurrency`.
+pub const DEFAULT_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+/// The highest number `behavior.agent_concurrency` takes; `"unlimited"`
+/// turns the cap off instead.
 ///
-/// Receipt: generous versus the default of 10. A typo like 100000 must fail at
-/// check time instead of spawning. Raise this if a real workload hits it.
-pub const MAX_AGENT_CONCURRENCY: usize = 64;
+/// Receipt (2026-12-22): one daemon ran 512 subagents at once in under
+/// 500 MiB. A typo like 100000 still fails at check time instead of
+/// spawning.
+pub const MAX_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(512).unwrap();
 
 /// Default for `behavior.max_session_depth`, the deepest a session started
 /// through session control may run.
@@ -245,8 +248,11 @@ pub struct Config {
     /// [`EditTool::Auto`] resolves a concrete format from the active provider.
     pub edit_tool: EditTool,
     pub enable_subagents: bool,
-    /// Maximum delegated agents that may execute at once, including background.
-    pub agent_concurrency: usize,
+    /// Maximum delegated agents that may execute at once, including
+    /// background. `None` means no cap, which the file always spells out
+    /// as `"unlimited"`; a file that leaves the key out gets
+    /// [`DEFAULT_AGENT_CONCURRENCY`].
+    pub agent_concurrency: Option<NonZeroUsize>,
     /// The deepest a session started through session control may run (see
     /// [`DEFAULT_MAX_SESSION_DEPTH`]).
     pub max_session_depth: u32,
@@ -337,7 +343,7 @@ impl Default for Config {
             xai_image_generation: true,
             edit_tool: EditTool::default(),
             enable_subagents: true,
-            agent_concurrency: DEFAULT_AGENT_CONCURRENCY,
+            agent_concurrency: Some(DEFAULT_AGENT_CONCURRENCY),
             max_session_depth: DEFAULT_MAX_SESSION_DEPTH,
             max_peer_conversation_hops: DEFAULT_MAX_PEER_CONVERSATION_HOPS,
             advisor_mode: false,

@@ -93,6 +93,30 @@ fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
     close_config(harness)
 }
 
+fn turn_the_agent_cap_off(harness: &mut PtyHarness) -> Result<()> {
+    // Every agent page matches "agent"; only this one has Delegation, and only
+    // the open page shows its Subagents section.
+    open_category(harness, "delegation", "Subagents")?;
+    harness.type_into_field("concurrent agents")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_text("edit concurrent agents (1–512 or unlimited)", SETTLE)?;
+    harness.inject_key(&Key::End)?;
+    for _ in 0..2 {
+        harness.inject_key(&Key::Backspace)?;
+    }
+    harness.type_into_field("unlimited")?;
+    harness.inject_key(&Key::Enter)?;
+    harness.wait_for_screen("the agents row shows no cap", SETTLE, |screen| {
+        screen
+            .rows_text()
+            .iter()
+            // The help beside the row quotes the word; its badge does not.
+            .map(|row| row.replace("\"unlimited\"", ""))
+            .any(|row| row.contains("Concurrent agents") && row.contains("unlimited"))
+    })?;
+    close_config(harness)
+}
+
 /// The composer rule's vim mode marker.
 const VIM_INSERT: &str = "INSERT";
 
@@ -193,6 +217,7 @@ fn lowering_prompt_history_asks_first(harness: &mut PtyHarness) -> Result<()> {
 // and takes effect live (zen re-renders the transcript; vim mode turns on, and
 // off again from the page's default row); an agent setting shows its saved
 // value once the daemon confirms it, and one the daemon refuses says why;
+// the agent cap takes "unlimited" where the daemon says it does;
 // lowering the prompt history limit asks before deleting prompts, a reset
 // to a lower default included. Fails if
 // `/config` edits only local state, or if a change never comes back from the
@@ -217,6 +242,7 @@ pub(super) const DAEMON_CONFIG: Scenario = Scenario::new(
         Step::Custom(zen_condenses_the_tool_card),
         Step::Phase("compact_threshold"),
         Step::Custom(set_compact_threshold),
+        Step::Custom(turn_the_agent_cap_off),
         Step::Phase("editing_mode"),
         Step::Custom(editing_mode_and_its_default),
         Step::Phase("prompt_history_limit"),

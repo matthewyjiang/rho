@@ -3,7 +3,7 @@
 //! and the TUI's registration.
 
 use rho_protocol::{
-    methods::{ConfigGet, ConfigRegister, ConfigSchemaMethod, ModelListMethod},
+    methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
     ClientEnvironment, ConfigGetParams, ConfigRegisterParams, ConfigSchemaParams, ModelListParams,
 };
 use tokio::sync::mpsc;
@@ -57,7 +57,7 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
     };
     let (tui, schema, agent, models) = tokio::join!(
         tui,
-        link.request::<ConfigSchemaMethod>(&ConfigSchemaParams {}),
+        link.request::<ConfigSchemaAnswered>(&ConfigSchemaParams {}),
         link.request::<ConfigGet>(&agent_get),
         link.request::<ModelListMethod>(&model_list),
     );

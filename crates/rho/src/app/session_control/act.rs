@@ -153,7 +153,9 @@ impl OutsideCaller {
         SessionControlActParams::new(
             holder,
             context.into(),
-            ControlLimits::new(max_sessions, max_depth),
+            // A front end outside the daemon always sets a cap; none would
+            // travel as the highest, which no count passes.
+            ControlLimits::new(max_sessions.unwrap_or(u32::MAX), max_depth),
             caller.environment.clone(),
             wire_action(action),
             arguments,
@@ -217,7 +219,7 @@ async fn act(params: SessionControlActParams) -> Result<SessionControlActRespons
         },
         environment,
         Limits {
-            max_sessions: limits.max_sessions,
+            max_sessions: Some(limits.max_sessions),
             max_depth: limits.max_depth,
         },
     );

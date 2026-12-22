@@ -294,9 +294,18 @@ impl App {
                     Some(rho_protocol::IntegerUnit::Bytes) => " bytes",
                     _ => "",
                 };
-                let label = format!("{} ({range}{unit})", status_label(&spec.label));
+                let or_unlimited = if settings.takes_unlimited(namespace, &key) {
+                    format!(" or {}", SettingValue::UNLIMITED)
+                } else {
+                    String::new()
+                };
+                let label = format!(
+                    "{} ({range}{unit}{or_unlimited})",
+                    status_label(&spec.label)
+                );
                 let value = match current {
                     Some(SettingValue::Integer(number)) => number.to_string(),
+                    Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
                 self.open_setting_input(TextInput::setting(namespace, key, label, value));
@@ -333,25 +342,36 @@ impl App {
         key: SettingKey,
         text: &str,
     ) {
-        let Some(spec) = self
-            .daemon_settings
-            .as_ref()
-            .and_then(|settings| settings.spec(namespace, &key))
-        else {
+        let Some(settings) = &self.daemon_settings else {
             return;
         };
+        let Some(spec) = settings.spec(namespace, &key) else {
+            return;
+        };
+        let takes_unlimited = settings.takes_unlimited(namespace, &key);
         let text = text.trim();
         let change = if text.is_empty() {
             Ok(SettingChange::Reset { key })
         } else {
             match &spec.kind {
+                SettingKind::Integer { .. }
+                    if takes_unlimited && text.eq_ignore_ascii_case(SettingValue::UNLIMITED) =>
+                {
+                    Ok(SettingChange::Set {
+                        key,
+                        value: SettingValue::Text(SettingValue::UNLIMITED.into()),
+                    })
+                }
                 SettingKind::Integer { .. } => text
                     .parse()
                     .map(|number| SettingChange::Set {
                         key,
                         value: SettingValue::Integer(number),
                     })
-                    .map_err(|_| "enter a whole number"),
+                    .map_err(|_| match takes_unlimited {
+                        true => "enter a whole number or \"unlimited\"",
+                        false => "enter a whole number",
+                    }),
                 _ => Ok(SettingChange::Set {
                     key,
                     value: SettingValue::Text(text.to_owned()),

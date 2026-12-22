@@ -7,7 +7,7 @@
 //! list every setting, load them, save the ones that changed, and describe
 //! them as protocol [`SettingSpec`]s.
 
-use std::fmt;
+use std::{fmt, num::NonZeroUsize};
 
 use rho_protocol::{
     Applies, IntegerUnit, SettingChoice, SettingKey, SettingKind, SettingSpec, SettingValue,
@@ -87,6 +87,9 @@ pub(crate) trait AnySetting<S>: Sync {
     /// Whether the key path `path` in a file belongs to this setting.
     fn owns(&self, path: &[String]) -> bool;
     fn spec(&self) -> SettingSpec;
+    /// Whether the setting is a number that also takes
+    /// [`SettingValue::UNLIMITED`].
+    fn takes_unlimited(&self) -> bool;
     /// The method that changes the setting in place of `rho/config/set`,
     /// which refuses it; `None` for a setting `rho/config/set` changes.
     fn changed_through(&self) -> Option<&'static str>;
@@ -152,6 +155,10 @@ impl<S: Default + 'static, T: SettingType> AnySetting<S> for Setting<S, T> {
             per_machine: self.meta.per_machine,
             read_only: self.meta.changed_through.is_some(),
         }
+    }
+
+    fn takes_unlimited(&self) -> bool {
+        T::TAKES_UNLIMITED
     }
 
     fn changed_through(&self) -> Option<&'static str> {
@@ -291,6 +298,9 @@ pub(crate) fn path_starts_with(path: &[String], key: &str) -> bool {
 pub(crate) trait SettingType: Sized + PartialEq + Clone + 'static {
     /// Static facts about the values allowed, such as an integer's range.
     type Spec: Sync;
+    /// Whether the type is a number that also takes
+    /// [`SettingValue::UNLIMITED`].
+    const TAKES_UNLIMITED: bool = false;
     fn kind(spec: &Self::Spec) -> SettingKind;
     /// The value at `key`, or `None` when the file leaves it unset.
     fn read(doc: &ConfigDocument, key: &str, spec: &Self::Spec) -> Result<Option<Self>, String>;
@@ -461,6 +471,66 @@ impl SettingType for Option<u64> {
     fn from_wire(value: &SettingValue, spec: &IntegerSpec, _: &Self) -> Result<Self, String> {
         integer_in(value, spec).map(Some)
     }
+}
+
+/// A cap that can be turned off: a count, or `None` for no cap, which the
+/// file and the protocol spell [`SettingValue::UNLIMITED`]. Unlike
+/// `Option<u64>`, whose `None` leaves the key out of the file, a missing
+/// key here means the setting's default.
+impl SettingType for Option<NonZeroUsize> {
+    type Spec = IntegerSpec;
+    const TAKES_UNLIMITED: bool = true;
+    fn kind(spec: &IntegerSpec) -> SettingKind {
+        integer_kind(spec)
+    }
+    fn read(doc: &ConfigDocument, key: &str, spec: &IntegerSpec) -> Result<Option<Self>, String> {
+        let Some(value) = read_value(doc, key)? else {
+            return Ok(None);
+        };
+        if value.as_str() == Some(SettingValue::UNLIMITED) {
+            return Ok(Some(None));
+        }
+        if !value.is_integer() {
+            return Err(format!(
+                "must be {COUNT_OR_UNLIMITED}; got {}",
+                shown(value)
+            ));
+        }
+        read_integer(doc, key, spec)?
+            .map(|number| count(number).map(Some))
+            .transpose()
+    }
+    fn write(&self, doc: &mut ConfigDocument, key: &str) {
+        let value = match self {
+            Some(count) => integer_value(count.get() as u64),
+            None => Value::from(SettingValue::UNLIMITED),
+        };
+        doc.set_value(key, value);
+    }
+    fn to_wire(&self) -> Option<SettingValue> {
+        Some(match self {
+            Some(count) => SettingValue::Integer(count.get() as u64),
+            None => SettingValue::Text(SettingValue::UNLIMITED.into()),
+        })
+    }
+    fn from_wire(value: &SettingValue, spec: &IntegerSpec, _: &Self) -> Result<Self, String> {
+        match value {
+            SettingValue::Text(text) if text == SettingValue::UNLIMITED => Ok(None),
+            SettingValue::Integer(_) => count(integer_in(value, spec)?).map(Some),
+            _ => takes(COUNT_OR_UNLIMITED),
+        }
+    }
+}
+
+const COUNT_OR_UNLIMITED: &str = "a whole number or \"unlimited\"";
+
+/// `number` as a count; 0 is an error, never `None`, which would read as no
+/// cap.
+fn count(number: u64) -> Result<NonZeroUsize, String> {
+    usize::try_from(number)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .ok_or_else(|| format!("must be at least 1; got {number}"))
 }
 
 fn integer_kind(spec: &IntegerSpec) -> SettingKind {

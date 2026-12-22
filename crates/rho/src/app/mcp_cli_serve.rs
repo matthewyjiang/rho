@@ -32,7 +32,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     let max_sessions = args.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS);
     let max_depth = args.max_depth.unwrap_or_else(|| configured_max_depth(cli));
     let limits = Limits {
-        max_sessions,
+        max_sessions: Some(max_sessions),
         max_depth,
     };
     let control = DaemonControl::new();

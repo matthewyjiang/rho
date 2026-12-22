@@ -616,8 +616,11 @@ impl SessionControl {
         let asked = u32::try_from(mine.len())
             .unwrap_or(u32::MAX)
             .saturating_add(u32::from(adds));
-        let limit = caller.limits.max_sessions;
-        if adds && asked > limit {
+        if let Some(limit) = caller
+            .limits
+            .max_sessions
+            .filter(|limit| adds && asked > *limit)
+        {
             return Err(Refusal::Sessions {
                 holder: holder.clone(),
                 limit,

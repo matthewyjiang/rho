@@ -10,7 +10,7 @@
 
 mod external_run_file;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 
 use external_run_file::ExternalRunFile;
 
@@ -59,7 +59,7 @@ impl SubagentPool {
     /// `agent_concurrency`, and the observer that hears of them, if any.
     pub(crate) fn into_parts(
         self,
-        agent_concurrency: usize,
+        agent_concurrency: Option<NonZeroUsize>,
     ) -> (AgentConcurrency, Option<Arc<dyn ChildObserver>>) {
         match self {
             Self::Own => (AgentConcurrency::from_config(agent_concurrency), None),

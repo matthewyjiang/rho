@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use rho_protocol::{
-    ConfigCategory, ConfigRevision, ConfigSchema, ModelRuntime, ModelSelection, SettingChange,
-    SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
+    ConfigCategory, ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelRuntime, ModelSelection,
+    SettingChange, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
 };
 use rho_providers::reasoning::ReasoningLevel;
 use toml_edit::Value;
@@ -38,8 +38,13 @@ const CATEGORIES: [(&str, &str); 7] = [
 
 /// Every agent setting, with the pages they sit on and the tables only a
 /// hand edit changes.
-pub(crate) fn agent_schema() -> ConfigSchema {
-    ConfigSchema {
+pub(crate) fn agent_schema() -> ConfigSchemaAnswer {
+    let unlimited = AGENT_SETTINGS
+        .iter()
+        .filter(|setting| setting.takes_unlimited())
+        .map(|setting| SettingKey::new(setting.key()))
+        .collect();
+    let schema = ConfigSchema {
         categories: CATEGORIES
             .iter()
             .map(|(id, label)| ConfigCategory {
@@ -52,7 +57,8 @@ pub(crate) fn agent_schema() -> ConfigSchema {
             .map(|setting| setting.spec())
             .collect(),
         file_only: load::file_only_tables(),
-    }
+    };
+    ConfigSchemaAnswer::new(schema, unlimited)
 }
 
 /// The agent settings `config` holds, each marked as set by `doc` or

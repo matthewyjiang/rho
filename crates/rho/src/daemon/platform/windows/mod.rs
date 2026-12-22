@@ -12,6 +12,7 @@ mod endpoint;
 mod files;
 mod local;
 mod memory;
+mod open_files;
 mod pipe;
 mod process;
 mod restart;
@@ -31,6 +32,7 @@ pub(crate) use files::{
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::release_freed_memory;
+pub(crate) use open_files::raise_open_file_limit;
 pub(crate) use process::{
     end_process, login_session, process_image, session_of_new_daemon, stderr_is_journal_stream,
     StopRequests,

@@ -763,7 +763,7 @@ impl Sessions {
     ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
-        crate::tools::queue_in_agent_budget();
+        crate::tools::queue_in_agent_budget(subagents.concurrency());
         let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
         let browsers = browser::service(rho_home, &settings);
         let forges = forges

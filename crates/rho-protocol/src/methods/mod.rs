@@ -114,7 +114,7 @@
 //! | [`AUTH_LOGIN`] | [`AuthLoginParams`] | [`AuthLoginResponse`] |
 //! | [`AUTH_LOGIN_CANCEL`] | [`AuthLoginCancelParams`] | [`AuthLoginCancelResponse`] |
 //! | [`AUTH_CHOOSE_STORE`] | [`AuthChooseStoreParams`] | [`AuthChooseStoreResponse`] |
-//! | [`CONFIG_SCHEMA`] | [`ConfigSchemaParams`] | [`ConfigSchema`] |
+//! | [`CONFIG_SCHEMA`] | [`ConfigSchemaParams`] | [`ConfigSchemaAnswer`]: [`ConfigSchema`], with the settings that take no cap beside it |
 //! | [`CONFIG_REGISTER`] | [`ConfigRegisterParams`] | [`ConfigRegisterResponse`] |
 //! | [`CONFIG_GET`] | [`ConfigGetParams`] | [`ConfigGetResponse`] |
 //! | [`CONFIG_SET`] | [`ConfigSetParams`] | [`ConfigSetResponse`] |
@@ -402,6 +402,18 @@ impl Method for StatusAnswered {
     const NAME: &'static str = DAEMON_STATUS;
     type Params = StatusParams;
     type Result = DaemonStatusAnswer;
+}
+
+/// [`CONFIG_SCHEMA`] as the daemon answers it, which
+/// [`crate::Client::request`] decodes whole: [`ConfigSchemaAnswer`], where
+/// [`ConfigSchemaMethod`] reads its [`ConfigSchema`] alone. The schema
+/// publishes the method once, under [`ConfigSchemaMethod`].
+pub struct ConfigSchemaAnswered;
+
+impl Method for ConfigSchemaAnswered {
+    const NAME: &'static str = CONFIG_SCHEMA;
+    type Params = ConfigSchemaParams;
+    type Result = ConfigSchemaAnswer;
 }
 
 /// [`SESSION_PROMPT`] as the daemon answers it, which
@@ -778,7 +790,8 @@ protocol! {
         AuthLogin = AUTH_LOGIN: AuthLoginParams => AuthLoginResponse,
         AuthLoginCancel = AUTH_LOGIN_CANCEL: AuthLoginCancelParams => AuthLoginCancelResponse,
         AuthChooseStore = AUTH_CHOOSE_STORE: AuthChooseStoreParams => AuthChooseStoreResponse,
-        ConfigSchemaMethod = CONFIG_SCHEMA: ConfigSchemaParams => ConfigSchema,
+        // NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+        ConfigSchemaMethod = CONFIG_SCHEMA: ConfigSchemaParams => ConfigSchema as ConfigSchemaAnswer,
         ConfigRegister = CONFIG_REGISTER: ConfigRegisterParams => ConfigRegisterResponse,
         ConfigGet = CONFIG_GET: ConfigGetParams => ConfigGetResponse,
         ConfigSet = CONFIG_SET: ConfigSetParams => ConfigSetResponse,

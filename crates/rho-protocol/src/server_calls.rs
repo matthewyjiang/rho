@@ -835,7 +835,7 @@ impl ServiceCall {
                 encode_result::<AuthChooseStore>(&service.choose_store(params).await?)
             }
             Self::ConfigSchema => {
-                encode_result::<ConfigSchemaMethod>(&service.config_schema().await?)
+                encode_result::<ConfigSchemaAnswered>(&service.answer_config_schema().await?)
             }
             Self::RegisterConfig(params) => {
                 encode_result::<ConfigRegister>(&service.register_config(params).await?)

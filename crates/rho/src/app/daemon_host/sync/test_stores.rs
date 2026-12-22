@@ -53,6 +53,6 @@ pub(super) fn settings(home: &Path, file: &str) -> ConfigStore {
     std::fs::write(home.join("config.toml"), file).unwrap();
     ConfigStore::new(
         home,
-        AgentConcurrency::from_config(crate::config::DEFAULT_AGENT_CONCURRENCY),
+        AgentConcurrency::from_config(Some(crate::config::DEFAULT_AGENT_CONCURRENCY)),
     )
 }

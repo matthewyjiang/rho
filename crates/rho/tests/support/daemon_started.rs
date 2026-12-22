@@ -7,11 +7,16 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionConfigure, SessionList, SessionNew},
-    AgentRuntime, Budget, ChildInfo, ChildRole, Client, JobListParams, JobState, JobSummary,
+    methods::{
+        ConfigGet, ConfigSchemaAnswered, ConfigSet, JobList, SessionCancel, SessionConfigure,
+        SessionList, SessionNew,
+    },
+    AgentRuntime, Budget, ChildInfo, ChildRole, Client, ConfigGetParams, ConfigLayer,
+    ConfigNamespace, ConfigSchemaParams, ConfigSetParams, JobListParams, JobState, JobSummary,
     PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams, SessionChange,
     SessionConfigureParams, SessionEvent, SessionId, SessionListParams, SessionNewParams,
-    SessionNewResponse, SessionOptions, SessionSetup, StartedSessionDefaults,
+    SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey, SettingValue,
+    StartedSessionDefaults,
 };
 
 use super::sessions::{answer, blue, settled, settled_job, Follower, Sandbox, UNLOAD_SOON};
@@ -189,6 +194,87 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+/// Sets `behavior.agent_concurrency` to `value`, as a client's settings
+/// screen does.
+async fn set_agent_concurrency(client: &Client, value: SettingValue) {
+    let namespace = ConfigNamespace::Agent;
+    let revision = client
+        .request::<ConfigGet>(&ConfigGetParams {
+            namespace: namespace.clone(),
+        })
+        .await
+        .unwrap()
+        .revision;
+    client
+        .request::<ConfigSet>(&ConfigSetParams {
+            namespace,
+            layer: ConfigLayer::Global,
+            revision,
+            writer: None,
+            changes: vec![SettingChange::Set {
+                key: SettingKey::new("behavior.agent_concurrency"),
+                value,
+            }],
+        })
+        .await
+        .unwrap();
+}
+
+// Covers: the schema says the agent cap can be turned off; turning it off
+// starts the turn waiting on it at once, and a number set again leaves both
+// running while the next one queues.
+// Owner: daemon settings and the shared agent budget.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_the_agent_cap_off_and_on_applies_at_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let schema = client
+        .request::<ConfigSchemaAnswered>(&ConfigSchemaParams {})
+        .await
+        .unwrap();
+    assert_eq!(
+        schema.unlimited,
+        [SettingKey::new("behavior.agent_concurrency")]
+    );
+    let parent = sandbox.new_session(&client).await;
+    let [first, second, third] = [
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+        start_child(&sandbox, &client, &parent).await,
+    ];
+    let reaches = async |session: &SessionId, state: JobState| {
+        sandbox
+            .poll_until("the turn to get there", async || {
+                (job_of(&client, session).await.state == state).then_some(())
+            })
+            .await;
+    };
+    sandbox.prompt_tool_call(&client, &first, &blocked()).await;
+    reaches(&first, JobState::Running).await;
+    sandbox.prompt_tool_call(&client, &second, &blocked()).await;
+    reaches(&second, JobState::Queued).await;
+
+    let unlimited = SettingValue::Text(SettingValue::UNLIMITED.into());
+    set_agent_concurrency(&client, unlimited).await;
+    reaches(&second, JobState::Running).await;
+
+    set_agent_concurrency(&client, SettingValue::Integer(1)).await;
+    sandbox.prompt_tool_call(&client, &third, &blocked()).await;
+    reaches(&third, JobState::Queued).await;
+    assert_eq!(
+        [
+            job_of(&client, &first).await.state,
+            job_of(&client, &second).await.state
+        ],
+        [JobState::Running, JobState::Running],
+    );
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    for session in [&first, &second, &third] {
+        settled_job(&sandbox, &client, session).await;
+    }
 }
 
 // Covers: a session a `sessions new` call starts shows in the job list as

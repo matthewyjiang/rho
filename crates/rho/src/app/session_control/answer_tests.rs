@@ -101,7 +101,7 @@ fn who_answers_follows_the_calling_session() {
                 &context,
                 Default::default(),
                 super::super::Limits {
-                    max_sessions: super::super::DEFAULT_MAX_SESSIONS,
+                    max_sessions: Some(super::super::DEFAULT_MAX_SESSIONS),
                     max_depth: crate::config::DEFAULT_MAX_SESSION_DEPTH,
                 },
             )

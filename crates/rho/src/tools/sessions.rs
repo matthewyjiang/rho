@@ -4,7 +4,10 @@
 //! Host session history is outside the workspace. Authorize its read explicitly;
 //! only the derived SQLite cache is written, never a source session or its state.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, OnceLock, RwLock},
+};
 
 use rho_sdk::{
     tool::{
@@ -169,7 +172,7 @@ pub(super) fn sdk_bundle(
     recall: Option<RecallStore>,
     max_output_bytes: usize,
     environment: SessionEnvironment,
-    agent_concurrency: usize,
+    agent_concurrency: Option<NonZeroUsize>,
     max_session_depth: u32,
 ) -> super::sdk_registry::StaticToolBundle {
     super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
@@ -197,8 +200,9 @@ struct Sessions {
     environment: SessionEnvironment,
     /// The session's `behavior.agent_concurrency`, which caps how many
     /// sessions it may have running through the tool when it is the first
-    /// to call the core outside the daemon (see `control::core`).
-    agent_concurrency: usize,
+    /// to call the core outside the daemon (see `control::core`); `None`
+    /// for no cap.
+    agent_concurrency: Option<NonZeroUsize>,
     /// The session's `behavior.max_session_depth`, the deepest a session
     /// its agent starts may run.
     max_session_depth: u32,
