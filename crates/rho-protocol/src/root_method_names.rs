@@ -112,6 +112,8 @@ pub use crate::methods::PROMPT_TEMPLATES_LIST;
 pub use crate::methods::PROVIDER_LIST;
 pub use crate::methods::RUNTIME_INSTALL;
 pub use crate::methods::RUNTIME_LIST;
+pub use crate::methods::RUNTIME_LOGIN;
+pub use crate::methods::RUNTIME_LOGIN_CODE;
 pub use crate::methods::RUNTIME_SIGN_IN_STATUS;
 pub use crate::methods::SESSION_ANSWER;
 pub use crate::methods::SESSION_ANSWER_QUESTION;

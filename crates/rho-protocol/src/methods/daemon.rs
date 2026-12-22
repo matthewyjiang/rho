@@ -649,6 +649,19 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Forges,
+    /// It tells whether Claude Code or Antigravity is signed in on its
+    /// machine and runs their own sign-ins for a client: it serves
+    /// [`super::RUNTIME_SIGN_IN_STATUS`], [`super::RUNTIME_LOGIN`] and
+    /// [`super::RUNTIME_LOGIN_CODE`]. A daemon that does not name it may
+    /// answer them with [`crate::ErrorCode::MethodNotFound`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RuntimeSignIn feature gate; every daemon signs runtimes' agents in.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    RuntimeSignIn,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

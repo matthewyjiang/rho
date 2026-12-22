@@ -101,6 +101,8 @@
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
+//! | [`RUNTIME_LOGIN`] | [`RuntimeLoginParams`] | [`RuntimeLoginResponse`] |
+//! | [`RUNTIME_LOGIN_CODE`] | [`RuntimeLoginCodeParams`] | [`RuntimeLoginCodeResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_GET`] | [`MonitorGetParams`] | [`MonitorGetResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_VALIDATE`] | [`MonitorValidateParams`] | [`MonitorValidateResponse`] |
 //! | [`LIMITS_CLIPROXYAPI_ENABLE`] | [`MonitorEnableParams`] | [`MonitorEnableResponse`] |
@@ -261,6 +263,7 @@ mod providers;
 mod pull_request;
 mod pull_request_detail;
 mod runtime;
+mod runtime_login;
 mod seen;
 mod session;
 mod session_address;
@@ -340,6 +343,7 @@ pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_detail::*;
 pub use runtime::*;
+pub use runtime_login::*;
 pub use seen::*;
 pub use session::*;
 pub use session_address::*;
@@ -787,6 +791,8 @@ protocol! {
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
+        RuntimeLogin = RUNTIME_LOGIN: RuntimeLoginParams => RuntimeLoginResponse,
+        RuntimeLoginCode = RUNTIME_LOGIN_CODE: RuntimeLoginCodeParams => RuntimeLoginCodeResponse,
         MonitorGet = LIMITS_CLIPROXYAPI_GET: MonitorGetParams => MonitorGetResponse,
         MonitorValidate = LIMITS_CLIPROXYAPI_VALIDATE: MonitorValidateParams => MonitorValidateResponse,
         MonitorEnable = LIMITS_CLIPROXYAPI_ENABLE: MonitorEnableParams => MonitorEnableResponse,
