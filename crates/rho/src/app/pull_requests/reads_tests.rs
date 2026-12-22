@@ -7,7 +7,7 @@ use crate::app::pull_requests::{
     gh_query::SUMMARIES_PER_QUERY,
     model::{BranchId, FetchPlan, PrId},
     poller::Budgets,
-    registry::Reader,
+    reader::Readers,
     test_forge::ScriptedForge,
 };
 
@@ -33,10 +33,11 @@ async fn a_later_lookup_keeps_a_detail_an_earlier_query_read() {
         links: Vec::new(),
         details: vec![pr.clone()],
     };
-    let mut reader = Reader::new(Arc::new(forge.clone().into()), Arc::new(Budgets::default()));
+    let readers = Readers::new(Arc::new(forge.clone().into()), Arc::new(Budgets::default()));
+    let mut reader = readers.turn("github.com").await;
     let mut reads = Reads::default();
 
-    read_into(&mut reader, "github.com", plan, 0, &mut reads).await;
+    read_into(&mut reader, plan, 0, &mut reads).await;
 
     let kept = match reads.prs.get(&pr) {
         Some(Read::Detail(_)) => "detail",

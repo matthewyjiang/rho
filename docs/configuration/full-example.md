@@ -78,6 +78,10 @@ connection = "api" # api or mcp; missing API credentials do not switch transport
 # base_url = "https://api.github.com"
 # auth = { type = "bearer", token_env = "GITHUB_TOKEN" }
 
+# Pull requests on a GitHub Enterprise host. See /configuration#source-control-forges.
+# [forges."ghe.example.com"]
+# gh = "gh" # as your terminal finds it, or a path
+
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 

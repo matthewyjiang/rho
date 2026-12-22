@@ -233,7 +233,8 @@ const NEEDS_ANSWER: &[&str] = &[
     BROWSER_TAB,
     BROWSER_VIEWPORT,
     // A put can point a provider profile's `base_url` somewhere new while
-    // its saved key stays, and the next session sends the key there.
+    // its saved key stays, and the next session sends the key there; a
+    // forge's names a program the daemon runs.
     CONFIG_TABLE_SET,
     // A hook runs a command with the user's authority, outside any sandbox,
     // whenever its event fires, so a model must not add one for itself.

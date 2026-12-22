@@ -133,14 +133,9 @@ fn mise_shims_are_where_mise_puts_them() {
         (&[("MISE_SHIMS_DIR", relative), ("HOME", home)], None),
         (&[], None),
     ];
-    let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
     for (vars, expected) in cases {
-        let cli = GhCli::new(env(vars));
-        assert_eq!(
-            cli.mise_gh,
-            expected.map(|shims| shims.join(gh)),
-            "{vars:?}"
-        );
+        let cli = GhCli::new(ForgeProgram::gh(), env(vars));
+        assert_eq!(cli.mise_shims, expected, "{vars:?}");
     }
 }
 
@@ -235,7 +230,7 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
         (&[("PATH", &empty), ("SHELL", &no_shell)], None, None),
     ];
     for (vars, account, expected) in cases {
-        let mut cli = GhCli::new(env(vars));
+        let mut cli = GhCli::new(ForgeProgram::gh(), env(vars));
         if let Some(account) = account {
             cli = cli.or_login_shell(account.into());
         }
@@ -305,14 +300,71 @@ async fn a_read_takes_what_gh_printed_whatever_it_exits_with() {
         let bin = dir.join(format!("bin{ix}"));
         std::fs::create_dir(&bin).unwrap();
         write_program(&bin.join("gh"), &format!("#!/bin/sh\n{asked}\n{body}\n"));
-        let cli = GhCli::new(env(&[("PATH", &bin)]));
+        let cli = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &bin)]));
         assert_eq!(cli.read("github.com", &plan).await, expected, "{body}");
     }
 
-    let nowhere = GhCli::new(env(&[("PATH", &dir.join("empty"))]));
+    let nowhere = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &dir.join("empty"))]));
     let read = nowhere.read("github.com", &plan).await;
     assert!(
         matches!(read, Err(ReadError::NotInstalled(_))),
         "no gh: {read:?}"
     );
+}
+
+// Covers: a gh that an upgrade moved is found again by the sign-in check
+// alone, the first thing asked of a host without an entry, and until then
+// reads as missing rather than as holding no sign-in.
+// Owner: OS or process
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sign_in_check_finds_a_gh_that_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    for folder in [&old, &new] {
+        std::fs::create_dir(folder).unwrap();
+        let script = "#!/bin/sh\n[ \"$3\" = --hostname=ghe.example.com ]\n";
+        write_program(&folder.join("gh"), script);
+    }
+    let path = PathBuf::from(std::env::join_paths([&old, &new]).unwrap());
+    let cli = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &path)]));
+
+    assert_eq!(cli.signed_in("ghe.example.com").await, Ok(true));
+    assert_eq!(cli.signed_in("other.example.com").await, Ok(false));
+    std::fs::remove_dir_all(&old).unwrap();
+    let gone = cli.signed_in("ghe.example.com").await;
+    assert!(matches!(gone, Err(ReadError::NotInstalled(_))), "{gone:?}");
+    assert_eq!(cli.signed_in("ghe.example.com").await, Ok(true));
+}
+
+// Covers: a token variable that gh gives for any host is no sign-in for one,
+// or rho would send it to whatever host an origin names.
+// Owner: OS or process
+#[cfg(unix)]
+#[tokio::test]
+async fn a_token_for_any_host_is_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    write_program(
+        &gh,
+        "#!/bin/sh\n[ -n \"$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN\" ]\n",
+    );
+    let mut command = Command::new(&gh);
+    command
+        .env("GH_ENTERPRISE_TOKEN", "x")
+        .env("GITHUB_ENTERPRISE_TOKEN", "x");
+    assert_eq!(holds_sign_in(command, "gitlab.com").await, Ok(false));
+}
+
+// Covers: a gh that hangs leaves it unknown whether it holds a sign-in: a
+// failure, which keeps a watch, not a refusal, which ends one.
+// Owner: OS or process
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_check_that_hangs_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    write_program(&gh, "#!/bin/sh\nexec /bin/sleep 1000\n");
+    let held = holds_sign_in(Command::new(&gh), "ghe.example.com").await;
+    assert!(matches!(held, Err(ReadError::Failed(_))), "{held:?}");
 }

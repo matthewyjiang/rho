@@ -23,7 +23,9 @@ pub(crate) const DEFAULT_BRANCH: &str = "main";
 /// ([`Self::set`]) and the branches it gave them ([`Self::set_branch`]),
 /// the way GitHub would answer that plan, and records each plan it was
 /// asked. Every repository's default branch is [`DEFAULT_BRANCH`]. A
-/// failure queued with [`Self::fail_next`] answers the next read instead.
+/// failure queued with [`Self::fail_next`] answers the next read instead,
+/// and one that [`Self::hang`]s answers none. It holds a sign-in for every
+/// host unless [`Self::sign_out`] says otherwise.
 #[derive(Default)]
 pub(crate) struct ScriptedForge {
     world: Mutex<World>,
@@ -37,6 +39,8 @@ struct World {
     branches: HashMap<BranchId, PrId>,
     failures: VecDeque<ReadError>,
     budget: Option<Budget>,
+    hangs: bool,
+    signed_out: bool,
 }
 
 impl ScriptedForge {
@@ -143,6 +147,16 @@ impl ScriptedForge {
         self.world().failures.push_back(error);
     }
 
+    /// No read is answered from now on, as from a host that is down.
+    pub(crate) fn hang(&self) {
+        self.world().hangs = true;
+    }
+
+    /// It holds no sign-in from now on.
+    pub(crate) fn sign_out(&self) {
+        self.world().signed_out = true;
+    }
+
     /// Every answer from now on tells this budget.
     pub(crate) fn budget(&self, budget: Budget) {
         self.world().budget = Some(budget);
@@ -228,6 +242,16 @@ impl Forge for ScriptedForge {
         _host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
+        if self.world().hangs {
+            return Box::pin(future::pending());
+        }
         Box::pin(future::ready(self.answer(plan)))
+    }
+
+    fn signed_in<'a>(
+        &'a self,
+        _host: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, ReadError>> + Send + 'a>> {
+        Box::pin(future::ready(Ok(!self.world().signed_out)))
     }
 }

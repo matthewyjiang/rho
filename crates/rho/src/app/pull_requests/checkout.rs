@@ -1,7 +1,7 @@
 //! What a session's workspace has checked out, asked of `git` when a
 //! client lists or shows the session: the branch whose pull request the
 //! session shows. Only a branch whose `origin` is on a host the
-//! [`ForgeRegistry`] serves is looked up: a lookup sends the origin's host
+//! [`ForgeRegistry`] trusts is looked up: a lookup sends the origin's host
 //! the user's sign-in for it.
 
 use std::{
@@ -34,10 +34,10 @@ pub(crate) enum Checkout {
     /// No branch: a commit, abbreviated as `git` abbreviates it.
     Detached { commit: String },
     /// A branch of a repository with no `origin`, or one whose `origin` is
-    /// on a host the registry does not serve.
+    /// on a host the registry does not trust.
     NoForge { branch: String },
     /// A branch of the repository `origin` names, on a host the registry
-    /// serves, checked out in `worktree`.
+    /// trusts, checked out in `worktree`.
     Branch {
         branch: BranchId,
         worktree: Worktree,
@@ -58,7 +58,7 @@ pub(crate) enum Worktree {
 
 impl Checkout {
     /// The branch whose pull request is looked up; `None` when the checkout
-    /// is on no branch of a repository on a host the registry serves.
+    /// is on no branch of a repository on a host the registry trusts.
     pub(super) fn branch(&self) -> Option<&BranchId> {
         match self {
             Self::Branch { branch, .. } => Some(branch),
@@ -70,7 +70,7 @@ impl Checkout {
 /// What `workspace`, which is `worktree`, has checked out: `git
 /// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
 /// `rev-parse --short HEAD` names the commit; anything else, no
-/// repository), and `origin` its repository, when `forges` serves its host.
+/// repository), and `origin` its repository, when `forges` trusts its host.
 pub(crate) async fn resolve(
     forges: &ForgeRegistry,
     workspace: &Path,
@@ -94,7 +94,7 @@ pub(crate) async fn resolve(
     }
     let branch = stdout(&head);
     match origin(workspace).await {
-        Some(repo) if forges.serves(&repo.host) => Checkout::Branch {
+        Some(repo) if forges.trusts(&repo.host).await => Checkout::Branch {
             branch: BranchId { repo, branch },
             worktree,
         },

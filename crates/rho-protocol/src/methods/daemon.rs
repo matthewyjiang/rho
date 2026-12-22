@@ -321,8 +321,8 @@ pub enum DaemonFeature {
     /// version ([`crate::RefusedConnection`]). A daemon that does not name
     /// it answers them with [`crate::ErrorCode::MethodNotFound`].
     DaemonUpdate,
-    /// It serves the `rho/forge/*` host calls, such as
-    /// [`super::FORGE_STATUS`]. A daemon that does not name it answers them
+    /// It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`],
+    /// [`super::FORGE_PULL_REQUEST_ACT`] and [`super::FORGE_FETCH`]. A daemon that does not name it answers them
     /// with [`crate::ErrorCode::MethodNotFound`].
     HostForge,
     /// It marks a question it gave the session that started the asking
@@ -635,6 +635,20 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the item, so a client tells one
     /// that takes it by this name until then.
     StoredMcpSecrets,
+    /// It chooses the forge that serves a pull request's host: it serves
+    /// [`super::FORGE_LIST`] and [`super::FORGE_ACT`], gives
+    /// [`super::PullRequestDetail::actions`], and edits
+    /// [`super::ConfigTable::Forges`]. An earlier daemon answers the methods
+    /// with [`crate::ErrorCode::MethodNotFound`], so a client that needs
+    /// them asks for rho to be updated.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the Forges and HostForge feature gates; every daemon serves rho/forge/*.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    Forges,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

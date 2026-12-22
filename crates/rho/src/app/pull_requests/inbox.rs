@@ -152,8 +152,9 @@ pub(crate) struct LastRead {
 pub(crate) enum PullRequestError {
     #[error("the pull request is already {}, so there is nothing to watch; it stays linked to this session", .state.word())]
     AlreadyEnded { state: PrState },
-    #[error("gh, GitHub's CLI, is not installed on the daemon's machine; install it and sign in with `gh auth login`, then try again")]
-    NotInstalled,
+    /// Why there is no `gh` to run for the host.
+    #[error("the daemon's machine has no gh, GitHub's CLI, to run for this pull request: {0}; install it and sign in with `gh auth login`, or correct the host's entry in [forges] in config.toml, then try again")]
+    NotInstalled(String),
     #[error("gh on the daemon's machine is not signed in to {host}; run `gh auth login --hostname {host}` there, then try again")]
     SignedOut { host: String },
     #[error("GitHub allows this account {remaining} more points until {}, at or below rho's floor of {floor}; try again then", reset_time(.resets_at))]
@@ -165,6 +166,9 @@ pub(crate) enum PullRequestError {
     },
     #[error("this session would watch {asked} pull requests, over its limit of {limit}; call unwatch_pull_request on one first")]
     TooManyWatches { limit: usize, asked: usize },
+    /// As [`super::registry::no_forge`] says it.
+    #[error("{0}")]
+    NoForge(String),
     /// In the forge's words.
     #[error("{0}")]
     NotFound(String),
@@ -530,7 +534,7 @@ impl PullRequestInbox {
 
 /// The PR `target` names in `workspace`: a URL or `owner/name#N` as it is,
 /// and `#N` in the repository of the workspace's `origin`, whatever its
-/// checkout. Only a PR on a host `forges` serves or on the host of the
+/// checkout. Only a PR on a host `forges` trusts or on the host of the
 /// workspace's `origin` is read: a read sends that host the user's sign-in
 /// for it, so neither the agent nor a client can pick the host. Git is
 /// asked for `origin` only when `forges` does not settle it. The agent's
@@ -542,7 +546,7 @@ pub(crate) async fn resolve_pull_request(
     workspace: &Path,
 ) -> Result<PrId, PullRequestError> {
     let pr = match PrId::parse(target, None) {
-        Ok(pr) if forges.serves(&pr.repo.host) => return Ok(pr),
+        Ok(pr) if forges.trusts(&pr.repo.host).await => return Ok(pr),
         Ok(pr) => pr,
         Err(_) => {
             let origin = origin(workspace).await;
@@ -556,9 +560,15 @@ pub(crate) async fn resolve_pull_request(
     {
         return Ok(pr);
     }
+    let trusted: Vec<String> = forges
+        .trusted()
+        .await
+        .into_iter()
+        .map(|served| served.host)
+        .collect();
     Err(PullRequestError::InvalidTarget(format!(
         "rho only reads pull requests on {} or this workspace's origin host, not {}",
-        forges.hosts().collect::<Vec<_>>().join(", "),
+        trusted.join(", "),
         pr.repo.host
     )))
 }
@@ -633,10 +643,11 @@ fn refusal(error: DetailError, host: &str) -> PullRequestError {
             resets_at: budget.resets_at,
         },
         DetailError::Refused(why) => PullRequestError::NotFound(why),
-        DetailError::Failed(ReadError::NotInstalled(_)) => PullRequestError::NotInstalled,
+        DetailError::Failed(ReadError::NotInstalled(why)) => PullRequestError::NotInstalled(why),
         DetailError::Failed(ReadError::SignedOut(_)) => PullRequestError::SignedOut {
             host: host.to_owned(),
         },
+        DetailError::Failed(ReadError::NoForge(why)) => PullRequestError::NoForge(why),
         DetailError::Failed(ReadError::Failed(why)) => PullRequestError::Read(why),
     }
 }

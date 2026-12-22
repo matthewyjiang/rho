@@ -766,6 +766,9 @@ impl Sessions {
         crate::tools::queue_in_agent_budget();
         let settings = Arc::new(ConfigStore::new(rho_home, subagents.concurrency()));
         let browsers = browser::service(rho_home, &settings);
+        let forges = forges
+            .into()
+            .following(pull_requests::read_forges(&settings));
         Arc::new_cyclic(|myself| Self {
             myself: Weak::clone(myself),
             settings,

@@ -32,13 +32,15 @@ use rho_sdk::SessionId;
 use super::{
     reopen::{parse_session, saved_workspace},
     store::store_blocking,
-    Sessions,
+    ConfigStore, Sessions,
 };
 use crate::{
     app::pull_requests::{
         checkout::{self, Worktree},
-        resolve_pull_request, LinkOrigin, PullRequestError, ShowRead, ShowTarget,
+        resolve_pull_request, ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead,
+        ShowTarget,
     },
+    config::ForgesConfig,
     session::Session as StoredSession,
 };
 
@@ -58,7 +60,26 @@ use crate::{
 // validate against the schema.
 const LISTED_SESSIONS: usize = wire::SessionPullRequestListParams::MAX_SESSIONS;
 
+/// Reads `[forges]` through `settings`, which reads `config.toml` again
+/// once it changed and keeps the last that loaded.
+pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
+    let settings = Arc::clone(settings);
+    Box::new(move || {
+        let settings = Arc::clone(&settings);
+        Box::pin(async move {
+            let config = settings.agent_config().await;
+            // None has loaded yet, so there are no entries to keep.
+            config.map_or_else(|_| ForgesConfig::default(), |config| config.forges.clone())
+        })
+    })
+}
+
 impl Sessions {
+    /// Which forge serves a host.
+    pub(in crate::app::daemon_host) fn forges(&self) -> &Arc<ForgeRegistry> {
+        self.pull_requests.service().forges()
+    }
+
     /// `rho/session/pull_request/list` at `now` (unix milliseconds): each
     /// session asked that is loaded or saved, in the order asked, leased
     /// for the listed cadence. An id that is malformed, or whose lookup
@@ -333,8 +354,9 @@ fn refusal(error: PullRequestError) -> RpcError {
         // Only a watch reads the forge before it answers, or counts
         // watches; a show keeps what it could not read as trouble.
         PullRequestError::AlreadyEnded { .. }
-        | PullRequestError::NotInstalled
+        | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
+        | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)

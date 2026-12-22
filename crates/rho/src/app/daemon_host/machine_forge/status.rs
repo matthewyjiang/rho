@@ -24,7 +24,8 @@ use super::{
     Machine, Origin, LOGIN_SHELL_DEADLINE,
 };
 use crate::{
-    app::pull_requests::{login_shell_gh, GhCli},
+    app::pull_requests::{login_shell_finds, GhCli, Sought},
+    config::ForgeProgram,
     executable::{find_on, is_executable_file},
 };
 
@@ -45,13 +46,13 @@ pub(super) async fn status(
         let (environment, origin) = machine.login_environment_and_origin().await;
         let (gh, found_by) = match setting {
             Some(setting) => (set_program(&setting, &environment), GhFoundBy::Setting),
-            None => match find(&environment, origin).await? {
+            None => match find(ForgeProgram::gh(), &environment, origin).await? {
                 Some(found) => found,
                 None => return Ok(GhStatus::Missing),
             },
         };
         let path = host_path(&gh)?;
-        let state = state_of(gh, &environment).await?;
+        let state = state_of(gh, &environment, Accounts::OfEveryHost).await?;
         Ok(GhStatus::Found {
             found_by,
             path,
@@ -61,36 +62,41 @@ pub(super) async fn status(
     .await
 }
 
-/// `gh` where a terminal finds it, in [`GhCli::find`]'s order: on the
-/// login's `PATH`, then through the login shell, then among mise's shims.
+/// `program`, a `gh`, where the user set it or, for a name, where a
+/// terminal finds it, in [`GhCli::find`]'s order: on the login's `PATH`, then through the login shell, then among mise's shims.
 /// The login shell is asked only when the environment isn't what it
 /// printed, whose `PATH` is the shell's own, and then with that
 /// environment, within [`LOGIN_SHELL_DEADLINE`].
-async fn find(
+pub(super) async fn find(
+    program: ForgeProgram,
     environment: &ClientEnvironment,
     origin: Origin,
 ) -> Result<Option<(PathBuf, GhFoundBy)>, RpcError> {
-    let cli = GhCli::new(|name| var(environment, name).map(OsString::from));
-    if let Some(gh) = cli.on_path() {
+    let cli = GhCli::new(program, |name| var(environment, name).map(OsString::from));
+    let name = match cli.sought() {
+        Sought::Set(set) => return Ok(set.map(|gh| (gh, GhFoundBy::Setting))),
+        Sought::Named(name) => name,
+    };
+    if let Some(gh) = cli.on_path(name) {
         return Ok(Some((gh, GhFoundBy::Path)));
     }
     let shell = var(environment, "SHELL").filter(|shell| !shell.is_empty());
     // A shell that printed the environment named its `PATH` already, and
     // one that hung would hang again.
     if let (Origin::Fallback, Some(shell)) = (origin, shell) {
-        let asked = login_shell_gh(OsStr::new(shell), Some(environment));
+        let asked = login_shell_finds(OsStr::new(shell), name, Some(environment));
         match tokio::time::timeout(LOGIN_SHELL_DEADLINE, asked).await {
             Ok(Some(gh)) => return Ok(Some((gh, GhFoundBy::LoginShell))),
             Ok(None) => {}
             Err(_) => {
                 return Err(failed(format!(
-                    "The login shell, {shell}, didn't say where gh is within {} s (LOGIN_SHELL_DEADLINE).",
+                    "The login shell, {shell}, didn't say where {name} is within {} s (LOGIN_SHELL_DEADLINE).",
                     LOGIN_SHELL_DEADLINE.as_secs()
                 )))
             }
         }
     }
-    Ok(cli.among_mise().map(|gh| (gh, GhFoundBy::Mise)))
+    Ok(cli.among_mise(name).map(|gh| (gh, GhFoundBy::Mise)))
 }
 
 /// The program a person set, found as the login's shell would find it: a
@@ -115,11 +121,23 @@ fn set_program(setting: &str, environment: &ClientEnvironment) -> PathBuf {
     }
 }
 
+/// Whose accounts [`state_of`] lists. `gh` asks each host about its
+/// accounts, so one that hangs holds up a list that names it.
+#[derive(Clone, Copy)]
+pub(super) enum Accounts<'a> {
+    OfEveryHost,
+    On(&'a str),
+}
+
 /// Whether `gh` runs, as `gh --version` says, and the accounts
 /// `gh auth status --json hosts` lists. A `gh` that fails to list them is
 /// broken; one that lists a failing account still lists it, whatever it
 /// exits with.
-async fn state_of(gh: PathBuf, environment: &ClientEnvironment) -> Result<GhState, RpcError> {
+pub(super) async fn state_of(
+    gh: PathBuf,
+    environment: &ClientEnvironment,
+    of: Accounts<'_>,
+) -> Result<GhState, RpcError> {
     let broken = |why: String| Ok(GhState::Broken { why });
     let program = gh.clone();
     if !blocking(move || is_executable_file(&program)).await? {
@@ -141,6 +159,9 @@ async fn state_of(gh: PathBuf, environment: &ClientEnvironment) -> Result<GhStat
     };
     let mut command = gh_command(&gh, environment);
     command.args(["auth", "status", "--json", "hosts"]);
+    if let Accounts::On(host) = of {
+        command.arg(format!("--hostname={host}"));
+    }
     let listed = match supervised_output(&mut command).await {
         Err(error) => return broken(format!("Couldn't run it: {error}")),
         Ok(output) => output.stdout,

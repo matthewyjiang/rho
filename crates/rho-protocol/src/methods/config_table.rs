@@ -1,6 +1,7 @@
 //! Structured tables of the agent's `config.toml` read and written entry by
 //! entry, so a client can copy chosen rows of them from one daemon to
-//! another: provider profiles, model aliases, and favorite models.
+//! another or edit them: provider profiles, model aliases, favorite models,
+//! and forges.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,8 @@ use super::ConfigRevision;
 pub const CONFIG_TABLE_GET: &str = "rho/config/table/get";
 /// Put or remove entries of one table in one atomic write. Needs
 /// [`crate::ClientCapability::Answer`]: a put can send a provider's saved key
-/// to a new `base_url`, which a model driving session control must not do.
+/// to a new `base_url`, or name a program the daemon runs for a forge, which
+/// a model driving session control must not do.
 pub const CONFIG_TABLE_SET: &str = "rho/config/table/set";
 
 /// A table of `config.toml` that [`CONFIG_TABLE_GET`] and
@@ -34,6 +36,11 @@ pub enum ConfigTable {
     /// each value is `null`.
     #[serde(rename = "model.favorite_models")]
     FavoriteModels,
+    /// `[forges]`, by host; each value says what serves the host, such as
+    /// `{"gh": "gh"}`. Only a daemon that names
+    /// [`super::DaemonFeature::Forges`] knows it.
+    #[serde(rename = "forges")]
+    Forges,
     /// A value a newer peer sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -99,8 +106,8 @@ pub struct ConfigTableGetResponse {
     /// Send it with the next [`CONFIG_TABLE_SET`] of this table. It is the
     /// table's own: [`super::CONFIG_GET`]'s revision does not cover it.
     pub revision: ConfigRevision,
-    /// Provider profiles and aliases by key; favorites in the file's
-    /// order.
+    /// Provider profiles, aliases and forges by key; favorites in the
+    /// file's order.
     pub entries: Vec<TableEntry>,
 }
 

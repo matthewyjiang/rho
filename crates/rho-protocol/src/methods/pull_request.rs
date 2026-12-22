@@ -348,8 +348,9 @@ pub enum BranchLookup {
     NotGit,
     /// The checkout is on no branch, at `commit` (abbreviated).
     Detached { commit: String },
-    /// The repository has no `origin` on github.com, the one host whose
-    /// branches the daemon looks up.
+    /// The repository has no `origin` on a host whose branches the daemon
+    /// looks up: github.com, and each with an entry in `[forges]` of
+    /// `config.toml`.
     NoForge,
     /// The branch is the repository's default branch, which has no pull
     /// request of its own; nothing is looked up.
@@ -546,6 +547,13 @@ pub enum PullRequestRollup {
 #[non_exhaustive]
 pub enum PullRequestTrouble {
     /// The daemon's machine has no `gh`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): replace PullRequestTrouble::NotInstalled with a kind that names the host whose forge's program is missing.
+    ///
+    /// It names no host, since `gh` was the only forge, and a field cannot
+    /// join it in a minor.
     NotInstalled,
     /// `gh` on the daemon's machine is not signed in to `host`.
     SignedOut { host: String },
@@ -562,6 +570,9 @@ pub enum PullRequestTrouble {
     NotFound { message: String },
     /// Any other failure.
     Failed { message: String },
+    /// No forge on the daemon's machine serves `host`: it has no entry in
+    /// `[forges]` of `config.toml`, and `gh` holds no sign-in for it.
+    NoForge { host: String },
     /// A kind a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

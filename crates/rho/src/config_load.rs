@@ -38,7 +38,7 @@ struct FileOnly {
 
 /// Keys that keep their own serde types instead of registry rows. Loading
 /// each is spelled out in [`resolve`].
-const FILE_ONLY: [FileOnly; 8] = [
+const FILE_ONLY: [FileOnly; 9] = [
     FileOnly {
         key: "model.aliases",
         label: "Model aliases",
@@ -112,6 +112,12 @@ const FILE_ONLY: [FileOnly; 8] = [
                 crate::browser::config::BrowserConfig::is_empty,
             )
         },
+    },
+    FileOnly {
+        key: "forges",
+        label: "Source control forges",
+        docs: "/configuration#source-control-forges",
+        encode: |config| non_empty(&config.forges, super::ForgesConfig::is_empty),
     },
     FileOnly {
         key: "prompt_templates",
@@ -208,6 +214,7 @@ pub(crate) fn resolve(
             "mcp" => decode_table(item).map(|mcp| config.mcp = mcp),
             "openapi" => decode_table(item).map(|openapi| config.openapi = openapi),
             "browser" => decode_table(item).map(|browser| config.browser = browser),
+            "forges" => decode_table(item).map(|forges| config.forges = forges),
             "prompt_templates" => decode_table(item).and_then(|templates| {
                 crate::prompt_templates::validate(&templates)
                     .map_err(|error| format!("{error:#}"))?;

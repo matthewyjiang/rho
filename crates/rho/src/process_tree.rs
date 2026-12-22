@@ -7,7 +7,7 @@
 
 use std::{
     io,
-    process::{Output, Stdio},
+    process::{ExitStatus, Output, Stdio},
 };
 
 use tokio::{io::AsyncWriteExt as _, process::Command};
@@ -90,6 +90,18 @@ pub(crate) async fn supervised_output_with_input(
     input: Vec<u8>,
 ) -> io::Result<Output> {
     run_supervised(command, Some(input)).await
+}
+
+/// How `command` ended, run as [`supervised_output`] runs one but with what
+/// it prints discarded unread, as when that is a secret.
+pub(crate) async fn supervised_status(command: &mut Command) -> io::Result<ExitStatus> {
+    SupervisedTree::prepare(command);
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let _tree = SupervisedTree::attach(&child)?;
+    child.wait().await
 }
 
 async fn run_supervised(command: &mut Command, input: Option<Vec<u8>>) -> io::Result<Output> {

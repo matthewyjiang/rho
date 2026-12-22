@@ -3,8 +3,7 @@
 //! - [`model`]: what a PR is, and what one batched read asks and answers.
 //! - [`gh_query`]: the GraphQL query for a read, and its parser.
 //! - [`gh`]: the [`gh::Forge`] seam and `GhCli`, which runs `gh` for it.
-//! - [`registry`]: [`ForgeRegistry`], which forge serves a host, and the
-//!   one door to the forges.
+//! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
 //! - [`watch`]: the pure evaluator of one watch against one read.
 //! - [`news`]: news as the model reads it and as clients show it.
 //! - [`record`]: what the daemon keeps for one session: links, watches, news.
@@ -14,6 +13,7 @@
 //! - [`interest`]: the leases clients take on what they list and show.
 //! - [`due`]: what a poll pass reads, from the state and the leases.
 //! - [`poller`]: one poll pass, the reads a show or a watch makes itself.
+//! - [`reader`]: the one door to the forges, a host at a time.
 //! - [`reads`]: what reads of the forge learned, and how it is kept.
 //! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
 //! - [`wire`]: a session's pull requests as `rho-protocol` sends them.
@@ -31,6 +31,7 @@ mod interest;
 mod model;
 mod news;
 mod poller;
+mod reader;
 mod reads;
 mod record;
 mod registry;
@@ -44,15 +45,18 @@ mod wire;
 
 // The surface the daemon's wiring and the PR tools consume.
 pub(crate) use self::{
-    gh::{gh_failure, login_shell_gh, quiet_gh, GhCli},
+    gh::{
+        gh_failure, holds_sign_in, login_shell_finds, quiet_gh, GhCli, Sought, GH_ACTIONS,
+        GH_TOKEN_DEADLINE,
+    },
     inbox::{
         resolve_pull_request, CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch,
         PullRequestError, PullRequestInbox, Unlinked, Unwatched, Watched,
     },
-    model::{Mergeable, PrState, Rollup},
+    model::{Mergeable, PrState, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,
-    registry::ForgeRegistry,
+    registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
     state::Gate,
 };

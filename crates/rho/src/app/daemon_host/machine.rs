@@ -34,7 +34,10 @@ use super::{
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
     sessions::session_environment,
 };
-use crate::{app::mesh::identity::ThisMachine, claude_runtime::install::has_npm};
+use crate::{
+    app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry},
+    claude_runtime::install::has_npm,
+};
 
 /// How long the login shell may take to print its environment.
 //
@@ -83,6 +86,8 @@ pub(super) struct Machine {
     /// How `rho/forge/fetch` reaches the web, its client made on the first
     /// fetch.
     forge_web: Web,
+    /// Which forge serves a host, as the daemon's pull request reads ask.
+    forges: std::sync::Arc<ForgeRegistry>,
     updates: Updates,
     /// Answers `rho/runtime/install`.
     runtime_installs: std::sync::Arc<RuntimeInstalls>,
@@ -207,6 +212,7 @@ impl Machine {
             uploads,
             sessions: std::sync::Arc::downgrade(sessions),
             made_folders: std::sync::Arc::clone(sessions.made_folders()),
+            forges: std::sync::Arc::clone(sessions.forges()),
             ..Self::with_login(rho_home, login, daemon)
         }
     }
@@ -253,6 +259,8 @@ impl Machine {
             rho_home: rho_home.to_path_buf(),
             environment,
             forge_web: Web::public(),
+            // Its own; the daemon's machine asks the sessions'.
+            forges: std::sync::Arc::new(ForgeRegistry::for_daemon()),
             // Its own; the daemon's machine is handed the daemon's.
             runtime_installs: std::sync::Arc::new(RuntimeInstalls::new(
                 rho_home,
@@ -292,6 +300,20 @@ impl Machine {
     /// daemon knows it.
     pub(super) fn login_shell(&self) -> Option<PathBuf> {
         Some(self.login()?.shell.clone())
+    }
+
+    /// Which forge serves a host.
+    pub(super) fn forges(&self) -> &ForgeRegistry {
+        &self.forges
+    }
+
+    /// This machine, asking `forges` which forge serves a host.
+    #[cfg(test)]
+    pub(super) fn with_forges(self, forges: ForgeRegistry) -> Self {
+        Self {
+            forges: std::sync::Arc::new(forges),
+            ..self
+        }
     }
 
     /// How `rho/forge/fetch` reaches the web.

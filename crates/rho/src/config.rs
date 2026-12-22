@@ -48,6 +48,10 @@ pub(crate) use document::ConfigDocument;
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
 
+#[path = "config_forges.rs"]
+mod forges;
+pub(crate) use forges::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+
 #[path = "config_mcp_servers.rs"]
 mod mcp_servers;
 pub(crate) use mcp_servers::{
@@ -275,6 +279,7 @@ pub struct Config {
     pub(crate) mcp: McpConfig,
     pub(crate) openapi: crate::tools::openapi::config::OpenApiConfig,
     pub(crate) browser: crate::browser::config::BrowserConfig,
+    pub(crate) forges: ForgesConfig,
 }
 
 pub(crate) fn default_inline_shell() -> String {
@@ -349,6 +354,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             openapi: Default::default(),
             browser: Default::default(),
+            forges: ForgesConfig::default(),
         }
     }
 }
