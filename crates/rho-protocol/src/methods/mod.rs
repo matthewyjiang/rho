@@ -137,6 +137,9 @@
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
 //! | [`INSTRUCTIONS_FILE_GET`] | [`InstructionsFileGetParams`] | [`InstructionsFileGetResponse`] |
 //! | [`INSTRUCTIONS_FILE_SET`] | [`InstructionsFileSetParams`] | [`InstructionsFileSetResponse`] |
+//! | [`MODEL_PROMPTS_LIST`] | [`ModelPromptsListParams`] | [`ModelPromptsListResponse`] |
+//! | [`MODEL_PROMPTS_FILE_SET`] | [`ModelPromptsFileSetParams`] | [`ModelPromptsFileSetResponse`] |
+//! | [`MODEL_PROMPTS_FILE_DELETE`] | [`ModelPromptsFileDeleteParams`] | [`ModelPromptsFileDeleteResponse`] |
 //! | [`PROMPT_TEMPLATES_LIST`] | [`PromptTemplatesListParams`] | [`PromptTemplatesListResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_SET`] | [`PromptTemplatesFileSetParams`] | [`PromptTemplatesFileSetResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_DELETE`] | [`PromptTemplatesFileDeleteParams`] | [`PromptTemplatesFileDeleteResponse`] |
@@ -251,6 +254,7 @@ mod mesh_grant_update;
 mod mesh_join;
 mod mesh_live;
 mod mesh_notices;
+mod model_prompts;
 mod models;
 mod monitor;
 mod options;
@@ -331,6 +335,7 @@ pub use mesh_grant_update::*;
 pub use mesh_join::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
+pub use model_prompts::*;
 pub use models::*;
 pub use monitor::*;
 pub use options::*;
@@ -835,6 +840,9 @@ protocol! {
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
         InstructionsFileGet = INSTRUCTIONS_FILE_GET: InstructionsFileGetParams => InstructionsFileGetResponse,
         InstructionsFileSet = INSTRUCTIONS_FILE_SET: InstructionsFileSetParams => InstructionsFileSetResponse,
+        ModelPromptsList = MODEL_PROMPTS_LIST: ModelPromptsListParams => ModelPromptsListResponse,
+        ModelPromptsFileSet = MODEL_PROMPTS_FILE_SET: ModelPromptsFileSetParams => ModelPromptsFileSetResponse,
+        ModelPromptsFileDelete = MODEL_PROMPTS_FILE_DELETE: ModelPromptsFileDeleteParams => ModelPromptsFileDeleteResponse,
         PromptTemplatesList = PROMPT_TEMPLATES_LIST: PromptTemplatesListParams => PromptTemplatesListResponse,
         PromptTemplatesFileSet = PROMPT_TEMPLATES_FILE_SET: PromptTemplatesFileSetParams => PromptTemplatesFileSetResponse,
         PromptTemplatesFileDelete = PROMPT_TEMPLATES_FILE_DELETE: PromptTemplatesFileDeleteParams => PromptTemplatesFileDeleteResponse,

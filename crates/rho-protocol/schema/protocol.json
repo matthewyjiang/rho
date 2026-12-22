@@ -13700,6 +13700,256 @@
       ],
       "type": "object"
     },
+    "ModelPrompt": {
+      "description": "One per-model prompt file, used or not.\n\n`provider` and `model` are present exactly when the file names a model:\nwhen both can be read from its frontmatter, even if the rest is wrong.\nSo an invalid prompt that has them keeps its model's sessions from\nstarting, and one that lacks them affects no session.",
+      "properties": {
+        "file": {
+          "description": "The file's name in [`ModelPromptsListResponse::directory`], which\nnames it to [`MODEL_PROMPTS_FILE_SET`] and\n[`MODEL_PROMPTS_FILE_DELETE`].",
+          "type": "string"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPromptMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the prompt joins rho's own; absent when it cannot be read."
+        },
+        "model": {
+          "description": "The id of the model the file names, as its provider spells it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file's whole path, for showing.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider of the model the file names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it to change the file. Any byte of the file changes it."
+        },
+        "status": {
+          "$ref": "#/$defs/ModelPromptStatus",
+          "description": "Whether the model's sessions use it."
+        },
+        "text": {
+          "description": "The prompt without its frontmatter; the whole file when the\nfrontmatter cannot be told apart from it; absent when the file could\nnot be read as UTF-8 text, which its status then says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "file",
+        "path",
+        "revision",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ModelPromptFile": {
+      "description": "One per-model prompt file as a client read it.",
+      "properties": {
+        "file": {
+          "description": "Its name in [`ModelPromptsListResponse::directory`], never a path.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Its revision when read. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ModelPromptMode": {
+      "anyOf": [
+        {
+          "const": "append",
+          "description": "After them.",
+          "type": "string"
+        },
+        {
+          "const": "replace",
+          "description": "In their place.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a per-model prompt joins rho's own instructions."
+    },
+    "ModelPromptStatus": {
+      "anyOf": [
+        {
+          "description": "They do: it is valid, and the only file that names the model.",
+          "properties": {
+            "type": {
+              "const": "used",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "None can; `message` says why, for people.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "invalid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether the sessions of its model use a listed per-model prompt."
+    },
+    "ModelPromptsFileDeleteParams": {
+      "description": "Params of [`MODEL_PROMPTS_FILE_DELETE`].",
+      "properties": {
+        "file": {
+          "description": "The file's name in [`ModelPromptsListResponse::directory`], never a\npath. Deleting a link leaves its target.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Its revision when read. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ModelPromptsFileDeleteResponse": {
+      "description": "Result of [`MODEL_PROMPTS_FILE_DELETE`].",
+      "type": "object"
+    },
+    "ModelPromptsFileSetParams": {
+      "description": "Params of [`MODEL_PROMPTS_FILE_SET`].",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/ModelPromptMode",
+          "description": "How the prompt joins rho's own."
+        },
+        "model": {
+          "description": "The model's id, as its provider spells it, never an alias.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The model's provider, such as `openai-codex`. With `model`, it must\nbe what an edited file that is valid says already; an invalid one\nmay be given another model. A model another file names is refused\nwith [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        },
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPromptFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file to edit; absent adds one, named after the model."
+        },
+        "text": {
+          "description": "The prompt, without frontmatter. One that is empty or only\nwhitespace is refused with [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "mode",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ModelPromptsFileSetResponse": {
+      "description": "Result of [`MODEL_PROMPTS_FILE_SET`].",
+      "properties": {
+        "file": {
+          "description": "The file's name.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The file's revision with the new prompt."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ModelPromptsListParams": {
+      "description": "Params of [`MODEL_PROMPTS_LIST`].",
+      "type": "object"
+    },
+    "ModelPromptsListResponse": {
+      "description": "Result of [`MODEL_PROMPTS_LIST`].",
+      "properties": {
+        "directory": {
+          "description": "The folder of the files on the daemon's machine, which may not exist\nyet. A link there is not resolved.",
+          "type": "string"
+        },
+        "prompts": {
+          "description": "The files in file name order.",
+          "items": {
+            "$ref": "#/$defs/ModelPrompt"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "directory",
+        "prompts"
+      ],
+      "type": "object"
+    },
     "ModelRef": {
       "description": "A model, by its provider and the provider's model id.",
       "properties": {
@@ -29080,6 +29330,30 @@
       },
       "result": {
         "$ref": "#/$defs/ModelRefreshResponse"
+      }
+    },
+    "rho/model_prompts/file/delete": {
+      "params": {
+        "$ref": "#/$defs/ModelPromptsFileDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelPromptsFileDeleteResponse"
+      }
+    },
+    "rho/model_prompts/file/set": {
+      "params": {
+        "$ref": "#/$defs/ModelPromptsFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelPromptsFileSetResponse"
+      }
+    },
+    "rho/model_prompts/list": {
+      "params": {
+        "$ref": "#/$defs/ModelPromptsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelPromptsListResponse"
       }
     },
     "rho/plugins/install": {

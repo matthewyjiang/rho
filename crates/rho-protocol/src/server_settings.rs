@@ -3,8 +3,9 @@
 //! and `rho/hooks/list`, the MCP servers and hooks the configuration sets
 //! up, `rho/hooks/file/*`, the user's hooks file as text,
 //! `rho/hooks/config/*`, a hooks file one hook at a time,
-//! `rho/instructions/file/*` and `rho/prompt_templates/*`, the user's
-//! global instructions and prompt templates,
+//! `rho/instructions/file/*`, `rho/prompt_templates/*` and
+//! `rho/model_prompts/*`, the user's global instructions, prompt templates
+//! and per-model prompts,
 //! `rho/agents/*`, the agents and the user's agent files,
 //! `rho/plugins/*`, the agent plugins and managing them, and
 //! `rho/sync/*`, copying saved keys to another daemon sealed. The
@@ -26,7 +27,7 @@ use crate::{
 /// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
 /// `rho/hooks/config/*`, `rho/instructions/file/*`, `rho/prompt_templates/*`,
-/// `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`, which
+/// `rho/model_prompts/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`, which
 /// [`crate::Service`] requires. Calls run as [`crate::Service`]'s do: each
 /// in its own task, overlapping within a connection and across
 /// connections. Each method answers [`crate::ErrorCode::MethodNotFound`]
@@ -318,6 +319,36 @@ pub trait SettingsService: Send + Sync {
     ) -> impl Future<Output = Result<PromptTemplatesFileDeleteResponse, RpcError>> + Send {
         let _ = params;
         unsupported(PROMPT_TEMPLATES_FILE_DELETE)
+    }
+
+    /// Answers `rho/model_prompts/list`: the user's per-model prompts, and
+    /// whether each one's model's sessions use it.
+    fn list_model_prompts(
+        &self,
+        params: ModelPromptsListParams,
+    ) -> impl Future<Output = Result<ModelPromptsListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MODEL_PROMPTS_LIST)
+    }
+
+    /// Handles `rho/model_prompts/file/set`: add a per-model prompt file, or
+    /// edit one when the params' revision is current.
+    fn write_model_prompt_file(
+        &self,
+        params: ModelPromptsFileSetParams,
+    ) -> impl Future<Output = Result<ModelPromptsFileSetResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MODEL_PROMPTS_FILE_SET)
+    }
+
+    /// Handles `rho/model_prompts/file/delete`: delete a per-model prompt
+    /// file when the params' revision is current.
+    fn delete_model_prompt_file(
+        &self,
+        params: ModelPromptsFileDeleteParams,
+    ) -> impl Future<Output = Result<ModelPromptsFileDeleteResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(MODEL_PROMPTS_FILE_DELETE)
     }
 
     /// Answers `rho/agents/list`: the agents a session would load.

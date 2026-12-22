@@ -365,6 +365,14 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "PluginUpdateOutcome",
             reads_as(unseen_tag(), PluginUpdateOutcome::Unknown),
         ),
+        (
+            "ModelPromptMode",
+            reads_as(unseen(), ModelPromptMode::Unknown),
+        ),
+        (
+            "ModelPromptStatus",
+            reads_as(unseen_tag(), ModelPromptStatus::Unknown),
+        ),
         ("ProcessState", reads_as(unseen(), ProcessState::Unknown)),
         ("ProcessStream", reads_as(unseen(), ProcessStream::Unknown)),
         ("PromptAuthor", reads_as(unseen(), PromptAuthor::Unknown)),
