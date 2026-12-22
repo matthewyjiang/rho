@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::{
     app::session_control::{Grant, Holder, Limits, MachineReach},
-    caller_context::{Access, CallerContext, Scope},
+    caller_context::{Access, CallerContext, Scope, Workspaces},
 };
 
 // Covers: a started lead's folder is named by the rule rho-ui names the
@@ -76,11 +76,19 @@ fn only_a_lead_on_this_machine_may_leave_its_workspace_out() {
     }
 }
 
-/// A maker for calls that only propose a folder.
-struct MakesNothing;
+/// Folders in `.0` for calls that only propose one, always the same.
+struct Proposing(PathBuf);
 
-impl FolderMaker for MakesNothing {
-    fn make(&self, _: &Path, _: &str) -> Result<PathBuf, RpcError> {
+impl LeadFolders for Proposing {
+    fn root(&self) -> PathBuf {
+        self.0.clone()
+    }
+
+    fn first_free(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn make(&self, _: &str) -> Result<PathBuf, RpcError> {
         unreachable!("proposing makes nothing")
     }
 
@@ -91,16 +99,10 @@ impl FolderMaker for MakesNothing {
 
 // Covers: a caller limited to folders gets a lead's folder only where its
 // grant reaches the whole of `leads`: one that reaches a single lead's
-// folder is refused too, since the name that is free may be another. The
-// folder proposed is the first name free.
+// folder is refused too, since the name that is free may be another.
 // Owner: session-control lead folder.
 #[test]
 fn a_leads_folder_is_proposed_only_within_the_grant() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
-    let leads = home.join("leads");
-    std::fs::create_dir_all(leads.join("ship-it")).unwrap();
-    let folders = LeadFolders::new(&home, MakesNothing);
     let proposed = |workspaces| {
         let grant = Grant {
             holder: Holder::Token("ci".into()),
@@ -112,22 +114,22 @@ fn a_leads_folder_is_proposed_only_within_the_grant() {
             scope: Scope::FULL,
         };
         let caller = Caller::new(grant, &context, Default::default(), Limits::NONE);
-        folders
-            .propose(&caller, "ship-it".into())
-            .map(|folder| folder.path)
+        let folders = Arc::new(Proposing("/home/.rho/leads".into()));
+        LeadFolder::propose_in(folders, &caller, "ship-it".into())
+            .map(|folder| folder.proposed)
             .ok()
     };
-    let only = |folder: &Path| Workspaces::Only(vec![folder.to_path_buf()]);
-    let free = Some(leads.join("ship-it-2"));
+    let only = |folder: &str| Workspaces::Only(vec![folder.into()]);
+    let given = Some(PathBuf::from("/home/.rho/leads/ship-it"));
 
     assert_eq!(
         [
             proposed(Workspaces::Any),
-            proposed(only(&home)),
-            proposed(only(&leads)),
-            proposed(only(&leads.join("ship-it"))),
-            proposed(only(&home.join("projects"))),
+            proposed(only("/home/.rho")),
+            proposed(only("/home/.rho/leads")),
+            proposed(only("/home/.rho/leads/ship-it")),
+            proposed(only("/home/projects")),
         ],
-        [free.clone(), free.clone(), free, None, None]
+        [given.clone(), given.clone(), given, None, None]
     );
 }

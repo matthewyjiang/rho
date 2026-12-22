@@ -5,14 +5,15 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::SessionAnswer, InputAnswer, InputRequestId, JobState, SessionAnswerParams,
+    methods::{SessionAnswer, SessionNew},
+    InputAnswer, InputRequestId, JobState, SessionAnswerParams, SessionNewParams, SessionSetup,
 };
 use serde_json::json;
 
 use super::super::{answer, ask, native};
 use super::{children, new_lead, Children};
 use crate::{
-    mcp::{stdio_server, stopped, Sandbox},
+    mcp::{stdio_server, stopped, Sandbox, DEADLINE},
     sessions::settled_job,
 };
 
@@ -80,7 +81,8 @@ async fn each_lead_a_lead_starts_works_in_a_folder_of_its_own() {
 
 // Covers: a lead may not start a lead in its own folder, where the second
 // would take or overwrite the first's `brief.md`; a session that is no lead
-// may start one in its folder, and a lead one of another agent.
+// may start one in its folder, one outside the daemon included, and a lead
+// one of another agent.
 // Owner: session-control check, by the starter's agent as the daemon has it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lead_starts_no_lead_in_its_own_folder() {
@@ -88,7 +90,20 @@ async fn a_lead_starts_no_lead_in_its_own_folder() {
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
-    let lead = new_lead(&sandbox, &client).await.session;
+    // It takes no daemon turns, so no notice of a turn's end follows a result.
+    let lead = client
+        .request::<SessionNew>(&SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: sandbox.client_environment(),
+            agent: Some("lead".into()),
+            setup: SessionSetup::default(),
+            parent: None,
+            grant: None,
+            worktree: false,
+        })
+        .await
+        .unwrap()
+        .session;
     let plain = sandbox.new_session(&client).await;
     let here = |agent: &str| {
         json!({
@@ -103,13 +118,25 @@ async fn a_lead_starts_no_lead_in_its_own_folder() {
     let by_plain = ask(&sandbox, &client, &host, &plain, here("lead")).await;
     let of_another_agent = ask(&sandbox, &client, &host, &lead, here("default")).await;
 
+    let mut run = tokio::process::Command::from(sandbox.rho("tool-call"));
+    run.args(["run", "--no-save", &native(here("lead")).to_string()])
+        .stdout(std::process::Stdio::piped());
+    let by_run = tokio::time::timeout(DEADLINE, run.output())
+        .await
+        .expect("the run ends")
+        .unwrap();
+    let by_run: serde_json::Value = serde_json::from_slice(&by_run.stdout)
+        .unwrap_or_else(|_| panic!("a `new` result, not {by_run:?}"));
+
     assert_eq!(
         (
+            by_run["workspace"].clone(),
             refused.is_err(),
             by_plain.map(|started| started["workspace"].clone()),
             of_another_agent.map(|started| started["workspace"].clone()),
         ),
         (
+            json!(sandbox.workspace),
             true,
             Ok(json!(sandbox.workspace)),
             Ok(json!(sandbox.workspace)),

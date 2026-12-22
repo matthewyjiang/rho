@@ -15,7 +15,7 @@ use super::{
     answer::{by_choice_values, not_open, Answerer},
     canonical,
     dispatch::parse_arguments,
-    lead_folder::{self, Asked, LeadFolders, NewWorkspace},
+    lead_folder::{self, Asked, LeadFolder, NewWorkspace},
     prompt_content,
     router::{starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
@@ -175,7 +175,7 @@ impl SessionControl {
                 }
                 let workspace = match (lead_folder::asked(&params, &target)?, &target) {
                     (Asked::LeadFolder(name), _) => {
-                        NewWorkspace::LeadFolder(LeadFolders::get()?.propose(caller, name)?)
+                        NewWorkspace::LeadFolder(LeadFolder::propose(caller, name)?)
                     }
                     (Asked::Named(workspace), Target::Local) => {
                         let workspace = canonical(workspace)?;

@@ -130,7 +130,7 @@ use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 use follow::Via;
 pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
-pub(crate) use lead_folder::{FolderMaker, LeadFolders};
+pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
 pub(crate) use params::{
     wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult, MAX_WAIT_SECS,

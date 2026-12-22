@@ -10,16 +10,15 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use rho_protocol::RpcError;
+use rho_protocol::{ClientError, RpcError};
 
 use super::{
     follow::{self, Via},
     params::NewParams,
-    place_of,
     router::{Reached, Target},
-    Caller, ControlError, Refusal, SessionControl,
+    Caller, ControlError, DaemonError, Refusal, SessionControl,
 };
-use crate::{agent::LEAD_AGENT_ID, caller_context::Workspaces};
+use crate::agent::LEAD_AGENT_ID;
 
 /// The longest a folder name runs, in characters, before [`slug`] cuts it
 /// at a word: about six words, which a terminal's listing and a sidebar
@@ -85,9 +84,20 @@ impl SessionControl {
         if !is_lead(params) || params.worktree {
             return Ok(());
         }
-        let here = Reached::Local(&self.daemon);
-        if place_of(&here, starter).await?.workspace != workspace
-            || follow::agent(Via::of(&here), starter).await?.as_deref() != Some(LEAD_AGENT_ID)
+        // A starter that runs outside the daemon, as a foreground `rho run`
+        // does, has no job there to tell its agent, so the folder it names
+        // is taken as meant.
+        let here = self
+            .jobs()
+            .await?
+            .iter()
+            .filter(|job| job.session.as_ref() == Some(starter))
+            .any(|job| crate::paths::same(&job.workspace, workspace));
+        if !here
+            || follow::agent(Via::of(&Reached::Local(&self.daemon)), starter)
+                .await?
+                .as_deref()
+                != Some(LEAD_AGENT_ID)
         {
             return Ok(());
         }
@@ -98,102 +108,88 @@ impl SessionControl {
     }
 }
 
-/// Makes and removes the leads' folders.
+/// The folder each lead a session starts gets, in the rho home's `leads`.
 ///
-/// An implementor is the daemon's: it records each folder it makes, so the
-/// folder of a session dropped before it saved anything goes again. Both
-/// methods block.
-pub(crate) trait FolderMaker: Send + Sync {
-    /// Makes the first of `name`, `name-2`, `name-3`, ... free in `parent`,
+/// An implementor is the daemon's: it places and names the folders as
+/// `rho/fs/make_folder` does, and records each it makes, so the folder of a
+/// session dropped before it saved anything goes again. Every method blocks
+/// on the file system.
+pub(crate) trait LeadFolders: Send + Sync {
+    /// `leads`, resolved as far as it exists, as grants name folders. It
+    /// may not be made yet.
+    fn root(&self) -> PathBuf;
+
+    /// The folder [`Self::make`] would make now for `name`. Makes nothing.
+    fn first_free(&self, name: &str) -> PathBuf;
+
+    /// Makes the first of `name`, `name-2`, `name-3`, ... free in `leads`,
     /// itself made if missing, and answers it, resolved.
-    fn make(&self, parent: &Path, name: &str) -> Result<PathBuf, RpcError>;
+    fn make(&self, name: &str) -> Result<PathBuf, RpcError>;
 
     /// Removes `folder`, which it made; one that holds anything stays, and
     /// the call fails.
     fn remove_empty(&self, folder: &Path) -> Result<(), RpcError>;
 }
 
-/// Where the daemon makes a folder for each lead a session starts. It hands
-/// this over once, as it starts ([`Self::serve`]), as it does its links
-/// (`crate::app::mesh::reach`).
-#[derive(Clone)]
-pub(crate) struct LeadFolders {
-    /// The rho home's `leads`, which may not be made yet.
-    leads: PathBuf,
-    maker: Arc<dyn FolderMaker>,
-}
+/// The daemon's, which it hands over once, as it starts, as it does its
+/// links (`crate::app::mesh::reach`).
+static FOLDERS: OnceLock<Arc<dyn LeadFolders>> = OnceLock::new();
 
-/// The daemon's, once it handed it over.
-static FOLDERS: OnceLock<LeadFolders> = OnceLock::new();
-
-impl LeadFolders {
-    pub(crate) fn new(rho_home: &Path, maker: impl FolderMaker + 'static) -> Self {
-        Self {
-            leads: rho_home.join("leads"),
-            maker: Arc::new(maker),
-        }
-    }
-
-    /// Hands them to session control. One daemon per process; a second one,
-    /// as in tests, keeps the first's.
-    pub(crate) fn serve(self) {
-        let _ = FOLDERS.set(self);
-    }
-
-    /// The daemon's, which a session run outside it has none of.
-    pub(super) fn get() -> Result<&'static Self, ControlError> {
-        FOLDERS.get().ok_or_else(|| {
-            ControlError::Invalid(
-                "only the rho daemon makes a lead's folder, and this session runs outside it; name a folder as `workspace`".to_owned(),
-            )
-        })
-    }
-
-    /// The folder a lead `caller` starts would get, named `name`. Makes
-    /// nothing. Refused unless the caller's grant reaches the whole of
-    /// `leads`, since whichever name is free when the folder is made must
-    /// be one it reaches.
-    pub(super) fn propose(
-        &self,
-        caller: &Caller,
-        name: String,
-    ) -> Result<LeadFolder, ControlError> {
-        let leads = self.resolved();
-        if let (Err(_), Workspaces::Only(allowed)) =
-            (caller.grant.reach(&leads), &caller.grant.scope.workspaces)
-        {
-            return Err(Refusal::LeadFolder {
-                holder: caller.grant.holder.clone(),
-                leads,
-                allowed: allowed.clone(),
-            }
-            .into());
-        }
-        Ok(LeadFolder {
-            path: proposed(&leads, &name),
-            leads,
-            name,
-            maker: Arc::clone(&self.maker),
-        })
-    }
-
-    /// `leads` with its symlinks resolved, or while it is not made, those
-    /// of the rho home, as grants name folders.
-    fn resolved(&self) -> PathBuf {
-        let canonical = |path: &Path| path.canonicalize().ok();
-        canonical(&self.leads)
-            .or_else(|| Some(canonical(self.leads.parent()?)?.join(self.leads.file_name()?)))
-            .unwrap_or_else(|| self.leads.clone())
-    }
+/// Hands session control the daemon's `folders`. One daemon per process; a
+/// second one, as in tests, keeps the first's.
+pub(crate) fn serve_lead_folders(folders: impl LeadFolders + 'static) {
+    let _ = FOLDERS.set(Arc::new(folders));
 }
 
 /// A folder of a lead's own, not made yet.
 pub(super) struct LeadFolder {
-    /// Where it would be made now.
-    path: PathBuf,
-    leads: PathBuf,
     name: String,
-    maker: Arc<dyn FolderMaker>,
+    /// Where it would be made now.
+    proposed: PathBuf,
+    folders: Arc<dyn LeadFolders>,
+}
+
+impl LeadFolder {
+    /// The folder, named `name`, of a lead `caller` starts. Makes nothing.
+    /// Refused for a session outside the daemon, which makes the folders.
+    pub(super) fn propose(caller: &Caller, name: String) -> Result<Self, ControlError> {
+        let folders = FOLDERS.get().ok_or_else(|| {
+            ControlError::Invalid(
+                "only the rho daemon makes a lead's folder, and this session runs outside it; name a folder as `workspace`".to_owned(),
+            )
+        })?;
+        Self::propose_in(Arc::clone(folders), caller, name)
+    }
+
+    /// [`Self::propose`], in `folders`. Refused unless the caller's grant
+    /// reaches the whole of `leads`, since whichever name is free when the
+    /// folder is made must be one it reaches.
+    fn propose_in(
+        folders: Arc<dyn LeadFolders>,
+        caller: &Caller,
+        name: String,
+    ) -> Result<Self, ControlError> {
+        caller
+            .grant
+            .reach(&folders.root())
+            .map_err(|refusal| match refusal {
+                Refusal::Workspace {
+                    holder,
+                    workspace: leads,
+                    allowed,
+                } => Refusal::LeadFolder {
+                    holder,
+                    leads,
+                    allowed,
+                },
+                other => other,
+            })?;
+        Ok(Self {
+            proposed: folders.first_free(&name),
+            name,
+            folders,
+        })
+    }
 }
 
 /// Where a checked `new` starts its session.
@@ -210,7 +206,7 @@ impl NewWorkspace {
     pub(super) fn path(&self) -> &Path {
         match self {
             Self::Named(path) => path,
-            Self::LeadFolder(folder) => &folder.path,
+            Self::LeadFolder(folder) => &folder.proposed,
         }
     }
 
@@ -221,13 +217,11 @@ impl NewWorkspace {
                 path,
                 made_by: None,
             }),
-            Self::LeadFolder(LeadFolder {
-                leads, name, maker, ..
-            }) => {
-                let making = Arc::clone(&maker);
+            Self::LeadFolder(LeadFolder { name, folders, .. }) => {
+                let making = Arc::clone(&folders);
                 let made = tokio::task::spawn_blocking(move || {
                     let made = making
-                        .make(&leads, &name)
+                        .make(&name)
                         .map_err(|error| ControlError::Folder(error.message))?;
                     // As the daemon records workspaces.
                     super::canonical(&made)
@@ -236,7 +230,7 @@ impl NewWorkspace {
                 .map_err(|error| ControlError::Folder(error.to_string()))??;
                 Ok(Ready {
                     path: made,
-                    made_by: Some(maker),
+                    made_by: Some(folders),
                 })
             }
         }
@@ -247,7 +241,7 @@ impl NewWorkspace {
 pub(super) struct Ready {
     path: PathBuf,
     /// What made it, if this call did.
-    made_by: Option<Arc<dyn FolderMaker>>,
+    made_by: Option<Arc<dyn LeadFolders>>,
 }
 
 impl Ready {
@@ -255,38 +249,29 @@ impl Ready {
         &self.path
     }
 
-    /// Removes the folder if this call made it, as its session did not
-    /// open. Best effort: the call fails for the open's reason either way.
-    pub(super) async fn discard(self) {
+    /// Removes the folder if this call made it and the daemon answered that
+    /// its session did not open, with `error`. After any other failure a
+    /// session may be open in it. Best effort: the call fails with `error`
+    /// either way.
+    pub(super) async fn discard_unopened(self, error: &ControlError) {
+        let ControlError::Daemon(DaemonError::Request(ClientError::Rpc { .. })) = error else {
+            return;
+        };
         let Self {
             path,
-            made_by: Some(maker),
+            made_by: Some(folders),
         } = self
         else {
             return;
         };
         let removed = tokio::task::spawn_blocking(move || {
-            maker.remove_empty(&path).map_err(|error| (path, error))
+            folders.remove_empty(&path).map_err(|error| (path, error))
         })
         .await;
         if let Ok(Err((path, error))) = removed {
             tracing::warn!(folder = %path.display(), %error, "could not remove the folder of a lead that did not start");
         }
     }
-}
-
-/// The first of `name`, `name-2`, `name-3`, ... that nothing holds in
-/// `leads`, which an approval shows. Making the folder may still pass over
-/// it for a later one, if something takes it meanwhile.
-fn proposed(leads: &Path, name: &str) -> PathBuf {
-    let mut folder = leads.join(name);
-    let mut n = 2_u32;
-    // Anything there takes a name, a dangling symlink included.
-    while folder.symlink_metadata().is_ok() {
-        folder = leads.join(format!("{name}-{n}"));
-        n += 1;
-    }
-    folder
 }
 
 /// A lead's folder name from its first prompt, `text`: its runs of ASCII

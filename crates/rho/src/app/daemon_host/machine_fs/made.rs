@@ -18,8 +18,10 @@ use std::{
 
 use same_file::Handle;
 
+/// The rho home's folder that holds a folder for each lead.
+pub(super) const LEADS: &str = "leads";
 /// The rho home's folders whose direct children are sessions' own.
-const SESSION_ROOTS: [&str; 2] = ["leads", "scratch"];
+const SESSION_ROOTS: [&str; 2] = [LEADS, "scratch"];
 
 /// The sessions' folders this daemon made and still may remove.
 pub(in crate::app::daemon_host) struct MadeFolders {

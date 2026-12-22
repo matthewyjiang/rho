@@ -161,7 +161,7 @@ impl SessionControl {
         {
             Ok(opened) => opened,
             Err(error) => {
-                folder.discard().await;
+                folder.discard_unopened(&error).await;
                 return Err(error);
             }
         };
