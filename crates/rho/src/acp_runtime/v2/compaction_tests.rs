@@ -76,6 +76,15 @@ struct Ran {
     owed: bool,
 }
 
+/// What the agent does with a message sent into its turn.
+#[derive(PartialEq)]
+enum Steers {
+    Takes,
+    Refuses,
+    /// Takes it as the turn ends, as the next one.
+    Holds,
+}
+
 /// What happens to a run as its agent waits.
 #[derive(Clone, Copy)]
 enum Act {
@@ -172,7 +181,7 @@ fn prompts(texts: &[&str]) -> Vec<Vec<String>> {
 // Owner: ACP v2 run boundary (compactions).
 #[tokio::test]
 async fn a_completed_compaction_reminds_the_agent_once() {
-    // (case, turns, whether the agent refuses steers, prompts, shown, owed)
+    // (case, turns, what the agent does with steers, prompts, shown, owed)
     let cases = [
         (
             "one that did not complete",
@@ -183,7 +192,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 compaction("b", "cancelled"),
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task"]),
             (0, 0),
             false,
@@ -198,7 +207,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 V2Step::AwaitSteer,
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task", REMINDER]),
             (1, 1),
             false,
@@ -212,7 +221,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 V2Step::AwaitSteer,
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task", REMINDER]),
             (1, 1),
             false,
@@ -226,7 +235,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 V2Step::AwaitSteer,
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task", REMINDER]),
             (1, 1),
             false,
@@ -240,7 +249,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 V2Step::AwaitSteer,
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task", REMINDER]),
             (1, 1),
             false,
@@ -253,7 +262,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 tool_call("earlier", "completed"),
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task"]),
             (1, 0),
             true,
@@ -261,7 +270,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
         (
             "the turn ends before it is in place",
             vec![vec![V2Step::Running, done("a"), idle()]],
-            false,
+            Steers::Takes,
             prompts(&["task"]),
             (1, 0),
             true,
@@ -278,7 +287,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 done("b"),
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task", REMINDER]),
             (2, 1),
             true,
@@ -296,7 +305,7 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 V2Step::AwaitSteer,
                 idle(),
             ]],
-            false,
+            Steers::Takes,
             prompts(&["task", REMINDER, REMINDER]),
             (2, 2),
             false,
@@ -313,18 +322,38 @@ async fn a_completed_compaction_reminds_the_agent_once() {
                 ],
                 vec![V2Step::Running, done("b"), done("b"), idle()],
             ],
-            true,
+            Steers::Refuses,
             // Refused as a steer, then sent as a turn.
             prompts(&["task", REMINDER, REMINDER]),
             (2, 1),
             true,
         ),
+        (
+            "a reminder taken before the next one is in place",
+            vec![
+                vec![
+                    V2Step::Running,
+                    done("a"),
+                    done("a"),
+                    V2Step::AwaitSteer,
+                    calls("edit"),
+                    done("b"),
+                    idle(),
+                ],
+                vec![done("b"), idle()],
+            ],
+            Steers::Holds,
+            prompts(&["task", REMINDER]),
+            (2, 1),
+            false,
+        ),
     ];
-    for (case, turns, refuse_steers, prompts, shown, owed) in cases {
+    for (case, turns, steers, prompts, shown, owed) in cases {
         let dir = tempfile::tempdir().unwrap();
         let script = V2Script {
             turns,
-            refuse_steers,
+            refuse_steers: steers == Steers::Refuses,
+            hold_steers: steers == Steers::Holds,
             ..V2Script::default()
         };
         assert_eq!(
