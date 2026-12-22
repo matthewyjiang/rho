@@ -481,7 +481,7 @@ impl HostService for Machine {
         // restarts into inherits.
         let without_npm = match (self.login(), origin) {
             (Some(_), Origin::LoginShell) => {
-                "Node.js must be installed on this machine first: npm was not found on the login PATH"
+                "Node.js must be installed on this machine first: npm was not found on the PATH your login shell sets. If it is installed, add it to that PATH in the shell's login file, such as ~/.zprofile or ~/.profile: rho does not see what only interactive shells set up, as nvm does in ~/.zshrc or ~/.bashrc"
             }
             (Some(_), Origin::Fallback | Origin::Hung) => {
                 "npm was not found, and your login shell did not print its PATH; check that the shell's login files work and that Node.js is installed, then try again"

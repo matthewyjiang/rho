@@ -179,6 +179,8 @@ struct Run<'a> {
 impl Run<'_> {
     async fn npm_install(&self, prefix: &Path) -> Result<(), InstallError> {
         let npm = npm_in(self.environment).ok_or(InstallError::NpmMissing)?;
+        // npm is not known to take Windows's `\\?\` paths.
+        let prefix = crate::paths::without_verbatim_prefix(prefix.to_owned());
         let args = [
             "install".as_ref(),
             "-g".as_ref(),
