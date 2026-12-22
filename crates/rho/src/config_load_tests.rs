@@ -227,6 +227,11 @@ fn problems_name_a_line_and_never_quote_the_file() {
             "`env`: expected a map (line 4, column 7)",
         ),
         (
+            // Two wrong in different ways: the first, with its own reason.
+            format!("{stdio}env = \"{{}}\"\nargs = \"{{}}\"\n"),
+            "`env`: expected a map (line 4, column 7)",
+        ),
+        (
             "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = [\"{}\"]\n".to_owned(),
             "`command`: expected a string (line 3, column 11)",
         ),

@@ -177,7 +177,7 @@ pub(crate) fn name_position(text: &str, path: &[&str]) -> Option<Position> {
 
 /// The entry at `path`, or the nearest one above it that is there, as when a
 /// required setting is missing from its table.
-fn entry<'a>(root: &'a Table, path: &[&str]) -> Option<(&'a Key, &'a Item)> {
+pub(crate) fn entry<'a>(root: &'a Table, path: &[&str]) -> Option<(&'a Key, &'a Item)> {
     let (mut found, mut rest) = step(|name| root.get_key_value(name), path)?;
     while let Some((below, left)) = match found.1 {
         Item::Table(table) => step(|name| table.get_key_value(name), rest),

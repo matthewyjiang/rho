@@ -251,27 +251,19 @@ pub(crate) fn mcp_server_from_json(value: &Json) -> Result<McpServerConfig, Stri
 
 fn decode_server(item: &Item) -> Result<McpServerConfig, String> {
     decode_table(item).map_err(|reason| match wrong_setting(item) {
-        Some(setting) => reason_of(&setting, &reason),
+        Some((_, reason)) => reason,
         None => reason,
     })
 }
 
-/// `reason` as one about `setting`, which the parser may name after it.
-pub(super) fn reason_of(setting: &str, reason: &str) -> String {
-    let reason = reason
-        .strip_suffix(&format!(", in `{setting}`"))
-        .unwrap_or(reason);
-    format!("`{setting}`: {reason}")
-}
-
-/// The setting that alone keeps the server `item` from loading. The parser
-/// cannot say, since it reads the whole table to learn its `transport` first,
-/// so each setting is read again in a server with nothing else to fault.
-/// `None` when one is missing, or two disagree, which the reason says itself.
-pub(super) fn wrong_setting(item: &Item) -> Option<String> {
+/// The setting that alone keeps the server `item` from loading, and why. The
+/// parser cannot say, since it reads the whole table to learn its `transport`
+/// first, so each setting is read again in a server with nothing else to
+/// fault. `None` when one is missing or unknown, or two disagree, which the
+/// parser's reason says itself.
+pub(super) fn wrong_setting(item: &Item) -> Option<(String, String)> {
     let table = item.clone().into_table().ok()?;
     let problem = |table: Table| decode_table::<McpServerConfig>(&Item::Table(table)).err();
-    let whole = problem(table.clone())?;
     let transport = table.get("transport")?;
     let mut sound = Table::new();
     sound.insert("transport", transport.clone());
@@ -279,16 +271,23 @@ pub(super) fn wrong_setting(item: &Item) -> Option<String> {
         Some("streamable_http") => sound.insert("url", toml_edit::value("https://localhost")),
         _ => sound.insert("command", toml_edit::value("true")),
     };
-    // Before the settings read beside it, which would take the blame.
-    if problem(sound.clone()).as_ref() == Some(&whole) {
-        return Some("transport".to_owned());
+    // `transport` before the settings read beside it, which would take the
+    // blame.
+    let (setting, reason) = std::iter::once(("transport", transport))
+        .chain(table.iter())
+        .find_map(|(name, setting)| {
+            let mut alone = sound.clone();
+            alone.insert(name, setting.clone());
+            Some((name, problem(alone)?))
+        })?;
+    if reason.starts_with("unknown field ") {
+        return None;
     }
-    let wrong = table.iter().find(|(name, setting)| {
-        let mut alone = sound.clone();
-        alone.insert(name, (*setting).clone());
-        problem(alone).as_ref() == Some(&whole)
-    });
-    wrong.map(|(name, _)| name.to_owned())
+    // The parser may name the setting after its reason.
+    let reason = reason
+        .strip_suffix(&format!(", in `{setting}`"))
+        .unwrap_or(&reason);
+    Some((setting.to_owned(), format!("`{setting}`: {reason}")))
 }
 
 /// The map of a server that holds secrets of `kind`.
