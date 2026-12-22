@@ -199,7 +199,13 @@ impl OpenApiSources {
         for (name, source) in &self.user.sources {
             plans.push(
                 name,
-                plan_source(name, source, user_dir, ConfigOrigin::User, env),
+                plan_source(name, source, user_dir, ConfigOrigin::User, env).map_err(|error| {
+                    if is_source_name(name) {
+                        error
+                    } else {
+                        format!("{}: {error}", self.user_file.display())
+                    }
+                }),
                 &self.user_file,
             );
         }
@@ -461,7 +467,11 @@ fn resolve_headers(
         })
     };
     for (header, variable) in &source.headers_from_env {
-        insert(header, &read(variable, "headers_from_env")?, "header")?;
+        let field = match HeaderName::try_from(header) {
+            Ok(_) => format!("headers_from_env `{header}`"),
+            Err(_) => "headers_from_env".to_owned(),
+        };
+        insert(header, &read(variable, &field)?, "header")?;
     }
     match &source.auth {
         None => {}

@@ -468,10 +468,10 @@ async fn establish_session(
             // Looked up on the session's `PATH`; a path with a separator
             // resolves against this process's working directory.
             let working_directory = std::env::current_dir().with_context(|| {
-                format!("cannot read the working directory to find MCP executable `{command}`")
+                "cannot read the working directory to find the MCP server's `command`"
             })?;
             let executable = which::which_in(command, environment.path(), working_directory)
-                .with_context(|| format!("MCP executable `{command}` was not found"))
+                .context("the program the MCP server's `command` names was not found")
                 .map_err(McpStdioStartFailed)?;
             let mut command = tokio::process::Command::new(executable);
             command.args(args);

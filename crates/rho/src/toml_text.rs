@@ -74,15 +74,16 @@ impl TomlProblem {
     }
 
     /// This problem, of the entry at `names` as the parser's `printed` error
-    /// lists them after its `message`. Only plain names are said: another may
-    /// be what is wrong too, such as a URL with a login in it.
+    /// lists them after its `message`. Said only for want of a place, and only
+    /// when plain: a name may be what is wrong too, such as a URL with a login
+    /// in it.
     fn named(mut self, printed: &str, message: &str) -> Self {
         let names = printed.strip_prefix(message).unwrap_or_default().trim();
         let plain = names
             .trim_start_matches("in ")
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '`' | '.' | '-' | '_'));
-        if !names.is_empty() && plain {
+        if self.at.is_none() && !names.is_empty() && plain {
             self.reason = format!("{}, {names}", self.reason);
         }
         self

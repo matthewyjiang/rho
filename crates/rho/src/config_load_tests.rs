@@ -201,11 +201,13 @@ fn problems_name_a_line_and_never_quote_the_file() {
         "[prompt_templates]\n\"{}\" = \"text\"\n",
         "[prompt_templates]\nreview = [\"{}\"]\n",
         "[mcp.servers.gh]\n\"{} = 1\n",
+        "[browser]\nexecutable = [\"{}\"]\n",
         // A wrong name, and something wrong under it.
         "[openapi]\n\"{}\" = { base_url = \"x\" }\n",
         "[providers.custom]\n\"{}\" = { url = \"x\" }\n",
         "[prompt_templates]\n\"{}\" = [\"a\"]\n",
         "[model.aliases]\n\"{}\" = 1\n",
+        "[providers.custom]\nMADEUP_7f3a = { url = \"x\" }\n",
     ];
     for text in line_two {
         let text = text.replace("{}", TOKEN);
@@ -219,6 +221,19 @@ fn problems_name_a_line_and_never_quote_the_file() {
         ("[mcp.servers.gh]\ntransport = \"{}\"\n".to_owned(), "`transport`: expected `stdio` or `streamable_http` (line 2, column 13)"),
         (format!("{stdio}env = \"{{}}\"\n"), "`env`: expected a map (line 4, column 7)"),
         (format!("{stdio}enabled = \"{{}}\"\n"), "`enabled`: expected a boolean (line 4, column 11)"),
+        (
+            // Two wrong in the same way: the first is said.
+            format!("{stdio}env = \"{{}}\"\nenv_from_env = \"{{}}\"\n"),
+            "`env`: expected a map (line 4, column 7)",
+        ),
+        (
+            "[mcp.servers.gh]\ntransport = \"stdio\"\ncommand = [\"{}\"]\n".to_owned(),
+            "`command`: expected a string (line 3, column 11)",
+        ),
+        (
+            format!("{stdio}env = {{ A = \"{{}}\" }}\nenv_from_env = {{ A = \"B\" }}\n"),
+            "stdio env repeats child variable `A` across env and env_from_env (line 1, column 14)",
+        ),
         (
             format!("{stdio}env_from_secret = [\"{{}}\"]\n"),
             "`env_from_secret`: an MCP secret name must contain only ASCII letters, digits, '-' or '_' (line 4, column 19)",
@@ -382,19 +397,19 @@ fn browser_rejects_a_zero_idle_limit_and_a_relative_executable() {
     for (line, expected) in [
         (
             r#"unload_idle_after = "0s""#,
-            "must be greater than zero, in `unload_idle_after` (line 2, column 21)",
+            "must be greater than zero (line 2, column 21)",
         ),
         (
             r#"unload_idle_after = "soon""#,
-            "must be a duration such as \"5m\", in `unload_idle_after` (line 2, column 21)",
+            "must be a duration such as \"5m\" (line 2, column 21)",
         ),
         (
             r#"unload_idle_after = "5""#,
-            "must be a duration such as \"5m\", in `unload_idle_after` (line 2, column 21)",
+            "must be a duration such as \"5m\" (line 2, column 21)",
         ),
         (
             r#"executable = "chrome/chrome""#,
-            "must be an absolute path, in `executable` (line 2, column 14)",
+            "must be an absolute path (line 2, column 14)",
         ),
     ] {
         assert_eq!(

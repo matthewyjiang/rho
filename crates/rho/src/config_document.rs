@@ -41,13 +41,25 @@ impl ConfigDocument {
         })
     }
 
+    /// This document as read from the file it was saved to, so a problem's
+    /// place is one in the text it now writes.
+    pub(crate) fn saved(&self) -> Self {
+        Self::parse(&self.text()).unwrap_or_else(|_| self.clone())
+    }
+
     /// The text this document was parsed from, while the entry at `path` is
     /// still as that text has it: a problem with an entry changed since has
     /// no place in the file a person sees.
     fn source_at(&self, path: &[&str]) -> Option<&str> {
         let source = self.source.as_deref()?;
         let parsed = Self::from(toml_text::document(source).ok()?);
-        (rendered(parsed.get_at(path)) == rendered(self.get_at(path))).then_some(source)
+        // For a path neither holds, the nearest table above it: a name in it
+        // may hold a dot, or a setting may be missing.
+        let (then, now) = (1..=path.len())
+            .rev()
+            .map(|end| (parsed.get_at(&path[..end]), self.get_at(&path[..end])))
+            .find(|found| !matches!(found, (None, None)))?;
+        (rendered(then) == rendered(now)).then_some(source)
     }
 
     /// `reason`, a problem with what the file sets at `path`, with where
@@ -77,7 +89,7 @@ impl ConfigDocument {
         let placed = self.source_at(&path).and_then(|source| {
             let document = toml_text::spanned(source)?;
             let mut item = document.as_item();
-            for segment in path {
+            for segment in &path {
                 item = item.as_table_like()?.get(segment)?;
             }
             Some((item.clone().into_table().ok()?, source))
@@ -86,7 +98,7 @@ impl ConfigDocument {
             Some((table, source)) => {
                 toml_text::from_table(table, Some(source)).map_err(|problem| problem.to_string())
             }
-            None => decode_table(item),
+            None => decode_table(item).map_err(|error| self.placed(&path, error)),
         }
     }
 

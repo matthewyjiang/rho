@@ -256,30 +256,31 @@ fn decode_server(item: &Item) -> Result<McpServerConfig, String> {
     })
 }
 
-/// The setting that keeps the server `item` from loading: without it, the
-/// server fails for another reason or not at all. The parser cannot say,
-/// since it reads the whole table to learn its `transport` first. `None` when
-/// a setting is missing or unknown, which the reason names itself.
+/// The setting that alone keeps the server `item` from loading. The parser
+/// cannot say, since it reads the whole table to learn its `transport` first,
+/// so each setting is read again in a server with nothing else to fault.
+/// `None` when one is missing, or two disagree, which the reason says itself.
 pub(super) fn wrong_setting(item: &Item) -> Option<String> {
     let table = item.clone().into_table().ok()?;
     let problem = |table: Table| decode_table::<McpServerConfig>(&Item::Table(table)).err();
     let whole = problem(table.clone())?;
-    if ["missing field ", "unknown field "]
-        .iter()
-        .any(|named| whole.starts_with(named))
-    {
-        return None;
+    let transport = table.get("transport")?;
+    let mut sound = Table::new();
+    sound.insert("transport", transport.clone());
+    match transport.as_str() {
+        Some("streamable_http") => sound.insert("url", toml_edit::value("https://localhost")),
+        _ => sound.insert("command", toml_edit::value("true")),
+    };
+    // Before the settings read beside it, which would take the blame.
+    if problem(sound.clone()).as_ref() == Some(&whole) {
+        return Some("transport".to_owned());
     }
-    let wrong = table
-        .iter()
-        .map(|(name, _)| name)
-        .find(|name| {
-            let mut without = table.clone();
-            without.remove(name);
-            problem(without).as_ref() != Some(&whole)
-        })
-        .map(str::to_owned);
-    wrong
+    let wrong = table.iter().find(|(name, setting)| {
+        let mut alone = sound.clone();
+        alone.insert(name, (*setting).clone());
+        problem(alone).as_ref() == Some(&whole)
+    });
+    wrong.map(|(name, _)| name.to_owned())
 }
 
 /// The map of a server that holds secrets of `kind`.

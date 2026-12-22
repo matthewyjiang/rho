@@ -277,7 +277,7 @@ fn a_misnamed_source_is_reported_by_its_place() {
     std::fs::write(&file, text).unwrap();
     let sources = OpenApiSources {
         user: parse_project_file(text).unwrap(),
-        user_file: file,
+        user_file: file.clone(),
         project: None,
     };
     assert_eq!(
@@ -286,7 +286,7 @@ fn a_misnamed_source_is_reported_by_its_place() {
             vec!["ok"],
             vec![SourceFailure {
                 name: None,
-                error: "one is misnamed and skipped: the name in `[openapi.<name>]` must be ASCII letters and digits, optionally joined by single underscores (line 3, column 10)".into(),
+                error: format!("{}: one is misnamed and skipped: the name in `[openapi.<name>]` must be ASCII letters and digits, optionally joined by single underscores (line 3, column 10)", file.display()),
             }],
             Vec::new()
         )
