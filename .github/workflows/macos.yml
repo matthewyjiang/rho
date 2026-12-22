@@ -1,41 +1,30 @@
 name: macOS
 
-# The macOS checks, in their own workflow like windows.yml, so a pull
-# request's path filter can skip them without a gate job and a long main run
-# never holds ci.yml's queue.
+# The full macOS checks: Clippy for the macOS-only code Linux's Clippy never
+# compiles, and the whole test suite on one runner. With one shard, archiving
+# only adds a second wait for a macOS slot.
 #
 # The account runs at most 5 macOS jobs at once, shared with rho-ui and
-# rho-mobile (pull requests, main and releases), so each run takes few:
-# - Clippy runs on every pull request that changes code, and on every push
-#   and dispatch. It lints the macOS-only code Linux's Clippy never compiles,
-#   in 4-7 min with main's cache.
-# - Pushes and dispatches build and run the whole suite on one runner.
-#   With one shard, archiving only adds a second wait for a macOS slot.
+# rho-mobile, so pull requests and single merges start none. macos-batch.yml
+# starts this on main about every 8th merge. Run it by hand for a change that
+# could break macOS, and before a release (docs/development.md, "macOS checks"):
+# `gh workflow run macos.yml --ref <branch>`.
 #
-# Run it on a branch on demand: `gh workflow run macos.yml --ref <branch>`.
+# Keep workflow_dispatch the only trigger and every job unconditional:
+# macos-batch.yml counts each finished run on main as a full one.
 on:
-  push:
-    # ci.yml and windows.yml list the same branches; keep them in sync.
-    branches:
-      - main
-      - daemon-v3
-  pull_request:
-    # Same filter as windows.yml: nothing here is compiled into a crate.
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-      - package.json
-      - package-lock.json
   workflow_dispatch:
+    inputs:
+      since:
+        description: Commit of the last macOS run on main. macos-batch.yml sets it; leave it empty by hand.
+        required: false
+        type: string
 
 permissions:
   contents: read
 
-# Same policy as ci.yml: a new push cancels a pull request's running run; on
-# main the running one finishes and only the newest pending one waits.
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# No concurrency group: a newer run on the same ref would replace a pending
+# one, such as a release's. macos-batch.yml already counts queued runs.
 
 # Same as ci.yml's env; workspace-tests.yml repeats it for the tests.
 env:
@@ -47,6 +36,12 @@ jobs:
     name: macOS clippy
     runs-on: macos-latest
     steps:
+      - name: Link the merges this run covers
+        if: inputs.since
+        env:
+          RANGE: ${{ github.server_url }}/${{ github.repository }}/compare/${{ inputs.since }}...${{ github.sha }}
+        run: |
+          echo "Merges since the last macOS run on main: $RANGE" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -62,7 +57,6 @@ jobs:
 
   tests:
     name: macOS workspace
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
