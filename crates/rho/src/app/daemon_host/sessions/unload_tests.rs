@@ -310,7 +310,8 @@ async fn a_session_dropped_unsaved_takes_only_the_empty_folder_made_for_it() {
 }
 
 // Covers: with `leads` a symlink out of the rho home, a folder made through
-// it stays, and so does one a symlink to it took the place of (#2533).
+// it stays, and so does one whose root moved out of the rho home and left a
+// symlink behind (#2533).
 // Owner: daemon session teardown.
 #[cfg(unix)]
 #[tokio::test]
@@ -328,19 +329,20 @@ async fn a_dropped_session_never_takes_a_folder_through_a_symlink() {
     let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
     let machine = Machine::hosting(&home, &sessions);
     let through_root = make_folder(&machine, &home.join("leads"), "lead").await;
-    let linked = make_folder(&machine, &home.join("scratch"), "session").await;
-    for folder in [&through_root, &linked] {
+    let scratch = home.join("scratch");
+    let moved_away = make_folder(&machine, &scratch, "session").await;
+    for folder in [&through_root, &moved_away] {
         load_in(&sessions, &root, Load::Unsaved, folder.clone()).await;
     }
     let moved = outside.path().join("moved");
-    std::fs::rename(&linked, &moved).unwrap();
-    symlink(&moved, &linked).unwrap();
+    std::fs::rename(&scratch, &moved).unwrap();
+    symlink(&moved, &scratch).unwrap();
 
     Drops::IdleSweep.run(&sessions).await;
 
     assert!(sessions.loaded().is_empty());
     assert_eq!(
-        [&through_root, &moved, &linked].map(|folder| folder.is_dir()),
-        [true; 3]
+        [&through_root, &moved_away].map(|folder| folder.is_dir()),
+        [true; 2]
     );
 }
