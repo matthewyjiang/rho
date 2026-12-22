@@ -168,7 +168,14 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         Some(sign_in) => {
             // A frozen executable runs only as its launch checked it.
             let asked = cached.then_some(&executable);
-            say_signed_out(outcome, sign_in, asked, request, sink).await
+            say_signed_out(
+                outcome,
+                sign_in,
+                asked,
+                (&request.environment, &request.cancellation),
+                sink,
+            )
+            .await
         }
         None => outcome,
     }
@@ -182,7 +189,8 @@ async fn say_signed_out(
     outcome: Result<DriverOutcome, String>,
     sign_in: SignIn,
     executable: Option<&CliExecutable>,
-    request: &AcpSessionRequest,
+    // Not the whole request, whose observer cannot be shared across threads.
+    (environment, cancellation): (&Ambient, &RunCancellation),
     sink: &mut StatusSink,
 ) -> Result<DriverOutcome, String> {
     let agent_failed = match &outcome {
@@ -197,15 +205,15 @@ async fn say_signed_out(
         (Some(RunFailure::ConversationNotRestored | RunFailure::Other), _) | (None, None) => false,
         (None, Some(executable)) => tokio::select! {
             biased;
-            () = request.cancellation.cancelled() => false,
-            missing = sign_in.is_missing_after_failure(executable, &request.environment) => missing,
+            () = cancellation.cancelled() => false,
+            missing = sign_in.is_missing_after_failure(executable, environment) => missing,
         },
     };
     if !signed_out {
         return outcome;
     }
     sink.sign_in_required();
-    let message = sign_in.signed_out(&request.environment);
+    let message = sign_in.signed_out(environment);
     match outcome {
         Ok(ended) => Ok(DriverOutcome {
             classification: TurnClassification::SignedOut { message },
