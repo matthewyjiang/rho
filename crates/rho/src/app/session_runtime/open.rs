@@ -51,9 +51,6 @@ pub(crate) struct SessionOpening<'a> {
     pub(crate) cwd: &'a Path,
     /// Launch `--add-dir` values plus the host's own roots.
     pub(crate) added_dirs: AddedDirs,
-    /// Whether the host may switch a new session's model before its first
-    /// turn. A reopen or a fork decides it from the model it restores.
-    pub(crate) model_settles: ModelSettles,
 }
 
 /// When the model of a session that restores `source`'s settings settles,
@@ -193,20 +190,27 @@ impl SessionRuntime {
     /// `started_by` started through session control, if one did. Its file
     /// is created by its first save, unless `persistence` says it is never
     /// written, and records `started_by` (see
-    /// `SessionProvenance::started_by`).
+    /// `SessionProvenance::started_by`). `model_settles` says whether the
+    /// host may switch its model before its first turn.
     pub(crate) async fn open_new(
         opening: SessionOpening<'_>,
         id: SessionId,
         persistence: SessionPersistence,
         started_by: Option<SessionId>,
+        model_settles: ModelSettles,
     ) -> anyhow::Result<Self> {
         let provenance = SessionProvenance {
             started_by: started_by.map(|session| session.to_string()),
             ..opening.build.run.role.provenance()
         };
-        Self::open_fresh(opening, id.clone(), persistence, provenance, |_| {
-            Ok(session_options_for_id(id))
-        })
+        Self::open_fresh(
+            opening,
+            id.clone(),
+            persistence,
+            provenance,
+            model_settles,
+            |_| Ok(session_options_for_id(id)),
+        )
         .await
     }
 
@@ -228,22 +232,24 @@ impl SessionRuntime {
     ) -> anyhow::Result<Self> {
         require_rho_turns(parent)?;
         let process_config = opening.process_config;
-        let opening = SessionOpening {
-            model_settles: restored_model_settles(parent, process_config),
-            ..opening
-        };
         let provenance = SessionProvenance {
             origin: SessionOrigin::Fork,
             parent: Some(SessionTarget::new(parent.id(), parent.cwd())),
             started_by: None,
         };
-        let mut runtime =
-            Self::open_fresh(opening, id.clone(), persistence, provenance, |provider| {
+        let mut runtime = Self::open_fresh(
+            opening,
+            id.clone(),
+            persistence,
+            provenance,
+            restored_model_settles(parent, process_config),
+            |provider| {
                 let key = prompt_cache_key(parent.id());
                 let conversation = parent.snapshot_for_fork(provider.identity(), key, id)?;
                 Ok(SessionOptions::from_snapshot(conversation))
-            })
-            .await?;
+            },
+        )
+        .await?;
         let restored = Box::pin(runtime.restore_settings_of(parent, process_config)).await;
         let mut runtime = runtime.settled_on_its_model(restored).await?;
         if runtime.permission_mode() != PermissionMode::Plan {
@@ -264,6 +270,7 @@ impl SessionRuntime {
         id: SessionId,
         persistence: SessionPersistence,
         provenance: SessionProvenance,
+        model_settles: ModelSettles,
         session_options: impl FnOnce(
             std::sync::Arc<dyn rho_sdk::provider::ModelProvider>,
         ) -> anyhow::Result<SessionOptions>,
@@ -274,7 +281,6 @@ impl SessionRuntime {
             host_mcp,
             cwd,
             added_dirs,
-            model_settles,
         } = opening;
         let config = session_config(process_config, &host_mcp);
         let agent = build.launch.agent.clone();
@@ -332,7 +338,6 @@ impl SessionRuntime {
             host_mcp,
             cwd,
             added_dirs,
-            model_settles: _,
         } = opening;
         let (agent, config) = loaded_agent(
             &build.launch.agent,

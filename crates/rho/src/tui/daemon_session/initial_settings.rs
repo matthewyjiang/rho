@@ -4,11 +4,38 @@
 //! or a daemon restart, which apply where the daemon takes them.
 
 use rho_protocol::{
-    methods::SessionConfigure, ClientError, SessionChange, SessionConfigureParams, SessionId,
-    SessionOptions,
+    methods::{SessionConfigure, SessionNew},
+    ClientError, ErrorCode, SessionChange, SessionConfigureParams, SessionId, SessionNewParams,
+    SessionNewResponse, SessionOptions, SetupModel,
 };
 
 use crate::app::daemon_client::Link;
+
+/// Opens a new session with `params`, for one that runs on `model`, if that
+/// was picked. The model `params` opens it on, such as the config's, may be
+/// one no session can open on, as when its prompt file is broken; that need
+/// not stop one on `model`, so the setup then names `model`, as `params`
+/// afterwards says.
+pub(super) async fn open_new(
+    link: &Link,
+    params: &mut SessionNewParams,
+    model: Option<SetupModel>,
+) -> Result<SessionNewResponse, ClientError> {
+    let error = match link.request::<SessionNew>(params).await {
+        Ok(created) => return Ok(created),
+        Err(error) => error,
+    };
+    if error.error_code() != Some(ErrorCode::SessionOpenFailed)
+        || model.is_none()
+        || model == params.setup.model
+        || !link.applies_setup_models()
+    {
+        return Err(error);
+    }
+    tracing::warn!(%error, "could not open the session on its first model; opening it on the picked one");
+    params.setup.model = model;
+    link.request::<SessionNew>(params).await
+}
 
 /// How a session reports a change of model it takes as it opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,21 +117,18 @@ pub(super) async fn configure_all(
 }
 
 /// Carries `changes` to `session`; one the daemon refuses keeps its
-/// default. Returns the session's options after the last change that
-/// applied, if any did.
+/// default. Returns the refused ones.
 pub(super) async fn carry(
     link: &Link,
     session: &SessionId,
     changes: Vec<SessionChange>,
-) -> Option<SessionOptions> {
-    let mut options = None;
+) -> Vec<Refused> {
+    let mut kept_default = Vec::new();
     for change in changes {
-        match configure_all(link, session, vec![change]).await {
-            Ok(changed) => options = changed.or(options),
-            Err(refused) => {
-                tracing::warn!(error = %refused.error, "could not carry a setting to the new daemon session");
-            }
+        if let Err(refused) = configure_all(link, session, vec![change]).await {
+            tracing::warn!(error = %refused.error, "could not carry a setting to the new daemon session");
+            kept_default.push(*refused);
         }
     }
-    options
+    kept_default
 }

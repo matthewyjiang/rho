@@ -80,12 +80,16 @@ impl super::SessionRuntime {
                     .host_prompt
                     .as_ref()
                     .is_some_and(|current| current.override_text().is_some());
-                let built = if skipped_file {
-                    template.build(&running)?
+                let next = if skipped_file {
+                    ActivePrompt::from_prepared(template.build(&running)?)
                 } else {
-                    template.render(&running, self.built.prompt.loaded.as_ref())
+                    let loaded = self.built.prompt.loaded.as_ref();
+                    let mut next = ActivePrompt::from_prepared(template.render(&running, loaded));
+                    // The model stays, and so does any problem with its file.
+                    next.refused = self.built.prompt.refused.clone();
+                    next
                 };
-                (ActivePrompt::from_prepared(built), Some(template))
+                (next, Some(template))
             }
         };
         if let SystemPrompt::Custom(text) = &next.system {

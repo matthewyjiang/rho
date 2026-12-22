@@ -308,7 +308,6 @@ async fn run_session(
         },
     };
     let opening = SessionOpening {
-        model_settles: ModelSettles::AtOpen,
         build,
         process_config: startup.config,
         host_mcp: Default::default(),
@@ -330,6 +329,7 @@ async fn run_session(
             rho_sdk::SessionId::new(),
             startup.persistence,
             /*started_by*/ None,
+            ModelSettles::AtOpen,
         )
         .await?;
         let _ = herdr.report_state(HerdrState::Working, None, None).await;

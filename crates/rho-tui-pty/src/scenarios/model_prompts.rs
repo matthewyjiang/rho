@@ -173,20 +173,20 @@ pub(super) const BROKEN_CONFIG_MODEL_SCENARIO: Scenario = Scenario::new(
 .with_env(OPENAI_AND_XAI_KEY_ENV);
 
 /// The prompt files, each with the model it names and its mode.
-const APPENDED: PromptFile = PromptFile {
+pub(super) const APPENDED: PromptFile = PromptFile {
     name: "appended.md",
     provider: "openai",
     model: "gpt-5.5",
     mode: "append",
 };
-const REPLACEMENT: PromptFile = PromptFile {
+pub(super) const REPLACEMENT: PromptFile = PromptFile {
     name: "replacement.md",
     provider: "xai",
     model: "grok-4.6",
     mode: "replace",
 };
 
-struct PromptFile {
+pub(super) struct PromptFile {
     name: &'static str,
     provider: &'static str,
     model: &'static str,
@@ -194,14 +194,18 @@ struct PromptFile {
 }
 
 impl PromptFile {
-    fn write(&self, home: &Path) -> Result<()> {
+    pub(super) fn write(&self, home: &Path) -> Result<()> {
         self.write_with_mode(home, self.mode)
     }
 
     /// Breaks the file while it still names its model, which is what stops
     /// that model's sessions.
+    pub(super) fn write_broken(&self, home: &Path) -> Result<()> {
+        self.write_with_mode(home, "invalid")
+    }
+
     fn invalidate(&self, harness: &PtyHarness) -> Result<()> {
-        self.write_with_mode(&home_of(harness)?, "invalid")
+        self.write_broken(&home_of(harness)?)
     }
 
     fn restore(&self, harness: &PtyHarness) -> Result<()> {
@@ -235,7 +239,7 @@ fn setup(home: &IsolatedHome) -> Result<()> {
 
 fn setup_broken_config_model(home: &IsolatedHome) -> Result<()> {
     setup(home)?;
-    APPENDED.write_with_mode(&home.home, "invalid")
+    APPENDED.write_broken(&home.home)
 }
 
 fn wait_for_chosen_turn_completion(harness: &mut PtyHarness) -> Result<()> {

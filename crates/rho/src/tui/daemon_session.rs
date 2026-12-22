@@ -546,6 +546,7 @@ impl DaemonSession {
         attachment.reattach = None;
         let mut views = std::mem::take(&mut self.pending);
         let mut lost_conversation = false;
+        let mut not_kept = None;
         let mut skew = None;
         match reattached {
             Ok(Reattached { response, relinked }) => {
@@ -556,12 +557,14 @@ impl DaemonSession {
                     settings_changes,
                     settings,
                     tool_sources,
+                    lost_model,
                 }) = relinked
                 {
                     // A session with no file that took a prompt: the
                     // new session in its place has none of it.
                     lost_conversation =
                         session != attachment.id && attachment.saved && !attachment.keeps_file;
+                    not_kept = lost_model;
                     self.settings_changes = settings_changes;
                     views.push(settings_loaded(settings));
                     let status = format!("reconnected to rho daemon {}", link.daemon().version);
@@ -600,6 +603,9 @@ impl DaemonSession {
                     views.push(DaemonView::Notice(
                             "the daemon restarted, and this unsaved session's conversation went with it; this is a new session".into(),
                         ));
+                }
+                if let Some(lost_model) = not_kept {
+                    views.push(DaemonView::Notice(lost_model));
                 }
                 // The restarted daemon may still be another build.
                 if let Some(skew) = skew {

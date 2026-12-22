@@ -7,21 +7,16 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use rho_protocol::{
-    methods::SessionNew, ClientEnvironment, ErrorCode, SessionChange, SessionNewParams,
-};
+use rho_protocol::{ClientEnvironment, ErrorCode, SessionChange, SessionNewParams};
 use tokio::sync::watch;
 
 use super::{
     attach::{Attached, Connection},
-    initial_settings::{carry, changes_between, configure_all, ModelChange, Refused},
+    initial_settings::{carry, changes_between, configure_all, open_new, ModelChange, Refused},
     DaemonSession, Following, Target, LOST, NOT_OPENED,
 };
 use crate::{
-    app::{
-        daemon_client::{DaemonError, Link},
-        DraftOptions, SettingChangeError, SettingOrigin,
-    },
+    app::{daemon_client::Link, DraftOptions, SettingChangeError, SettingOrigin},
     tui::{
         daemon_events::DaemonView,
         daemon_launch::{DaemonLaunch, InitialSettings},
@@ -117,10 +112,13 @@ impl DaemonSession {
     /// settings apply before the attach; the rest are the config the
     /// daemon read as it opened the session. One carried from the session
     /// `/new` replaced keeps the new session's own when the daemon
-    /// refuses it. A chosen one the daemon refuses fails the open and
-    /// leaves the draft, so no turn runs on settings nobody chose, and the
-    /// session it made, which nothing follows or saved, is discarded at
-    /// the daemon's next idle sweeps.
+    /// refuses it, but for a model it knows and can't open the session on,
+    /// as when that model's prompt file is broken or its provider has no
+    /// credentials: that fails the open, as a chosen one does, rather than
+    /// run the prompt on another model unsaid. A chosen one the daemon
+    /// refuses fails the open and leaves the draft, so no turn runs on
+    /// settings nobody chose, and the session it made, which nothing
+    /// follows or saved, is discarded at the daemon's next idle sweeps.
     pub(in crate::tui) async fn open_drafted(&mut self) -> anyhow::Result<()> {
         let Following::Draft(draft) = &self.following else {
             return Ok(());
@@ -133,13 +131,9 @@ impl DaemonSession {
         // The setup names it while `config.toml` names none, and when it is
         // carried, so a broken prompt file for it fails the open rather
         // than leave the session on the config's model.
-        let applies_setup_models = self
-            .daemon
-            .link()
-            .await
-            .context(LOST)?
-            .applies_setup_models();
-        let picked = applies_setup_models
+        let link = self.daemon.link().await.context(LOST)?;
+        let picked = link
+            .applies_setup_models()
             .then(|| draft.options.picked_model())
             .flatten();
         let carried = draft.options.origins().model_origin() == SettingOrigin::Carried;
@@ -160,30 +154,20 @@ impl DaemonSession {
             grant: None,
             worktree: false,
         };
-        let mut created = self.daemon.request::<SessionNew>(&params).await;
-        let refused = match &created {
-            Err(DaemonError::Request(refused)) => refused.error_code(),
-            _ => None,
-        };
-        let instead = match refused {
-            // A carried model the daemon does not take: the config's.
-            Some(ErrorCode::InvalidParams) if carried && params.setup.model.is_some() => Some(None),
-            // The config's model can't open a session, as when its prompt
-            // file is broken, which need not stop one on the chosen model.
-            Some(ErrorCode::SessionOpenFailed) if params.setup.model.is_none() => {
-                picked.is_some().then_some(picked)
+        let mut created = open_new(&link, &mut params, picked).await;
+        // A carried model the daemon does not take: the config's.
+        if let Err(refused) = &created {
+            if carried
+                && params.setup.model.is_some()
+                && refused.error_code() == Some(ErrorCode::InvalidParams)
+            {
+                params.setup.model = None;
+                created = open_new(&link, &mut params, /*model*/ None).await;
             }
-            _ => None,
-        };
-        if let Some(model) = instead {
-            params.setup.model = model;
-            created = self.daemon.request::<SessionNew>(&params).await;
         }
         let created = match created {
             Ok(created) => created,
-            Err(DaemonError::Request(refused))
-                if refused.error_code() == Some(ErrorCode::ModelRequired) =>
-            {
+            Err(refused) if refused.error_code() == Some(ErrorCode::ModelRequired) => {
                 anyhow::bail!(NO_MODEL)
             }
             Err(error) => {

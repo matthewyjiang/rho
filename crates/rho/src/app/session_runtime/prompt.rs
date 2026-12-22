@@ -122,6 +122,8 @@ impl SessionRuntime {
         &mut self,
         process_config: &Config,
     ) -> anyhow::Result<PromptScope> {
+        // Its host checked as it opened the session, to refuse it there.
+        self.check_model_prompt()?;
         if self.unsaved_compaction {
             return Err(super::UnsavedCompaction.into());
         }

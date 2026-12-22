@@ -267,7 +267,6 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         },
     };
     let opening = SessionOpening {
-        model_settles: ModelSettles::AtOpen,
         build,
         process_config: &config,
         host_mcp,
@@ -280,7 +279,14 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         // as the launch agent.
         let mut runtime = match saved {
             None => {
-                SessionRuntime::open_new(opening, id, persistence, /*started_by*/ None).await?
+                SessionRuntime::open_new(
+                    opening,
+                    id,
+                    persistence,
+                    /*started_by*/ None,
+                    ModelSettles::AtOpen,
+                )
+                .await?
             }
             Some(stored) => SessionRuntime::open_saved(opening, stored).await?,
         };

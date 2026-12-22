@@ -4,14 +4,13 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use rho_protocol::{
-    methods::{SessionAttach, SessionNew},
-    ClientEnvironment, ErrorCode, SessionAttachParams, SessionAttachResponse, SessionId,
-    SessionNewParams, SessionOptions,
+    methods::SessionAttach, ClientEnvironment, ErrorCode, SessionAttachParams,
+    SessionAttachResponse, SessionChange, SessionId, SessionNewParams, SessionOptions, SetupModel,
 };
 use tokio::sync::mpsc;
 
 use super::{
-    initial_settings::{carry, changes_between, ModelChange},
+    initial_settings::{carry, changes_between, open_new, ModelChange},
     tool_sources::ToolSources,
     DaemonSettings,
 };
@@ -44,6 +43,9 @@ pub(super) struct Relinked {
     /// Whether the session's MCP servers connect, read again: the
     /// restarted daemon starts them again.
     pub(super) tool_sources: ToolSources,
+    /// Why a new session in the old one's place does not run on the old
+    /// one's model, for the person to read before they prompt it.
+    pub(super) lost_model: Option<String>,
 }
 
 /// Attaching a session again once the daemon restarted.
@@ -89,6 +91,7 @@ impl Relink {
                     session: params.session,
                     settings_changes,
                     settings,
+                    lost_model: None,
                 }),
             }),
             Err(error) => match opened {
@@ -97,7 +100,11 @@ impl Relink {
                 {
                     daemon.unroute(&params.session);
                     opened.environment = ClientEnvironment::of_this_process();
-                    let created = link.request::<SessionNew>(&opened).await?;
+                    let model = carried.as_ref().map(|carried| {
+                        SetupModel::new(carried.model.current.clone())
+                            .with_auth(carried.model.auth.clone())
+                    });
+                    let created = open_new(&link, &mut opened, model).await?;
                     let session = created.session;
                     // The settings the person changed carry over; one the
                     // restarted daemon refuses keeps its default.
@@ -106,7 +113,21 @@ impl Relink {
                             changes_between(&created.options, &carried, ModelChange::Setup)
                         })
                         .unwrap_or_default();
-                    carry(&link, &session, changes).await;
+                    let refused = carry(&link, &session, changes).await;
+                    let lost_model = refused.iter().find_map(|refused| match &refused.change {
+                        SessionChange::Model { model, .. } => {
+                            let runs_on = &created.options.model.current;
+                            Some(format!(
+                                "could not keep {}/{}, so this session runs on {}/{}: {}",
+                                model.provider,
+                                model.model,
+                                runs_on.provider,
+                                runs_on.model,
+                                refused.error
+                            ))
+                        }
+                        _ => None,
+                    });
                     let routed = daemon.route_channel(&session);
                     let attach = SessionAttachParams {
                         session: session.clone(),
@@ -123,6 +144,7 @@ impl Relink {
                             session,
                             settings_changes,
                             settings,
+                            lost_model,
                         }),
                     })
                 }

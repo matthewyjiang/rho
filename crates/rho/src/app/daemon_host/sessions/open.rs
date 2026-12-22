@@ -764,17 +764,7 @@ async fn open_runtime(
             hook_labels: Default::default(),
         },
     };
-    let model_settles = match &opening {
-        // `new.rs` switches it to the model its client asked for, which
-        // replaces one its agent names.
-        Opening::New {
-            model: Some(OpensOn::Asked(_)),
-            ..
-        } => ModelSettles::AfterOpen,
-        Opening::New { .. } | Opening::Fork(_) | Opening::Saved(_) => ModelSettles::AtOpen,
-    };
     let session = SessionOpening {
-        model_settles,
         build,
         process_config: &config,
         host_mcp,
@@ -794,12 +784,21 @@ async fn open_runtime(
     };
     // Opening a session builds a large future; keep it on the heap.
     let runtime = match opening {
-        Opening::New { started_by, .. } => {
+        Opening::New {
+            started_by, model, ..
+        } => {
+            let model_settles = match model {
+                // `new.rs` switches it to the model its client asked for,
+                // which replaces one its agent names.
+                Some(OpensOn::Asked(_)) => ModelSettles::AfterOpen,
+                Some(_) | None => ModelSettles::AtOpen,
+            };
             Box::pin(SessionRuntime::open_new(
                 session,
                 id,
                 persistence,
                 started_by,
+                model_settles,
             ))
             .await?
         }
