@@ -5,7 +5,8 @@
 //! `pair --all` pairs a device as `pair` does, then has this machine vouch
 //! for it to each machine linked with it (`rho/device/vouch`), printing
 //! each one's own pairing string for the device to redeem there. A machine
-//! asleep or unreachable is asked again once it is online, as Rho UI does;
+//! asleep or unreachable is asked again once it is online, as Rho UI does,
+//! and one whose bridge isn't running, as while it starts, until it is;
 //! any other refusal is said, naming the machine, why, and what to do.
 //!
 //! `link --all` links as `link` does, unless the machine is linked with
@@ -23,8 +24,8 @@ use std::{
 use rho_protocol::{
     methods::{DeviceVouch, MeshLinkAll},
     Client, ClientError, DaemonFeature, DaemonId, Device, DeviceClientId, DeviceVouchParams,
-    JoinOutcome, JoinedMachine, LinkState, LinkedMachine, MeshLinkAllParams, VouchRefusal,
-    VouchedPairing,
+    ErrorCode, JoinOutcome, JoinedMachine, LinkState, LinkedMachine, MeshLinkAllParams,
+    VouchRefusal, VouchedPairing,
 };
 
 use super::{
@@ -71,19 +72,20 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
         device.name,
         names.join(", ")
     );
-    // The names of the machines that said no, and the ids and names of
-    // those asked again once online.
+    // The names of the machines that said no, and those asked again.
     let mut refused: Vec<String> = Vec::new();
-    let mut waiting: Vec<(DaemonId, String)> = Vec::new();
+    let mut waiting: Vec<Waiting> = Vec::new();
     for machine in &listed.machines {
         match add(client, &device, &client_id, machine).await? {
             Added::Handed => {}
-            Added::Waiting { why } => {
-                eprintln!(
-                    "{why}; {} gets its string then (Ctrl+C stops waiting)",
-                    device.name
-                );
-                waiting.push((machine.identity.id.clone(), machine.name.clone()));
+            Added::Waiting { on, why } => {
+                let mut machine = Waiting {
+                    id: machine.identity.id.clone(),
+                    name: machine.name.clone(),
+                    said: Vec::new(),
+                };
+                machine.say(on, &why, &device.name);
+                waiting.push(machine);
             }
             Added::Refused => refused.push(machine.name.clone()),
         }
@@ -92,13 +94,14 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
         tokio::time::sleep(WAIT_POLL).await;
         let listed = machines(client, what).await?;
         let mut still = Vec::new();
-        for (id, name) in waiting {
-            let Some(machine) = by_id(&listed.machines, &id) else {
+        for mut waited in waiting {
+            let name = &waited.name;
+            let Some(machine) = by_id(&listed.machines, &waited.id) else {
                 eprintln!(
                     "could not add {} to {name}: it is no longer linked with {this}",
                     device.name
                 );
-                refused.push(name);
+                refused.push(waited.name);
                 continue;
             };
             match &machine.state {
@@ -106,7 +109,7 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
                 LinkState::Connecting
                 | LinkState::Asleep { .. }
                 | LinkState::Unreachable { .. } => {
-                    still.push((id, name));
+                    still.push(waited);
                     continue;
                 }
                 // Online, asked now; in a state it won't leave alone, asked
@@ -115,8 +118,11 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
             }
             match add(client, &device, &client_id, machine).await? {
                 Added::Handed => {}
-                Added::Waiting { .. } => still.push((id, name)),
-                Added::Refused => refused.push(name),
+                Added::Waiting { on, why } => {
+                    waited.say(on, &why, &device.name);
+                    still.push(waited);
+                }
+                Added::Refused => refused.push(waited.name),
             }
         }
         waiting = still;
@@ -135,11 +141,44 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
 enum Added {
     /// Its pairing string was printed.
     Handed,
-    /// It could not answer now, but may once it is online: ask again then.
-    /// `why` says what is waited for.
-    Waiting { why: String },
+    /// It could not answer now, but may once `on` changed: ask again then.
+    /// `why` says so to a person.
+    Waiting { on: WaitsOn, why: String },
     /// It said no, as printed.
     Refused,
+}
+
+/// What a machine that is asked again waits on.
+#[derive(PartialEq, Eq)]
+enum WaitsOn {
+    /// Coming online.
+    Link,
+    /// Answering in time.
+    Answer,
+    /// Its bridge, where the device would redeem its string. It comes up on
+    /// its own while the machine starts, but one that was never set up needs
+    /// a person, whom the daemon's words here tell what to do: once that is
+    /// done, there may be more.
+    Bridge(String),
+}
+
+/// A machine asked again until it hands out its string or says no.
+struct Waiting {
+    id: DaemonId,
+    name: String,
+    /// What a person was told it waits on, each once, however often it
+    /// comes back.
+    said: Vec<WaitsOn>,
+}
+
+impl Waiting {
+    /// Says that `device` waits on `on`, as `why` says, unless it said so.
+    fn say(&mut self, on: WaitsOn, why: &str, device: &str) {
+        if !self.said.contains(&on) {
+            eprintln!("{why}; {device} gets its string then (Ctrl+C stops waiting)");
+            self.said.push(on);
+        }
+    }
 }
 
 /// Has this machine vouch for `device`, of client `client_id`, to
@@ -166,18 +205,28 @@ async fn add(
         }
     };
     let name = &machine.name;
-    let why = match VouchRefusal::of(&error) {
-        Some(VouchRefusal::Unavailable { state }) if comes_online(&state) => Some(format!(
-            "waiting for {name} ({}) to come online",
-            text::link_state(&state, name, &Clock::local())
+    let waiting = match VouchRefusal::of(&error) {
+        Some(VouchRefusal::Unavailable { state }) if comes_online(&state) => Some((
+            WaitsOn::Link,
+            format!(
+                "waiting for {name} ({}) to come online",
+                text::link_state(&state, name, &Clock::local())
+            ),
         )),
-        Some(VouchRefusal::NoAnswer) => Some(format!(
-            "{name} did not answer in time; asking it again until it does"
+        Some(VouchRefusal::NoAnswer) => Some((
+            WaitsOn::Answer,
+            format!("{name} did not answer in time; asking it again until it does"),
+        )),
+        // The daemon's words name the machine and what to do about its
+        // bridge.
+        None if error.error_code() == Some(ErrorCode::BridgeNotSetUp) => Some((
+            WaitsOn::Bridge(error.message.clone()),
+            format!("waiting for a bridge: {}", error.message),
         )),
         _ => None,
     };
-    if let Some(why) = why {
-        return Ok(Added::Waiting { why });
+    if let Some((on, why)) = waiting {
+        return Ok(Added::Waiting { on, why });
     }
     // The daemon's words name the machine, why, and what to do.
     eprintln!(
