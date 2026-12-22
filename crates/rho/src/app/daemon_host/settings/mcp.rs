@@ -34,7 +34,8 @@ impl ConfigStore {
 
     /// Opens `config.toml` to edit its MCP servers while they are still at
     /// `revision`, refusing with `ConfigConflict` otherwise. The file stays
-    /// locked against every other writer until the edit is saved or dropped.
+    /// locked against every other writer until the edit is dropped, which
+    /// saving it does not do.
     pub(in crate::app::daemon_host) async fn edit_mcp_at(
         &self,
         revision: &ConfigRevision,
@@ -42,13 +43,19 @@ impl ConfigStore {
         // Locked before the revision check, so the servers the client read
         // are the ones changed.
         let edit = self.edit_mcp().await?;
-        if *revision != mcp_revision(edit.doc()) {
-            return Err(RpcError::new(
-                ErrorCode::ConfigConflict,
-                "the MCP servers changed since that revision; read them again",
-            ));
-        }
+        refuse_stale(edit.doc(), revision)?;
         Ok(edit)
+    }
+
+    /// `config.toml` as it is now, refused with `ConfigConflict` unless its
+    /// MCP servers are still at `revision`.
+    pub(in crate::app::daemon_host) fn mcp_document_at(
+        &self,
+        revision: &ConfigRevision,
+    ) -> Result<ConfigDocument, RpcError> {
+        let doc = self.agent_document()?;
+        refuse_stale(&doc, revision)?;
+        Ok(doc)
     }
 
     /// Opens `config.toml` to edit its MCP servers as they are now, as
@@ -67,8 +74,10 @@ impl ConfigStore {
 /// An open edit of `config.toml`'s MCP servers ([`ConfigStore::edit_mcp`]).
 pub(in crate::app::daemon_host) struct McpEdit<'a> {
     store: &'a ConfigStore,
-    file: MutexGuard<'a, AgentFile>,
+    // Before `file`, since fields drop in order: the next writer to take the
+    // mutex must find the file unlocked, not refuse it as being edited.
     edit: file::Edit,
+    file: MutexGuard<'a, AgentFile>,
 }
 
 impl<'a> McpEdit<'a> {
@@ -102,15 +111,35 @@ impl AppliedMcpEdit<'_> {
     }
 
     /// Saves the change, publishing the config it loads as, and returns
-    /// the servers' new revision.
-    pub(in crate::app::daemon_host) fn save(self) -> Result<ConfigRevision, RpcError> {
-        let McpEdit {
-            store,
-            mut file,
-            edit,
-        } = self.open;
-        let (doc, _) = store.save_agent(&mut file, edit, self.loaded)?;
-        Ok(mcp_revision(&doc))
+    /// the servers' new revision. The file stays locked against every other
+    /// writer until this edit is dropped, so what the caller writes next
+    /// lands beside the servers it saved.
+    pub(in crate::app::daemon_host) fn save(&mut self) -> Result<ConfigRevision, RpcError> {
+        let open = &mut self.open;
+        open.store
+            .save_agent(&mut open.file, &open.edit, self.loaded.clone())?;
+        Ok(mcp_revision(open.doc()))
+    }
+
+    /// Writes back the file as it was before [`Self::save`], and publishes
+    /// the config it loads as. The file stays locked.
+    pub(in crate::app::daemon_host) fn undo(&mut self) -> Result<(), RpcError> {
+        let open = &mut self.open;
+        open.edit.write_original()?;
+        open.file.seen = None;
+        open.store.refresh_agent(&mut open.file.seen);
+        Ok(())
+    }
+}
+
+fn refuse_stale(doc: &ConfigDocument, revision: &ConfigRevision) -> Result<(), RpcError> {
+    if *revision == mcp_revision(doc) {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            ErrorCode::ConfigConflict,
+            "the MCP servers changed since that revision; read them again",
+        ))
     }
 }
 

@@ -6,7 +6,8 @@
 //! seal the chosen secrets to it ([`SYNC_EXPORT`]), and hands the sealed
 //! bundle back to the target, which opens it once: to compare the values
 //! with its own ([`SYNC_COMPARE`]), or to save them
-//! ([`super::SYNC_IMPORT_KEYS`]). The client only ever holds ciphertext.
+//! ([`super::SYNC_IMPORT_KEYS`], or [`super::MCP_CONFIG_SET`] for an MCP
+//! server's). The client only ever holds ciphertext.
 //! Daemons never talk to each other.
 //!
 //! Sealing is HPKE (RFC 9180) in base mode with the suite
@@ -17,6 +18,8 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::ConfigRevision;
 
 /// Issue a one-time public key that secrets can be sealed to. The daemon
 /// keeps its private key in memory only, until the first request that opens
@@ -70,6 +73,16 @@ pub enum SecretItem {
     /// Built with [`SecretItem::mcp_env`].
     #[non_exhaustive]
     McpEnv { server: String, name: String },
+    /// Secret `name` MCP server `server` reads from the daemon's credential
+    /// store, as [`super::MCP_SECRET_SET`] stores it and the server's
+    /// `env_from_secret` or `headers_from_secret` lists it. A target saves
+    /// it only with the server that reads it ([`super::MCP_CONFIG_SET`]),
+    /// never through [`super::SYNC_IMPORT_KEYS`]. A client sends it only to
+    /// a daemon that names [`super::DaemonFeature::StoredMcpSecrets`];
+    /// another refuses it with [`crate::ErrorCode::InvalidParams`]. Built
+    /// with [`SecretItem::mcp_stored`].
+    #[non_exhaustive]
+    McpStored { server: String, name: String },
     /// A kind a newer peer sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -93,6 +106,14 @@ impl SecretItem {
     /// Environment variable `name` of MCP server `server`.
     pub fn mcp_env(server: impl Into<String>, name: impl Into<String>) -> Self {
         Self::McpEnv {
+            server: server.into(),
+            name: name.into(),
+        }
+    }
+
+    /// Stored secret `name` of MCP server `server`.
+    pub fn mcp_stored(server: impl Into<String>, name: impl Into<String>) -> Self {
+        Self::McpStored {
             server: server.into(),
             name: name.into(),
         }
@@ -187,12 +208,32 @@ pub struct SyncExportParams {
     /// an auth profile that does not take an API key, is refused with
     /// [`crate::ErrorCode::InvalidParams`].
     pub items: Vec<SecretItem>,
+    /// The revision [`super::MCP_CONFIG_GET`] gave the servers the client
+    /// is copying. Required when `items` holds a
+    /// [`SecretItem::McpStored`], so a secret stored for a server that has
+    /// changed since is not sealed for the one the client read: a stale
+    /// revision is refused with [`crate::ErrorCode::ConfigConflict`]. An
+    /// earlier daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_revision: Option<ConfigRevision>,
 }
 
 impl SyncExportParams {
-    /// Builds it from each of its fields.
+    /// Seals `items` to `recipient`, with no MCP revision.
     pub fn new(recipient: SealRecipient, items: Vec<SecretItem>) -> Self {
-        Self { recipient, items }
+        Self {
+            recipient,
+            items,
+            mcp_revision: None,
+        }
+    }
+
+    /// These params, refused unless the MCP servers are still at `revision`.
+    pub fn with_mcp_revision(self, revision: ConfigRevision) -> Self {
+        Self {
+            mcp_revision: Some(revision),
+            ..self
+        }
     }
 }
 

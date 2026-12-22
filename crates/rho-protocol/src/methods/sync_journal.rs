@@ -61,7 +61,9 @@ pub enum SyncItem {
     #[non_exhaustive]
     ApiKey { auth: String },
     /// The whole MCP server `identity` under `[mcp.servers]`, its secret
-    /// values included, as [`super::MCP_CONFIG_SET`] wrote it. Built with
+    /// values included, as [`super::MCP_CONFIG_SET`] wrote it, together with
+    /// the stored secrets the sync wrote for it
+    /// ([`SecretItem::McpStored`]): they change, and revert, as one. Built with
     /// [`SyncItem::mcp_server`].
     #[non_exhaustive]
     McpServer { identity: String },

@@ -257,14 +257,14 @@ impl SettingsService for DaemonHost {
     }
 
     async fn sync_export(&self, params: SyncExportParams) -> Result<SyncExportResponse, RpcError> {
-        self.sync.export(params, self.sessions.settings()).await
+        Box::pin(self.sync.export(params, self.sessions.settings())).await
     }
 
     async fn sync_compare(
         &self,
         params: SyncCompareParams,
     ) -> Result<SyncCompareResponse, RpcError> {
-        self.sync.compare(params, self.sessions.settings()).await
+        Box::pin(self.sync.compare(params, self.sessions.settings())).await
     }
 
     async fn sync_import_keys(
@@ -279,7 +279,7 @@ impl SettingsService for DaemonHost {
     }
 
     async fn sync_revert(&self, params: SyncRevertParams) -> Result<SyncRevertResponse, RpcError> {
-        let reverted = self.sync.revert(params, self.sessions.settings()).await?;
+        let reverted = Box::pin(self.sync.revert(params, self.sessions.settings())).await?;
         if reverted.key_restored {
             auth::credentials_changed(&self.sessions).await;
         }
@@ -304,14 +304,15 @@ impl SettingsService for DaemonHost {
         &self,
         params: McpConfigSetParams,
     ) -> Result<McpConfigSetResponse, RpcError> {
-        self.sync.set_mcp(params, self.sessions.settings()).await
+        Box::pin(self.sync.set_mcp(params, self.sessions.settings())).await
     }
 
     async fn mcp_secret_set(
         &self,
         params: McpSecretSetParams,
     ) -> Result<McpSecretSetResponse, RpcError> {
-        mcp_secrets::set(params).await
+        let _held = self.sync.hold_stored_secrets().await;
+        Box::pin(mcp_secrets::set(params, self.sessions.settings())).await
     }
 
     async fn mcp_probe(&self, params: McpProbeParams) -> Result<McpProbeResponse, RpcError> {
@@ -342,6 +343,7 @@ impl SettingsService for DaemonHost {
         &self,
         params: McpSecretDeleteParams,
     ) -> Result<McpSecretDeleteResponse, RpcError> {
+        let _held = self.sync.hold_stored_secrets().await;
         mcp_secrets::delete(params).await
     }
 }

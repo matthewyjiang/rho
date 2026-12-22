@@ -621,6 +621,20 @@ pub enum DaemonFeature {
     /// session without a turn, so a client tells the two apart by this name
     /// until then.
     PromptedBy,
+    /// It copies the secrets MCP servers read from its credential store: it
+    /// takes [`super::SecretItem::McpStored`] in [`super::SYNC_EXPORT`],
+    /// [`super::SYNC_COMPARE`] and the `sealed` bundle of
+    /// [`super::MCP_CONFIG_SET`]. An earlier daemon refuses the item with
+    /// [`crate::ErrorCode::InvalidParams`], so a client copies stored
+    /// secrets only when both the source and the target name this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the StoredMcpSecrets feature gate; every daemon copies stored MCP secrets.
+    ///
+    /// A daemon of an earlier minor refuses the item, so a client tells one
+    /// that takes it by this name until then.
+    StoredMcpSecrets,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
