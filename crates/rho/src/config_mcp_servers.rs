@@ -288,9 +288,10 @@ pub(super) fn wrong_setting(item: &Item) -> Option<WrongSetting> {
             sound.insert("command", toml_edit::value("true"));
         }
     }
-    // `transport` before the settings read beside it, which would take the
-    // blame.
-    let (name, reason) = std::iter::once(("transport", transport))
+    // The settings others are judged by come first, or those take the blame.
+    let (name, reason) = ["transport", "allow_insecure_http"]
+        .into_iter()
+        .filter_map(|name| Some((name, table.get(name)?)))
         .chain(table.iter())
         .find_map(|(name, setting)| {
             let mut alone = sound.clone();

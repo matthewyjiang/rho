@@ -241,6 +241,10 @@ fn problems_name_a_line_and_never_quote_the_file() {
             "`headers`: expected a map (line 5, column 11)",
         ),
         (
+            "[mcp.servers.gh]\ntransport = \"streamable_http\"\nurl = \"http://10.0.0.5/mcp\"\nallow_insecure_http = \"{}\"\n".to_owned(),
+            "`allow_insecure_http`: expected a boolean (line 4, column 23)",
+        ),
+        (
             format!("{stdio}cmd = \"{{}}\"\nargs = \"{{}}\"\n"),
             "unknown field `cmd`, expected one of `enabled`, `tools`, `log_level`, `sampling`, `command`, `args`, `cwd`, `env`, `env_from_env`, `env_from_secret` (line 4, column 1)",
         ),
