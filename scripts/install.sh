@@ -56,16 +56,25 @@ platform() {
   esac
 }
 
+# wget that tries once and waits at most 10 s for an answer, where this wget has
+# -T: BusyBox can be built without it.
+wget_once() {
+  case "$(wget --help 2>&1)" in
+    *-T*) wget -t 1 -T 10 "$@" ;;
+    *) wget -t 1 "$@" ;;
+  esac
+}
+
 # Where GitHub's website redirects $1 to; nothing without a redirect. The website
 # does not count against the API's limit of 60 requests an hour per address. It
-# gets 10 s, as in rho, so a network that drops traffic does not take long to fail.
+# gets 10 s, as in rho; then the API is asked.
 redirect_target() {
   if command -v curl >/dev/null 2>&1; then
     curl --head --max-time 10 --proto '=https' --tlsv1.2 --silent --output /dev/null \
       --write-out '%{redirect_url}' "$1"
   else
     # It follows the redirect; the first one it prints is the answer.
-    wget --spider --server-response -T 10 -t 1 "$1" 2>&1 |
+    wget_once --spider --server-response "$1" 2>&1 |
       sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | sed -n 1p
   fi
 }
@@ -75,7 +84,7 @@ file_exists() {
   if command -v curl >/dev/null 2>&1; then
     curl --head --fail --max-time 10 --location --proto '=https' --tlsv1.2 --silent --output /dev/null "$1"
   else
-    wget -q --spider -T 10 -t 1 "$1"
+    wget_once -q --spider "$1"
   fi
 }
 
@@ -85,11 +94,11 @@ github_api() {
   api_errors="$(mktemp)"
   if command -v curl >/dev/null 2>&1; then
     curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error \
-      --suppress-connect-headers --dump-header "$api_headers" \
+      --connect-timeout 10 --speed-limit 1 --speed-time 10 --suppress-connect-headers --dump-header "$api_headers" \
       -H 'User-Agent: rho-installer' "$1" 2>"$api_errors" && api_status=0 || api_status=$?
   else
     # wget prints the headers among its messages.
-    wget --server-response --header='User-Agent: rho-installer' "$1" -O - \
+    wget_once --server-response --header='User-Agent: rho-installer' "$1" -O - \
       2>"$api_errors" && api_status=0 || api_status=$?
     cat "$api_errors" >"$api_headers"
   fi
@@ -104,7 +113,7 @@ github_api() {
 # of a certificate failure before general advice.
 transfer_error() {
   cause="$(sed -n -e 's/^curl: ([0-9]*) //p' -e 's/^ERROR: \(.*[^:]\):*$/\1/p' "$1" | sed -n 1p)"
-  [ -n "$cause" ] || cause="$(sed '/^ *$/d' "$1" | tail -n 1)"
+  [ -n "$cause" ] || cause="$(sed -e '/^ *$/d' -e '/^Giving up\.$/d' "$1" | tail -n 1)"
   printf '%s' "$cause"
 }
 
