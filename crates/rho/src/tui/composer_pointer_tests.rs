@@ -7,6 +7,7 @@ use super::{composer_target_at, lift_hovered_hit, ComposerChoice, ComposerHit};
 use crate::tui::{
     approval::ApprovalChoice,
     questionnaire::{questionnaire_frame, QuestionnaireComposer, QuestionnaireTarget},
+    request_focus::RequestKeys,
     tests::test_app,
     ComposerMode, QuestionnaireResponseChannel,
 };
@@ -98,7 +99,7 @@ fn choice_hits_tile_each_choice_block_in_order() {
         if type_other {
             assert!(composer.insert_text("typed other text that also wraps around"));
         }
-        let frame = questionnaire_frame(&composer, width);
+        let frame = questionnaire_frame(&composer, width, RequestKeys::Active);
         let choices: Vec<_> = frame
             .hits
             .iter()
@@ -177,7 +178,7 @@ fn tab_chip_hits_cover_their_painted_labels() {
     composer.focus_question(3);
 
     // Narrow enough that the tab bar scrolls and paints a left overflow mark.
-    let frame = questionnaire_frame(&composer, 40);
+    let frame = questionnaire_frame(&composer, 40, RequestKeys::Active);
     let mut tabs = Vec::new();
     for hit in &frame.hits {
         let QuestionnaireTarget::Question(index) = hit.target else {
