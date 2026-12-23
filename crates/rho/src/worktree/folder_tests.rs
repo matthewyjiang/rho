@@ -29,7 +29,7 @@ fn repository_with_worktree(home: &TempDir) -> (PathBuf, PathBuf) {
 
 /// What the folder at `dir` is and what deleting it loses.
 async fn loss(dir: &Path) -> Result<WorktreeLoss, Unfit> {
-    Ok(survey(dir, &identify(dir).await?).await?.loss)
+    Ok(survey(dir, &mut identify(dir).await?).await?.loss)
 }
 
 // Covers: files a sparse checkout left out, which are marked as hidden
@@ -70,8 +70,8 @@ async fn files_in_a_submodules_empty_folder_are_counted() {
     let inside = worktree.join("vendor/lib/deeper");
     std::fs::create_dir_all(&inside).unwrap();
     let survey = async || {
-        let folder = identify(&worktree).await.unwrap();
-        survey(&worktree, &folder).await.unwrap()
+        let mut folder = identify(&worktree).await.unwrap();
+        survey(&worktree, &mut folder).await.unwrap()
     };
 
     let empty = survey().await;
@@ -140,6 +140,56 @@ async fn only_a_folder_git_lost_is_a_leftover() {
             "unreadable",
             "repository at .",
         ]
+    );
+}
+
+// Covers: commits on no branch that only an operation under way still names,
+// which are not the checked out commit's and so in no count, keep a worktree:
+// those a rebase has yet to replay, a bisect's, and a merge's; and it is
+// deletable again once the operation is over.
+// Owner: deleting a worktree (work git keeps out of sight).
+#[tokio::test]
+async fn commits_only_an_unfinished_operation_has_keep_a_worktree() {
+    let home = TempDir::new().unwrap();
+    let (_, worktree) = repository_with_worktree(&home);
+    let run = |args: &[&str]| git(&worktree, args);
+    let base = run(&["rev-parse", "HEAD"]);
+    run(&["checkout", "--quiet", "--detach"]);
+    let commits = [1, 2, 3].map(|number| {
+        run(&[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            &format!("{number}"),
+        ]);
+        run(&["rev-parse", "HEAD"])
+    });
+    let last = commits[2].as_str();
+    let todo = home.path().join("todo");
+    let steps = format!("edit {}\npick {}\npick {last}\n", commits[0], commits[1]);
+    std::fs::write(&todo, steps).unwrap();
+    // Git runs it with the file it is to edit after.
+    let editor = format!("sequence.editor=cp '{}'", todo.display());
+    let keeps = async || matches!(loss(&worktree).await, Err(Unfit::Unreadable(_)));
+
+    let before = keeps().await;
+    let rebase = ["rebase", "--quiet", "-i", "--keep-empty", base.as_str()];
+    run(&[&["-c", editor.as_str()][..], &rebase[..]].concat());
+    let rebasing = keeps().await;
+    run(&["rebase", "--abort"]);
+    run(&["bisect", "start", last, &base]);
+    let bisecting = keeps().await;
+    run(&["bisect", "reset"]);
+    run(&["checkout", "--quiet", &base]);
+    run(&["merge", "--quiet", "--no-ff", "--no-commit", last]);
+    let merging = keeps().await;
+    run(&["merge", "--abort"]);
+    let after = keeps().await;
+
+    assert_eq!(
+        [before, rebasing, bisecting, merging, after],
+        [false, true, true, true, false]
     );
 }
 

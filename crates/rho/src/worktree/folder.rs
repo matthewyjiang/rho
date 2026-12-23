@@ -28,7 +28,8 @@ use super::{answered, canonical, command, mounts, repository, succeeded, Worktre
 /// What a folder of the worktree directory is.
 #[derive(Debug)]
 pub(crate) enum Folder {
-    /// A git worktree, and what it had checked out when identified.
+    /// A git worktree, and what it had checked out when last read: by
+    /// [`identify`], then by each [`survey`].
     Worktree(Linked, Head),
     /// No longer a git worktree: it has no `.git` file, or one naming a
     /// place that is gone.
@@ -88,9 +89,6 @@ pub(crate) struct Survey {
     /// Stands for everything [`Self::loss`] counts: a digest of what is
     /// checked out, and of each lost file's name, size and times.
     pub(crate) seen: String,
-    /// What a worktree had checked out as this was read, which [`Self::loss`]
-    /// and [`Self::seen`] are of. `None` for a leftover.
-    pub(crate) head: Option<Head>,
 }
 
 /// What the folder at `dir`, canonical and in its place, is.
@@ -152,8 +150,10 @@ fn admin_named_by(dir: &Path) -> Result<Option<PathBuf>, Unfit> {
     }
 }
 
-/// What deleting `folder`, now at `dir`, loses.
-pub(crate) async fn survey(dir: &Path, folder: &Folder) -> Result<Survey, Unfit> {
+/// What deleting `folder`, now at `dir`, loses. It leaves in `folder` the head
+/// the loss is of, since that says whether its commits stay: a branch keeps
+/// those that a detached head loses.
+pub(crate) async fn survey(dir: &Path, folder: &mut Folder) -> Result<Survey, Unfit> {
     if let Some(mount) = mounts::inside(dir)? {
         return Err(Unfit::Unreadable(format!(
             "something else is mounted at {}, which deleting it would empty",
@@ -161,7 +161,11 @@ pub(crate) async fn survey(dir: &Path, folder: &Folder) -> Result<Survey, Unfit>
         )));
     }
     match folder {
-        Folder::Worktree(linked, _) => linked.survey(dir).await,
+        Folder::Worktree(linked, head) => {
+            let (survey, surveyed) = linked.survey(dir).await?;
+            *head = surveyed;
+            Ok(survey)
+        }
         Folder::Leftover => {
             if admin_named_by(dir)?.is_some() {
                 return Err(Unfit::Unreadable("it became a git worktree".to_owned()));
@@ -181,7 +185,6 @@ async fn survey_leftover(dir: &Path) -> Result<Survey, Unfit> {
             files: files.len() as u64,
         },
         seen: hex::encode(digest.finalize()),
-        head: None,
     })
 }
 
@@ -267,7 +270,8 @@ impl Linked {
         .map(drop)
     }
 
-    async fn survey(&self, dir: &Path) -> Result<Survey, Unfit> {
+    /// What deleting it, now at `dir`, loses, and the head that is of.
+    async fn survey(&self, dir: &Path) -> Result<(Survey, Head), Unfit> {
         self.refuse_hidden_commits().await?;
         let head = self.head().await?;
         let index = self.git(dir, None, &["ls-files", "-v", "-z"], None).await?;
@@ -290,6 +294,7 @@ impl Linked {
                 status.files.push(file);
             }
         }
+        self.refuse_unfinished_commits(&head).await?;
         let commits = self.commits(&head).await?;
         let mut digest = Sha256::new();
         add(&mut digest, b"worktree");
@@ -302,15 +307,15 @@ impl Linked {
             add(&mut digest, entry);
         }
         add_files(&mut digest, dir, &status.files);
-        Ok(Survey {
+        let survey = Survey {
             loss: WorktreeLoss::Worktree {
                 changed: status.changed,
                 untracked: status.untracked,
                 commits,
             },
             seen: hex::encode(digest.finalize()),
-            head: Some(head),
-        })
+        };
+        Ok((survey, head))
     }
 
     /// Refuses a worktree whose repository keeps commits for it that go
@@ -350,6 +355,54 @@ impl Linked {
             )));
         }
         Ok(())
+    }
+
+    /// Refuses a worktree in the middle of a rebase, merge, cherry-pick or
+    /// bisect that holds commits nothing else does, such as those a rebase
+    /// has yet to replay: they go with it, and none is `head`'s to count.
+    async fn refuse_unfinished_commits(&self, head: &Head) -> Result<(), Unfit> {
+        // Each only while its operation is under way.
+        const NAMED_IN: [&str; 7] = [
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "REBASE_HEAD",
+            "rebase-merge/orig-head",
+            "rebase-apply/orig-head",
+            "sequencer/head",
+        ];
+        let refs = ["for-each-ref", "--format=%(objectname)"]
+            .into_iter()
+            .chain(["refs/bisect/", "refs/rewritten/"]);
+        let refs = in_git_dir(&self.admin, refs);
+        let mut named = succeeded(&self.admin, "for-each-ref", refs).await?;
+        for file in NAMED_IN {
+            let file = self.admin.join(file);
+            match std::fs::read_to_string(&file) {
+                Ok(commits) => named = format!("{named}\n{commits}"),
+                Err(error) if crate::git::is_missing(&error) => {}
+                Err(error) => {
+                    return Err(Unfit::Unreadable(format!("{}: {error}", file.display())))
+                }
+            }
+        }
+        // A merge has a line for each commit it merges.
+        let named: Vec<&str> = named.split_whitespace().collect();
+        if named.is_empty() {
+            return Ok(());
+        }
+        let args = ["rev-list", "--count"]
+            .into_iter()
+            .chain(named)
+            .chain(["--not", head.commit()])
+            .chain(["--branches", "--tags", "--remotes"]);
+        let args = in_git_dir(&self.common, args);
+        match succeeded(&self.common, "rev-list", args).await?.as_str() {
+            "0" => Ok(()),
+            count => Err(Unfit::Unreadable(format!(
+                "a rebase, merge or bisect under way in it holds commits that are on no branch ({count}); finish or abort it first"
+            ))),
+        }
     }
 
     /// How many commits `head` has that are on no other branch, tag or

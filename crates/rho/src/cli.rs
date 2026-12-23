@@ -589,9 +589,9 @@ pub enum WorktreesCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// List each worktree, largest first, with the space it takes and
-    /// whether `rho worktrees prune` would remove it, then the folders left
-    /// there that are no longer worktrees, and the totals.
+    /// List each worktree, and each folder left there that is no longer one,
+    /// largest first, with the space it takes and whether `rho worktrees
+    /// prune` would remove it, then the totals.
     ///
     /// Changes nothing, and needs the daemon running.
     Status,

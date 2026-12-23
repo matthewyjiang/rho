@@ -312,6 +312,8 @@ Delete 1 worktree? [y/N]
   amended, aren't counted, and git keeps nothing that names them after.
 - If you reopen the session, Rho adds its worktree back on the branch it had
   checked out, without the uncommitted changes.
+  Other sessions that worked in the folder, such as its forks, can't open
+  until it is back. A worktree no session owns doesn't come back.
 - A worktree that changed after Rho described it stays, and Rho asks again with
   what it holds now.
 - Folders left over in `~/.rho/worktrees/` that are no longer git worktrees can
@@ -320,12 +322,14 @@ Delete 1 worktree? [y/N]
 
 A worktree stays when its session is open, running, or opening, when a process
 works in it, when `git worktree lock` locked it, when it holds a submodule or
-another git repository, or when Rho can't read all of it. If one of those you
-name can't be deleted, none is. Rho doesn't look inside folders git ignores: a
+another git repository, when a rebase, merge or bisect under way in it holds
+commits or stashed changes nothing else has, or when Rho can't read all of it.
+If one of those you name can't be deleted, none is. Rho doesn't look inside folders git ignores: a
 repository in one, such as a clone under `node_modules/`, is deleted with it.
 Nor does it see a subagent that a `rho run` in the foreground gave its own
 worktree, except while that runs a command there: check when a worktree was last
-used.
+used. Nor does it see a program that works elsewhere but has a file open in the
+worktree.
 
 ### Attaching to a daemon session
 
@@ -529,7 +533,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho plugins remove <NAME> [--yes]` | Remove a package from a managed root; keeps plugin data. |
 | `rho daemon [run\|status [--json]\|stop]` | Run the per-user [daemon](/daemon) in the foreground, show its status, or stop it. `status` and `stop` exit with status 1 when no daemon is running. |
 | `rho worktrees prune [--dry-run]` | Remove the worktrees under `~/.rho/worktrees/` that are clean and merged, keep their branches, and say why each other one stays. `--dry-run` changes nothing. See [Cleaning up worktrees](#cleaning-up-worktrees). |
-| `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, largest first, with its size and whether a prune removes it, then the folders left there that are no longer worktrees, the total and what a prune frees. Changes nothing. |
+| `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, and each folder left there that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
 | `rho worktrees delete <WORKTREE>... [--yes]` | Delete the worktrees named, by folder name or path, with their uncommitted changes, after saying what each loses and asking. Their branches stay. See [Deleting worktrees](#deleting-worktrees). |
 | `rho forge check [--env NAME[=SOURCE]]... <PULL REQUEST URL> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |

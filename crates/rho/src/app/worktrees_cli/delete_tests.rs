@@ -53,6 +53,25 @@ fn commits_are_lost_only_from_a_detached_head() {
     );
 }
 
+// Covers: a loss only a newer daemon knows keeps the folder, also with
+// `--yes`, since the person can't be told what goes.
+// Owner: `rho worktrees delete` (what it may delete).
+#[test]
+fn a_loss_this_rho_does_not_know_keeps_the_folder() {
+    let kept = |loss| {
+        let seen = "seen".to_owned();
+        kept_by(&WorktreeDeletion::Allowed { loss, seen }).is_some()
+    };
+
+    assert_eq!(
+        [
+            kept(WorktreeLoss::Leftover { files: 1 }),
+            kept(WorktreeLoss::Unknown)
+        ],
+        [false, true]
+    );
+}
+
 // Covers: a worktree is found by name, by absolute path, and by a path from
 // the current directory, and nothing inside or outside the listed folders,
 // nor a symlink to one, stands for it.

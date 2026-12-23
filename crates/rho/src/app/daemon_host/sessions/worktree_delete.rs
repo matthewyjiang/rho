@@ -209,7 +209,7 @@ impl Sessions {
                 }
             }
         };
-        let found = match checked {
+        let mut found = match checked {
             Checked {
                 folder: Some(found),
                 deletion: Ok(survey),
@@ -229,7 +229,7 @@ impl Sessions {
         self.reached(Step::SetAside);
         let put_back =
             |from: &Path| put_back(from, &path).map_err(|error| failed(error.to_string()));
-        match self.check_contents(&path, &aside, &found).await {
+        match self.check_contents(&path, &aside, &mut found).await {
             Ok(survey) if survey.seen == asked.seen => {}
             other => {
                 if let Err(failed) = put_back(&aside) {
@@ -491,6 +491,14 @@ impl Sessions {
                 Err(error) => return unknown(refusal(error.into())),
             };
         }
+        if let Some(waiting) = waiting_for(path).filter(|_| matches!(found, Folder::Leftover)) {
+            return unknown(WorktreeRefusal::Unreadable {
+                error: format!(
+                    "the worktree that was here waits in {}, since it could not be put back; move this folder away and run `rho daemon restart`",
+                    waiting.display()
+                ),
+            });
+        }
         if let (Folder::Leftover, Some(worktree)) =
             (&found, job.and_then(|job| job.worktree.as_ref()))
         {
@@ -498,19 +506,7 @@ impl Sessions {
                 return unknown(why);
             }
         }
-        let deletion = self.check_contents(path, path, &found).await;
-        // What the person is told is checked out must be what `seen` stands
-        // for: a branch keeps commits that a detached head loses.
-        if let (
-            Folder::Worktree(_, head),
-            Ok(Survey {
-                head: Some(surveyed),
-                ..
-            }),
-        ) = (&mut found, &deletion)
-        {
-            head.clone_from(surveyed);
-        }
+        let deletion = self.check_contents(path, path, &mut found).await;
         Checked {
             folder: Some(found),
             unowned,
@@ -524,13 +520,13 @@ impl Sessions {
         &self,
         path: &Path,
         at: &Path,
-        found: &Folder,
+        found: &mut Folder,
     ) -> Result<Survey, WorktreeRefusal> {
         // In this order: a session is loaded before it stops opening.
         if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
             return Err(WorktreeRefusal::InUse);
         }
-        if let Folder::Worktree(linked, _) = found {
+        if let Folder::Worktree(linked, _) = &*found {
             if linked.locked() {
                 return Err(WorktreeRefusal::Locked);
             }
@@ -564,7 +560,7 @@ impl Sessions {
         checked: Checked,
     ) -> Option<WorktreeFolder> {
         let deletion = match checked.deletion {
-            Ok(Survey { loss, seen, .. }) => WorktreeDeletion::Allowed { loss, seen },
+            Ok(Survey { loss, seen }) => WorktreeDeletion::Allowed { loss, seen },
             Err(why) => WorktreeDeletion::Refused { why },
         };
         let moved_at = match &checked.folder {
@@ -668,6 +664,13 @@ fn keep_undeleted(deleted: &Path, path: &Path) -> io::Result<()> {
     put_back(&checking, path)
 }
 
+/// Where the worktree of `path` waits, if a delete set it aside and could
+/// not put it back.
+fn waiting_for(path: &Path) -> Option<PathBuf> {
+    let checking = Aside::checking(path.parent()?, path.file_name()?.to_str()?);
+    checking.exists().then_some(checking)
+}
+
 /// Puts the folder set aside at `from` back at `path`, unless something
 /// was made there meanwhile.
 fn put_back(from: &Path, path: &Path) -> io::Result<()> {
@@ -706,7 +709,7 @@ async fn no_longer_registered(
     let error = match crate::worktree::lists(origin, path).await {
         Ok(false) => return Ok(()),
         Ok(true) => format!(
-            "its `.git` file is lost, but git still keeps the worktree; run `git worktree repair` or `git worktree prune` in {}",
+            "its `.git` file is lost, but git still keeps the worktree; run `git worktree repair` in {}",
             origin.display()
         ),
         Err(error) => format!(

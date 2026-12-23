@@ -4,7 +4,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::Write as _,
+    io::{IsTerminal as _, Write as _},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -30,7 +30,9 @@ struct Picked {
 }
 
 pub(super) async fn run(asked: &[String], yes: bool) -> anyhow::Result<()> {
-    if !yes && !crate::stdio::stdin_is_terminal() {
+    // What goes is said on stdout: nobody is asked who can't read it.
+    let can_ask = crate::stdio::stdin_is_terminal() && std::io::stdout().is_terminal();
+    if !yes && !can_ask {
         anyhow::bail!(
             "deleting worktrees loses uncommitted work; pass --yes to delete them without a question"
         );
@@ -110,13 +112,12 @@ async fn delete(
     let mut picked = Vec::new();
     let mut sizes = Vec::new();
     for folder in folders {
-        if let WorktreeDeletion::Allowed { loss, seen } = folder.deletion.clone() {
-            sizes.push(crate::worktree::size(&folder.path).await);
-            picked.push(Picked { folder, loss, seen });
-        } else {
-            let why = kept_by(&folder.deletion).unwrap_or_default();
+        if let Some(why) = kept_by(&folder.deletion) {
             eprintln!("could not delete {}: {why}", shown(&folder.name));
             round.kept += 1;
+        } else if let WorktreeDeletion::Allowed { loss, seen } = folder.deletion.clone() {
+            sizes.push(crate::worktree::size(&folder.path).await);
+            picked.push(Picked { folder, loss, seen });
         }
     }
     if picked.is_empty() {
@@ -169,7 +170,14 @@ async fn delete(
 /// What keeps a folder from being deleted, `None` when nothing does.
 pub(super) fn kept_by(deletion: &WorktreeDeletion) -> Option<String> {
     match deletion {
-        WorktreeDeletion::Allowed { .. } => None,
+        WorktreeDeletion::Allowed {
+            loss: WorktreeLoss::Worktree { .. } | WorktreeLoss::Leftover { .. },
+            ..
+        } => None,
+        // Nothing goes that the person was not told of.
+        WorktreeDeletion::Allowed { .. } => {
+            Some("this rho is older than the daemon and can't say what it would lose".to_owned())
+        }
         WorktreeDeletion::Refused { why } => Some(refusal(why)),
         // A newer daemon's.
         _ => Some("the daemon gave a reason this rho does not know".to_owned()),
@@ -277,6 +285,7 @@ fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> (String, Option<
                 None,
             );
         }
+        // Kept, by `kept_by`.
         _ => return ("loses what this rho can't say".to_owned(), None),
     };
     let files = match (changed, untracked) {

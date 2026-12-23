@@ -1145,9 +1145,9 @@ A `loss` is a `worktree`'s, with the number of `changed` files (staged, deleted 
 | `locked` | `git worktree lock` locked it. |
 | `holds_repository` | A submodule, or another git repository, is at `path` inside it; its commits would go too, and `loss` can't show them. |
 | `not_ours` | The name isn't a plain folder directly in the worktree directory: it is a path, `..`, a symlink, or a file. |
-| `unreadable` | The daemon couldn't read it, as `error` says, so it can't tell what would be lost. |
+| `unreadable` | The daemon can't tell all that would be lost, as `error` says: it couldn't read it, or a rebase, merge or bisect under way in it holds commits or stashed changes nothing else has. |
 
-Some losses aren't noticed: a repository inside a folder git ignores, deleted with the ignored files, and commits only the worktree's reflog still names, such as amended ones. Nor is a subagent of a `rho run` in the foreground, which runs outside the daemon, except while a command of its works in the folder.
+Some losses aren't noticed: a repository inside a folder git ignores, deleted with the ignored files, and commits only the worktree's reflog still names, such as amended ones. Nor is a subagent of a `rho run` in the foreground, which runs outside the daemon, except while a command of its works in the folder, or a program that works elsewhere and has a file open in it.
 
 `rho/worktree/delete` takes `worktrees`, each `{name, seen}`, with the `seen` the list gave for the loss the person confirmed. `seen` stands for exactly what was in the folder: a second edit to a file already changed makes it another, though the counts stay the same. Treat it as opaque. The daemon checks every refusal and `seen` again right before it deletes, and answers an `outcome` for each, by `kind`:
 
@@ -1157,7 +1157,7 @@ Some losses aren't noticed: a repository inside a folder git ignores, deleted wi
 - `refused`: still there, with `why`.
 - `failed`, with the `error`.
 
-A client that goes away doesn't stop a delete halfway, and neither does a daemon that ends: the next one finishes it or puts the folder back. Reopening a session whose worktree was deleted adds the worktree back on the branch it had checked out, or on its own when it was on none, without the uncommitted changes.
+A client that goes away doesn't stop a delete halfway, and neither does a daemon that ends: the next one finishes it or puts the folder back. Reopening the session a deleted worktree was added for adds the worktree back on the branch it had checked out, or on its own when it was on none, without the uncommitted changes.
 
 ## Signing in and out
 

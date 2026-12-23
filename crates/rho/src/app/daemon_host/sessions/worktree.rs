@@ -113,7 +113,7 @@ pub(super) struct Folders {
     /// delete running: a person can ask again while one still runs. Take a
     /// permit before a session's reopen lock or one of `unowned`.
     pub(super) checks: tokio::sync::Semaphore,
-    /// How many worktrees a list may measure at once, apart from `checks`,
+    /// How many worktrees may be measured at once, apart from `checks`,
     /// so that a delete never waits for sizes.
     pub(super) sizes: tokio::sync::Semaphore,
     /// Held to check, prune or delete a folder no session owns; one a
@@ -382,10 +382,15 @@ impl Sessions {
     ) -> Vec<WorktreeReport> {
         let surveyed = join_all(self.worktree_targets().await.into_iter().map(
             |target| async move {
-                let _permit = self.worktrees.checks.acquire().await;
+                let checking = self.worktrees.checks.acquire().await;
                 let mut report = self.check_target(&target, pass.prune, Act::Report).await?;
-                // Walked once the session may load again: a build's output
-                // takes long.
+                // Walked once the session may load again, and with no check or
+                // delete waiting for it: a build's output takes long.
+                drop(checking);
+                let _measuring = match pass.measure {
+                    true => Some(self.worktrees.sizes.acquire().await),
+                    false => None,
+                };
                 report.bytes = pass.measure(&report.worktree).await;
                 Some((target, report))
             },
