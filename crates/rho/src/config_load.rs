@@ -182,6 +182,14 @@ pub(super) fn errors_error(errors: &[ConfigError]) -> anyhow::Error {
         .join("\n"))
 }
 
+/// Whether `doc` loads, or every problem that keeps it from loading, one
+/// per line.
+pub(crate) fn loads(doc: &ConfigDocument) -> Result<(), String> {
+    resolve(doc)
+        .map(drop)
+        .map_err(|errors| errors_error(&errors).to_string())
+}
+
 /// The config `doc` describes, or every problem that keeps it from loading.
 pub(crate) fn resolve(
     doc: &ConfigDocument,

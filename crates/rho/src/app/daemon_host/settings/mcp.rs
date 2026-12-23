@@ -117,16 +117,17 @@ impl AppliedMcpEdit<'_> {
     pub(in crate::app::daemon_host) fn save(&mut self) -> Result<ConfigRevision, RpcError> {
         let open = &mut self.open;
         open.store
-            .save_agent(&mut open.file, &open.edit, self.loaded.clone())?;
+            .save_agent(&mut open.file, &mut open.edit, self.loaded.clone())?;
         Ok(mcp_revision(open.doc()))
     }
 
-    /// Writes back the file as it was before [`Self::save`], and publishes
-    /// the config it loads as. The file stays locked.
+    /// Takes back what [`Self::save`] saved, keeping what anyone else saved
+    /// since, and publishes the config the file loads as. The file stays
+    /// locked.
     pub(in crate::app::daemon_host) fn undo(&mut self) -> Result<(), RpcError> {
         let open = &mut self.open;
-        open.edit.write_original()?;
-        open.store.reread_agent(&mut open.file.seen);
+        open.edit.take_back()?;
+        open.store.refresh_agent_blocking(&mut open.file.seen);
         Ok(())
     }
 }

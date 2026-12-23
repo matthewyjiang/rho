@@ -571,7 +571,8 @@ impl App {
 
     /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
     /// offers intact: a full native list can be missing only Auto for this reason.
-    /// A config that does not load leaves Auto in: the session judges it.
+    /// A config that does not load leaves Auto in: picking it reads the
+    /// config again.
     fn permission_choices(&mut self) -> Option<PermissionChoices> {
         let options = self.daemon_options.as_ref()?;
         let mut modes = options.permission_mode.clone();
@@ -606,12 +607,16 @@ impl App {
             }
             Ok(None) => Ok(()),
             Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not change the permission mode: {error:#}"
-                )));
+                self.show_permission_mode_kept(&error);
                 Ok(())
             }
         }
+    }
+
+    fn show_permission_mode_kept(&mut self, error: &anyhow::Error) {
+        self.insert_entry(&Entry::Error(format!(
+            "could not change the permission mode: {error:#}"
+        )));
     }
 
     /// The mode cycling goes to, or why it cannot tell whether that is Auto:
@@ -700,8 +705,12 @@ impl App {
         // while the Auto its options offer follows the config it opened
         // with, so one saved since is judged by the session, not them.
         if mode == PermissionMode::Auto {
-            if !self.refresh_permission_classifier_models() {
-                self.offer_auto_classifier_setup();
+            let loaded = self.load_permission_classifier_models();
+            if !self.permission_classifier_model_configured() {
+                match loaded {
+                    Ok(()) => self.offer_auto_classifier_setup(),
+                    Err(error) => self.show_permission_mode_kept(&error),
+                }
                 return Ok(());
             }
             return self.configure_daemon(SessionChange::PermissionMode { mode: mode.into() });

@@ -12,6 +12,11 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::toml_text::{self, TomlProblem};
 
+#[path = "config_save.rs"]
+mod save;
+use save::save_change;
+pub(crate) use save::SaveError;
+
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConfigDocument {
@@ -39,12 +44,6 @@ impl ConfigDocument {
             doc: toml_text::document(text)?,
             source: Some(text.into()),
         })
-    }
-
-    /// This document as read from the file it was saved to, so a problem's
-    /// place is one in the text it now writes.
-    pub(crate) fn saved(&self) -> Self {
-        Self::parse(&self.text()).unwrap_or_else(|_| self.clone())
     }
 
     /// The text this document was parsed from, while the entry at `path` is
@@ -105,10 +104,35 @@ impl ConfigDocument {
         self.doc.to_string()
     }
 
-    /// Replaces `path` atomically with this document.
-    pub(crate) fn write(&self, path: &Path) -> anyhow::Result<()> {
-        crate::settled_file::write(path, &self.text())
-            .with_context(|| format!("failed to write config file {}", path.display()))
+    /// The text this document was read from; empty for a missing file.
+    pub(crate) fn source(&self) -> &str {
+        self.source.as_deref().unwrap_or_default()
+    }
+
+    /// Whether anything was edited since the document was read.
+    fn is_edited(&self) -> bool {
+        toml_text::document(self.source()).map_or(true, |read| read.to_string() != self.text())
+    }
+
+    /// Saves to `path` what was edited since this document was read from
+    /// there, and nothing when nothing was. An edit someone else saved
+    /// meanwhile stays: see [`save_change`], which `check` goes to. Returns
+    /// the document the file then held.
+    pub(crate) fn save(
+        &self,
+        path: &Path,
+        check: impl Fn(&Self) -> Result<(), String>,
+    ) -> Result<Self, SaveError> {
+        if !self.is_edited() {
+            return Ok(self.clone());
+        }
+        save_change(path, self.source(), &self.text(), check)
+    }
+
+    /// Takes back at `path` what [`Self::save`] saved there, keeping what
+    /// anyone else saved since.
+    pub(crate) fn take_back(&self, path: &Path) -> Result<(), SaveError> {
+        save_change(path, &self.text(), self.source(), |_| Ok(())).map(drop)
     }
 
     /// The item at `key`, if the file sets it.

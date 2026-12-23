@@ -1,0 +1,131 @@
+//! Saving a change to a TOML file people edit too. rho's change is the
+//! difference between what it read and what it made of that, so when
+//! someone saved the file meanwhile, the same change is made to what they
+//! saved, and both stay.
+
+use std::{io, path::Path};
+
+use toml_edit::{Item, TableLike};
+
+use super::{rendered, same_value, ConfigDocument};
+use crate::{config_writer::Replacement, settled_file};
+
+/// Why a change was not saved. The file is as someone else left it.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SaveError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    /// Someone changed the very key rho was changing.
+    #[error("`{0}` was changed in the file at the same time; rho kept that and did not save its own change")]
+    Overlap(String),
+    /// What someone saved meanwhile cannot take the change.
+    #[error("the file was edited at the same time, and rho could not add its own change: {0}")]
+    Unusable(String),
+}
+
+/// Makes at `path` the change from the text `from` to the text `to`.
+///
+/// Usually the file still holds `from`, and `to` replaces it. Otherwise the
+/// entries that differ between the two are changed in what the file holds
+/// now, once `check` accepts the outcome. A save that lands while this one
+/// is under way starts it over, so each turn of the loop is another
+/// writer's save, waited out first ([`settled_file`]). Returns the document
+/// the file then held.
+pub(super) fn save_change(
+    path: &Path,
+    from: &str,
+    to: &str,
+    check: impl Fn(&ConfigDocument) -> Result<(), String>,
+) -> Result<ConfigDocument, SaveError> {
+    loop {
+        let found = settled_file::read(path)?;
+        let now = found.as_deref().unwrap_or_default();
+        let next = if now == from {
+            to.to_owned()
+        } else {
+            let doc = changed(from, to, now)?;
+            check(&doc).map_err(SaveError::Unusable)?;
+            doc.text()
+        };
+        if next == now || settled_file::replace(path, found.as_deref(), &next)? == Replacement::Done
+        {
+            return parse(&next);
+        }
+    }
+}
+
+fn parse(text: &str) -> Result<ConfigDocument, SaveError> {
+    ConfigDocument::parse(text)
+        .map_err(|problem| SaveError::Unusable(format!("it is not valid TOML: {problem}")))
+}
+
+/// `now` with the entries changed that differ between `from` and `to`.
+fn changed(from: &str, to: &str, now: &str) -> Result<ConfigDocument, SaveError> {
+    let (from, to, mut doc) = (parse(from)?, parse(to)?, parse(now)?);
+    let mut changes = Vec::new();
+    collect_changes(
+        Some(from.doc.as_table()),
+        to.doc.as_table(),
+        doc.doc.as_table(),
+        &mut Vec::new(),
+        &mut changes,
+    )?;
+    for (path, item) in changes {
+        doc.set_item_at(&path.iter().map(String::as_str).collect::<Vec<_>>(), item);
+    }
+    Ok(doc)
+}
+
+/// Adds to `changes` what turns `from` into `to`, entry by entry, where
+/// `now` still has what `from` has.
+fn collect_changes(
+    from: Option<&dyn TableLike>,
+    to: &dyn TableLike,
+    now: &dyn TableLike,
+    path: &mut Vec<String>,
+    changes: &mut Vec<(Vec<String>, Option<Item>)>,
+) -> Result<(), SaveError> {
+    let removed = from
+        .into_iter()
+        .flat_map(|from| from.iter())
+        .map(|(key, _)| key)
+        .filter(|key| !to.contains_key(key));
+    for key in to.iter().map(|(key, _)| key).chain(removed) {
+        let was = from.and_then(|from| from.get(key));
+        let (wanted, held) = (to.get(key), now.get(key));
+        if same(was, wanted) || same(held, wanted) {
+            continue;
+        }
+        path.push(key.to_owned());
+        let tables = wanted
+            .and_then(Item::as_table_like)
+            .zip(held.and_then(Item::as_table_like));
+        match tables {
+            Some((wanted, held)) => {
+                collect_changes(
+                    was.and_then(Item::as_table_like),
+                    wanted,
+                    held,
+                    path,
+                    changes,
+                )?;
+            }
+            None if same(held, was) => changes.push((path.clone(), wanted.cloned())),
+            None => return Err(SaveError::Overlap(path.join("."))),
+        }
+        path.pop();
+    }
+    Ok(())
+}
+
+/// Whether two entries say the same, however their values are written.
+fn same(a: Option<&Item>, b: Option<&Item>) -> bool {
+    match (a, b) {
+        (Some(Item::Value(a)), Some(Item::Value(b))) => same_value(a, b),
+        _ => rendered(a) == rendered(b),
+    }
+}
+
+#[cfg(test)]
+#[path = "config_save_tests.rs"]
+mod tests;

@@ -50,7 +50,7 @@ impl ConfigStore {
         }
         let loaded =
             apply_table_changes(&mut edit.doc, table, &params.changes).map_err(change_error)?;
-        self.save_agent(&mut file, &edit, loaded)?;
+        self.save_agent(&mut file, &mut edit, loaded)?;
         Ok(ConfigTableSetResponse::new(table_revision(
             &edit.doc, table,
         )))

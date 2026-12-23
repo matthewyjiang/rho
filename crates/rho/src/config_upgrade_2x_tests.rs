@@ -328,3 +328,29 @@ fn a_config_being_saved_is_upgraded_whole_and_only_when_from_2x() {
     std::fs::write(&path, b"# caf\xc3").unwrap();
     assert!(upgrade(home.path()).is_none());
 }
+
+// Covers: an edit saved while the upgrade runs is not replaced by it.
+// Owner: config upgrade
+#[test]
+fn an_edit_saved_during_the_upgrade_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "config.toml",
+        "web_search_exa_api_key = \"exa-key\"\n",
+    );
+    let edited = "web_search_exa_api_key = \"my-key\"\n";
+
+    let upgraded = upgrade_2x(&dir.path().join("config.toml"), dir.path(), |_, _| {
+        write(dir.path(), "config.toml", edited);
+        Ok(Vec::new())
+    });
+
+    assert_eq!(
+        (
+            upgraded.is_err(),
+            read(dir.path(), "config.toml").as_deref()
+        ),
+        (true, Some(edited))
+    );
+}

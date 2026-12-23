@@ -23,7 +23,7 @@ use rho_protocol::{
 use tokio::sync::watch;
 
 use super::{
-    file::{self, Edit, Stat},
+    file::{self, Contents, Edit, ReadError, StillSaving},
     refused, wire_errors,
     writer_run::WriterRun,
 };
@@ -38,8 +38,9 @@ pub(super) struct Clients {
 /// One registered client's schema and published state.
 struct Client {
     specs: Vec<SettingSpec>,
-    /// The file's `stat` at the last read; `None` before the first.
-    seen: Option<Stat>,
+    /// What the file held at the last read; `None` before the first, and
+    /// after one that found it still being saved.
+    seen: Option<Contents>,
     /// The file as it last read, served while it does not read.
     good: ConfigDocument,
     state: watch::Sender<Arc<ConfigGetResponse>>,
@@ -104,9 +105,14 @@ impl Clients {
         let current = client.refresh(&path);
         let admitted = client.run.admit(current, revision, writer)?;
         write_changes(&mut edit.doc, &client.specs, changes).map_err(refused)?;
-        let stat = edit.write()?;
-        let revision = client.publish(stat, Ok(edit.doc.saved()), &path);
-        client.run.landed(admitted, revision.clone());
+        // Settings an editor got wrong meanwhile are reported, as on a read.
+        edit.write(|_| Ok(()))?;
+        client.seen = Some(Contents::read_as(&edit.doc));
+        let revision = client.publish(Ok(edit.doc.clone()), &path);
+        // As for `config.toml` ([`super::ConfigStore::set`]).
+        if !edit.met_another() {
+            client.run.landed(admitted, revision.clone());
+        }
         Ok(ConfigSetResponse { revision })
     }
 
@@ -116,33 +122,28 @@ impl Clients {
 }
 
 impl Client {
-    /// Reads the client's file again if it changed since the last read and
-    /// publishes its values. Returns the revision now in force.
+    /// Reads the client's file, and publishes its values if it changed since
+    /// the last read. Returns the revision now in force.
     fn refresh(&mut self, path: &Path) -> ConfigRevision {
-        let stat = Stat::of(path);
-        if self.seen == Some(stat) {
+        let read = Contents::read(path);
+        if read
+            .as_ref()
+            .is_ok_and(|now| self.seen.as_ref() == Some(now))
+        {
             return self.state.borrow().revision.clone();
         }
-        let read = file::read(path);
-        let saving = matches!(read, Err(file::ReadError::Saving));
-        let revision = self.publish(stat, read, path);
-        if saving {
-            // Read again at the next touch, whatever its `stat` says.
-            self.seen = None;
-        }
-        revision
+        let doc = match &read {
+            Ok(now) => now.document(),
+            Err(StillSaving) => Err(ReadError::Saving),
+        };
+        self.seen = read.ok();
+        self.publish(doc, path)
     }
 
-    /// Publishes the values of `read`, the file at `path` as of `stat`, or
-    /// its last good values with why it did not read. Returns the revision
-    /// now in force.
-    fn publish(
-        &mut self,
-        stat: Stat,
-        read: Result<ConfigDocument, file::ReadError>,
-        path: &Path,
-    ) -> ConfigRevision {
-        self.seen = Some(stat);
+    /// Publishes the values of `read`, a read of the file at `path`, or its
+    /// last good values with why it did not read. Returns the revision now
+    /// in force.
+    fn publish(&mut self, read: Result<ConfigDocument, ReadError>, path: &Path) -> ConfigRevision {
         let (values, errors) = match read {
             Ok(doc) => {
                 let (values, errors) = spec_values(&doc, &self.specs);

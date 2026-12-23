@@ -6,6 +6,9 @@ use std::{
 
 mod access;
 pub(crate) mod edit_lock;
+mod replace;
+
+pub(crate) use replace::{replace_if_unchanged, ReplaceError, Replacement};
 
 /// How hard an atomic write works to survive a power loss.
 ///
@@ -157,6 +160,11 @@ impl StagedFile {
         fs::metadata(&self.0)
     }
 
+    /// Leaves the temp file to the caller, to put in place or remove.
+    fn into_path(self) -> std::io::Result<PathBuf> {
+        self.0.keep().map_err(|error| error.error)
+    }
+
     /// Makes it the file at `path`, in place of any there.
     pub(crate) fn replace(self, path: &Path) -> std::io::Result<()> {
         replace_file(&self.0, path)
@@ -201,38 +209,13 @@ fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_UNABLE_TO_MOVE_REPLACEMENT},
-        Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH},
-    };
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_UNABLE_TO_MOVE_REPLACEMENT};
 
     // Call ReplaceFileW directly. Checking path.exists() first is a TOCTOU race
     // against another writer creating or deleting the destination.
-    let replaced = path
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    let replacement = temp_path
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
-    let result = unsafe {
-        ReplaceFileW(
-            replaced.as_ptr(),
-            replacement.as_ptr(),
-            std::ptr::null(),
-            REPLACEFILE_WRITE_THROUGH,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    if result != 0 {
+    let Err(error) = replace_file_w(temp_path, path, /*backup*/ None) else {
         return Ok(());
-    }
-    let error = std::io::Error::last_os_error();
+    };
     match error.raw_os_error().map(i32::cast_unsigned) {
         // Nothing is at `path`; after the second, because the call removed
         // it and then failed, so the temp file is all that is left.
@@ -241,6 +224,34 @@ fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
         }
         _ => Err(error),
     }
+}
+
+/// Puts the file `new` in the place of the one at `path`, which moves to
+/// `backup` when given.
+#[cfg(windows)]
+fn replace_file_w(new: &Path, path: &Path, backup: Option<&Path>) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH};
+
+    let wide =
+        |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (replaced, replacement, backup) = (wide(path), wide(new), backup.map(wide));
+    // SAFETY: the paths are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ReplaceFileW(
+            replaced.as_ptr(),
+            replacement.as_ptr(),
+            backup.as_ref().map_or(std::ptr::null(), Vec::as_ptr),
+            REPLACEFILE_WRITE_THROUGH,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if result == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
