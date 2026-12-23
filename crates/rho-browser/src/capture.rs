@@ -30,7 +30,7 @@ use tokio::sync::watch;
 pub use console::{Console, Entry, Level, Place, Source, CONSOLE_BYTES};
 pub use requests::{Failure, Frame, Network, Request, RequestId, NETWORK_BYTES, SOCKET_BYTES};
 use store::Store;
-pub use store::{whole_words, Document, Lost, Origin, TEXT_BYTES};
+pub use store::{redacted_for, whole_words, Document, Lost, Origin, Redacted, TEXT_BYTES};
 
 mod console;
 mod requests;
@@ -45,6 +45,10 @@ const BODY_BYTES: u64 = 1024 * 1024;
 /// [`TabCapture::stacks`]: it replayed the last 1,000 of 5,000
 /// (chrome-headless-shell 158).
 pub const REPLAY_LIMIT: usize = 1000;
+
+/// How many bytes of exceptions one read of [`TabCapture::stacks`] takes in:
+/// twenty times what the tool that reads them shows.
+pub const STACKS_BYTES: usize = 1024 * 1024;
 
 const PAGE_SCRIPT: &str = include_str!("capture/page_script.js");
 
@@ -99,6 +103,11 @@ impl Capture {
             .await
             .expect("this capture holds the sender");
         tabs[target].clone()
+    }
+
+    /// The capture of tab `target`, if it listens already.
+    pub fn tab(&self, target: &TargetId) -> Option<TabCapture> {
+        self.tabs.borrow().get(target).cloned()
     }
 
     /// Leaves the dialogs of `target` to its [`Tab`](crate::tab::Tab) from
@@ -275,6 +284,11 @@ impl TabCapture {
         self.lock().store.network(after)
     }
 
+    /// What never reached the store.
+    pub fn lost(&self) -> Lost {
+        self.lock().store.lost()
+    }
+
     /// One request, if it is still kept.
     pub fn request(&self, id: RequestId) -> Option<Request> {
         self.lock().store.request(id)
@@ -304,10 +318,13 @@ impl TabCapture {
     /// The page can notice this read, since it turns `Runtime` on; it is off
     /// again once this returns, fails or is dropped.
     pub async fn stacks(&self) -> Result<Stacks, CdpError> {
-        let sessions = self.lock().sessions.clone();
+        let (sessions, redact) = {
+            let held = self.lock();
+            (held.sessions.clone(), held.store.redact())
+        };
         let mut stacks = Stacks::default();
         for session in sessions {
-            match stacks.read(&session).await {
+            match stacks.read(&session, redact).await {
                 // A frame or worker that went away meanwhile.
                 Ok(()) | Err(CdpError::Detached { .. }) => {}
                 Err(error) => return Err(error),
@@ -323,7 +340,11 @@ impl TabCapture {
 /// What [`TabCapture::stacks`] read.
 #[derive(Debug, Default)]
 pub struct Stacks {
+    /// Their texts are cut as [`TEXT_BYTES`] says.
     pub thrown: Vec<ExceptionThrown>,
+    /// How many came once `thrown` held [`STACKS_BYTES`].
+    pub dropped: usize,
+    bytes: usize,
     /// Whether a document reached [`REPLAY_LIMIT`], so that its older
     /// stacks are gone.
     pub full: bool,
@@ -333,7 +354,7 @@ pub struct Stacks {
 }
 
 impl Stacks {
-    async fn read(&mut self, session: &PageSession) -> Result<(), CdpError> {
+    async fn read(&mut self, session: &PageSession, redact: Redact) -> Result<(), CdpError> {
         let mut events = session.events();
         let mut replayed = 0;
         let on = RuntimeOn(Some(session.clone()));
@@ -347,7 +368,7 @@ impl Stacks {
         let done = loop {
             tokio::select! {
                 event = events.recv() => match event {
-                    Ok(event) => self.take(&event, &mut replayed),
+                    Ok(event) => self.take(&event, &mut replayed, redact),
                     Err(StreamEnd::Lagged) => {
                         self.lagged = true;
                         events = session.events();
@@ -359,7 +380,7 @@ impl Stacks {
         };
         loop {
             match events.queued() {
-                Ok(Some(event)) => self.take(&event, &mut replayed),
+                Ok(Some(event)) => self.take(&event, &mut replayed, redact),
                 Err(StreamEnd::Lagged) => {
                     self.lagged = true;
                     break;
@@ -371,9 +392,21 @@ impl Stacks {
         done
     }
 
-    fn take(&mut self, event: &Event, replayed: &mut usize) {
-        if let Some(Ok(exception)) = event.parse::<ExceptionThrown>() {
+    fn take(&mut self, event: &Event, replayed: &mut usize, redact: Redact) {
+        if let Some(Ok(mut exception)) = event.parse::<ExceptionThrown>() {
             *replayed += 1;
+            if self.bytes > STACKS_BYTES {
+                self.dropped += 1;
+                return;
+            }
+            let details = &mut exception.exception_details;
+            let value = details.exception.as_mut();
+            let description = value.and_then(|value| value.description.as_mut());
+            let texts = [Some(&mut details.text), details.url.as_mut(), description];
+            for text in texts.into_iter().flatten() {
+                *text = store::bounded(std::mem::take(text), TEXT_BYTES, redact);
+                self.bytes += text.len();
+            }
             self.thrown.push(exception);
         } else if event.method == "Runtime.consoleAPICalled" {
             *replayed += 1;

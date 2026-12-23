@@ -95,6 +95,14 @@ impl Store {
         }
     }
 
+    pub(super) fn redact(&self) -> Redact {
+        self.redact
+    }
+
+    pub(super) fn lost(&self) -> Lost {
+        self.lost
+    }
+
     pub(super) fn lagged(&mut self) {
         self.lost.lagged += 1;
     }
@@ -192,22 +200,48 @@ pub(super) fn read<E: EventKind>(event: &Event, unreadable: &mut u64) -> Option<
 }
 
 /// `text`, redacted and cut if it is longer than `limit` bytes.
-pub(super) fn bounded(mut text: String, limit: usize, redact: Redact) -> String {
-    /// How many times what is kept is redacted before the cut: enough that
-    /// the cut never falls where redaction saw only part of a text, and
-    /// little enough that a huge one costs no more than a long one.
-    const REDACTED: usize = 4;
+pub(super) fn bounded(text: String, limit: usize, redact: Redact) -> String {
     if text.len() <= limit {
         return text;
     }
     let whole = text.len();
-    text.truncate(whole_words(&text, REDACTED * limit));
-    let mut text = redact(&text);
+    let mut text = redacted_for(&text, limit, redact).text;
     text.truncate(whole_words(&text, limit));
     text.push_str(&format!(
         " [cut: {whole} bytes, over the {limit} rho keeps of one]"
     ));
     text
+}
+
+/// What [`redacted_for`] returns.
+pub struct Redacted {
+    pub text: String,
+    /// Whether the end was left out.
+    pub is_cut: bool,
+}
+
+/// `text` redacted, for a caller that then shows at most `limit` bytes of
+/// it. Only the start of a far longer text is redacted and returned, so that
+/// a huge one costs no more than a long one.
+pub fn redacted_for(text: &str, limit: usize, redact: Redact) -> Redacted {
+    /// How much is redacted, as a multiple of `limit`: masks are shorter
+    /// than what they hide, so more than `limit` is needed to fill it.
+    const REDACTED: usize = 4;
+    /// How much of the end is left out when only the start was redacted.
+    /// The secret there may be cut short of what gives it away, as the `@`
+    /// after a URL's password does. Tags and URLs longer than this are rare.
+    const UNSURE: usize = 1024;
+    let end = whole_words(text, REDACTED * limit);
+    let mut redacted = redact(&text[..end]);
+    let is_cut = end < text.len();
+    if is_cut {
+        let sure = redacted.len().saturating_sub(UNSURE);
+        redacted.truncate(whole_words(&redacted, sure));
+    }
+    Redacted {
+        text: redacted,
+        is_cut,
+    }
 }
 
 /// Where to cut `text` so that at most `limit` bytes stay and no word is cut

@@ -93,6 +93,9 @@ pub(super) struct OpenTab {
     loads: Arc<AtomicUsize>,
     /// The viewport the tab was last asked to render at.
     size: Viewport,
+    /// What its pages log and request, once found. Kept, so that it can
+    /// still be read when a page closed the tab.
+    capture: Option<TabCapture>,
 }
 
 /// What pages did to the session's tabs since the last look, as
@@ -384,20 +387,29 @@ impl Tabs {
             .await
             .map_err(|error| execution(format!("could not open a tab: {error}")))?;
         // Waited for, so that the page the tab loads next is captured whole.
-        self.captured(tab.page().target_id()).await;
+        let capture = self.captured(tab.page().target_id()).await;
         self.opened += 1;
         let id = format!("tab-{}", self.opened);
         self.current = Some(id.clone());
-        self.open.push(OpenTab::new(id, tab, size));
+        self.open.push(OpenTab {
+            capture,
+            ..OpenTab::new(id, tab, size)
+        });
         Ok(self.open.last_mut().expect("just pushed"))
     }
 
     /// What tab `id`, or the current one, logged and requested.
     pub(super) async fn capture_of(&mut self, id: Option<&str>) -> Result<TabCapture, ToolError> {
-        let target = self.get(id)?.tab.page().target_id().clone();
-        self.captured(&target).await.ok_or_else(|| {
-            execution("This tab's console and network were not captured: the browser did not start capture. Open a new tab to try again.")
-        })
+        let open = self.get(id)?;
+        if let Some(capture) = &open.capture {
+            return Ok(capture.clone());
+        }
+        let target = open.tab.page().target_id().clone();
+        let Some(capture) = self.captured(&target).await else {
+            return Err(execution("This tab's console and network were not captured: the browser did not start capture, or the tab closed first. Open a new tab to try again."));
+        };
+        self.get(id)?.capture = Some(capture.clone());
+        Ok(capture)
     }
 
     /// The capture of `target`, once it listens.
@@ -457,7 +469,12 @@ impl Tabs {
                 Ok(tab) => {
                     self.opened += 1;
                     let id = format!("tab-{}", self.opened);
-                    self.open.push(OpenTab::new(id.clone(), tab, size));
+                    // One not found yet is looked up when it is read.
+                    let capture = self.capture.as_ref();
+                    self.open.push(OpenTab {
+                        capture: capture.and_then(|capture| capture.tab(&target)),
+                        ..OpenTab::new(id.clone(), tab, size)
+                    });
                     found.taken.push(id);
                 }
                 // Closed, so that a tab the session could not take in stays
@@ -563,6 +580,7 @@ impl OpenTab {
             world: None,
             loads: Arc::default(),
             size,
+            capture: None,
         }
     }
 

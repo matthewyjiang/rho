@@ -277,7 +277,7 @@ fn named_values(text: &str, depth: usize) -> String {
         // went wrong anywhere else.
         let before = text[..name.start()].chars().next_back();
         let in_query = sign == "="
-            && (matches!(before, None | Some('?' | '&' | '#'))
+            && (matches!(before, None | Some('?' | '&' | '#' | '='))
                 || text[value.end..].starts_with('&'));
         let secret = secret || (in_query && is_query_secret(&name_text));
         let hidden = (secret && !is_plain(&name_text, shown))

@@ -63,3 +63,19 @@ fn a_stack_hides_a_secret_of_many_lines() {
     assert!(!text.contains("MIIE"), "{text}");
     assert!(text.contains("at start (https://h/a.js:1:2)"), "{text}");
 }
+
+// Covers: a secret shown because the text was cut before what gives it away,
+// and what came before shrank to a mask, so the cut's end is shown.
+// Owner: browser capture tools
+#[test]
+fn a_body_cut_inside_a_tag_hides_its_value() {
+    let limit = 2_000;
+    let tag = r#"<input value="hunter2" name="password">"#;
+    let page = |filler: usize| format!("token={} {tag} {}", "A".repeat(filler), "x ".repeat(limit));
+    // The cut falls on each place in the tag.
+    for end in 0..tag.len() {
+        let filler = 4 * limit - "token= ".len() - end;
+        let shown = redacted_for(&page(filler), limit, redact::text).text;
+        assert!(!shown.contains("hunter2"), "{end}: {shown}");
+    }
+}

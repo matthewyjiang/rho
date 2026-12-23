@@ -46,6 +46,7 @@ fn secrets_are_masked_in_every_shape() {
             "/go?next=https%3A%2F%2Fh%2F%3Ftoken%3Dabc&x=a%20b",
             "/go?next=‹M›&x=a%20b",
         ),
+        ("/go?next=path=code%3D4abc", "/go?next=‹M›"),
         // Forms.
         (
             "user=ann&password=p%40ss&remember=1",

@@ -6,9 +6,9 @@ use super::redact;
 use super::tabs::{answer, execution, OpenTab};
 use super::text::{self, one_line};
 use rho_browser::capture::{
-    whole_words, Console, Document, Entry, Frame, Level, Lost, Network, Origin, Place, Request,
-    RequestId, Source, Stacks, TabCapture, CONSOLE_BYTES, NETWORK_BYTES, REPLAY_LIMIT,
-    SOCKET_BYTES, TEXT_BYTES,
+    redacted_for, whole_words, Console, Document, Entry, Frame, Level, Lost, Network, Origin,
+    Place, Request, RequestId, Source, Stacks, TabCapture, CONSOLE_BYTES, NETWORK_BYTES,
+    REPLAY_LIMIT, SOCKET_BYTES, TEXT_BYTES,
 };
 use rho_sdk::tool::ToolError;
 
@@ -40,11 +40,6 @@ pub(super) struct NetworkFilter {
 
 /// How much of a reply is left for its last notes, such as where to read on.
 const NOTES_BYTES: usize = 1024;
-
-/// How many times what is shown of a long text is redacted before the cut:
-/// enough that the cut never falls where redaction saw only part of a text,
-/// and little enough that a huge one costs no more than a long one.
-const REDACTED: usize = 4;
 
 /// How long one message or URL may be in a list. The request or a narrower
 /// filter does not show more of a message, so it is as long as capture
@@ -344,8 +339,13 @@ fn stacks_text(stacks: &Stacks, limit: usize) -> String {
     let mut text = String::from(
         "Stacks of the exceptions and unhandled rejections in the documents the tab shows now:\n",
     );
-    let mut left = 0;
+    let mut left = stacks.dropped;
+    let mut is_full = false;
     for exception in &stacks.thrown {
+        if is_full {
+            left += 1;
+            continue;
+        }
         let details = &exception.exception_details;
         let description = details
             .exception
@@ -353,8 +353,7 @@ fn stacks_text(stacks: &Stacks, limit: usize) -> String {
             .and_then(|value| value.description.as_deref())
             .unwrap_or_default();
         // Redacted whole: a private key, for one, takes many lines.
-        let seen = whole_words(description, REDACTED * TEXT_BYTES);
-        let description = redact::text(&description[..seen]);
+        let description = redact::text(description);
         let mut lines = description.lines();
         let mut stack = format!(
             "{} {} {}",
@@ -376,7 +375,8 @@ fn stacks_text(stacks: &Stacks, limit: usize) -> String {
         for line in lines {
             stack.push_str(&format!("    {}\n", on_one_line(line.trim(), LISTED_URL)));
         }
-        if left > 0 || text.len() + stack.len() > limit {
+        if text.len() + stack.len() > limit {
+            is_full = true;
             left += 1;
         } else {
             text.push_str(&stack);
@@ -478,6 +478,9 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
             }
         } else {
             text.push_str("Response body: still arriving; read the request again.\n");
+            if capture.lost().lagged > 0 {
+                text.push_str("[Or it ended and rho missed that: events were lost in this tab. If this does not change, load the page again.]\n");
+            }
         }
     }
     text::fit(
@@ -541,12 +544,13 @@ fn push_body(
     }
     let whole = body.len();
     let fits = room.saturating_sub(NOTES_BYTES);
-    let seen = whole_words(&body, REDACTED * fits);
-    let mut lines = redact::text(&body[..seen])
+    let redacted = redacted_for(&body, fits, redact::text);
+    let mut lines = redacted
+        .text
         .lines()
         .map(|line| format!("  {}\n", one_line(line, usize::MAX)))
         .collect::<String>();
-    let cut = seen < whole || lines.len() > fits;
+    let cut = redacted.is_cut || lines.len() > fits;
     if cut {
         lines.truncate(whole_words(&lines, fits));
         lines.push('\n');
