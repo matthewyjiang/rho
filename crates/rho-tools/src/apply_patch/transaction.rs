@@ -330,7 +330,7 @@ async fn rewrite_current(
         rewrite_locked_file_tracked(
             &mut file,
             &display_path,
-            /*original*/ &live,
+            /*original*/ live.as_bytes(),
             /*updated*/ &updated,
             rewrite_fault.as_deref(),
         )
@@ -446,7 +446,7 @@ async fn apply_one<'a>(
                     .map(|()| TransactionEffects::change_only(change))
                     .map_err(|error| ApplyFailure::from_rewrite(error, display_path)),
                     route @ TextRoute::Host(_) => route
-                        .commit(target, display_path, old_content, new_content)
+                        .commit(target, display_path, old_content.as_bytes(), new_content)
                         .await
                         .map(|saved| TransactionEffects::change_only(change).saved(saved))
                         .map_err(|error| ApplyFailure::clean(commit_error(error, display_path))),
@@ -640,7 +640,7 @@ pub(super) async fn rollback_one(
                     .commit(
                         target,
                         display_path,
-                        saved.unwrap_or(new_content),
+                        saved.unwrap_or(new_content).as_bytes(),
                         old_content,
                     )
                     .await

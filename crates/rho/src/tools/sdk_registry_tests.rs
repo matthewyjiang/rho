@@ -723,3 +723,60 @@ fn auto_edit_tool_constructs_the_preferred_provider_format() {
     assert!(!tools.contains("edit"));
     assert!(!tools.contains("apply_patch"));
 }
+
+// Covers: a session that forgets what its agent saw of a file when it is
+// resumed or forked, so the agent's next `write` wipes out a change.
+// Owner: application tool registry.
+#[tokio::test]
+async fn resumed_and_forked_sessions_remember_the_files_they_saw() {
+    use rho_sdk::{ToolHost, ToolHostCall};
+
+    let root = tempfile::tempdir().unwrap();
+    let notes = root.path().join("notes.md");
+    std::fs::write(&notes, "one\n").unwrap();
+    let stored = crate::session::Session::create_in_root(root.path(), root.path()).unwrap();
+    let config = Config::default();
+    let tools = || {
+        AppToolSet::new(
+            &config,
+            RuntimeDiagnostics::new(&config),
+            ToolSetOptions::new(capabilities(&["read_file", "write"])),
+        )
+    };
+    let call = async |tools: &AppToolSet, name: &str, arguments| {
+        let mut host = ToolHost::builder()
+            .workspace(Workspace::new(root.path()).unwrap())
+            .workspace_policy(
+                ScopedWorkspacePolicy::new()
+                    .allow_read_paths()
+                    .allow_write_paths(),
+            );
+        for tool in tools.tools() {
+            host = host.tool_shared(Arc::clone(tool));
+        }
+        let host = host.build().unwrap();
+        host.invoke(ToolHostCall::new(name, arguments))
+            .await
+            .is_ok()
+    };
+    let write = json!({"path": "notes.md", "content": "agent\n"});
+
+    let first = tools();
+    first.bind_storage(Some(&stored));
+    let read = call(&first, "read_file", json!({"path": "notes.md"})).await;
+    std::fs::write(&notes, "mine\n").unwrap();
+    let resumed = tools();
+    resumed.bind_storage(Some(&stored));
+    let fork = tools();
+    fork.inherit_seen_files(&stored);
+
+    assert_eq!(
+        (
+            read,
+            call(&resumed, "write", write.clone()).await,
+            call(&fork, "write", write).await,
+            std::fs::read_to_string(&notes).unwrap(),
+        ),
+        (true, false, false, "mine\n".to_string())
+    );
+}

@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{read_text_window, scan_window_bytes, select_window, ScanError, CHUNK_SIZE};
+use crate::seen_files::{FileVersion, SeenFiles};
 
 fn numbered_log(lines: usize, pad: usize) -> String {
     let filler = "x".repeat(pad);
@@ -108,9 +109,33 @@ async fn numbered_disk_window_matches_split_view() {
     ];
     for (offset, limit) in cases {
         let expected = select_window(&text, offset, limit).unwrap();
-        let actual = read_text_window(&path, source_len, offset, limit)
+        let seen = SeenFiles::default();
+        let actual = read_text_window(&path, source_len, offset, limit, &seen)
             .await
             .unwrap();
-        assert_eq!(actual, expected, "offset={offset:?} limit={limit:?}");
+        assert_eq!(
+            (actual, seen.version(&path)),
+            (expected, Some(FileVersion::of(text.as_bytes()))),
+            "offset={offset:?} limit={limit:?}"
+        );
     }
+}
+
+// Covers: a large file that stopped being UTF-8 must be recorded whole, or
+// `write` keeps telling the agent to read what no read can show
+// Owner: text view window
+#[tokio::test]
+async fn disk_window_records_the_whole_file_after_invalid_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("log.txt");
+    let mut bytes = numbered_log(9_000, 40).into_bytes();
+    bytes[10] = 0xFF;
+    assert!(bytes.len() > CHUNK_SIZE);
+    std::fs::write(&path, &bytes).unwrap();
+
+    let seen = SeenFiles::default();
+    read_text_window(&path, bytes.len() as u64, Some(1), Some(4), &seen)
+        .await
+        .unwrap_err();
+    assert_eq!(seen.version(&path), Some(FileVersion::of(&bytes)));
 }

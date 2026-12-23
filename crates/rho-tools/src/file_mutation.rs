@@ -170,7 +170,7 @@ impl RewriteFailure {
 pub(crate) fn rewrite_locked_file(
     file: &mut std::fs::File,
     display_path: &str,
-    original: &str,
+    original: &[u8],
     updated: &str,
 ) -> Result<(), ToolError> {
     rewrite_locked_file_tracked(
@@ -187,14 +187,14 @@ pub(crate) fn rewrite_locked_file(
 pub(crate) fn rewrite_locked_file_tracked(
     file: &mut std::fs::File,
     display_path: &str,
-    original: &str,
+    original: &[u8],
     updated: &str,
     fault: Option<&dyn RewriteFaultInjector>,
 ) -> Result<(), RewriteFailure> {
     if let Err(failure) = rewrite(
         file,
         display_path,
-        updated,
+        updated.as_bytes(),
         RewriteAttempt::Replacement,
         fault,
     ) {
@@ -227,7 +227,7 @@ struct RewriteAttemptFailure {
 fn rewrite(
     file: &mut std::fs::File,
     display_path: &str,
-    contents: &str,
+    contents: &[u8],
     attempt: RewriteAttempt,
     fault: Option<&dyn RewriteFaultInjector>,
 ) -> Result<(), RewriteAttemptFailure> {
@@ -246,7 +246,7 @@ fn rewrite(
             mutated: true,
         });
     }
-    file.write_all(contents.as_bytes())
+    file.write_all(contents)
         .map_err(|error| RewriteAttemptFailure {
             error: ToolError::Message(format!("could not write {display_path}: {error}")),
             mutated: true,

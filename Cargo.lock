@@ -5091,7 +5091,7 @@ dependencies = [
 
 [[package]]
 name = "rho-agent-tools"
-version = "2.30.0"
+version = "2.31.0"
 dependencies = [
  "base64 0.23.1",
  "calamine",

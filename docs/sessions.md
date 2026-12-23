@@ -34,6 +34,7 @@ New sessions use one folder per session:
   web/             # web-access sidecar blobs for this session
   subagents/       # delegated run artifacts owned by this session
   recall/          # originals of tool results elided by compaction
+  seen-files.jsonl # which version of each file the agent last saw
 ```
 
 Rho still opens legacy flat transcripts directly:
