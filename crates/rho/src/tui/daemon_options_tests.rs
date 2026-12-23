@@ -3,7 +3,7 @@ use rho_protocol::{ModelChoice, ModelOptions, ModelRef};
 
 use rho_providers::model::favorites::CycleDirection;
 
-use super::{model_choice, next_choice, next_pinned_model};
+use super::{model_choice, next_choice, next_pinned_model, Entry};
 
 // Covers: a bare id shared by two providers must not silently select the
 // wrong provider; fully qualified choices work without any local catalog.
@@ -497,29 +497,29 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
 }
 
 // Covers: cycling the permission mode while `config.toml` is caught cut off
-// still offers Auto, whose classifier the finished file names, rather than
-// go from Allow edits to Bypass; so does one that keeps changing.
+// goes from Allow edits to Auto, whose classifier the finished file names,
+// not to Bypass. One that keeps changing leaves the mode alone and says so,
+// also when this screen knows of no classifier yet.
 // Owner: tui daemon session options
 #[test]
 fn cycling_the_mode_during_a_save_does_not_skip_auto() {
     use rho_protocol::PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
     const SAVED: &str = "[web_search]\nmode = \"off\"\n\n[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
-    for finishes in [true, false] {
+    for (finishes, next) in [(true, Some(Auto)), (false, None)] {
         let mut app = crate::tui::tests::test_app();
+        app.info.runtime.internal_agents.clear();
         let path = app
             .info
             .services
             .config_repository
             .configured_path()
             .unwrap();
-        std::fs::write(&path, SAVED).unwrap();
         let mut options = options_on("openai", "api-key");
         options.permission_mode = rho_protocol::PermissionModeOptions {
             current: AllowEdits,
             available: vec![Plan, Supervised, AllowEdits, Auto, Bypass],
         };
         app.daemon_options = Some(options);
-        assert!(app.refresh_permission_classifier_models());
 
         std::fs::write(&path, "").unwrap();
         let mut lines = 0;
@@ -531,11 +531,15 @@ fn cycling_the_mode_during_a_save_does_not_skip_auto() {
                 std::fs::write(&path, SAVED).unwrap();
             }
         });
-        let offered = app.permission_choices().unwrap().available;
+        let offered = app.permission_choices();
         assert_eq!(
-            next_choice(AllowEdits, &offered),
-            Some(Auto),
+            offered.and_then(|modes| next_choice(AllowEdits, &modes.available)),
+            next,
             "the save finishes: {finishes}"
+        );
+        assert_eq!(
+            matches!(app.history.last(), Some(Entry::Error(_))),
+            !finishes
         );
     }
 }

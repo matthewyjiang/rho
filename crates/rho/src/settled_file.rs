@@ -3,8 +3,9 @@
 //! An editor, a shell's `>`, and `std::fs::write` empty a file before they
 //! fill it. What rho reads in between can be empty, or cut off and still
 //! valid TOML, with every later setting at its default: a permission mode of
-//! Bypass, another credential store. So text rho has not used before counts
-//! only once the file has stayed the same for [`QUIET`]. A file that keeps
+//! Bypass, another credential store. So a file that changed since rho last
+//! read it counts only once it has stayed the same for [`QUIET`], or
+//! [`QUIET_WITHOUT_MODE`] when it lost its permission mode. A file that keeps
 //! changing past the wait is an error, never settings.
 //!
 //! A file unchanged since rho read it costs one read, and so does one whose
@@ -14,8 +15,10 @@
 //! say.
 //!
 //! What this cannot catch: a program that stops for longer than the wait
-//! with a file on disk that loads, and, for a process that has not read the
-//! file before, a cut-off file whose times wrongly say it is old.
+//! with a file on disk that loads, and a cut-off file whose times wrongly say
+//! it is old, unless it lost something since the last read. A process that
+//! has not read the file before cannot tell that a mode is gone, so it waits
+//! only [`QUIET`].
 
 use std::{
     collections::HashMap,
@@ -32,8 +35,9 @@ use crate::config::{permission_mode_in, FileMode};
 /// `std::fs::write` on an idle and on an overloaded machine, was 65 ms.
 const QUIET: Duration = Duration::from_millis(250);
 
-/// [`QUIET`] for a file that lost the permission mode it set, which leaves
-/// new sessions in Bypass, unless it was last written longer ago than this.
+/// The quiet time of a file that lost its stricter permission mode, which
+/// would leave new sessions in Bypass. A file last written longer ago than
+/// this waits only [`QUIET`].
 const QUIET_WITHOUT_MODE: Duration = Duration::from_secs(2);
 
 /// How much longer than its quiet time a file that keeps changing is waited
@@ -43,19 +47,17 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// How often a waiting read looks at the file.
 const STEP: Duration = Duration::from_millis(50);
 
-/// Text of a settings file that counts.
+/// The last look at a settings file whose text counted.
 #[derive(Default)]
 struct Settled {
-    /// `None` for a file that was not there.
-    text: Option<Vec<u8>>,
-    /// When it last changed, as [`Look::changed`].
-    changed: Option<SystemTime>,
+    look: Look,
     /// Whether the last text that parsed set a permission mode stricter
     /// than the default.
     restricted: bool,
 }
 
 /// What one look at a file found.
+#[derive(Clone, Default)]
 struct Look {
     /// `None` when no file is there.
     text: Option<Vec<u8>>,
@@ -102,7 +104,7 @@ impl<'a> Reading<'a> {
         let look = Look::at(path)?;
         let settled = settled();
         let last = settled.get(path);
-        let waits = !last.is_some_and(|last| look.found_the_same_as(&last.text, last.changed))
+        let waits = !last.is_some_and(|last| look.found_the_same_as(&last.look))
             && (look.changed_within(QUIET) || last.is_some_and(|last| look.lost_some_of(last)));
         Ok(Self {
             path,
@@ -132,7 +134,7 @@ impl<'a> Reading<'a> {
     fn look_again(&mut self) -> io::Result<()> {
         self.waited += STEP;
         let next = Look::at(self.path)?;
-        if next.found_the_same_as(&self.look.text, self.look.changed) {
+        if next.found_the_same_as(&self.look) {
             self.same_for += STEP;
         } else {
             self.same_for = Duration::ZERO;
@@ -202,17 +204,16 @@ impl Look {
         }
     }
 
-    /// Whether nobody wrote the file since it held `text` and had last
-    /// changed at `changed`: a save that empties it may pass through text it
-    /// held before. Other files may come and go in the directory of one that
-    /// is not there.
-    fn found_the_same_as(&self, text: &Option<Vec<u8>>, changed: Option<SystemTime>) -> bool {
-        self.text == *text && (self.text.is_none() || self.changed == changed)
+    /// Whether nobody wrote the file between the looks: a save that empties
+    /// it may pass through text it held before. Other files may come and go
+    /// in the directory of one that is not there.
+    fn found_the_same_as(&self, other: &Self) -> bool {
+        self.text == other.text && (self.text.is_none() || self.changed == other.changed)
     }
 
     fn lost_some_of(&self, last: &Settled) -> bool {
         let len = |text: &Option<Vec<u8>>| text.as_ref().map_or(0, Vec::len);
-        len(&self.text) < len(&last.text) || self.lost_the_mode_of(last)
+        len(&self.text) < len(&last.look.text) || self.lost_the_mode_of(last)
     }
 
     fn lost_the_mode_of(&self, last: &Settled) -> bool {
@@ -289,8 +290,7 @@ fn remember(path: &Path, look: &Look) {
         // Never used, so it lifts no restriction.
         Some(FileMode::Unreadable) => last.restricted,
     };
-    last.text = look.text.clone();
-    last.changed = look.changed;
+    last.look = look.clone();
 }
 
 #[cfg(not(test))]

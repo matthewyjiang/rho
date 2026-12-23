@@ -75,7 +75,7 @@ fn reconcile_applies_pending_startup_demote() {
 
 // Covers: the Supervised fallback of Auto without a classifier reports a
 // config it cannot save, as while someone else keeps saving it, rather than
-// close the terminal.
+// close the terminal, and still asks the session for Supervised.
 // Owner: permission mode startup gate
 #[test]
 fn a_demote_that_cannot_be_saved_keeps_the_terminal_open() {
@@ -98,5 +98,12 @@ fn a_demote_that_cannot_be_saved_keeps_the_terminal_open() {
 
     app.reconcile_auto_classifier_gate().unwrap();
 
-    assert!(!app.pending_auto_classifier_demote);
+    let errors = app
+        .history
+        .entries()
+        .iter()
+        .filter(|entry| matches!(entry, super::super::Entry::Error(_)))
+        .count();
+    // The failed save, and the change the ended test session refuses.
+    assert_eq!(errors, 2);
 }

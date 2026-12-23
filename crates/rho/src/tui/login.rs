@@ -141,6 +141,7 @@ impl App {
         if invocation.args.is_empty() {
             let claude_signed_in = Self::claude_signed_in().await;
             let Some(config) = self.config_or_error() else {
+                self.set_status("logout failed");
                 return Ok(());
             };
             match provider_picker::logout_provider_picker(

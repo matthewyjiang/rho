@@ -563,6 +563,8 @@ impl App {
 
     /// Only Rho's own loop gates Auto on the saved classifier. Keep restricted
     /// offers intact: a full native list can be missing only Auto for this reason.
+    /// `None`, with an error shown, while the config is still being saved:
+    /// without Auto, the mode after Allow edits would be Bypass.
     fn permission_choices(&mut self) -> Option<rho_protocol::PermissionModeOptions> {
         let options = self.daemon_options.as_ref()?;
         let mut modes = options.permission_mode.clone();
@@ -570,7 +572,15 @@ impl App {
             && modes.current != rho_protocol::PermissionMode::Auto
         {
             let auto = rho_protocol::PermissionMode::Auto;
-            if !self.refresh_permission_classifier_models() {
+            if let Err(error) = self.load_permission_classifier_models() {
+                if crate::settled_file::is_still_saving(&error) {
+                    self.insert_entry(&Entry::Error(format!(
+                        "could not change the permission mode: {error:#}"
+                    )));
+                    return None;
+                }
+            }
+            if !self.permission_classifier_model_configured() {
                 modes.available.retain(|mode| *mode != auto);
             } else if PermissionMode::ALL.iter().all(|mode| {
                 modes.available.contains(&(*mode).into()) || *mode == PermissionMode::Auto

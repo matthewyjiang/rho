@@ -32,17 +32,26 @@ impl App {
     /// an editor), as the session reads them for a mode change, and says
     /// whether a classifier model is set. This screen's copy of the config
     /// learns only of its own pickers' picks otherwise; a file that does not
-    /// load leaves it as it was. Waits out a save under way: a cut-off file
-    /// names no classifier, and cycling the mode would then skip Auto and
-    /// land on Bypass.
+    /// load leaves it as it was.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
-        if let Ok(saved) = self.info.services.config_repository.load() {
-            crate::config::take_permission_classifier_models(
-                &mut self.info.runtime.internal_agents,
-                &saved,
-            );
-        }
+        // Whoever must tell an unread file from no classifier loads it.
+        let _ = self.load_permission_classifier_models();
         self.permission_classifier_model_configured()
+    }
+
+    /// [`Self::refresh_permission_classifier_models`], or why the config
+    /// does not load. Waits out a save under way.
+    pub(super) fn load_permission_classifier_models(&mut self) -> anyhow::Result<()> {
+        let path = self.info.services.config_repository.configured_path()?;
+        let (saved, warnings) = crate::config::Config::load_with_warnings(&path)?;
+        for warning in warnings {
+            tracing::warn!(path = %path.display(), "{}", warning.message());
+        }
+        crate::config::take_permission_classifier_models(
+            &mut self.info.runtime.internal_agents,
+            &saved,
+        );
+        Ok(())
     }
 
     pub(super) fn permission_classifier_model_configured(&self) -> bool {

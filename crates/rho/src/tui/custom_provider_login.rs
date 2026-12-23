@@ -296,7 +296,7 @@ impl App {
         value: String,
         error: anyhow::Error,
     ) -> anyhow::Result<()> {
-        self.insert_entry(&Entry::Error(error.to_string()));
+        self.insert_entry(&Entry::Error(format!("{error:#}")));
         self.edit_custom_host_step(step, value, "login failed");
         Ok(())
     }
