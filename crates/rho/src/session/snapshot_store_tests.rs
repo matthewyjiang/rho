@@ -386,15 +386,17 @@ fn keyed_display_rows_load_with_their_keys() {
 
 // Covers: what results showed that the model did not get loads on the rows
 // of their own calls, whether saved with the result or by a later node, and
-// though a later call reused the id; no message the model gets holds it.
+// though calls after it reused the id, one of them interrupted; no message
+// the model gets holds it.
 // Owner: session persistence
 #[test]
 fn saved_outputs_load_on_their_calls_results() {
     let (_root, _cwd, session) = create_session();
     let result = |id: &str, text: &str| Message::ToolResult(ToolResult::succeeded(id, text).into());
-    let output = |call: &str, diff: &str| {
+    let output = |call: &str, newer: usize, diff: &str| {
         Arc::new(ShownOutput {
             call: call.into(),
+            newer,
             diff: Some(diff.into()),
             script_calls: None,
         })
@@ -402,14 +404,20 @@ fn saved_outputs_load_on_their_calls_results() {
     let mut history = Vec::new();
     for (revision, (rows, outputs)) in [
         (
-            vec![result("a", "1"), result("b", "2")],
-            vec![output("a", "a1")],
+            vec![result("a", "1"), result("b", "2"), result("a", "3")],
+            vec![output("a", 1, "a1")],
         ),
         (
             vec![Message::assistant_text("next")],
-            vec![output("b", "b1")],
+            vec![output("b", 0, "b1")],
         ),
-        (vec![result("a", "3")], vec![output("a", "a2")]),
+        (
+            vec![
+                result("a", "4"),
+                Message::ToolResult(ToolResult::interrupted("a").into()),
+            ],
+            vec![output("a", 0, "a3")],
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -435,7 +443,10 @@ fn saved_outputs_load_on_their_calls_results() {
         .map(|row| row.output.and_then(|output| output.diff.clone()))
         .collect();
     let diff = |text: &str| Some(text.to_owned());
-    assert_eq!(diffs, vec![diff("a1"), diff("b1"), None, diff("a2")]);
+    assert_eq!(
+        diffs,
+        vec![diff("a1"), diff("b1"), None, None, diff("a3"), None]
+    );
     let leaf = tree.active_leaf_id().unwrap();
     assert_eq!(session.history_for_node(leaf).unwrap(), history);
 }

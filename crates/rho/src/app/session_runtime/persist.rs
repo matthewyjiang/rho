@@ -43,7 +43,7 @@ use super::{
     events::{InsertedMessage, TurnKeys},
     left_out::LeftOut,
     saved_settings::SettingsRecord,
-    shown_outputs::UnsavedOutputs,
+    shown_outputs::{FinishedCall, UnsavedOutputs},
     subagent_links::linked_subagents,
     PromptScope, SessionRuntime, StartedSessions,
 };
@@ -51,7 +51,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{active_prompt::ActivePrompt, subagent_manager::SubagentManager},
     session::{
-        tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, ShownOutput, TurnEnd},
+        tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
         Session as StoredSession, SessionPersistence, SessionProvenance,
     },
     tools::todo::TodoState,
@@ -494,10 +494,10 @@ impl TurnCheckpoint {
             .push_back((Message::BoundaryInput(input.blocks().into()), shown));
     }
 
-    /// Records what a finished call's result showed that the model did not
-    /// get, for the next save to write.
-    pub(super) fn record_output(&self, output: ShownOutput) {
-        self.0.lock_display().outputs.record(output);
+    /// Records a finished call, for a save to write what it showed that the
+    /// model did not get.
+    pub(super) fn record_finished(&self, finished: FinishedCall) {
+        self.0.lock_display().outputs.record(finished);
     }
 }
 

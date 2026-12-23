@@ -10,6 +10,7 @@ use rho_protocol::display::{
 use serde_json::Value;
 
 use super::format::string_arg;
+use crate::tools::code_mode::script_calls;
 
 /// Starlark is Python-shaped, and the bundled syntax set has no Starlark grammar.
 const SCRIPT_LANGUAGE: &str = "python";
@@ -61,9 +62,7 @@ pub(super) fn finished_card(
     ok: bool,
     data: Option<&Value>,
 ) -> ToolCard {
-    let calls = data
-        .and_then(|data| data.get("calls"))
-        .and_then(Value::as_u64);
+    let calls = data.and_then(script_calls);
     let primary = match calls {
         None | Some(0) => None,
         Some(1) => Some("1 call".into()),

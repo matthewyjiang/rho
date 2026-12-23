@@ -36,7 +36,7 @@ New sessions use one folder per session:
   recall/          # originals of tool results elided by compaction
 ```
 
-The transcript keeps the diff of each file change and how many tools each `codemode` script called, so a resumed session shows the same tool cards. They are never sent to a model. A diff holds the changed lines as they are, so a secret written to a file is in the transcript too; values given through [`request_secret`](/tools-workspace#secrets) are masked. Older Rho versions open these sessions without the diffs and leave them in the file.
+The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. They are never sent to a model. A diff holds the changed lines as they are, so a secret written to a file is in the transcript too; a one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without the diffs and leave them in the file.
 
 Rho still opens legacy flat transcripts directly:
 

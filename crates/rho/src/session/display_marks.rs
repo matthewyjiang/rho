@@ -6,7 +6,7 @@ use rho_protocol::MessageOrigin;
 use rho_providers::model::Message;
 use serde::{Deserialize, Serialize};
 
-use super::persistence::StoredDisplayMessage;
+use super::{persistence::StoredDisplayMessage, tree::DisplayRowOrigin};
 
 /// The key a live turn showed a display row's messages under, saved with
 /// the row so its replay gives them the same ids (`session_events`). Opaque
@@ -57,7 +57,7 @@ pub(crate) type DisplaySubagents = Vec<(usize, SubagentLink)>;
 pub(crate) type DisplayOrigins = Vec<(usize, MessageOrigin)>;
 
 /// What a save marks some of the display rows it adds with, by their place
-/// among them.
+/// among them, and what it adds to results it or an earlier save wrote.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DisplayMarks {
     /// The key each row a live turn showed under one has.
@@ -70,13 +70,17 @@ pub(crate) struct DisplayMarks {
     pub(crate) outputs: DisplayOutputs,
 }
 
-/// What call `call`'s result showed a person that the model did not get, so
-/// a replay draws the card the live turn did. It lives beside the display
+/// What a result of call `call` showed a person that the model did not get,
+/// so a replay draws the card the live turn did. It lives beside the display
 /// rows, never in a message, so no request, compaction, export or search
 /// reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ShownOutput {
     pub(crate) call: String,
+    /// How many of the call id's results, through the node that holds this,
+    /// are newer than the one it is of: some providers reuse ids.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) newer: usize,
     /// The unified diff of the files the call changed, whose lines a card
     /// counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,32 +90,43 @@ pub(crate) struct ShownOutput {
     pub(crate) script_calls: Option<u64>,
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 /// The [`ShownOutput`]s a save adds, in the order their calls finished. Each
 /// names its call rather than a row: a step can save a result before the
 /// session has seen the call finish, which leaves its output to a later
 /// save.
 pub(crate) type DisplayOutputs = Vec<Arc<ShownOutput>>;
 
-/// Gives each of `outputs`, which one node saved, to the latest of `rows`,
-/// those through that node, that is a result of its call and has none yet.
-/// Newest first, so calls that reused an id each get their own.
-pub(super) fn attach_outputs<'r>(
-    rows: impl DoubleEndedIterator<Item = &'r mut StoredDisplayMessage>,
+/// The call `message` is a result of, as [`ShownOutput::newer`] counts them:
+/// `None` for an interrupted call's too, which never finished.
+pub(crate) fn finished_call(message: &Message) -> Option<&str> {
+    match message {
+        Message::ToolResult(result) if !result.is_interrupted() => Some(&result.id),
+        _ => None,
+    }
+}
+
+/// Gives each of `outputs`, which one node saved, to its result among
+/// `rows`, those of its branch through that node.
+pub(super) fn attach_outputs(
+    rows: &mut [(DisplayRowOrigin, StoredDisplayMessage)],
     outputs: &DisplayOutputs,
 ) {
-    let mut unplaced: Vec<_> = outputs.iter().collect();
-    for row in rows.rev() {
-        if unplaced.is_empty() {
-            return;
-        }
-        let Message::ToolResult(result) = &row.message else {
-            continue;
-        };
-        if row.output.is_some() {
-            continue;
-        }
-        if let Some(at) = unplaced.iter().rposition(|output| output.call == result.id) {
-            row.output = Some(Arc::clone(unplaced.remove(at)));
+    for output in outputs {
+        let result = rows
+            .iter_mut()
+            .rev()
+            .map(|(_, row)| row)
+            .filter(|row| finished_call(&row.message) == Some(&output.call))
+            .nth(output.newer);
+        match result {
+            Some(row) => row.output = Some(Arc::clone(output)),
+            // Written by something other than a save; the card replays
+            // without it.
+            None => tracing::warn!(call = output.call, "display output names no saved result"),
         }
     }
 }

@@ -273,7 +273,9 @@ pub(crate) struct StoredDisplayMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
     /// What the row, a tool result, showed that the model did not get
-    /// (`SessionNode::display_outputs`).
+    /// (`SessionNode::display_outputs`). Only
+    /// `SessionTree::projected_display_rows` fills it: a later node may hold
+    /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
 }

@@ -20,8 +20,8 @@ pub(crate) use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 
 use super::display_marks::attach_outputs;
 pub(crate) use super::display_marks::{
-    DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents, MessageKey,
-    ShownOutput, SubagentLink,
+    finished_call, DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents,
+    MessageKey, ShownOutput, SubagentLink,
 };
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{
@@ -568,10 +568,7 @@ impl SessionTree {
                     .enumerate()
                     .map(|(row, message)| (origin(row), message.clone())),
             );
-            attach_outputs(
-                display.iter_mut().map(|(_, row)| row),
-                &node.record.display_outputs,
-            );
+            attach_outputs(&mut display, &node.record.display_outputs);
             if node.kind() == SessionNodeKind::Compaction {
                 let row = match node.compaction_facts() {
                     Some(facts) => match &facts.handoff {

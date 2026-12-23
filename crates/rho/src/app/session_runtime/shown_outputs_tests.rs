@@ -6,13 +6,12 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{ShownOutputs, UnsavedOutputs};
-use crate::session::tree::ShownOutput;
+use super::{FinishedCall, FinishedCalls, UnsavedOutputs};
 
-fn diff(call: &str) -> ShownOutput {
-    ShownOutput {
+fn finished(call: &str, diff: Option<&str>) -> FinishedCall {
+    FinishedCall {
         call: call.into(),
-        diff: Some(format!("diff of {call}")),
+        diff: diff.map(str::to_owned),
         script_calls: None,
     }
 }
@@ -21,34 +20,86 @@ fn result(call: &str) -> Message {
     Message::ToolResult(ToolResult::succeeded(call, "done").into())
 }
 
-// Covers: a save writes a call's output once, with its result or in a later
-// save when the run saved the result first; an output whose result a save
-// held back waits for it, so no other row can take it.
+// Covers: a save writes what a call showed once, with its result or in a
+// later save when the run saved the result first, never before the result,
+// as when a step holds it back, and names which of the results under a
+// reused id it is of; an interrupted call's result, whose call never
+// finished, is none of them.
 // Owner: session runtime turn persistence
 #[test]
 fn an_output_is_written_once_and_never_before_its_result() {
-    let mut unsaved = UnsavedOutputs::default();
-    let mut written = Vec::new();
-    for (recorded, rows) in [
-        (vec!["with"], vec![result("with"), result("saved-first")]),
-        (vec!["saved-first", "held-back"], vec![]),
-        (vec![], vec![result("held-back")]),
-        (vec!["never-saved"], vec![result("other")]),
-    ] {
-        for call in recorded {
-            unsaved.record(diff(call));
-        }
-        written.push(unsaved.of(&rows));
-        unsaved.mark_written(&rows);
-    }
-    let calls: Vec<Vec<_>> = written
-        .iter()
-        .map(|outputs| outputs.iter().map(|output| output.call.as_str()).collect())
-        .collect();
-    assert_eq!(
-        calls,
-        [vec!["with"], vec!["saved-first"], vec!["held-back"], vec![]]
+    let interrupted = || Message::ToolResult(ToolResult::interrupted("x").into());
+    // Per case, each save's calls finished since the last, the rows it adds,
+    // and the outputs it writes, as the diff and how many results are newer.
+    type Save<'a> = (
+        Vec<(&'a str, Option<&'a str>)>,
+        Vec<Message>,
+        Vec<(&'a str, usize)>,
     );
+    let cases: [(&str, Vec<Save>); 5] = [
+        (
+            "with its result, or after it",
+            vec![
+                (
+                    vec![("x", Some("a"))],
+                    vec![result("x"), result("y")],
+                    vec![("a", 0)],
+                ),
+                (vec![("y", Some("b"))], vec![], vec![("b", 0)]),
+                (vec![], vec![result("z")], vec![]),
+            ],
+        ),
+        (
+            "held back under a reused id",
+            vec![
+                (vec![("x", Some("a"))], vec![result("x")], vec![("a", 0)]),
+                (vec![("x", Some("b"))], vec![], vec![]),
+                (vec![], vec![result("x")], vec![("b", 0)]),
+            ],
+        ),
+        (
+            "a later call of its id showed nothing more",
+            vec![(
+                vec![("x", Some("a")), ("x", None)],
+                vec![result("x"), result("x")],
+                vec![("a", 1)],
+            )],
+        ),
+        (
+            "late, with a newer result of its id",
+            vec![
+                (vec![], vec![result("x")], vec![]),
+                (
+                    vec![("x", Some("a")), ("x", Some("b"))],
+                    vec![result("x")],
+                    vec![("a", 1), ("b", 0)],
+                ),
+            ],
+        ),
+        (
+            "after an interrupted call of its id",
+            vec![(
+                vec![("x", Some("a"))],
+                vec![interrupted(), result("x")],
+                vec![("a", 0)],
+            )],
+        ),
+    ];
+    for (case, saves) in cases {
+        let mut unsaved = UnsavedOutputs::default();
+        for (calls, rows, expected) in saves {
+            for (call, diff) in calls {
+                unsaved.record(finished(call, diff));
+            }
+            let written = unsaved.of(&rows);
+            unsaved.mark_written(&rows);
+            let written: Vec<_> = written
+                .iter()
+                .map(|output| (output.diff.as_deref().unwrap(), output.newer))
+                .collect();
+            assert_eq!(written, expected, "{case}");
+        }
+    }
 }
 
 // Covers: what a finished call showed is its diff and, for a script alone,
@@ -58,7 +109,7 @@ fn an_output_is_written_once_and_never_before_its_result() {
 fn only_a_scripts_call_count_is_taken() {
     let id = ToolCallId::from_string("call").unwrap();
     let shown = |name: &str, output: ToolOutput| {
-        let mut outputs = ShownOutputs::default();
+        let mut outputs = FinishedCalls::default();
         let started = outputs.finished_by(&RunEvent::ToolStarted {
             call_id: id.clone(),
             name: name.into(),
@@ -73,7 +124,7 @@ fn only_a_scripts_call_count_is_taken() {
     };
     let counted = || ToolOutput::text("done").with_structured_content(json!({"calls": 3}));
     let output = |diff: Option<&str>, script_calls| {
-        Some(ShownOutput {
+        Some(FinishedCall {
             call: "call".into(),
             diff: diff.map(str::to_owned),
             script_calls,
@@ -88,6 +139,10 @@ fn only_a_scripts_call_count_is_taken() {
                 counted().metadata(ToolMetadata::default().diff("+a"))
             ),
         ],
-        [output(None, Some(3)), None, output(Some("+a"), None)]
+        [
+            output(None, Some(3)),
+            output(None, None),
+            output(Some("+a"), None)
+        ]
     );
 }

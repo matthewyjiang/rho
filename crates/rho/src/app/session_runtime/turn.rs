@@ -20,8 +20,8 @@ use super::{
     origin_stamp::stamp_origin,
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
-    pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
-    shown_outputs::ShownOutputs,
+    pump::{pump, ApprovalSource, EventSource, PumpSources, TurnRecorder},
+    shown_outputs::FinishedCalls,
     PromptScope, SessionRuntime,
 };
 use crate::app::background_delivery::BackgroundSources;
@@ -309,9 +309,9 @@ impl SessionRuntime {
                 approvals: ApprovalSource::Receiver(approval_receiver.as_mut()),
                 plan_approvals: plan_approvals.as_mut(),
                 secret_asks: secret_asks.as_mut(),
-                displays: Some(AppliedDisplays {
+                recorder: Some(TurnRecorder {
                     offered: displays,
-                    outputs: ShownOutputs::default(),
+                    calls: FinishedCalls::default(),
                     checkpoint,
                 }),
                 hooks: self.built.runtime.hooks(),

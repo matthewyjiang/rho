@@ -2,29 +2,37 @@
 //! from the run's events so a save keeps it with their results.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap},
     sync::Arc,
 };
 
 use rho_sdk::{model::Message, RunEvent, ToolCallId};
 
 use crate::{
-    session::tree::{DisplayOutputs, ShownOutput},
-    tools::code_mode::CODEMODE_TOOL_NAME,
+    session::tree::{finished_call, DisplayOutputs, ShownOutput},
+    tools::code_mode::{script_calls, CODEMODE_TOOL_NAME},
 };
 
-/// The calls of one turn whose output needs more than their finish says.
+/// A call that finished, and what it showed that the model did not get.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FinishedCall {
+    call: String,
+    diff: Option<String>,
+    script_calls: Option<u64>,
+}
+
+/// Reads a turn's finished calls from its run's events.
 #[derive(Default)]
-pub(super) struct ShownOutputs {
+pub(super) struct FinishedCalls {
     /// `codemode` calls still running.
     scripts: BTreeSet<ToolCallId>,
 }
 
-impl ShownOutputs {
-    /// What the call `event` finishes showed besides its result, if it
-    /// showed more. Takes every event of the run, in order. Its text went
-    /// through the session's secret filter before the event did.
-    pub(super) fn finished_by(&mut self, event: &RunEvent) -> Option<ShownOutput> {
+impl FinishedCalls {
+    /// The call `event` finishes, if it finishes one. Takes every event of
+    /// the run, in order. Its text went through the session's secret filter
+    /// before the event did.
+    pub(super) fn finished_by(&mut self, event: &RunEvent) -> Option<FinishedCall> {
         match event {
             RunEvent::ToolStarted { call_id, name, .. } if name == CODEMODE_TOOL_NAME => {
                 self.scripts.insert(call_id.clone());
@@ -32,16 +40,15 @@ impl ShownOutputs {
             }
             RunEvent::ToolFinished { call_id, result } => {
                 let is_script = self.scripts.remove(call_id);
-                let output = result.output()?;
-                let diff = output.presentation().unified_diff().map(str::to_owned);
-                let script_calls = output
-                    .structured_content()
-                    .filter(|_| is_script)
-                    .and_then(|data| data.get("calls")?.as_u64());
-                (diff.is_some() || script_calls.is_some()).then(|| ShownOutput {
+                let output = result.output();
+                Some(FinishedCall {
                     call: call_id.to_string(),
-                    diff,
-                    script_calls,
+                    diff: output
+                        .and_then(|output| output.presentation().unified_diff())
+                        .map(str::to_owned),
+                    script_calls: output
+                        .filter(|_| is_script)
+                        .and_then(|output| script_calls(output.structured_content()?)),
                 })
             }
             _ => None,
@@ -49,48 +56,63 @@ impl ShownOutputs {
     }
 }
 
-/// The outputs a turn's saves have yet to write. A save writes one with its
-/// call's result, or after it: the run can save the result before the pump
-/// has seen the call finish. Never before it, as when a step holds the
-/// result back; and one whose result no save wrote is not saved at all.
+/// What a turn's finished calls showed and its saves have yet to write. A
+/// save writes a call's with its result, or after it: the run can save the
+/// result before the pump has seen the call finish. Never before it, as when
+/// a step holds the result back; and what no save wrote a result for is not
+/// saved at all.
+///
+/// Some providers reuse a call id in every response, so a finish and a
+/// result belong together by their place among those of their id.
 #[derive(Debug, Default)]
 pub(super) struct UnsavedOutputs {
-    outputs: DisplayOutputs,
-    /// The calls whose results the turn's saves wrote.
-    results: HashSet<String>,
+    /// How many calls of each id finished.
+    finished: HashMap<String, usize>,
+    /// How many of their results the turn's saves wrote.
+    written: HashMap<String, usize>,
+    /// The finished calls that showed more than their result, each with its
+    /// place among those of its id, from 1.
+    unsaved: Vec<(usize, FinishedCall)>,
 }
 
 impl UnsavedOutputs {
-    pub(super) fn record(&mut self, output: ShownOutput) {
-        self.outputs.push(Arc::new(output));
+    pub(super) fn record(&mut self, finished: FinishedCall) {
+        let place = self.finished.entry(finished.call.clone()).or_default();
+        *place += 1;
+        if finished.diff.is_some() || finished.script_calls.is_some() {
+            self.unsaved.push((*place, finished));
+        }
     }
 
     /// The outputs a save that adds `rows` writes.
     pub(super) fn of(&self, rows: &[Message]) -> DisplayOutputs {
-        let added: HashSet<_> = result_calls(rows).collect();
-        self.outputs
+        self.unsaved
             .iter()
-            .filter(|output| {
-                added.contains(output.call.as_str()) || self.results.contains(&output.call)
+            .filter_map(|(place, finished)| {
+                let added = rows
+                    .iter()
+                    .filter(|row| finished_call(row) == Some(&finished.call))
+                    .count();
+                let written = self.written.get(&finished.call).copied().unwrap_or(0) + added;
+                Some(Arc::new(ShownOutput {
+                    call: finished.call.clone(),
+                    newer: written.checked_sub(*place)?,
+                    diff: finished.diff.clone(),
+                    script_calls: finished.script_calls,
+                }))
             })
-            .cloned()
             .collect()
     }
 
     /// Records that a save wrote `rows`, with the outputs [`Self::of`] them.
     pub(super) fn mark_written(&mut self, rows: &[Message]) {
-        self.results.extend(result_calls(rows).map(str::to_owned));
-        self.outputs
-            .retain(|output| !self.results.contains(&output.call));
+        for call in rows.iter().filter_map(finished_call) {
+            *self.written.entry(call.to_owned()).or_default() += 1;
+        }
+        let written = &self.written;
+        self.unsaved
+            .retain(|(place, finished)| written.get(&finished.call).is_none_or(|n| n < place));
     }
-}
-
-/// The calls whose results are among `rows`.
-fn result_calls(rows: &[Message]) -> impl Iterator<Item = &str> {
-    rows.iter().filter_map(|row| match row {
-        Message::ToolResult(result) => Some(result.id.as_str()),
-        _ => None,
-    })
 }
 
 #[cfg(test)]

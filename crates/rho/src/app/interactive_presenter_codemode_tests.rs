@@ -69,6 +69,7 @@ fn finished_card_is_the_script() {
 
     let saved = ShownOutput {
         call: call.id.clone(),
+        newer: 0,
         diff: None,
         script_calls: Some(3),
     };
