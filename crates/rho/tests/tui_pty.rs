@@ -1355,6 +1355,13 @@ fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
 }
 
+// Covers: tool cards show stderr, plain text and true search counts.
+// Owner: interactive TUI
+#[test]
+fn tool_card_output() {
+    assert_pass("tool_card_output");
+}
+
 // Covers: hovering a collapsed tool card lifts its text and reverts on exit,
 // and click-to-expand still works through the shared hit-test path.
 // Owner: interactive TUI

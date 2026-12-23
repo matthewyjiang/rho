@@ -11,6 +11,7 @@ fn escape_aware_inline_spans() {
     let bold = Theme::markdown_bold();
     let code = Theme::markdown_inline_code();
     let link = Theme::markdown_link();
+    let struck = |style: Style| style.add_modifier(Modifier::CROSSED_OUT);
     for (source, expected) in [
         (r"\_literal\_", vec![("_literal_", plain)]),
         (r"\\*styled*", vec![(r"\", plain), ("styled", italic)]),
@@ -42,6 +43,22 @@ fn escape_aware_inline_spans() {
                 ("target", link),
             ],
         ),
+        (
+            "a ~~b **c** `d`~~ ~5",
+            vec![
+                ("a ", plain),
+                ("b ", struck(plain)),
+                ("c", struck(bold)),
+                (" ", struck(plain)),
+                ("d", struck(code)),
+                (" ~5", plain),
+            ],
+        ),
+        (r"\~~a~~ b~~", vec![("~~a~~ b~~", plain)]),
+        (
+            "`~~a~~` ~~ b ~~",
+            vec![("~~a~~", code), (" ~~ b ~~", plain)],
+        ),
         (r"\a \é \! \\", vec![("\\a \\é ! \\", plain)]),
     ] {
         let actual: Vec<_> =
@@ -58,7 +75,7 @@ fn escape_aware_inline_spans() {
 }
 
 #[test]
-fn escaped_openers_do_not_hold_streamed_prose() {
+fn only_open_markers_hold_streamed_prose() {
     for (source, stable) in [
         (r"text \*open", r"text \*open"),
         (r"text \_open", r"text \_open"),
@@ -73,6 +90,10 @@ fn escaped_openers_do_not_hold_streamed_prose() {
         (r"\***bold", r"\*"),
         (r"text `code\` tail", r"text `code\` tail"),
         (r"text [a](b\)c", "text "),
+        ("text ~", "text "),
+        ("text ~~open ~", "text "),
+        ("text ~~done~~", "text ~~done~~"),
+        ("text ~5", "text ~5"),
         (r"text \", "text "),
         (r"text \\", r"text \\"),
     ] {

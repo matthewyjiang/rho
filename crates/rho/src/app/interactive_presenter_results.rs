@@ -1,8 +1,11 @@
 //! Result-side ToolCard builders for interactive tool presentation.
 
-use crate::presentation::diff::{
-    compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
-    DiffCardFile,
+use crate::presentation::{
+    diff::{
+        compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
+        DiffCardFile,
+    },
+    tool_output::stream_lines,
 };
 use rho_protocol::display::{
     DiffRow, DiffRowKind, ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
@@ -12,7 +15,7 @@ use rho_tools::parse_shell_content;
 use super::super::{ToolKind, ToolView};
 use super::{
     display_path, draft_card, edit_paths, first_url, metadata_paths, quoted, search_terms,
-    start_card, string_arg, truncate,
+    string_arg, truncate,
 };
 use crate::tools::mcp::exported_name::McpToolIdentity;
 
@@ -87,14 +90,9 @@ pub(super) fn shell_result_card(
             duration_ms: Some(ms),
         });
     }
-    if !parsed.stdout.trim().is_empty() {
-        card.body = ToolBody::Lines(split_body_lines(&parsed.stdout));
-    } else if !content.trim().is_empty()
-        && notice.is_none()
-        && parsed.exit_code.is_none()
-        && !parsed.running
-    {
-        card.body = ToolBody::Lines(split_body_lines(content));
+    let lines = stream_lines(&parsed.stdout, &parsed.stderr);
+    if !lines.is_empty() {
+        card.body = ToolBody::Lines(lines);
     }
     card
 }
@@ -248,92 +246,6 @@ pub(super) fn diff_card(
     if !rows.is_empty() {
         card.body = ToolBody::Diff(rows);
     }
-    card
-}
-
-pub(super) fn search_result_card(
-    view: &ToolView,
-    content: &str,
-    ok: bool,
-    cwd: &std::path::Path,
-) -> ToolCard {
-    let status = ToolCardStatus::from_finished(ok);
-    let mut card = start_card(view, cwd);
-    card.status = status;
-    if !ok {
-        if !content.trim().is_empty() {
-            push_error_output(&mut card, content);
-        }
-        return card;
-    }
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
-        card.push_fact(ToolFact::Count {
-            label: "matches".into(),
-            value: 0,
-            detail: None,
-        });
-        return card;
-    }
-    let match_lines = trimmed
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count() as u64;
-    let file_count = trimmed
-        .lines()
-        .filter_map(|line| line.split_once(':').map(|(path, _)| path))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len() as u64;
-    if view.kind == ToolKind::Grep && file_count > 0 {
-        card.push_fact(ToolFact::Count {
-            label: if match_lines == 1 {
-                "match".into()
-            } else {
-                "matches".into()
-            },
-            value: match_lines,
-            detail: Some(format!(
-                "in {} {}",
-                file_count,
-                if file_count == 1 { "file" } else { "files" }
-            )),
-        });
-    } else {
-        card.push_fact(ToolFact::Count {
-            label: if match_lines == 1 {
-                "match".into()
-            } else {
-                "matches".into()
-            },
-            value: match_lines,
-            detail: None,
-        });
-    }
-    let lines = split_body_lines(content);
-    // Grep content bodies paint language + match overlay from this pattern,
-    // using the same literal/case semantics as the grep tool request.
-    let pattern = if view.kind == ToolKind::Grep {
-        string_arg(&view.arguments, "pattern").filter(|pattern| !pattern.is_empty())
-    } else {
-        None
-    };
-    card.body = match pattern {
-        Some(pattern) => ToolBody::Search {
-            pattern,
-            literal: view
-                .arguments
-                .get("literal")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false),
-            case_sensitive: view
-                .arguments
-                .get("case_sensitive")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true),
-            lines,
-        },
-        None => ToolBody::Lines(lines),
-    };
     card
 }
 

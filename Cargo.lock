@@ -5147,6 +5147,7 @@ name = "rho-coding-agent"
 version = "3.30.0"
 dependencies = [
  "agent-client-protocol",
+ "anstream",
  "anyhow",
  "arboard",
  "async-trait",

@@ -82,6 +82,8 @@ schemars = "1"
 base64 = "0.23"
 url = "2"
 percent-encoding = "2"
+# Strips escape sequences from tool output; clap already builds it.
+anstream = { version = "1", default-features = false }
 libc = "0.2"
 unicode-segmentation = "1"
 unicode-width = "0.2"

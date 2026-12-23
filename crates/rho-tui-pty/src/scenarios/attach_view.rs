@@ -251,7 +251,7 @@ const ATTACH_VIEW_QUIT_RESTORES_STEPS: &[Step] = &[
     Step::Phase("spawn_subagent_in_held_turn"),
     Step::SubmitText("fixture attach then approval"),
     Step::WaitText {
-        text: "running in background",
+        text: "✓ worker  started in background",
         timeout: STREAM,
     },
     Step::Custom(wait_for_worker_row),

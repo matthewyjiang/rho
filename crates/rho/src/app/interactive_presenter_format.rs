@@ -8,8 +8,8 @@ use rho_tools::{resolve_path, tool::compact_display_path};
 mod results;
 use results::{
     count_nonempty_lines, diff_card, fetch_content_card, file_diff_card, generic_card,
-    get_search_content_card, mcp_preview_card, mcp_result_card, process_result_card,
-    search_result_card, shell_card, shell_result_card, web_search_card, EmptyDiffState,
+    get_search_content_card, mcp_preview_card, mcp_result_card, process_result_card, shell_card,
+    shell_result_card, web_search_card, EmptyDiffState,
 };
 pub(in crate::app::interactive_presenter) use results::{push_error_output, split_body_lines};
 
@@ -24,14 +24,19 @@ use str_replace_format::str_replace_card;
 #[path = "interactive_presenter_plan_exit.rs"]
 mod plan_exit_format;
 
+#[path = "interactive_presenter_search.rs"]
+mod search_format;
+use search_format::search_result_card;
+
 use super::{
     agent_format, codemode_format, sessions_format, todo_format, tool_search_format, ToolKind,
     ToolPresentation, ToolView,
 };
-use crate::tools::mcp::exported_name::McpToolNames;
+use crate::{presentation::tool_output::strip_escapes, tools::mcp::exported_name::McpToolNames};
 
 pub(super) fn presentation(view: &ToolView, mut card: ToolCard) -> ToolPresentation {
     card.push_notice_facts(view.metadata.presentation_notices());
+    strip_escapes(&mut card);
     // Metadata can refine Process/Other family after start; keep builders
     // honest. A sessions card's family follows its action, which its
     // builder knows: a `new` call's card is an agent call's.
