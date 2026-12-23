@@ -815,6 +815,22 @@ fn hooks_overlay_shows_contract_and_dismisses() {
     assert_pass("hooks_contract");
 }
 
+// Covers: an observing hook that fails must show why in /hooks, which is the
+// only place it shows, and read as past once the hook ran without failing.
+// Owner: interactive TUI
+#[test]
+fn hooks_overlay_shows_a_hooks_latest_failure() {
+    assert_pass("hook_failure");
+}
+
+// Covers: an agent file that cannot load is listed in /agents with its reason
+// and never reported in the transcript, however often /agents opens.
+// Owner: interactive TUI
+#[test]
+fn agents_picker_lists_a_skipped_file_with_its_reason() {
+    assert_pass("invalid_user_agent");
+}
+
 // Covers: fragile interactive surfaces from issue #711. One test per scenario
 // so the harness runs them in parallel.
 // Owner: interactive TUI
@@ -1802,7 +1818,8 @@ fn daemon_session_takes_context_added_without_a_turn() {
 }
 
 // Covers: `/add-dir` widens the daemon's session, which a reopening TUI
-// still lists, and `/context` and `/hooks` show the daemon's reports.
+// still lists, and `/context` and `/hooks` show the daemon's reports; `/hooks`
+// never calls a hooks file it could not read not found.
 // Owner: interactive TUI as a daemon client (#1667)
 #[test]
 fn daemon_session_adds_a_directory_and_reports_on_itself() {

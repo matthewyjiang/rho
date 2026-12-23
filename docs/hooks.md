@@ -73,7 +73,8 @@ fi
 ```
 
 Run `/hooks` in the interactive TUI to reload hooks and open a single-pane
-overlay showing exactly what each one will execute. Press Enter or Esc to close.
+overlay showing exactly what each one will execute, and the latest failure of a
+hook that failed in this session. Press Enter or Esc to close.
 A session otherwise keeps the hooks it loaded when it opened: editing a hooks
 file changes nothing until `/hooks` reloads it or the session is opened again.
 If a file does not load, `/hooks` keeps the hooks the session runs and shows

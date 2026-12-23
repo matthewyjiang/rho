@@ -5,8 +5,10 @@
 //! the screen. That contract belongs in the overlay, not a transcript notice
 //! that stays after dismiss. `/hooks` also reloads a hooks file edited during
 //! the session, which reading the session's hooks report alone never does.
+//! A hook that failed shows why there, the only place an observing hook's
+//! failure shows.
 
-use std::fs;
+use std::{fs, time::Instant};
 
 use anyhow::{Context, Result};
 
@@ -18,7 +20,7 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{SETTLE, STARTUP};
+use super::{SETTLE, STARTUP, STREAM, TURN_IDLE};
 
 pub(super) const HOOKS_CONTRACT_SCENARIO: Scenario = Scenario::new(
     "hooks_contract",
@@ -87,6 +89,70 @@ const HOOKS_CONTRACT_STEPS: &[Step] = &[
     Step::ExitCommand,
 ];
 
+pub(super) const HOOK_FAILURE_SCENARIO: Scenario = Scenario::new(
+    "hook_failure",
+    "Show a hook's latest failure in the hooks overlay, and that it ran since",
+    PtySize { rows: 24, cols: 80 },
+    HOOK_FAILURE_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_failing_hook);
+
+const HOOK_FAILURE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("hook_fails"),
+    Step::SubmitText("fixture tool"),
+    Step::WaitText {
+        text: "tool lifecycle complete",
+        timeout: STREAM,
+    },
+    TURN_IDLE,
+    Step::Custom(|harness| reopen_hooks_until(harness, "failed: exited with status 7")),
+    Step::AssertText("no such formatter"),
+    Step::Key(Key::Esc),
+    Step::Phase("hook_works_again"),
+    Step::SubmitText("!!printf 'exit 0\\n' > \"$HOME/.rho/fmt.sh\" && printf formatter-%s fixed"),
+    Step::WaitText {
+        text: "formatter-fixed",
+        timeout: SETTLE,
+    },
+    Step::SubmitText("fixture tool"),
+    // The second write finds the first one's file.
+    Step::WaitText {
+        text: "no changes",
+        timeout: STREAM,
+    },
+    TURN_IDLE,
+    Step::Custom(|harness| reopen_hooks_until(harness, "failed earlier: exited with")),
+    Step::Key(Key::Esc),
+    Step::ExitCommand,
+];
+
+/// Leaves the hooks overlay open on `needle`. An observing hook runs beside
+/// the turn, so the overlay, which shows one moment, may open before the hook
+/// ended: then it is opened again.
+fn reopen_hooks_until(harness: &mut PtyHarness, needle: &str) -> Result<()> {
+    let deadline = Instant::now() + STREAM.duration;
+    loop {
+        harness.wait_for_visible_cursor(SETTLE)?;
+        harness.submit_text("/hooks")?;
+        harness.wait_for_text("user:fmt", SETTLE)?;
+        let screen = harness.screen().contents();
+        if screen.contains(needle) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            anyhow::bail!("/hooks never showed {needle:?}:\n{screen}");
+        }
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text_gone("user:fmt", SETTLE)?;
+    }
+}
+
 fn assert_hooks_overlay_is_single_pane(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_hidden_cursor(SETTLE)?;
     let screen = harness.screen().contents();
@@ -151,6 +217,29 @@ on = "before_tool_use"
 tools = ["bash"]
 command = ["/bin/sh", "{}"]
 timeout = "2s"
+"#,
+            program.display()
+        ),
+    )
+    .context("failed to write the isolated hooks.toml")?;
+    Ok(())
+}
+
+fn setup_failing_hook(home: &IsolatedHome) -> Result<()> {
+    let rho_dir = home.home.join(".rho");
+    let program = rho_dir.join("fmt.sh");
+    fs::write(&program, "echo 'no such formatter' >&2\nexit 7\n")
+        .context("failed to write the hook program")?;
+    fs::write(
+        rho_dir.join("hooks.toml"),
+        format!(
+            r#"version = 1
+
+[[hook]]
+id = "fmt"
+on = "after_tool_use"
+command = ["/bin/sh", "{}"]
+timeout = "10s"
 "#,
             program.display()
         ),

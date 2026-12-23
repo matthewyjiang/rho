@@ -35,7 +35,7 @@ fn argv_tokens_stay_intact_and_wrap_under_the_value() {
         "has space".into(),
         "--strict".into(),
     ]);
-    let spaced_lines: Vec<String> = hook_lines(&spaced, 48).iter().map(line_text).collect();
+    let spaced_lines: Vec<String> = hook_lines(&spaced, &[], 48).iter().map(line_text).collect();
     let spaced_text = spaced_lines.join("\n");
     assert!(
         spaced_lines.iter().any(|line| line.contains("'has space'")),
@@ -48,7 +48,7 @@ fn argv_tokens_stay_intact_and_wrap_under_the_value() {
 
     let path = "/workspace/hooks/deny-force-push-with-a-very-long-name.sh";
     let wrapped = hook(vec!["/bin/sh".into(), path.into()]);
-    let wrapped_lines: Vec<String> = hook_lines(&wrapped, 36).iter().map(line_text).collect();
+    let wrapped_lines: Vec<String> = hook_lines(&wrapped, &[], 36).iter().map(line_text).collect();
     let first = wrapped_lines
         .iter()
         .find(|line| line.contains("/bin/sh"))
