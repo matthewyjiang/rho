@@ -227,8 +227,8 @@ impl ActivityPhase {
 }
 
 /// The longest a run waits before a retry, whatever the provider asked for.
-/// Mirrors `MAX_DELAY` in rho-sdk's `orchestration/retry_delay.rs`, until the
-/// daemon sends how long the turn really waits.
+/// Mirrors `MAX_DELAY` in rho-sdk's `orchestration/retry_delay.rs`, for an
+/// older daemon, which sends what the provider asked for.
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Structured provider-retry context for spinner/status copy.
@@ -262,13 +262,13 @@ impl ProviderRetryHint {
         Some(Self { reason })
     }
 
-    /// How long the provider asked to wait, if it did, up to the longest a
-    /// run waits. The run waits longer when its own backoff is longer, which
-    /// the daemon tells only in a notice.
+    /// How long the turn waits before it asks again. An older daemon sends
+    /// what the provider asked for instead, so no more than the longest a
+    /// run waits; its run may wait longer than that.
     pub(super) fn wait(self) -> Option<Duration> {
         match self.reason {
             ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-                retry_after.map(|asked| asked.min(LONGEST_RETRY_WAIT))
+                retry_after.map(|wait| wait.min(LONGEST_RETRY_WAIT))
             }
             _ => None,
         }

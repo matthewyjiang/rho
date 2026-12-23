@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use rho_protocol::{
@@ -138,6 +139,9 @@ pub(crate) struct LiveEvents {
     /// text, or a hosted tool's card. A reset discards a response only when
     /// its attempt showed one.
     attempt_streamed: bool,
+    /// The wait before a retry the run last announced, until the reset it
+    /// comes before takes it.
+    retry_wait: Option<Duration>,
     /// Each steer the daemon recorded that has not applied, by the id the
     /// run accepted it under. The run's end clears it.
     steers: HashMap<SteeringId, Noted>,
@@ -248,6 +252,7 @@ impl LiveEvents {
             compaction: None,
             messages: MessageStream::default(),
             attempt_streamed: false,
+            retry_wait: None,
             steers: HashMap::new(),
             applied_unseen: HashMap::new(),
             late_steers: Vec::new(),
@@ -620,10 +625,13 @@ impl LiveEvents {
             // the turn is doing follows it. A compaction's retry has no reset
             // and no `ProviderRetry`: only this notice tells of its wait.
             // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
-            RunEvent::ProviderRetryScheduled { .. } => retry_wait::long_wait_notice(event)
-                .map(|text| WireEvent::Notice { text })
-                .into_iter()
-                .collect(),
+            RunEvent::ProviderRetryScheduled { wait, .. } => {
+                self.retry_wait = Some(*wait);
+                retry_wait::long_wait_notice(event)
+                    .map(|text| WireEvent::Notice { text })
+                    .into_iter()
+                    .collect()
+            }
             RunEvent::ProviderStreamReset { reason, .. } => {
                 // The retried response proposes its calls again, and streams
                 // them again: the cards its streamed arguments opened close.
@@ -637,7 +645,7 @@ impl LiveEvents {
                 discarded
                     .into_iter()
                     .chain(streamed.then_some(WireEvent::ResponseDiscarded))
-                    .chain([provider_retry(reason)])
+                    .chain([provider_retry(reason, self.retry_wait.take())])
                     .collect()
             }
             RunEvent::ProviderRequestRetry => vec![WireEvent::ProviderRetry {
@@ -912,15 +920,17 @@ fn finished_update(
     }
 }
 
-/// The retry that follows a stream reset for `reason`.
-fn provider_retry(reason: &ProviderStreamResetReason) -> WireEvent {
-    let (reason, retry_after) = match reason {
+/// The retry that follows a stream reset for `reason`. `scheduled` is the
+/// wait the run last announced: a failure's own, sent just before its reset.
+/// The other retries go at once, so one left from a compaction isn't theirs.
+fn provider_retry(reason: &ProviderStreamResetReason, scheduled: Option<Duration>) -> WireEvent {
+    let (reason, wait) = match reason {
         ProviderStreamResetReason::RetryableFailure {
             kind: ProviderErrorKind::RateLimit,
-            retry_after,
-        } => (RetryReason::RateLimit, *retry_after),
-        ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-            (RetryReason::ProviderError, *retry_after)
+            ..
+        } => (RetryReason::RateLimit, scheduled),
+        ProviderStreamResetReason::RetryableFailure { .. } => {
+            (RetryReason::ProviderError, scheduled)
         }
         ProviderStreamResetReason::InvalidResponse => (RetryReason::InvalidResponse, None),
         ProviderStreamResetReason::ContextOverflow => (RetryReason::ContextOverflow, None),
@@ -931,7 +941,7 @@ fn provider_retry(reason: &ProviderStreamResetReason) -> WireEvent {
     };
     WireEvent::ProviderRetry {
         reason,
-        retry_after_ms: retry_after.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
+        retry_after_ms: wait.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
     }
 }
 

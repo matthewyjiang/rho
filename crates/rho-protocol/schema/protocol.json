@@ -21329,7 +21329,7 @@
               "$ref": "#/$defs/RetryReason"
             },
             "retry_after_ms": {
-              "description": "How long the provider said to wait before the next request.",
+              "description": "How long the turn waits, from this event, before it asks again:\nthe whole wait, whether the provider named one or not. Absent\nwhen it asks again at once. An older daemon sends what the provider\nasked for instead, which the turn may outwait or cut short, and\nnothing when it named none.",
               "format": "uint64",
               "minimum": 0,
               "type": [
