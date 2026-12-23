@@ -144,9 +144,9 @@ async fn only_a_folder_git_lost_is_a_leftover() {
 }
 
 // Covers: a rebase, bisect, cherry-pick or merge under way keeps a worktree,
-// since it may hold commits that are not the checked out commit's, and so in
-// no count: those yet to be replayed or picked, or the one a bisect started
-// from. Once it is over, the worktree is deletable again.
+// since it may hold stashed changes, or commits that are not the checked out
+// commit's, and so in no count: those yet to be replayed or picked, or the
+// one a bisect started from. Once it is over, the worktree is deletable again.
 // Owner: deleting a worktree (work git keeps out of sight).
 #[tokio::test]
 async fn an_unfinished_operation_keeps_a_worktree() {
@@ -186,11 +186,16 @@ async fn an_unfinished_operation_keeps_a_worktree() {
     run(&["update-ref", "CHERRY_PICK_HEAD", last]);
     let picking = keeps().await;
     run(&["update-ref", "-d", "CHERRY_PICK_HEAD"]);
+    // As `merge --squash --autostash` stopped on a conflict leaves it, with
+    // no other sign of the merge.
+    run(&["update-ref", "MERGE_AUTOSTASH", last]);
+    let squashing = keeps().await;
+    run(&["update-ref", "-d", "MERGE_AUTOSTASH"]);
     let after = keeps().await;
 
     assert_eq!(
-        [before, rebasing, bisecting, merging, picking, after],
-        [false, true, true, true, true, false]
+        [before, rebasing, bisecting, merging, picking, squashing, after],
+        [false, true, true, true, true, true, false]
     );
 }
 
