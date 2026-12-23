@@ -21,6 +21,7 @@ use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult,
 };
+use crate::presentation::tool_output::strip_escapes;
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -200,7 +201,8 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
                 summary.push_str(" · more available");
             }
             card.push_fact(meta(summary));
-            card.body = body(window.text.lines().map(str::to_owned).collect());
+            let text = strip_escapes(&window.text);
+            card.body = body(text.lines().map(str::to_owned).collect());
             card
         }
         Action::Wait => {
@@ -340,11 +342,12 @@ fn wait_card(
             push_answer(&mut card, &mut lines, text);
         }
         Some(TurnOutcome::Failed { error }) => {
-            let first = error.message.lines().next().unwrap_or_default();
+            let message = strip_escapes(&error.message);
+            let first = message.lines().next().unwrap_or_default();
             card.push_fact(ToolFact::Error {
                 text: super::truncate(first, 160),
             });
-            lines.extend(error.message.lines().map(str::to_owned));
+            lines.extend(message.lines().map(str::to_owned));
         }
         Some(TurnOutcome::TimedOut { timeout_ms }) => card.push_fact(ToolFact::Meta {
             text: format!("timed out after {}s", timeout_ms / 1000),
@@ -371,6 +374,7 @@ fn wait_card(
 
 /// A final answer: its first line on the card, all of it to expand.
 fn push_answer(card: &mut ToolCard, body: &mut Vec<String>, text: &str) {
+    let text = strip_escapes(text);
     let first = text.lines().map(str::trim).find(|line| !line.is_empty());
     if let Some(first) = first {
         card.push_fact(ToolFact::Meta {

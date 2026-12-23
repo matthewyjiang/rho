@@ -525,7 +525,7 @@ pub(super) fn progress_card(
     let message = strip_escapes(progress.message());
     if let Some((view, _)) = view {
         if view.kind == ToolKind::Advisor {
-            return advisor_progress_card(progress);
+            return advisor_progress_card(progress, &message);
         }
         if view.kind == ToolKind::Agent {
             return agent_format::agent_progress_card(view, &message);
@@ -580,14 +580,15 @@ fn advisor_card(status: ToolCardStatus, detail: impl Into<String>) -> ToolCard {
     )
 }
 
-fn advisor_progress_card(progress: &ToolProgress) -> ToolCard {
+/// `message` is the progress's, without escape sequences.
+fn advisor_progress_card(progress: &ToolProgress, message: &str) -> ToolCard {
     let phase = progress
         .metadata()
         .command_summary_text()
         .unwrap_or(crate::agent::OneShotPhase::WaitingForProvider.label());
     let mut card = advisor_card(ToolCardStatus::Running, phase);
-    if !progress.message().trim().is_empty() {
-        card.body = ToolBody::Lines(split_body_lines(progress.message()));
+    if !message.trim().is_empty() {
+        card.body = ToolBody::Lines(split_body_lines(message));
     }
     card
 }

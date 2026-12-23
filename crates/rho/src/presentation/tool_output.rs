@@ -22,7 +22,7 @@ pub(crate) fn stream_lines(stdout: &str, stderr: &str) -> Vec<String> {
 ///
 /// Only for what a tool printed. A sequence can hide text, so what a call
 /// is about to do, such as its command or the file it writes, must stay
-/// whole.
+/// whole. JSON hides sequences until it is decoded, so strip its strings.
 pub(crate) fn strip_escapes(output: &str) -> Cow<'_, str> {
     if !output.contains('\x1b') {
         return Cow::Borrowed(output);
