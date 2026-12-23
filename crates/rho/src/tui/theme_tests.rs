@@ -162,7 +162,9 @@ fn fixed_light_scheme_uses_rgb_dim_and_surface() {
 
     // Soft panels wash toward black on light surfaces, not white-on-white.
     let panel = palette.user_background.rgb.expect("panel rgb");
-    let scheme = theme_scheme::resolve_fixed_scheme("monochrome-light").unwrap();
+    let scheme = theme_scheme::resolve_fixed_scheme("monochrome-light")
+        .unwrap()
+        .unwrap();
     assert!(
         panel.luminance() < scheme.background.luminance(),
         "panel wash should darken light surfaces"
@@ -343,7 +345,7 @@ fn sampled_diff_wash_beats_github_overlay_on_light_and_dark() {
     ];
     for id in schemes {
         Theme::apply_committed(id);
-        let scheme = theme_scheme::resolve_fixed_scheme(id).expect(id);
+        let scheme = theme_scheme::resolve_fixed_scheme(id).unwrap().expect(id);
         let palette = Palette::current();
         let add = palette.diff_add_wash.expect(id).rgb.expect("add rgb");
         let del = palette.diff_del_wash.expect(id).rgb.expect("del rgb");

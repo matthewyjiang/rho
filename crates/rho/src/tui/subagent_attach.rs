@@ -92,7 +92,7 @@ impl App {
             return false;
         };
         let notice = parent_notice(
-            composer_wait(self.input_ui.composer()),
+            composer_wait(self.input_ui.request_or_composer()),
             parent_turn_armed,
             self.is_ui_busy(),
         );

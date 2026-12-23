@@ -387,7 +387,25 @@ pub(crate) fn choice_request(config: &Config) -> Option<StoreChoiceRequest> {
 }
 
 pub(crate) fn configured_backend() -> CredentialResult<CredentialStoreBackend> {
-    resolve_backend(read_config_backend().ok().flatten())
+    backend_from(environment_backend()?, read_config_backend)
+}
+
+/// The store `environment` chooses, else the config `read` gives. A config
+/// that does not load chooses the default one, but one still being saved
+/// chooses none: the store opened here stays the process's.
+fn backend_from(
+    environment: Option<CredentialStoreBackend>,
+    read: impl FnOnce() -> anyhow::Result<Option<CredentialStoreBackend>>,
+) -> CredentialResult<CredentialStoreBackend> {
+    if let Some(backend) = environment {
+        return Ok(backend);
+    }
+    match read() {
+        Err(error) if crate::settled_file::is_still_saving(&error) => {
+            Err(CredentialError::StoreUnavailable(format!("{error:#}")))
+        }
+        read => Ok(StoreSelection::resolve(None, read.ok().flatten()).backend),
+    }
 }
 
 /// `RHO_CREDENTIAL_STORE` in this process's environment, parsed; `None`
@@ -398,7 +416,8 @@ pub(crate) fn environment_backend() -> CredentialResult<Option<CredentialStoreBa
 
 /// The store this process selects with `environment`, its parsed
 /// [`environment_backend`], and the config as it is on disk now. A config
-/// that cannot be read selects nothing, as for every credential read.
+/// that cannot be read, or is still being saved, selects nothing here: this
+/// only reports, and opens no store for later.
 pub(crate) fn current_selection(environment: Option<CredentialStoreBackend>) -> StoreSelection {
     StoreSelection::resolve(environment, read_config_backend().ok().flatten())
 }

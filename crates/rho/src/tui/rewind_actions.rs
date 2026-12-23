@@ -195,7 +195,7 @@ impl App {
                 .info
                 .services
                 .config_repository
-                .load()
+                .load_unsettled()
                 .is_ok_and(|config| !config.workspace_rewind)
         {
             self.set_status(
@@ -380,6 +380,8 @@ fn rewind_item(turn: RewindTurn, now: u64) -> PickerItem {
             text: "limited".into(),
             tone: PickerBadgeTone::Warning,
         }),
+        // `/rewind` takes the turn id too.
+        search_terms: vec![checkpoint.node_id.to_string()],
         ..PickerItem::new(prompt, checkpoint.node_id.to_string())
     }
 }

@@ -397,6 +397,7 @@ fn waiting_on_an_approval(runner: &crate::scenario::ScenarioRunner) -> Result<Pt
             "the launch's question replaced the approval"
         );
         harness.set_phase("then_the_question");
+        harness.wait_for_text("Enter confirm", SETTLE)?;
         // Allow once, the first choice.
         harness.inject_key(&Key::Up)?;
         harness.inject_key(&Key::Up)?;

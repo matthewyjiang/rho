@@ -242,6 +242,9 @@ fn config_error(error: anyhow::Error) -> RpcError {
     {
         return conflict();
     }
+    if crate::settled_file::is_still_saving(&error) {
+        return RpcError::new(ErrorCode::ConfigConflict, format!("{error:#}"));
+    }
     RpcError::new(
         ErrorCode::InternalError,
         "could not load or edit CLIProxyAPI configuration",
