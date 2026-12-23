@@ -124,8 +124,9 @@ Both tools hide credentials and show `[redacted: 16 to 63 characters]` instead:
   inputs and JSON at any depth, also when the JSON is cut or invalid;
 - tokens known by their form, such as JWTs, `sk-…`, `ghp_…` and private keys.
 
-They cannot tell a secret in prose, in a URL's path, or under a name that says
-nothing, such as `"x": "hunter2"`. Do not rely on them with accounts whose
+They cannot tell a secret in prose, in a URL's path, on the line after its
+name, after `=>`, past a doubled quote in a quoted value (`'it''s …'`), or under
+a name that says nothing or is spelled with escapes, such as `"x": "hunter2"`. Do not rely on them with accounts whose
 data the model must not see.
 
 ## Acting on a page
