@@ -17,7 +17,7 @@ pub(super) struct KeyLogin {
     pub(super) target: LoginTarget,
     pub(super) blank: BlankKey,
     /// The address collected before the key, saved together with it.
-    pub(super) host: Option<HostLogin>,
+    pub(super) host: Option<Box<HostLogin>>,
 }
 
 /// What Enter in the API-key overlay resolved to.
@@ -84,7 +84,7 @@ impl SecretInput {
         let login = KeyLogin {
             target,
             blank: BlankKey::LeaveUnset,
-            host: Some(host),
+            host: Some(Box::new(host)),
         };
         Self::for_login(login, "")
     }
