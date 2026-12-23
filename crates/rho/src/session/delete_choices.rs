@@ -17,6 +17,12 @@ use crate::session::{
     Session, SessionTarget,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Phase {
+    Check,
+    Stage,
+}
+
 #[derive(Default)]
 pub(super) struct Settlements {
     followers: HashMap<String, Vec<ResolvedSession>>,
@@ -182,7 +188,12 @@ impl Settlements {
         ordered
     }
 
-    pub(super) fn settle(&self, root: &Path, starter: &ResolvedSession) -> anyhow::Result<()> {
+    pub(super) fn settle(
+        &self,
+        root: &Path,
+        starter: &ResolvedSession,
+        phase: Phase,
+    ) -> anyhow::Result<()> {
         let Some(children) = self.followers.get(&starter.id) else {
             return Ok(());
         };
@@ -192,7 +203,7 @@ impl Settlements {
         // during staging rather than commit an obsolete permission mode.
         let source = self.source(starter, home);
         for child in children {
-            settle_child(root, home, child, &source).with_context(|| {
+            settle_child(root, home, child, &source, phase).with_context(|| {
                 format!(
                     "could not preserve defaults for child session '{}' of '{}'",
                     child.id, starter.id
@@ -241,6 +252,7 @@ fn settle_child(
     home: &Path,
     child: &ResolvedSession,
     source: &anyhow::Result<Option<String>>,
+    phase: Phase,
 ) -> anyhow::Result<()> {
     if !child.path.try_exists()? {
         return Ok(());
@@ -275,7 +287,7 @@ fn settle_child(
         Err(error) if is_in_use(&error) && current && saved.is_readable() => return Ok(()),
         other => other?,
     };
-    if current {
+    if current || phase == Phase::Check {
         return Ok(());
     }
     let session = Session::from_parts_with_lease(

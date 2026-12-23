@@ -309,7 +309,6 @@ impl Sessions {
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
         let parent = parent.as_ref().map(reopen::parse_session).transpose()?;
-        let _opening_choice = self.choices.opening.read().await;
         let parent_job = parent.as_ref().and_then(|parent| self.job_writing(parent));
         let choosing = match &parent {
             Some(parent) => Some(self.choosing_session(parent, parent_job.as_ref()).await?),
@@ -460,6 +459,12 @@ impl Sessions {
             (None, Some(OpensOn::Asked(_) | OpensOn::Chosen(_)) | None) => NewModel::Chosen,
         };
         let job = JobId::generate();
+        // Only the interval in which a follower can have a file but not
+        // yet be registered overlaps deletion. Never wait on git here.
+        let _opening_choice = match &local_starter {
+            Some(_) => Some(self.choices.opening.read().await),
+            None => None,
+        };
         let mut opened = open_session(
             Opening::New {
                 workspace,

@@ -122,6 +122,15 @@ fn held_follower_can_only_keep_a_current_readable_copy() {
             &SavedChoice::following(copy.into()),
         );
         let before = std::fs::read(child.path()).unwrap();
+        let preflight = super::super::check_target_in_roots(
+            &root,
+            &home.path().join("subagents"),
+            &SessionTarget::new("lead", cwd.path()),
+            &DeleteOptions::default(),
+            &[],
+        );
+        assert_eq!(preflight.is_err(), refused);
+        assert_eq!(std::fs::read(child.path()).unwrap(), before);
         let batch = delete_targets_in_roots(
             &root,
             &home.path().join("subagents"),
