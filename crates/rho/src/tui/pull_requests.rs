@@ -245,8 +245,8 @@ fn stands(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
 }
 
 /// How `pr` stands. Only a `detail` says whether it conflicts or a reviewer
-/// objects, for as long as it [`stands`]; without one, an open pull request with passing checks may not be ready,
-/// so it is not said to be.
+/// objects, for as long as it [`stands`]; without one, an open pull request
+/// with passing checks may not be ready, so it is not said to be.
 fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtraTone {
     match pr.state {
         PullRequestState::Merged => return CwdExtraTone::Accent,
