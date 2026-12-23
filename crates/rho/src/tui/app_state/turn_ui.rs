@@ -52,6 +52,10 @@ pub(in crate::tui) struct TurnUi {
     reasoning_phase: ReasoningPhase,
     session_ui: SessionUiPhase,
     activity_phase: ActivityPhase,
+    /// Whether the turn waits in line for a slot. Kept beside the phase,
+    /// which goes on from where it was once the turn has its slot, and which
+    /// an event sent before the wait may still set.
+    queued: bool,
     /// Structured retry context while [`ActivityPhase::RetryingProvider`].
     provider_retry: Option<ProviderRetryHint>,
     loading_spinner: LoadingSpinner,
@@ -119,6 +123,14 @@ impl TurnUi {
             self.provider_retry = None;
         }
         self.activity_phase = phase;
+    }
+
+    pub(in crate::tui) fn is_queued(&self) -> bool {
+        self.queued
+    }
+
+    pub(in crate::tui) fn set_queued(&mut self, queued: bool) {
+        self.queued = queued;
     }
 
     pub(in crate::tui) fn provider_retry(&self) -> Option<ProviderRetryHint> {

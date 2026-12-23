@@ -201,6 +201,8 @@ pub(super) enum ActivityPhase {
     HandingOff,
     WaitingForApproval,
     WaitingForInput,
+    /// The turn waits in line for a slot of the agent budget.
+    Queued,
 }
 
 impl ActivityPhase {
@@ -218,6 +220,7 @@ impl ActivityPhase {
             Self::HandingOff => "handing off",
             Self::WaitingForApproval => "waiting for approval",
             Self::WaitingForInput => "waiting for input",
+            Self::Queued => "queued",
         }
     }
 }
@@ -245,20 +248,82 @@ impl ProviderRetryHint {
     }
 }
 
+/// The agents under way, by what they do, as their rows say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct AgentCounts {
+    /// Waiting on a person's answer.
+    pub(super) needs_input: usize,
+    pub(super) working: usize,
+    /// Waiting on another session's answer.
+    pub(super) asks_session: usize,
+    /// Waiting for a slot.
+    pub(super) queued: usize,
+}
+
+impl AgentCounts {
+    pub(super) fn total(self) -> usize {
+        let Self {
+            needs_input,
+            working,
+            asks_session,
+            queued,
+        } = self;
+        needs_input + working + asks_session + queued
+    }
+
+    /// Whether no agent waits, as when there are none.
+    fn all_working(self) -> bool {
+        self.working == self.total()
+    }
+
+    /// How many need a person's answer, if any do.
+    fn asking(self) -> Option<String> {
+        (self.needs_input > 0).then(|| counted_noun(self.needs_input, "needs input", "need input"))
+    }
+
+    /// The agents by what they do, those that need an answer first; `None`
+    /// while all of them work.
+    fn by_state(self) -> Option<String> {
+        if self.all_working() {
+            return None;
+        }
+        let mut parts: Vec<_> = self.asking().into_iter().collect();
+        if self.working > 0 {
+            let agents = counted_noun(self.working, "agent", "agents");
+            parts.push(format!("{agents} working"));
+        }
+        if self.asks_session > 0 {
+            parts.push(counted_noun(
+                self.asks_session,
+                "asks a session",
+                "ask a session",
+            ));
+        }
+        if self.queued > 0 {
+            parts.push(if parts.is_empty() {
+                format!("{} queued", counted_noun(self.queued, "agent", "agents"))
+            } else {
+                format!("{} queued", self.queued)
+            });
+        }
+        Some(parts.join(" · "))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BackgroundCounts {
-    pub(super) agent_count: usize,
+    pub(super) agents: AgentCounts,
     pub(super) job_count: usize,
     pub(super) workflow_count: usize,
 }
 
 impl BackgroundCounts {
     fn is_empty(self) -> bool {
-        self.agent_count == 0 && self.job_count == 0 && self.workflow_count == 0
+        self.agents.total() == 0 && self.job_count == 0 && self.workflow_count == 0
     }
 
     fn nonzero(self) -> impl Iterator<Item = usize> {
-        [self.agent_count, self.job_count, self.workflow_count]
+        [self.agents.total(), self.job_count, self.workflow_count]
             .into_iter()
             .filter(|count| *count > 0)
     }
@@ -279,7 +344,9 @@ pub(super) enum ActivityStatus {
         background: BackgroundCounts,
     },
     Background(BackgroundCounts),
-    /// Nothing is running, but the rail still shows finished, undelivered rows.
+    /// Nothing is running, but the rail still shows finished, undelivered
+    /// rows, for as long as nothing gives the model their results: its line
+    /// stays blank.
     FinishedRowsOnly,
 }
 
@@ -328,7 +395,7 @@ fn activity_status_labels(status: ActivityStatus) -> Vec<String> {
             background,
         } => parent_background_rungs(spinner, &phase_label(phase, retry), background),
         ActivityStatus::Background(background) => background_only_rungs(spinner, background),
-        ActivityStatus::FinishedRowsOnly => vec![spinner.into()],
+        ActivityStatus::FinishedRowsOnly => vec![String::new()],
     }
 }
 
@@ -337,55 +404,62 @@ fn parent_background_rungs(spinner: &str, label: &str, counts: BackgroundCounts)
         return vec![format!("{spinner} {label}"), spinner.into()];
     }
     let wide = background_wide(counts);
-    let compact = counts.compact();
+    let short = background_short(counts);
     vec![
         format!("{spinner} {label}  ·  {wide}"),
-        format!("{spinner} {label} · {compact}"),
-        format!("{spinner} {compact}"),
+        format!("{spinner} {label} · {short}"),
+        format!("{spinner} {short}"),
         spinner.into(),
     ]
 }
 
+/// The counts where `background_wide` does not fit: who needs an answer
+/// outlasts every other count.
+fn background_short(counts: BackgroundCounts) -> String {
+    counts.agents.asking().unwrap_or_else(|| counts.compact())
+}
+
 fn background_only_rungs(spinner: &str, counts: BackgroundCounts) -> Vec<String> {
     let wide = background_wide(counts);
-    let compact = counts.compact();
-    if counts.nonzero().count() > 1 {
-        vec![
-            format!("{spinner} {wide}"),
-            format!("{spinner} {compact}"),
-            spinner.into(),
-        ]
-    } else if counts.agent_count > 0 {
-        vec![
-            format!("{spinner} {wide} working"),
-            format!("{spinner} {wide}"),
-            format!("{spinner} {}", counts.agent_count),
-            spinner.into(),
-        ]
-    } else {
-        vec![
-            format!("{spinner} {wide} running"),
-            format!("{spinner} {wide}"),
-            format!("{spinner} {compact}"),
-            spinner.into(),
-        ]
+    let mut rungs = Vec::new();
+    // Agents that do not all work already say what each does.
+    if counts.nonzero().count() == 1 && counts.agents.all_working() {
+        let verb = if counts.agents.working > 0 {
+            "working"
+        } else {
+            "running"
+        };
+        rungs.push(format!("{spinner} {wide} {verb}"));
     }
+    rungs.extend([
+        format!("{spinner} {wide}"),
+        format!("{spinner} {}", background_short(counts)),
+        spinner.into(),
+    ]);
+    rungs.dedup();
+    rungs
 }
 
 fn background_wide(counts: BackgroundCounts) -> String {
+    let counted =
+        |count: usize, singular, plural| (count > 0).then(|| counted_noun(count, singular, plural));
     [
-        (counts.agent_count, "agent", "agents"),
-        (counts.job_count, "job", "jobs"),
-        (counts.workflow_count, "workflow", "workflows"),
+        counts
+            .agents
+            .by_state()
+            .or_else(|| counted(counts.agents.total(), "agent", "agents")),
+        counted(counts.job_count, "job", "jobs"),
+        counted(counts.workflow_count, "workflow", "workflows"),
     ]
     .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, singular, plural)| counted_noun(count, singular, plural))
+    .flatten()
     .collect::<Vec<_>>()
     .join(" · ")
 }
 
-/// Status ladder first, then a trailing timer on the widest label.
+/// Status ladder first, then a trailing timer on the widest label while a
+/// turn runs, whose clock `elapsed` is: a queued turn does not run, and
+/// background work started at times of its own, which its rows show.
 ///
 /// Narrow widths drop the timer before degrading the status text, matching
 /// stacked rails that keep elapsed as a trailing column.
@@ -393,7 +467,11 @@ fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Dura
     let first_frame = LoadingSpinner::FRAMES[0];
     let labels = activity_status_labels(status);
     let mut candidates = Vec::with_capacity(labels.len() + usize::from(elapsed.is_some()));
-    if let Some(elapsed) = elapsed {
+    let runs = match status {
+        ActivityStatus::Parent { phase, .. } => phase != ActivityPhase::Queued,
+        ActivityStatus::Background(_) | ActivityStatus::FinishedRowsOnly => false,
+    };
+    if let Some(elapsed) = elapsed.filter(|_| runs) {
         candidates.push(format!(
             "{} · {}",
             labels[0],
