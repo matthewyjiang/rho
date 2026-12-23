@@ -436,9 +436,19 @@ impl DaemonRequests {
                             .await;
                             let error = match answer {
                                 Some((_, Ok(_))) => return,
-                                Some((_, Err(ClientError::Rpc { error, .. }))) => error.message,
-                                Some((_, Err(error))) => format!("could not stop: {error}"),
-                                None => format!("could not stop: {LOST}"),
+                                // The daemon's refusal of a stop says so itself.
+                                Some((_, Err(ClientError::Rpc { error, .. })))
+                                    if error.error_code() == Some(ErrorCode::InvalidParams) =>
+                                {
+                                    error.message
+                                }
+                                Some((_, Err(ClientError::Rpc { error, .. }))) => {
+                                    format!("could not stop background work: {}", error.message)
+                                }
+                                Some((_, Err(error))) => {
+                                    format!("could not stop background work: {error}")
+                                }
+                                None => format!("could not stop background work: {LOST}"),
                             };
                             let _ =
                                 views.send(DaemonView::Background(BackgroundUpdate::NotStopped {

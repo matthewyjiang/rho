@@ -294,7 +294,9 @@ impl App {
             Ok(()) => {
                 self.daemon_rail.background.stopping.insert(id);
             }
-            Err(error) => self.say_in_background_view(format!("could not stop: {error}")),
+            Err(error) => {
+                self.say_in_background_view(format!("could not stop background work: {error}"))
+            }
         }
     }
 

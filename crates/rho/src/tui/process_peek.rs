@@ -65,6 +65,7 @@ enum Reading {
 pub(super) struct Listed {
     pub(super) label: Cow<'static, str>,
     pub(super) style: Style,
+    pub(super) live: bool,
     /// Seconds it ran; `None` when unknown.
     pub(super) ran: Option<u64>,
 }
@@ -128,9 +129,13 @@ impl ProcessPeekView {
         let mut view = Self::of_daemon(&LiveProcessSummary {
             process_id,
             command,
-            // Only `listed` is shown, until an answer replaces both.
-            state: State::Exited,
-            elapsed_seconds: 0,
+            // `listed` shows in its place, until an answer replaces both.
+            state: if listed.live {
+                State::Running
+            } else {
+                State::Exited
+            },
+            elapsed_seconds: listed.ran.unwrap_or_default(),
             quiet_seconds: None,
             exit_code: None,
         });
@@ -156,10 +161,15 @@ impl ProcessPeekView {
         if self.view.snapshot.state.is_live() {
             // It ended out of the daemon's sight.
             self.view.snapshot.state = State::Exited;
+            let ran = match &self.listed {
+                Some(listed) => listed.ran,
+                None => Some(self.view.elapsed_seconds),
+            };
             self.listed = Some(Listed {
                 label: "ended".into(),
                 style: Theme::dim(),
-                ran: Some(self.view.elapsed_seconds),
+                live: false,
+                ran,
             });
         }
         self.fresh = true;

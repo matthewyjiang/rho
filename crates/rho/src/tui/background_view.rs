@@ -387,6 +387,7 @@ impl App {
                     Listed {
                         label,
                         style,
+                        live: row.state.is_running(),
                         ran: row.ran,
                     },
                 );
