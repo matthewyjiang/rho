@@ -15,7 +15,7 @@ pub(crate) fn value(output: &ToolOutput) -> Value {
     })
 }
 
-/// Envelope for a batched call that failed before producing output.
+/// Envelope for a batched call that has no result, such as a denied one.
 pub(crate) fn error_value(message: &str) -> Value {
     json!({"is_error": true, "content": message, "data": null})
 }

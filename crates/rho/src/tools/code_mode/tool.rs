@@ -24,7 +24,10 @@ for r in call_tools([(\"read_file\", {\"path\": \"a.rs\"}), (\"grep\", {\"patter
 `call_tool(name, args)` runs one. Use exact tool names; there is no `tools` namespace.
 - A result is a dictionary with `\"is_error\"`, `\"content\"` (the text you would see) and \
 `\"data\"` (the structured value, or None). Use bracket indexing, and check `\"is_error\"` \
-before using a result.
+before using a result: a call whose tool fails returns True there and the script goes on.
+- A denied or cancelled call, an unknown tool name and a script error stop the script; in \
+`call_tools`, a denied call or unknown name is an `is_error` result instead. What the script \
+printed and the images its calls returned still reach you.
 - `list_tools()` and `search_tools(query)` return `[{name, description}]`; `describe_tool(name)` \
 adds the `parameters` and `returns` schemas. They cover every tool, declared or not, and a \
 script can call any tool it finds.

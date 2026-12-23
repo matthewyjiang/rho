@@ -129,9 +129,10 @@ async fn script(host: &ToolHost, source: &str) -> Result<Value, String> {
     Ok(output.structured_content().unwrap()["return_value"].clone())
 }
 
-// Covers: completed failures stay values, host status wins over payload status,
-// envelopes support native dictionary operations, and floats remain numeric
-// through JSON -> Starlark -> JSON.
+// Covers: failures a tool reports are values from `call_tool` and `call_tools`
+// alike, while a denial or cancellation stops the script; host status wins
+// over payload status, envelopes support native dictionary operations, and
+// floats remain numeric through JSON -> Starlark -> JSON.
 // Owner: codemode engine / ToolHost bridge.
 #[tokio::test]
 async fn nested_outcomes_preserve_values_and_failure_status() {
@@ -164,8 +165,13 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
         ),
         (
             Err(ToolError::new(ToolErrorKind::Execution, "boom")),
-            Err(()),
+            Ok(json!({"content": "boom", "data": null, "is_error": true})),
         ),
+        (
+            Err(ToolError::new(ToolErrorKind::InvalidArguments, "no tab")),
+            Ok(json!({"content": "no tab", "data": null, "is_error": true})),
+        ),
+        (Err(ToolError::cancelled()), Err(())),
         (
             Err(ToolError::new(ToolErrorKind::PolicyDenied, "plan mode")),
             Err(()),
@@ -769,6 +775,36 @@ async fn nested_events_reach_parent_and_finish() {
             true,
             json!({"content": "yes", "data": null, "is_error": false})
         )
+    );
+}
+
+// Covers: a question a person dismisses stops the script, though the tool that
+// asked reports it as an ordinary failure.
+// Owner: codemode ToolHost bridge.
+#[tokio::test]
+async fn a_dismissed_question_stops_the_script() {
+    let host = host(StubTool {
+        ask: true,
+        ..StubTool::output(ToolOutput::text(""))
+    });
+    let mut run = host
+        .start(ToolHostCall::new(
+            CODEMODE_TOOL_NAME,
+            json!({"script": "call_tool(\"probe\")\nprint(\"went on\")"}),
+        ))
+        .unwrap();
+    while let Some(event) = run.next_event().await {
+        if let rho_sdk::ToolHostEvent::HostInputRequested(mut question) = event {
+            question
+                .refuse(rho_sdk::HostInputRefusal::Dismissed)
+                .unwrap();
+        }
+    }
+    let output = run.outcome().await.unwrap();
+    let data = output.structured_content().unwrap();
+    assert_eq!(
+        (output.is_failure(), data["prints"].clone()),
+        (true, json!([]))
     );
 }
 

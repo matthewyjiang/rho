@@ -73,8 +73,9 @@ summaries; `describe_tool` returns complete schemas. Use them for broad catalog
 browsing, so large inventories stay out of context.
 
 A nested call's images, such as a browser screenshot, reach the model with the
-`codemode` result, and what it shows besides text, such as a `ui` form, a
-browser tab or an MCP image, shows on the `codemode` call in clients.
+`codemode` result, also when the script fails. What it shows besides text, such
+as a `ui` form, a browser tab or an MCP image, shows on the `codemode` call in
+clients.
 
 Set the mode in [configuration](/configuration#codemode) or with
 `/codemode on|only` in the [interactive TUI](/interactive-tui). The command
@@ -129,26 +130,17 @@ spelling of an MCP tool name, such as T3 Code's `mcp__t3_code__task_status` for
 Each result is a native Starlark dictionary with three string keys. Use bracket
 indexing, not dot access:
 
-- `"is_error"`: `True` for a completed tool failure, such as a shell command that
-  exited nonzero or an MCP `isError` response, and for invocation errors returned
-  by `call_tools`, such as denial or invalid arguments.
+- `"is_error"`: `True` when the call failed. See
+  [Failed calls](#failed-calls).
 - `"content"`: the text the model would have seen from a direct call.
 - `"data"`: the tool's structured result, or `None` when the tool returns text only
   or the value exceeds the tool output limit. See
   [Structured output](/sdk/tools#structured-output) for built-in result shapes.
 
-`call_tool` returns completed failures as values, so the script can branch on
-`response["is_error"]` when the result is named `response`. Invocation errors,
-including denial, invalid arguments, and errors that prevent a completed output,
-raise a script error instead.
-
 `call_tools` runs independent calls concurrently, up to 4 at once. That is the
 same limit Rho applies to a parallel tool batch from the model. A script must
-make dependent calls in order itself. Invocation errors in a batch become
-per-item dictionaries with `"is_error": True`, error text in `"content"`, and
-`"data": None`; sibling calls keep going and results stay in input order.
-Parent cancellation and rejection of
-the whole batch for exceeding the nested-call budget fail the script instead.
+make dependent calls in order itself. Results stay in input order, and a failed
+call does not stop its siblings.
 Check every returned dictionary before using its data, including batch results.
 A non-error result can still have `"data": None` for text-only or oversized
 results.
@@ -170,6 +162,33 @@ if not hits["is_error"] and hits["data"] != None:
 print(f"{len(files)} files with TODOs")
 result = files[:20]
 ```
+
+### Failed calls
+
+A failure the tool itself reports is a value: the script goes on, `"is_error"` is
+`True` and `"content"` says what went wrong. That covers a shell command that
+exited nonzero, an MCP `isError` response, a missing file, a request that timed
+out, a click on an element that is gone, and arguments the tool rejects. A script
+that ignores `"is_error"` therefore runs to its end, so check it before a call
+that depends on the last one.
+
+These stop the script instead:
+
+- a call that was denied, by a person, the permission mode or a hook, or that
+  names a path outside the folders the session may use;
+- a call that fails because a person declined or dismissed a question it asked,
+  such as a `questionnaire`;
+- a name that is no tool, arguments that are not a dictionary, or a tool that
+  crashed;
+- cancelling the `codemode` call, or going over the nested-call limit;
+- an error in the script itself, such as a missing key or `fail()`.
+
+In `call_tools`, the first three are an `"is_error"` result for that call, and
+its siblings' results survive.
+
+A script that stops keeps its work: the model gets what it printed, then the
+error, and every image its calls returned. Only cancelling the `codemode` call
+drops them.
 
 ## Waiting for a process
 

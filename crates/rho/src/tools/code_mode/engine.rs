@@ -243,8 +243,9 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
         Ok(eval.heap().alloc(script_output::value(&output)))
     }
 
-    /// Runs independent calls concurrently. A call that cannot complete
-    /// becomes an `is_error` envelope so its siblings' results survive.
+    /// Runs independent calls concurrently. A call that would stop the script
+    /// alone, such as a denied one, becomes an `is_error` envelope here, so
+    /// its siblings' results survive.
     fn call_tools<'v>(
         calls: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
