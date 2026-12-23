@@ -1145,7 +1145,7 @@ A `loss` is a `worktree`'s, with the number of `changed` files (staged, deleted 
 | `locked` | `git worktree lock` locked it. |
 | `holds_repository` | A submodule, or another git repository, is at `path` inside it; its commits would go too, and `loss` can't show them. |
 | `not_ours` | The name isn't a plain folder directly in the worktree directory: it is a path, `..`, a symlink, or a file. |
-| `unreadable` | The daemon can't tell all that would be lost, as `error` says: it couldn't read it, or a rebase, merge, cherry-pick or bisect is under way in it, which may hold commits or changes nothing else has. |
+| `unreadable` | The daemon can't tell all that would be lost, as `error` says: it couldn't read it, or a rebase, `git am`, merge, cherry-pick, revert or bisect is under way in it, which may hold commits or changes nothing else has. |
 
 Some losses aren't noticed: a repository inside a folder git ignores, deleted with the ignored files, and commits only the worktree's reflog still names, such as amended ones. Nor is a subagent of a `rho run` in the foreground, which runs outside the daemon, except while a command of its works in the folder, or a program that works elsewhere and has a file open in it.
 

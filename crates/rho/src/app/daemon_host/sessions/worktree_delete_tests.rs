@@ -680,12 +680,13 @@ async fn a_delete_git_refuses_keeps_the_worktree_until_its_place_is_free() {
         matches!(outcome, WorktreeDeleteOutcome::Failed { .. }),
         "{outcome:?}"
     );
+    // It says where the worktree waits, which no other refusal does.
     assert!(
         matches!(
-            in_its_place,
+            &in_its_place,
             WorktreeDeletion::Refused {
-                why: WorktreeRefusal::Unreadable { .. }
-            }
+                why: WorktreeRefusal::Unreadable { error }
+            } if error.contains(".rho-checking-")
         ),
         "{in_its_place:?}"
     );

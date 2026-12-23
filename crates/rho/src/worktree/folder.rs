@@ -353,8 +353,7 @@ impl Linked {
         // Each there only while its operation is under way.
         const FILES: [(&str, &str); 6] = [
             ("rebase-merge", "rebase"),
-            // Of `git am` too.
-            ("rebase-apply", "rebase"),
+            ("rebase-apply", "rebase or `git am`"),
             ("MERGE_HEAD", "merge"),
             ("MERGE_AUTOSTASH", "merge"),
             ("BISECT_START", "bisect"),
