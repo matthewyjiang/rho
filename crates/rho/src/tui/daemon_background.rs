@@ -16,7 +16,7 @@ use super::{agent_rail::RailState, App};
 use crate::subagent;
 
 /// What the daemon said about the session's background work.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum BackgroundUpdate {
     /// What runs, and what ended whose result the model was not given yet.
     Work(Vec<BackgroundWork>),

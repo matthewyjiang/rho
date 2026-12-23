@@ -311,7 +311,8 @@ impl App {
         view.draw(frame);
         view.note_drawn();
         if let Some(notice) = self.history.copy_notice() {
-            render_copy_notice(frame, frame.area(), notice, Instant::now());
+            let area = frame.area();
+            render_copy_notice(frame, area, notice, Instant::now());
         }
         true
     }
