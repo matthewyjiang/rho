@@ -33,7 +33,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         worktree: None,
         worktree_stale: false,
         child: None,
-        seen: SessionSeen::new(state.ended().then_some(5), SessionState::None),
+        seen: SessionSeen::new(state.ended().then_some(5), None),
         prompted_by: Some(PromptedBy::Person),
     }
 }

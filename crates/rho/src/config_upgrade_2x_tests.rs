@@ -129,6 +129,8 @@ fn a_home_saved_by_2x_loads_with_its_settings() {
                 output_streaming: StreamingMode::Paragraph,
                 show_header_hints: false,
                 notifications: false,
+                // 2.x had none.
+                window_title: true,
                 cache_miss_notices: true,
                 max_tool_output_lines: 25,
                 prompt_history_limit: 500,
