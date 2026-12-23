@@ -76,9 +76,9 @@ pub(super) enum Notification {
 
 impl Notification {
     /// What to say of a session's `call`.
-    pub(super) const fn of(call: Call) -> Self {
+    pub(super) const fn of(call: &Call) -> Self {
         match call {
-            Call::NeedsYou { wait, .. } => Self::Wait(wait),
+            Call::NeedsYou { wait, .. } => Self::Wait(*wait),
             Call::Failed { .. } => Self::TurnFailed,
             Call::Done { .. } => Self::TurnFinished,
         }

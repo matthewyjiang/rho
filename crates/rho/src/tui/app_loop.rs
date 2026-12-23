@@ -7,9 +7,8 @@ use crate::herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
 use super::notifications::Notification;
-use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
+use super::program_status::{BlockedKind, ProgramStatus};
 use super::questionnaire::Attention;
-use super::window_title::WindowTitle;
 use super::{
     media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReceipt,
     HerdrState, PanelOverlay, UserWait,
@@ -62,13 +61,8 @@ impl App {
     pub(super) fn run<'a>(
         mut self,
         terminal: &'a mut DefaultTerminal,
-    ) -> impl std::future::Future<
-        Output = (
-            anyhow::Result<Option<ExitReceipt>>,
-            ProgramStatusReporter,
-            WindowTitle,
-        ),
-    > + 'a {
+    ) -> impl std::future::Future<Output = (anyhow::Result<Option<ExitReceipt>>, Vec<u8>)> + 'a
+    {
         // Keep the event-loop future and its construction temporary off the
         // enclosing startup poll frames, which must fit Windows' main stack.
         Box::pin(async move {
@@ -76,9 +70,12 @@ impl App {
             let released = self.release_main_screen(terminal);
             // A loop error explains more than a failed release after it.
             let result = result.and_then(|receipt| released.map(|()| receipt).map_err(Into::into));
-            // Return the reporters on both success and error for startup's
-            // canonical teardown, without retaining App on its stack frame.
-            (result, self.program_status, self.window_title)
+            // What takes back this TUI's reports, on success and error alike,
+            // for startup's teardown to write last, without retaining App on
+            // its stack frame.
+            let mut farewell = self.program_status.clear().unwrap_or_default();
+            farewell.extend(self.window_title.show(None).unwrap_or_default());
+            (result, farewell)
         })
     }
 
@@ -595,6 +592,15 @@ impl App {
             .auth_unavailable
             .as_deref()
             .map(UserBlock::Auth)
+    }
+
+    /// Says again what a program that had the terminal may have changed: the
+    /// window's title and, at the next report, the program status.
+    pub(super) fn terminal_returned(&mut self) {
+        self.program_status.invalidate();
+        if let Some(bytes) = self.window_title.show_again() {
+            super::notifications::write_to_terminal(&bytes);
+        }
     }
 
     /// Writes a program status report the terminal has not heard yet.

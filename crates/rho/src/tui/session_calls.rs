@@ -88,7 +88,7 @@ impl SessionCalls {
         if let (Some(before), Some(calling)) = (&self.calling, &calling) {
             let since = |new: &Calling| {
                 let known = before.iter().find(|known| known.session == new.session);
-                if known.is_none_or(|known| starts(known.call, new.call)) {
+                if known.is_none_or(|known| starts(&known.call, &new.call)) {
                     return Some(now);
                 }
                 let waits = untold.iter().find(|(old, _)| old.session == new.session);
@@ -162,12 +162,17 @@ impl SessionCalls {
     }
 }
 
-/// Whether `new` is another call than `known`, of the same session: a newer
-/// request, or a turn's end. An answered request that leaves an older one
-/// open is none.
-fn starts(known: Call, new: Call) -> bool {
+/// Whether `new` is another call than `known`, of the same session: a
+/// request that was not the person's before, or a turn's end. One of several
+/// requests answered is none.
+fn starts(known: &Call, new: &Call) -> bool {
     match (known, new) {
-        (Call::NeedsYou { request: known, .. }, Call::NeedsYou { request: new, .. }) => new > known,
+        (
+            Call::NeedsYou {
+                requests: known, ..
+            },
+            Call::NeedsYou { requests: new, .. },
+        ) => new.iter().any(|request| !known.contains(request)),
         (Call::Failed { ended_at_ms: known }, Call::Failed { ended_at_ms: new })
         | (
             Call::Done {
@@ -220,7 +225,7 @@ impl App {
             let calling = self.session_calls.calling.as_deref().unwrap_or_default();
             for claimed in told_calls::claim(due, calling) {
                 // Says nothing in a focused terminal.
-                self.write_notification(Notification::of(claimed.call), &claimed.name);
+                self.write_notification(Notification::of(&claimed.call), &claimed.name);
             }
         }
         self.name_window();
@@ -245,15 +250,6 @@ impl App {
         if *event == Event::FocusGained {
             // The person may have deleted a session elsewhere meanwhile.
             self.info.session.daemon.recheck_session_calls();
-        }
-    }
-
-    /// Says again what a program that had the terminal may have changed: the
-    /// window's title and, at the next report, the program status.
-    pub(super) fn terminal_returned(&mut self) {
-        self.program_status.invalidate();
-        if let Some(bytes) = self.window_title.show_again() {
-            super::notifications::write_to_terminal(&bytes);
         }
     }
 

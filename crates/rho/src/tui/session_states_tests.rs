@@ -156,7 +156,7 @@ fn the_sessions_that_call_the_person() {
             session: SessionId::new("child-asks"),
             name: "Fix login".into(),
             call: Call::NeedsYou {
-                request: 7,
+                requests: vec![3, 7],
                 wait: UserWait::Questionnaire,
             },
         },

@@ -17,11 +17,11 @@ fn calling(session: &str, call: Call) -> Calling {
     }
 }
 
-fn asks(session: &str, request: u64) -> Calling {
+fn asks(session: &str, requests: &[u64]) -> Calling {
     calling(
         session,
         Call::NeedsYou {
-            request,
+            requests: requests.to_vec(),
             wait: UserWait::Approval,
         },
     )
@@ -69,11 +69,16 @@ fn counts_the_strongest_reason() {
             0,
         ),
         (
-            vec![done("a", 1), failed("b"), asks("c", 1), asks("open", 1)],
+            vec![
+                done("a", 1),
+                failed("b"),
+                asks("c", &[1]),
+                asks("open", &[1]),
+            ],
             Some(CallCount::NeedYou(1)),
             2,
         ),
-        (vec![asks("open", 1)], None, 1),
+        (vec![asks("open", &[1])], None, 1),
     ];
     for (now, count, need_you) in cases {
         let mut calls = SessionCalls::default();
@@ -104,45 +109,45 @@ fn tells_each_new_call_once_while_it_stands() {
         Duration,
         Vec<Calling>,
     );
-    let cases: [Case; 11] = [
+    let cases: [Case; 12] = [
         (
             "stood before",
-            vec![vec![asks("a", 1)]],
+            vec![vec![asks("a", &[1])]],
             false,
             late,
             vec![],
         ),
         (
             "asks",
-            vec![vec![], vec![asks("a", 1)]],
+            vec![vec![], vec![asks("a", &[1])]],
             false,
             late,
-            vec![asks("a", 1)],
+            vec![asks("a", &[1])],
         ),
         (
             "not told at once",
-            vec![vec![], vec![asks("a", 1)]],
+            vec![vec![], vec![asks("a", &[1])]],
             false,
             soon,
             vec![],
         ),
         (
             "the open session first",
-            vec![vec![], vec![asks("a", 1), asks("open", 1)]],
+            vec![vec![], vec![asks("a", &[1]), asks("open", &[1])]],
             false,
             GRACE,
-            vec![asks("open", 1)],
+            vec![asks("open", &[1])],
         ),
         (
             "claimed at once in a focused terminal",
-            vec![vec![], vec![asks("a", 1)]],
+            vec![vec![], vec![asks("a", &[1])]],
             true,
             Duration::ZERO,
-            vec![asks("a", 1)],
+            vec![asks("a", &[1])],
         ),
         (
             "answered, or seen, meanwhile",
-            vec![vec![], vec![asks("a", 1), done("b", 1)], vec![]],
+            vec![vec![], vec![asks("a", &[1]), done("b", 1)], vec![]],
             false,
             late,
             vec![],
@@ -155,8 +160,8 @@ fn tells_each_new_call_once_while_it_stands() {
             vec![done("a", 2)],
         ),
         (
-            "the newer of two asks was answered",
-            vec![vec![asks("a", 2)], vec![asks("a", 1)]],
+            "one of two asks was answered",
+            vec![vec![asks("a", &[1, 2])], vec![asks("a", &[1])]],
             false,
             late,
             vec![],
@@ -165,13 +170,20 @@ fn tells_each_new_call_once_while_it_stands() {
             "the newer was answered before either was told",
             vec![
                 vec![],
-                vec![asks("a", 1)],
-                vec![asks("a", 2)],
-                vec![asks("a", 1)],
+                vec![asks("a", &[1])],
+                vec![asks("a", &[1, 2])],
+                vec![asks("a", &[1])],
             ],
             false,
             late,
-            vec![asks("a", 1)],
+            vec![asks("a", &[1])],
+        ),
+        (
+            "an older ask another session held came back",
+            vec![vec![asks("a", &[5])], vec![asks("a", &[3, 5])]],
+            false,
+            late,
+            vec![asks("a", &[3, 5])],
         ),
         (
             "a turn no person waits on",
@@ -182,7 +194,7 @@ fn tells_each_new_call_once_while_it_stands() {
         ),
         (
             "failed after it asked",
-            vec![vec![asks("a", 1)], vec![failed("a")]],
+            vec![vec![asks("a", &[1])], vec![failed("a")]],
             false,
             late,
             vec![failed("a")],

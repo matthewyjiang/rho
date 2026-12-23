@@ -557,15 +557,8 @@ pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitRec
             );
             app.spawn_initial_herdr_report();
             app.terminal_session = Some(TerminalSession::acquire(screen));
-            let (result, mut program_status, mut window_title) = app.run(&mut terminal).await;
-            // Teardown must clear the terminal record even when the loop
-            // exits through an error rather than its clean-return path.
-            if let Some(bytes) = program_status.clear() {
-                notifications::write_to_terminal(&bytes);
-            }
-            if let Some(bytes) = window_title.show(None) {
-                notifications::write_to_terminal(&bytes);
-            }
+            let (result, farewell) = app.run(&mut terminal).await;
+            notifications::write_to_terminal(&farewell);
             result
         }
         Err(error) => Err(error),

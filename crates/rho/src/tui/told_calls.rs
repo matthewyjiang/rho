@@ -2,34 +2,33 @@
 //! the TUIs of one rho home share, so that several open ones notify once.
 //! The daemon cannot say it: it knows who saw a session, not who was told.
 
-use std::{collections::BTreeMap, io, path::Path, time::Duration};
+use std::{collections::BTreeMap, fs::OpenOptions, io, path::Path, time::Duration};
 
+use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 
 use super::session_states::{Call, Calling};
-use crate::config_writer::{
-    edit_lock::acquire_edit_lock, write_bytes_atomically_with_durability, WriteDurability,
-};
+use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The file, under the rho home.
 const FILE: &str = "tui/told-calls.json";
 
-/// How often a busy lock is tried again, and how many times. Whoever holds
-/// it reads and writes one small file, which takes well under a
-/// millisecond; a call is told rather than lost when the lock stays busy.
+/// How long to wait for the lock: 50 ms in all, as the event loop waits
+/// with it. A claim holds the lock for well under that, and a call is told
+/// rather than lost when the lock stays busy.
 const RETRY: Duration = Duration::from_millis(2);
-const TRIES: usize = 25;
+const RETRIES: u32 = 25;
 
-/// The newest call of each kind told of a session.
+/// What was told of a session: the requests last told, and the newest turn's
+/// end.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Told {
-    request: Option<u64>,
+    requests: Vec<u64>,
     ended_at_ms: Option<u64>,
 }
 
-/// Claims `due` for this TUI: those that no other told, nor a newer one of
-/// the same session. Forgets the sessions that are not among `calling`. A
+/// Claims `due` for this TUI: those that no other told. Forgets the sessions that are not among `calling`. A
 /// file that cannot be used claims them all: twice is better than never.
 pub(super) fn claim(due: Vec<Calling>, calling: &[Calling]) -> Vec<Calling> {
     let claimed = crate::paths::rho_dir()
@@ -60,7 +59,7 @@ fn claim_in(path: &Path, due: &[Calling], calling: &[Calling]) -> io::Result<Vec
     claimed.retain(|due| {
         told.entry(due.session.to_string())
             .or_default()
-            .take(due.call)
+            .take(&due.call)
     });
     if !claimed.is_empty() {
         write_bytes_atomically_with_durability(
@@ -73,33 +72,39 @@ fn claim_in(path: &Path, due: &[Calling], calling: &[Calling]) -> io::Result<Vec
 }
 
 impl Told {
-    /// Notes `call` as told: whether it was not, nor a newer one.
-    fn take(&mut self, call: Call) -> bool {
-        let (last, this) = match call {
-            Call::NeedsYou { request, .. } => (&mut self.request, request),
-            Call::Failed { ended_at_ms } | Call::Done { ended_at_ms, .. } => {
-                (&mut self.ended_at_ms, ended_at_ms)
+    /// Notes `call` as told: whether some of it was not.
+    fn take(&mut self, call: &Call) -> bool {
+        match call {
+            Call::NeedsYou { requests, .. } => {
+                let untold = |request| !self.requests.contains(request);
+                let new = requests.is_empty() || requests.iter().any(untold);
+                if new {
+                    self.requests.clone_from(requests);
+                }
+                new
             }
-        };
-        let new = last.is_none_or(|last| last < this);
-        if new {
-            *last = Some(this);
+            Call::Failed { ended_at_ms } | Call::Done { ended_at_ms, .. } => {
+                let new = self.ended_at_ms.is_none_or(|last| last < *ended_at_ms);
+                if new {
+                    self.ended_at_ms = Some(*ended_at_ms);
+                }
+                new
+            }
         }
-        new
     }
 }
 
-fn lock(path: &Path) -> io::Result<impl Drop> {
-    let mut tries = 1;
-    loop {
-        match acquire_edit_lock(path) {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock && tries < TRIES => {
-                tries += 1;
-                std::thread::sleep(RETRY);
-            }
-            locked => return locked,
-        }
+fn lock(path: &Path) -> io::Result<FileLock> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
     }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    FileLock::acquire_with_retry(file, RETRIES, RETRY)
 }
 
 #[cfg(test)]

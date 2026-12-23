@@ -211,7 +211,7 @@ pub(super) enum DaemonView {
     Jobs(Result<Vec<rho_protocol::JobSummary>, String>),
     /// The sessions that call the person; `None` once nothing follows the
     /// jobs that say so.
-    Calls(Option<Vec<super::session_states::Calling>>),
+    SessionCalls(Option<Vec<super::session_states::Calling>>),
     /// The session's processes, asked for to refresh the process rail, and
     /// the output `asked` for the peek view.
     Processes {

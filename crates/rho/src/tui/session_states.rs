@@ -82,12 +82,13 @@ pub(super) struct Calling {
 }
 
 /// Why a session calls, and what tells one call from the next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Call {
     NeedsYou {
-        /// The newest open request that is the person's, by its id, which
-        /// counts up.
-        request: u64,
+        /// The open requests that are the person's, by id. A question
+        /// another session held joins them with an older id than theirs.
+        requests: Vec<u64>,
+        /// What the newest of them waits for.
         wait: UserWait,
     },
     Failed {
@@ -133,15 +134,17 @@ fn call_of(job: &JobSummary) -> Option<Call> {
     let ended_at_ms = job.seen.turn_ended_at_ms;
     match state_of(job) {
         SessionState::NeedsYou => {
-            let newest = job
+            let open: Vec<_> = job
                 .live
                 .iter()
                 .flat_map(|live| &live.inputs)
                 .filter(|input| input.for_person())
-                .max_by_key(|input| input.id);
+                .collect();
             Some(Call::NeedsYou {
-                request: newest.map_or(0, |input| input.id.0),
-                wait: newest.map_or(UserWait::Questionnaire, wait_of),
+                requests: open.iter().map(|input| input.id.0).collect(),
+                wait: open
+                    .last()
+                    .map_or(UserWait::Questionnaire, |input| wait_of(input)),
             })
         }
         SessionState::Failed => Some(Call::Failed {

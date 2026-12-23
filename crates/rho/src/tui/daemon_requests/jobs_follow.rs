@@ -6,7 +6,7 @@
 //! asks it again.
 //!
 //! While it follows, it also says which sessions call the person
-//! (`session_calls.rs`).
+//! (`calling_sessions.rs`).
 //!
 //! The follow lasts as long as the connection: its end closes the changes,
 //! and the next read lists again on the next connection.
@@ -15,17 +15,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
     methods::{JobList, JobListQueried},
-    ClientError, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
+    ClientError, DaemonFeature, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
 };
 use tokio::{
-    sync::{mpsc, watch, Notify},
+    sync::{mpsc, watch},
     task::JoinHandle,
 };
 
 use super::{
-    on_connection,
-    session_calls::{Calls, Look},
-    Target, LOST,
+    calling_sessions::{CallingSessions, Wake},
+    on_connection, Target, LOST,
 };
 use crate::{
     app::daemon_client::{Daemon, Link},
@@ -45,8 +44,8 @@ pub(super) struct JobsFollow {
 /// connection ends.
 struct Followed {
     list: Arc<Mutex<JobListResponse>>,
-    /// Tells `applying` to look again for the sessions that call.
-    look_again: Arc<Notify>,
+    /// Wakes what says which sessions call.
+    wake: Arc<Wake>,
     applying: JoinHandle<()>,
 }
 
@@ -101,7 +100,7 @@ impl JobsFollow {
     /// nothing says when one is deleted.
     pub(super) async fn recheck_calls(&self) {
         if let Some(followed) = &*self.followed.lock().await {
-            followed.look_again.notify_one();
+            followed.wake.look_again.notify_one();
         }
     }
 }
@@ -139,40 +138,47 @@ async fn ask(
         .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
         .await?;
     let list = Arc::new(Mutex::new(answer));
-    let mut calls = Calls::on(&link, target);
-    let look_again = Arc::new(Notify::new());
+    let wake = Arc::new(Wake::default());
+    // A daemon that does not say when a turn ended and who saw it since
+    // leaves the TUI to notify of its own session as it did before.
+    let calling = link.names(DaemonFeature::SessionSeen).then(|| {
+        let calling = CallingSessions::new(Arc::clone(&list), target, views.clone());
+        AbortOnDrop(tokio::spawn(calling.follow(Arc::clone(&wake))))
+    });
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
-        let look_again = Arc::clone(&look_again);
+        let wake = Arc::clone(&wake);
         let views = views.clone();
         async move {
-            if let Some(calls) = &mut calls {
-                calls.tell(&list, Look::Again, &views).await;
-            }
-            loop {
-                let look = tokio::select! {
-                    changed = changes.recv() => {
-                        let Some(changed) = changed else { break };
-                        let parents = apply_job_change(&mut lock(&list), changed);
-                        for parent in parents {
-                            let _ = views.send(DaemonView::SubagentAdded(parent));
-                        }
-                        Look::AtNew
-                    }
-                    () = look_again.notified() => Look::Again,
-                };
-                if let Some(calls) = &mut calls {
-                    calls.tell(&list, look, &views).await;
+            while let Some(changed) = changes.recv().await {
+                let parents = apply_job_change(&mut lock(&list), changed);
+                for parent in parents {
+                    let _ = views.send(DaemonView::SubagentAdded(parent));
                 }
+                wake.changed.notify_one();
             }
-            let _ = views.send(DaemonView::Calls(None));
+            // Ended first, so it says nothing after this.
+            if let Some(mut calling) = calling {
+                calling.0.abort();
+                let _ = (&mut calling.0).await;
+            }
+            let _ = views.send(DaemonView::SessionCalls(None));
         }
     });
     Ok(Listed::Followed(Followed {
         list,
-        look_again,
+        wake,
         applying,
     }))
+}
+
+/// A task that ends with whoever holds it.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 pub(super) fn lock(list: &Mutex<JobListResponse>) -> std::sync::MutexGuard<'_, JobListResponse> {
