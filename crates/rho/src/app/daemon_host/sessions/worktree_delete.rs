@@ -268,7 +268,6 @@ impl Sessions {
         job: Option<&JobRecord>,
     ) -> Result<PathBuf, NotTaken> {
         self.reached(Step::Checked);
-        let failed = |error: String| Err(NotTaken::Failed(error));
         let (root, name) = self.place_of(path).map_err(NotTaken::Failed)?;
         let not_renamed = |error: io::Error| match is_held_open(&error) {
             true => NotTaken::Refused(WorktreeRefusal::Occupied),
@@ -294,10 +293,10 @@ impl Sessions {
         self.reached(Step::Deleted);
         // It may have been a checkout for a read, recorded as removed.
         let before = job.and_then(JobRecord::removed_worktree);
-        match self.forget_folder(path, &deleted, found, job, before).await {
-            Ok(()) => Ok(deleted),
-            Err(error) => failed(error),
-        }
+        self.forget_folder(path, &deleted, found, job, before)
+            .await
+            .map_err(NotTaken::Failed)?;
+        Ok(deleted)
     }
 
     /// Steps 4 and 5: records that the folder deleted from `path`, now at

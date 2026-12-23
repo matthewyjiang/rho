@@ -266,8 +266,8 @@ branch, when all of these are true:
   branch as last fetched, has the branch's changes. Regular, squash, and
   rebase merges all count, also once later commits edit the same lines.
 
-Rho checks all of this again right before it removes the worktree, once
-nothing can reach the folder by its path.
+Right before it removes the worktree, once nothing can reach the folder by its
+path, Rho checks again that nothing uses it and that nothing in it changed.
 
 Rho checks only local git and fetches nothing for cleanup. The next worktree
 that starts from the remote fetches its default branch, and so does a `git

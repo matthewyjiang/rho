@@ -212,3 +212,22 @@ async fn a_ref_only_the_worktree_has_keeps_it() {
 
     assert!(matches!(own_ref, Err(Unfit::Unreadable(_))), "{own_ref:?}");
 }
+
+// Covers: a worktree's branch is read, so it can be deleted, in a repository
+// that also has a branch and a tag called `HEAD`.
+// Owner: deleting a worktree (what is checked out).
+#[tokio::test]
+async fn a_ref_called_head_hides_no_branch() {
+    let home = TempDir::new().unwrap();
+    let (repository, worktree) = repository_with_worktree(&home);
+    for name in ["refs/heads/HEAD", "refs/tags/HEAD"] {
+        git(&repository, &["update-ref", name, "main"]);
+    }
+
+    let folder = identify(&worktree).await.unwrap();
+
+    let Folder::Worktree(_, head) = folder else {
+        panic!("{folder:?}")
+    };
+    assert_eq!(head.branch(), Some("work"));
+}

@@ -1,7 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionWorktree;
@@ -12,7 +9,7 @@ use crate::{
     app::{
         daemon_host::{
             jobs::{JobRegistry, JobStore},
-            sessions::worktree_delete::Step,
+            sessions::{test_sessions::files, worktree_delete::Step},
         },
         pull_requests::ScriptedForge,
     },
@@ -267,26 +264,6 @@ fn kinds(reports: &[WorktreeReport]) -> Vec<String> {
         .collect()
 }
 
-/// Every file under `dir`, by its path there, `.git` folders inside it too,
-/// and what it holds.
-fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    let mut pending = vec![dir.to_owned()];
-    while let Some(at) = pending.pop() {
-        for entry in std::fs::read_dir(&at).unwrap() {
-            let entry = entry.unwrap();
-            match entry.file_type().unwrap().is_dir() {
-                true => pending.push(entry.path()),
-                false => {
-                    let inside = entry.path().strip_prefix(dir).unwrap().to_owned();
-                    files.insert(inside, std::fs::read(entry.path()).unwrap());
-                }
-            }
-        }
-    }
-    files
-}
-
 /// Commits files and a submodule's place on `main`, for worktrees to have.
 fn commit_files_and_submodule(repository: &Path) {
     std::fs::create_dir(repository.join("folder")).unwrap();
@@ -329,8 +306,8 @@ fn unused_for_days(worktree: &Path) {
 // session's or one no session owns, whole, in every pass: edits marked
 // `assume-unchanged` or `skip-worktree`, files where a submodule is not
 // checked out, a repository there or in a tracked folder, a bisect, and
-// untracked files the repository's config hides. The
-// same worktree without any goes.
+// untracked files the repository's config hides. The same worktree without
+// any of it goes.
 // Owner: daemon worktree cleanup (what a removal would lose).
 #[tokio::test]
 async fn a_prune_keeps_work_git_status_hides() {
@@ -491,4 +468,28 @@ async fn work_done_once_a_prune_checked_a_worktree_keeps_it() {
         wanted.push((case, changes_at, vec![kind.to_owned()], true, None));
     }
     assert_eq!(found, wanted);
+}
+
+// Covers: a daemon asked to stop while a prune still checks a worktree keeps
+// it, rather than having the stop wait for the check.
+// Owner: daemon worktree cleanup (stopping).
+#[tokio::test]
+async fn a_stop_during_the_check_keeps_the_worktree() {
+    let home = TempDir::new().unwrap();
+    let (repository, sessions) = repository_and_sessions(&home);
+    let path = session_worktree(&sessions, &repository, 1).await;
+    let stopping = sessions.stopping.clone();
+    *sessions.worktrees.at_delete_step.lock().unwrap() = Some(Box::new(move |step| {
+        if step == Step::Identified {
+            stopping.cancel();
+        }
+    }));
+    let targets = sessions.worktree_targets().await;
+
+    let report = sessions
+        .check_target(&targets[0], Prune::Now, Act::Remove)
+        .await;
+
+    assert_eq!(kinds(&Vec::from_iter(report)), ["failed"]);
+    assert!(path.exists());
 }

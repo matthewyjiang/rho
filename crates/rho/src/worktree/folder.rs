@@ -1,11 +1,12 @@
 //! What a folder of the worktree directory is, and what deleting it loses.
 //!
 //! The counts are what a person agrees to lose, and what cleanup, which asks
-//! nobody, takes to be all there is, so whatever git would not show is either counted (edits hidden with `assume-unchanged` or
-//! `skip-worktree`) or keeps the folder ([`Unfit`]): commits of another
-//! repository inside it, or anything unreadable. The exceptions are what is
-//! inside a folder git ignores, which goes unread, and commits only the
-//! worktree's reflog still names, as amending leaves behind.
+//! nobody, takes to be all there is, so whatever git would not show is either
+//! counted (edits hidden with `assume-unchanged` or `skip-worktree`) or keeps
+//! the folder ([`Unfit`]): commits of another repository inside it, or
+//! anything unreadable. The exceptions are what is inside a folder git
+//! ignores, which goes unread, and commits only the worktree's reflog still
+//! names, as amending leaves behind.
 //!
 //! Git is told where the repository is rather than finding it from the
 //! folder, so a folder set aside reads as it did in its place, and git
@@ -244,7 +245,15 @@ impl Linked {
     /// What it has checked out, the commit and the branch in one reading.
     pub(crate) async fn head(&self) -> Result<Head, WorktreeError> {
         // The commit, then the whole name of its branch, or `HEAD` for none.
-        let read = ["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"];
+        let read = [
+            // Else git names no branch when another ref is called `HEAD` too.
+            "-c",
+            "core.warnAmbiguousRefs=false",
+            "rev-parse",
+            "HEAD^{commit}",
+            "--symbolic-full-name",
+            "HEAD",
+        ];
         let read = in_git_dir(&self.admin, read);
         let read = succeeded(&self.admin, "rev-parse", read).await?;
         match read.split_once('\n') {

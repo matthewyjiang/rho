@@ -38,6 +38,7 @@
 //! back once removed.
 
 use std::{
+    future::Future,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -359,7 +360,7 @@ impl Sessions {
     /// daemon starts stopping.
     pub(in crate::app::daemon_host) async fn prune_worktrees_daily(&self) {
         let mut wait = WORKTREE_PRUNE_AFTER_START;
-        // What the last daemon left of the worktrees a person deleted.
+        // What the last daemon left of the worktrees it removed.
         self.sweep_deleted_worktrees().await;
         loop {
             tokio::select! {
@@ -471,7 +472,8 @@ impl Sessions {
     }
 
     /// Checks `target` as it is now, and removes it when `act` says so and
-    /// it may; `None` when it is not on disk, or `prune` skips it.
+    /// it may; `None` when it is not on disk, `prune` skips it, or the
+    /// daemon stops first.
     async fn check_target(
         &self,
         target: &Target,
@@ -480,7 +482,8 @@ impl Sessions {
     ) -> Option<WorktreeReport> {
         match target {
             Target::Session { job, session } => {
-                let _reopening = self.reopening.lock(session).await;
+                let reopening = self.reopening.lock(session);
+                let _reopening = self.unless_stopping(reopening).await.ok()?;
                 // Read under the lock: the session may have run since.
                 let record = self.jobs.get(job)?;
                 if !prune.checks(record.updated_at, unix_now()) {
@@ -489,7 +492,8 @@ impl Sessions {
                 self.prune_worktree(&record, act).await
             }
             Target::Unowned(unowned) => {
-                let _checking = self.worktrees.unowned.lock(&unowned.worktree.path).await;
+                let checking = self.worktrees.unowned.lock(&unowned.worktree.path);
+                let _checking = self.unless_stopping(checking).await.ok()?;
                 let report = self.prune_unowned(unowned, act).await?;
                 // The daemon's own pass skips what was used lately unreported.
                 match (&report.verdict, prune) {
@@ -572,8 +576,17 @@ impl Sessions {
         act: Act,
     ) -> WorktreeVerdict {
         let path = &worktree.path;
-        let checked = self.check_folder(path, job).await;
-        let Removable { base, folder, seen } = match self.removable(worktree, job, &checked).await {
+        let checked = match self.unless_stopping(self.check_folder(path, job)).await {
+            Ok(checked) => checked,
+            Err(stopping) => return stopping,
+        };
+        let removable = self.unless_stopping(self.removable(worktree, job, &checked));
+        let Removable {
+            base,
+            commit,
+            folder,
+            seen,
+        } = match removable.await.flatten() {
             Ok(removable) => removable,
             Err(kept) => return kept,
         };
@@ -600,10 +613,25 @@ impl Sessions {
             branch = %worktree.branch,
             path = %path.display(),
             %base,
+            %commit,
             "removed a merged worktree"
         );
         self.sweep_deleted(deleted).await;
         WorktreeVerdict::Merged { base }
+    }
+
+    /// What `check` finds, or once the daemon stops, a verdict that keeps the
+    /// worktree. The stop waits for a prune, which has changed nothing while
+    /// it checks.
+    async fn unless_stopping<T>(
+        &self,
+        check: impl Future<Output = T>,
+    ) -> Result<T, WorktreeVerdict> {
+        tokio::select! {
+            biased;
+            () = self.stopping.cancelled() => Err(failed("the daemon is stopping")),
+            found = check => Ok(found),
+        }
     }
 
     /// Whether cleanup may remove `worktree`, which `job`'s session, if any,
@@ -614,9 +642,6 @@ impl Sessions {
         job: Option<&JobRecord>,
         checked: &'a Checked,
     ) -> Result<Removable<'a>, WorktreeVerdict> {
-        if let Err(why @ WorktreeRefusal::InUse) = &checked.deletion {
-            return Err(kept_by(why));
-        }
         if let Some(kept) = checked
             .folder
             .as_ref()
@@ -642,6 +667,7 @@ impl Sessions {
         match merge.await {
             Ok(Merge::Merged { base }) => Ok(Removable {
                 base,
+                commit: head.commit(),
                 folder,
                 seen: &survey.seen,
             }),
@@ -686,6 +712,7 @@ impl Sessions {
 pub(super) struct Removable<'a> {
     /// What has its changes.
     pub(super) base: String,
+    commit: &'a str,
     folder: &'a Folder,
     /// Stands for what the check found in it, as [`super::worktree_delete`]
     /// says.

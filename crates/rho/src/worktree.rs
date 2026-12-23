@@ -14,9 +14,9 @@
 //! what it has checked out, however it was merged ([`survey`],
 //! [`merge_of`]), keeping the branch, and adds it back at the commit it
 //! removed when the session reopens ([`restore`]). It removes the other
-//! worktrees under the directory the same way ([`unowned`]), once no
-//! process works in one, and never adds those back. It never removes one
-//! holding work nobody merged, nor one `git worktree lock` locked.
+//! worktrees under the directory the same way ([`unowned`]), and never adds
+//! those back. It never removes one a process works in, one holding work
+//! nobody merged, nor one `git worktree lock` locked.
 //!
 //! A person can delete one of those too, after seeing what it loses:
 //! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
