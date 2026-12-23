@@ -53,8 +53,8 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         lead.wait_for_text("reply waiting for release", STREAM)?;
         lead.submit_text("/child-sessions")?;
         row(&mut lead, "Model", "Default")?;
-        pick(&mut lead, "Model", "Astra")?;
-        row(&mut follower, "Model", "Astra")?;
+        pick(&mut lead, "Model", "gpt-5.5")?;
+        row(&mut follower, "Model", "gpt-5.5")?;
         lead.inject_key(&Key::Down)?;
         pick(&mut lead, "Reasoning", "High")?;
         row(&mut follower, "Reasoning", "High")?;
@@ -81,7 +81,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         let id = start_child(&mut follower, "worker")?;
         let mut worker = spawn(&plan.with_arg("--resume").with_arg(&id))?;
         worker.wait_for_text("fixture response: worker", STARTUP)?;
-        worker.wait_for_text("gpt-6.3-astra · high", SETTLE)?;
+        worker.wait_for_text("gpt-5.5 · high", SETTLE)?;
         worker.assert_screen_contains("Supervised ·")?;
         lead.inject_key(&Key::Esc)?;
         lead.wait_for_text_gone("Applies to new child sessions", SETTLE)?;
