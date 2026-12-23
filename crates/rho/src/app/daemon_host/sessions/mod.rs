@@ -872,7 +872,7 @@ impl Sessions {
             ),
             None => (Vec::new(), None),
         };
-        let _choices = self.choices.changes.lock().await;
+        let choices = self.choices.changes.lock().await;
         let entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
@@ -881,7 +881,8 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
-        let seeded = self.seed_choice(&entry).await;
+        let cap = job.job().grant.scope.max_mode;
+        let seeded = self.seed_choice(&entry, cap).await;
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
@@ -929,6 +930,7 @@ impl Sessions {
                 Err(error) => break 'added error,
             }
         };
+        drop(choices);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

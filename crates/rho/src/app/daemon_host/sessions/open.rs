@@ -127,17 +127,16 @@ pub(super) enum Opening {
     /// Nothing yet: a new session in `workspace`, running as agent `agent`,
     /// the default agent when `None`, on `runtime`, which session `started_by` started
     /// through session control, if one did, on `model` in place of the
-    /// conversation model when one names it. A session an agent of another
-    /// runtime runs opens in `permission_mode` in place of the mode its
-    /// agent was bound in when its client asked for one; rho's loop takes
-    /// it once the session opened (see `set_up_new_session`).
+    /// conversation model when one names it. An explicit mode takes
+    /// precedence over the starter's; rho's loop applies it after opening.
     New {
         workspace: Workspace,
         agent: Option<String>,
         runtime: AgentRuntime,
         started_by: Option<rho_sdk::SessionId>,
         model: Option<OpensOn>,
-        permission_mode: Option<PermissionMode>,
+        asked_mode: Option<PermissionMode>,
+        chosen_mode: Option<PermissionMode>,
     },
     /// The session saved here, opened in its own workspace as the agent it
     /// was saved as.
@@ -585,10 +584,9 @@ async fn open_runtime(
     // which a client's setup, never saved, could not: a prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
-    let local_starter = starter.clone().map(|id| match &opening {
-        Opening::New { .. } => super::choices::LocalStarter::New(id),
-        Opening::Saved(_) | Opening::Fork(_) => super::choices::LocalStarter::Saved(id),
-    });
+    let local_starter = starter
+        .clone()
+        .map(|id| super::choices::LocalStarter::for_opening(id, &opening));
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));

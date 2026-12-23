@@ -203,11 +203,18 @@ impl Settlements {
         // during staging rather than commit an obsolete permission mode.
         let source = self.source(starter, home);
         for child in children {
-            settle_child(root, home, child, &source, phase).with_context(|| {
-                format!(
-                    "could not preserve defaults for child session '{}' of '{}'",
-                    child.id, starter.id
-                )
+            settle_child(root, home, child, &source, phase).map_err(|error| {
+                if is_in_use(&error) {
+                    error.context(format!(
+                        "close child session '{}' and retry to keep its settings from '{}'",
+                        child.id, starter.id
+                    ))
+                } else {
+                    error.context(format!(
+                        "could not preserve defaults for child session '{}' of '{}'",
+                        child.id, starter.id
+                    ))
+                }
             })?;
         }
         if let Ok(before) = source {

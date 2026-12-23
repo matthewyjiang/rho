@@ -1,4 +1,5 @@
 //! A start snapshots one choice before worktree setup or agent binding.
+//! Admission can veto a stale permission mode, never mix in a new one.
 //! A subagent or workflow starts under the session owning the run. Without
 //! job history we trace subagent ownership in the saved files instead.
 //! `choices.rs` follows local starters from there. Only a missing parent
@@ -470,7 +471,8 @@ impl Sessions {
                 runtime: engine,
                 started_by: local_starter,
                 model: opens_on,
-                permission_mode: opens_in.or(chosen_mode),
+                asked_mode: opens_in,
+                chosen_mode,
             },
             &with,
             &self.subagents,
