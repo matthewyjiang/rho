@@ -4917,6 +4917,11 @@
           "type": "string"
         },
         {
+          "const": "host_fs_write",
+          "description": "It serves [`super::FS_WRITE`], which saves a text file on its\nmachine. A daemon that names [`Self::HostFs`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens files\nthere read-only.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the HostFsWrite feature gate; every daemon serves rho/fs/write.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -6981,6 +6986,142 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "FsWrite": {
+      "anyOf": [
+        {
+          "description": "The file holds the text: written now, or found to hold it already,\nso a write whose answer was lost can be sent again as it was.",
+          "properties": {
+            "kind": {
+              "const": "written",
+              "type": "string"
+            },
+            "modified_ns": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "With `modified_ns`, the stamp [`FS_READ`] answers for the file\nas written ([`FsRead::File`]).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something other than what the client said is there; nothing was\nwritten.",
+          "properties": {
+            "kind": {
+              "const": "changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The client said a file is there, and nothing is, or something other\nthan a file; nothing was written.",
+          "properties": {
+            "kind": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`FS_WRITE`]. Protocol minors may add outcomes."
+    },
+    "FsWriteOver": {
+      "description": "What a client that writes a file believes is there now. Protocol minors\nmay add kinds.",
+      "oneOf": [
+        {
+          "description": "The file the client read.",
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "The SHA-256 of the bytes it read, all of them, in lowercase hex.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No file: make it, with the folders missing between `folder` and it,\nnever `folder` itself.",
+          "properties": {
+            "kind": {
+              "const": "nothing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FsWriteParams": {
+      "description": "Params of [`FS_WRITE`]. A request is one message, so with its JSON\nescapes the text is at most [`crate::MAX_LINE_BYTES`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The folder `path` is in, which must be a folder."
+        },
+        "over": {
+          "$ref": "#/$defs/FsWriteOver",
+          "description": "What the client believes is there now; the daemon writes only over\nthat."
+        },
+        "path": {
+          "$ref": "#/$defs/HostPath",
+          "description": "The file: relative to `folder`, or absolute. A link is written\nthrough to the file it leads to, and stays a link."
+        },
+        "text": {
+          "description": "The file's whole new text, written as these UTF-8 bytes, nothing\nadded or changed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "path",
+        "text",
+        "over"
       ],
       "type": "object"
     },
@@ -30061,6 +30202,14 @@
       },
       "result": {
         "$ref": "#/$defs/FsRemoveEmptyFolderResponse"
+      }
+    },
+    "rho/fs/write": {
+      "params": {
+        "$ref": "#/$defs/FsWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/FsWrite"
       }
     },
     "rho/git/clone": {

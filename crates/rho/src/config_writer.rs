@@ -104,51 +104,118 @@ fn write_bytes_atomically_with_permissions(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temp_path = unique_temp_path(path);
-    let result = (|| {
-        let mut temp_file = create_temp_file(&temp_path)?;
-        set_private_file_permissions(&temp_file)?;
-        if let Some(permissions) = permissions {
-            temp_file.set_permissions(permissions)?;
+    let access = permissions.map_or(StagedAccess::Private, StagedAccess::Permissions);
+    StagedFile::beside(path, contents, access, durability)?.replace(path)
+}
+
+/// Who may use a [`StagedFile`], and so the file it becomes.
+pub(crate) enum StagedAccess {
+    /// Its user alone.
+    Private,
+    /// Whom the umask lets, as for any file a program makes.
+    Umask,
+    /// Whom these permissions let.
+    Permissions(fs::Permissions),
+    /// Whom the file with this metadata lets: its owner, group and
+    /// permissions. Staging fails when they cannot be kept.
+    Like(fs::Metadata),
+}
+
+/// A file's whole new contents in a temp file in the same folder, which a
+/// rename then makes the file, so a reader never sees half of them. Dropped
+/// before that, it removes the temp file.
+pub(crate) struct StagedFile(tempfile::TempPath);
+
+impl StagedFile {
+    pub(crate) fn beside(
+        path: &Path,
+        contents: &[u8],
+        access: StagedAccess,
+        durability: WriteDurability,
+    ) -> std::io::Result<Self> {
+        let temp_path = unique_temp_path(path);
+        let mut file = create_temp_file(&temp_path, &access)?;
+        let staged = Self(tempfile::TempPath::try_from_path(temp_path)?);
+        file.write_all(contents)?;
+        // Set last: a write clears the set-user-ID bit, and so does a change
+        // of owner.
+        match access {
+            StagedAccess::Umask => {}
+            StagedAccess::Private => set_private_file_permissions(&file)?,
+            StagedAccess::Permissions(permissions) => file.set_permissions(permissions)?,
+            StagedAccess::Like(metadata) => {
+                keep_owner(&file, &metadata)?;
+                file.set_permissions(metadata.permissions())?;
+            }
         }
-        temp_file.write_all(contents)?;
         match durability {
-            WriteDurability::Durable => temp_file.sync_all()?,
+            WriteDurability::Durable => file.sync_all()?,
             WriteDurability::Replaceable => {}
         }
-        drop(temp_file);
-        replace_file(&temp_path, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
+        Ok(staged)
     }
-    result
+
+    pub(crate) fn metadata(&self) -> std::io::Result<fs::Metadata> {
+        fs::metadata(&self.0)
+    }
+
+    /// Makes it the file at `path`, in place of any there.
+    pub(crate) fn replace(self, path: &Path) -> std::io::Result<()> {
+        replace_file(&self.0, path)
+    }
+
+    /// Makes it the file at `path`, failing with `AlreadyExists` when
+    /// anything is there.
+    pub(crate) fn create(self, path: &Path) -> std::io::Result<()> {
+        self.0.persist_noclobber(path).map_err(|error| error.error)
+    }
 }
 
 pub(super) fn write_atomically(path: &Path, contents: &str) -> anyhow::Result<()> {
     write_bytes_atomically(path, contents.as_bytes()).map_err(Into::into)
 }
 
+/// A free name beside `path`, short whatever the file's: a name as long as
+/// the filesystem takes leaves no room to add to it.
 fn unique_temp_path(path: &Path) -> PathBuf {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("file");
-    path.with_file_name(format!(
-        ".{file_name}.{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ))
+    path.with_file_name(format!(".rho-{}.tmp", uuid::Uuid::new_v4().simple()))
 }
 
-fn create_temp_file(path: &Path) -> std::io::Result<File> {
+#[cfg_attr(not(unix), expect(unused_variables))]
+fn create_temp_file(path: &Path, access: &StagedAccess) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(match access {
+            StagedAccess::Umask => 0o666,
+            StagedAccess::Private | StagedAccess::Permissions(_) | StagedAccess::Like(_) => 0o600,
+        });
     }
     options.open(path)
+}
+
+/// Gives `file` the owner and group in `metadata`.
+#[cfg(unix)]
+fn keep_owner(file: &File, metadata: &fs::Metadata) -> std::io::Result<()> {
+    use std::os::unix::fs::{fchown, MetadataExt};
+    let now = file.metadata()?;
+    if (now.uid(), now.gid()) == (metadata.uid(), metadata.gid()) {
+        return Ok(());
+    }
+    fchown(file, Some(metadata.uid()), Some(metadata.gid())).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("could not keep the file's owner and group: {error}"),
+        )
+    })
+}
+
+/// `ReplaceFileW` keeps the replaced file's access control list.
+#[cfg(not(unix))]
+fn keep_owner(_file: &File, _metadata: &fs::Metadata) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(not(windows))]

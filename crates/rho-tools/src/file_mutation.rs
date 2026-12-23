@@ -30,7 +30,10 @@ pub(crate) struct FileMutationOutcome {
 }
 
 /// Open and exclusively lock one existing file for a bounded rewrite.
-pub(crate) fn lock_for_rewrite(
+///
+/// Every rho writer of a workspace file takes this lock: the edit tools, and
+/// the daemon when a person saves a file.
+pub fn lock_for_rewrite(
     path: &Path,
     display_path: &str,
     context: &str,
@@ -72,7 +75,7 @@ pub(crate) fn lock_for_rewrite(
 }
 
 /// Check that a locked handle still names the live regular-file path entry.
-pub(crate) fn locked_path_identity_matches(
+pub fn locked_path_identity_matches(
     file: &std::fs::File,
     path: &Path,
     display_path: &str,
