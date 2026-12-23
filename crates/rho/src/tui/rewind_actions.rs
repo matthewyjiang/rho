@@ -166,9 +166,9 @@ impl App {
             .collect())
     }
 
-    /// The prompt of the turn `checkpoint` was taken of, from the session's
-    /// file; `None` when it has none or the file cannot be read, as a
-    /// preview stands without it.
+    /// The prompt of the turn `checkpoint` was taken of, or for a turn rho
+    /// started itself, of the turn before it. `None` when that has no text
+    /// or the session's file cannot be read, as a preview stands without it.
     fn turn_prompt(&self, checkpoint: &TreeNodeId) -> Option<String> {
         let id = self.current_session_id()?;
         let node = NodeId::from_string(checkpoint.as_str()).ok()?;
@@ -394,11 +394,26 @@ fn rewind_preview_detail(
 ) -> DetailSheet {
     let mut blocks = Vec::new();
     blocks.extend(prompt.map(|text| DetailBlock::Title { text, tag: None }));
-    blocks.push(DetailBlock::Muted(format!(
-        "undoes {} · {}",
-        plural(preview.turns.len(), "turn"),
-        plural(preview.files.len(), "file")
-    )));
+    // Files it leaves are not undone, nor any turn while the conversation stays.
+    let changed = preview
+        .files
+        .iter()
+        .filter(|file| {
+            matches!(
+                file.action,
+                RewindAction::Restore | RewindAction::Recreate | RewindAction::Delete
+            )
+        })
+        .count();
+    let files = plural(changed, "file");
+    let uncaptured = usize::try_from(preview.uncaptured_turns).unwrap_or(usize::MAX);
+    blocks.push(DetailBlock::Muted(match preview.conversation {
+        RewindConversation::Moves { .. } => format!(
+            "undoes {} · {files}",
+            plural(preview.turns.len().saturating_add(uncaptured), "turn")
+        ),
+        _ => format!("undoes {files}"),
+    }));
     blocks.push(DetailBlock::Paragraph(
         match preview.conversation {
             RewindConversation::Moves { .. } => "Conversation returns to before this turn",
@@ -419,13 +434,10 @@ fn rewind_preview_detail(
         .iter()
         .map(|effect| effect.tool.clone())
         .collect();
-    if preview.uncaptured_turns > 0 {
+    if uncaptured > 0 {
         left.push(format!(
             "file changes of {}",
-            plural(
-                usize::try_from(preview.uncaptured_turns).unwrap_or(usize::MAX),
-                "later turn"
-            )
+            plural(uncaptured, "later turn")
         ));
     }
     blocks.extend(not_undone(left));
