@@ -87,7 +87,6 @@ impl App {
             self.insert_entry(&super::Entry::Notice(note));
         }
         self.start_catalog_hydrate();
-        self.start_github_pr_fetch();
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
@@ -270,6 +269,7 @@ impl App {
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
         self.notifier.observe_focus(&event);
+        self.pull_requests.observe_focus(&event);
         match self.take_exclusive_event(event) {
             Ok(resize) => {
                 if resize {
@@ -336,6 +336,9 @@ impl App {
         }
         let now = Instant::now();
         let timeout = self.input_ui.paste_burst().poll_timeout(now, idle_timeout);
+        let timeout = self
+            .pull_requests_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
         let timeout = self
             .history
             .copy_notice()
@@ -624,6 +627,7 @@ impl App {
         // The daemon's jobs and processes feed the rails as they arrive
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
+        self.refresh_pull_requests();
         changed |= self.apply_finished_ui_tasks();
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {

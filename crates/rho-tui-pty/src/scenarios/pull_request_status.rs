@@ -1,0 +1,192 @@
+//! The pull request number on the status line, which the daemon reads
+//! through a forge adapter: a script that prints what the scenario put in
+//! its files.
+
+use std::{path::Path, process::Command};
+
+use anyhow::{ensure, Context, Result};
+
+use super::{DEFAULT_SIZE, STARTUP, STREAM};
+use crate::{
+    env::IsolatedHome,
+    scenario::{Scenario, Step},
+    screen::{CellColor, ScreenModel},
+    PtyHarness,
+};
+
+/// Where the adapter's answers are, beside the workspace.
+const FORGE: &str = "forge";
+
+/// Tells rho, without changing anything, that the pull request may have
+/// changed: it reads as a `gh pr` command.
+const TOUCH: &str = "!!true gh pr";
+
+// Covers: the number comes through `[forges]`; its color follows checks and
+// conflicts, and a merged one says so; a new session shows it before its
+// first prompt; and a branch without one shows the pull request the agent
+// links, from the daemon's event.
+// Owner: interactive TUI (PTY)
+pub(super) const SCENARIO: Scenario = Scenario::new(
+    "pull_request_status",
+    "Show the branch's or the linked pull request on the status line, as the daemon reads it",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        // The terminal has the focus.
+        Step::Custom(|harness| harness.inject_bytes(b"\x1b[I")),
+        Step::SubmitText("hello"),
+        Step::WaitText {
+            text: "fixture response: hello",
+            timeout: STREAM,
+        },
+        Step::Phase("ready_then_conflicting_then_merged"),
+        Step::Custom(follow_the_branch),
+        Step::Phase("before_the_first_prompt"),
+        Step::SubmitText("/new"),
+        Step::Custom(|harness| {
+            harness.wait_for_screen("the number in a new session", STREAM, |screen| {
+                !screen.contains_text("fixture response: hello")
+                    && number_after(screen, "(fix)").is_some()
+            })
+        }),
+        Step::Phase("linked"),
+        Step::SubmitText("!!git switch -qc other"),
+        Step::Custom(|harness| {
+            harness.wait_for_screen("no number on the new branch", STREAM, |screen| {
+                screen.contains_text("(other)") && number_after(screen, "(other)").is_none()
+            })
+        }),
+        Step::SubmitText(
+            r#"fixture tools call [{"tool":"link_pull_request","arguments":{"pull_request":"https://git.example.com/team/parcel/pulls/15"}}]"#,
+        ),
+        Step::Custom(|harness| {
+            harness.wait_for_screen("the linked pull request", STREAM, |screen| {
+                number_after(screen, "(other)").is_some_and(|(text, _)| text == "#15")
+            })
+        }),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(setup);
+
+fn follow_the_branch(harness: &mut PtyHarness) -> Result<()> {
+    let forge = harness
+        .working_directory()
+        .and_then(Path::parent)
+        .context("the workspace has a parent")?
+        .join(FORGE);
+    // Its checks run, so nothing is decided.
+    harness.wait_for_screen("the branch's number", STREAM, |screen| {
+        number_after(screen, "(fix)").is_some_and(|(text, _)| text == "#12")
+    })?;
+    let mut seen: Vec<_> = number_after(harness.screen(), "(fix)")
+        .into_iter()
+        .collect();
+    // Each state shows in a color of its own.
+    for mergeable in ["clean", "conflicting"] {
+        write_pull_request(&forge, "open", "passing", mergeable)?;
+        harness.submit_text(TOUCH)?;
+        harness.wait_for_screen(&format!("a color for {mergeable}"), STREAM, |screen| {
+            number_after(screen, "(fix)").is_some_and(|shown| !seen.contains(&shown))
+        })?;
+        seen.extend(number_after(harness.screen(), "(fix)"));
+    }
+
+    write_pull_request(&forge, "merged", "passing", "undetermined")?;
+    harness.submit_text(TOUCH)?;
+    harness.wait_for_text("#12 merged", STREAM)
+}
+
+/// The pull request number painted after `branch` on the status line, and
+/// its color.
+fn number_after(screen: &ScreenModel, branch: &str) -> Option<(String, CellColor)> {
+    let rows = screen.rows_text();
+    let row = rows.len().checked_sub(2)?;
+    let (before, after) = rows[row].split_once(&format!("{branch} #"))?;
+    let digits = after
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>();
+    // The workspace's path and branch are ASCII, one column each.
+    let column = before.len() + branch.len() + 1;
+    let cell = screen.cell(u16::try_from(row).ok()?, u16::try_from(column).ok()?)?;
+    Some((format!("#{digits}"), cell.fg))
+}
+
+fn setup(home: &IsolatedHome) -> Result<()> {
+    let forge = home.path().join(FORGE);
+    std::fs::create_dir(&forge)?;
+    write_pull_request(&forge, "open", "pending", "clean")?;
+    std::fs::write(
+        forge.join("15.json"),
+        pull_request(15, "open", "pending", "clean"),
+    )?;
+    let script = forge.join("adapter.sh");
+    let dir = forge.display();
+    std::fs::write(
+        &script,
+        format!(
+            r#"request=$(cat)
+case "$1 $request" in
+describe*) echo '{{"protocol":1,"name":"Fixture","verbs":["detail"]}}' ;;
+branch*'"fix"'*) cat '{dir}/12.json' ;;
+branch*) echo null ;;
+*'"number":15'*) cat '{dir}/15.json' ;;
+*) cat '{dir}/12.json' ;;
+esac
+"#
+        ),
+    )?;
+    let command = serde_json::to_string(&["/bin/sh", &script.display().to_string()])?;
+    let mut config = std::fs::read_to_string(&home.config_path)?;
+    config.push_str(&format!(
+        "\n[forges.\"git.example.com\"]\ncommand = {command}\n"
+    ));
+    std::fs::write(&home.config_path, config)?;
+    for args in [
+        &["init", "--quiet", "--initial-branch=fix"][..],
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://git.example.com/team/parcel.git",
+        ],
+    ] {
+        let git = Command::new("git")
+            .args(args)
+            .current_dir(&home.workspace)
+            .status()
+            .context("run git")?;
+        ensure!(git.success(), "git {args:?} failed");
+    }
+    Ok(())
+}
+
+/// Has the adapter answer that the branch's pull request is so.
+fn write_pull_request(forge: &Path, state: &str, rollup: &str, mergeable: &str) -> Result<()> {
+    // Whole at once: the daemon may read it at any time.
+    let new = forge.join("12.json.new");
+    std::fs::write(&new, pull_request(12, state, rollup, mergeable))?;
+    std::fs::rename(new, forge.join("12.json"))?;
+    Ok(())
+}
+
+fn pull_request(number: u32, state: &str, rollup: &str, mergeable: &str) -> String {
+    serde_json::json!({
+        "repo": { "owner": "team", "name": "parcel" },
+        "number": number,
+        "title": "Add the express lane",
+        "url": format!("https://git.example.com/team/parcel/pulls/{number}"),
+        "state": state,
+        "rollup": rollup,
+        "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+        "review": "approved",
+        "mergeable": mergeable,
+    })
+    .to_string()
+}

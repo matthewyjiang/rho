@@ -115,6 +115,7 @@ impl App {
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
             daemon_rail: Default::default(),
+            pull_requests: Default::default(),
             daemon_login: None,
             daemon_settings: None,
             todo_list: None,

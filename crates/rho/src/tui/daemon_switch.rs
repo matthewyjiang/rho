@@ -75,6 +75,7 @@ impl App {
         if workspace != self.info.runtime.cwd {
             self.move_to_workspace(workspace);
         }
+        self.reset_pull_requests();
         self.sessions_hub_state.clear();
         self.daemon_option_requests = Default::default();
         self.launch_switch = None;
@@ -100,12 +101,10 @@ impl App {
 
     /// Points what this TUI resolves against its workspace at `workspace`,
     /// the followed session's, keeping `info.runtime.cwd` equal to
-    /// `DaemonSession::workspace`: the files and skills it looks up, and
-    /// the status line's directory, branch, and pull request.
+    /// `DaemonSession::workspace`: the files and skills it looks up.
     fn move_to_workspace(&mut self, workspace: PathBuf) {
         self.info.runtime.cwd = workspace;
         self.palette_caches = PaletteCaches::default();
-        self.refresh_workspace_on_move();
     }
 
     /// Follows the saved session `id` names, resolved as `--resume` does,

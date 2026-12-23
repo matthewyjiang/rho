@@ -15,8 +15,8 @@ use futures_util::{future::BoxFuture, FutureExt};
 use tokio::task::{AbortHandle, JoinError, JoinHandle};
 
 use super::{
-    changelog_command::ChangelogFetchResult, github_pr::GithubPrLookup,
-    limits_command::LimitsFetchResult, App, DefaultTerminal,
+    changelog_command::ChangelogFetchResult, limits_command::LimitsFetchResult, App,
+    DefaultTerminal,
 };
 use crate::doctor::{DoctorProbeId, DoctorProbeOutcome};
 
@@ -34,7 +34,8 @@ pub(super) enum TaskId {
     InteractiveLogin,
     /// Whether the CLI a login handed the terminal to is signed in.
     ExternalLoginCheck(super::external_login::ExternalLogin),
-    GithubPr,
+    /// An ask for the session's pull requests.
+    PullRequests,
     UsageLimits(Option<rho_protocol::LimitsSectionId>),
     DoctorProbe(DoctorProbeId),
     InfoRuntimes,
@@ -55,7 +56,7 @@ pub(super) enum TaskOutput {
 
 /// Results that only touch overlays and chrome, safe during a running turn.
 pub(super) enum UiOutput {
-    GithubPr(Result<GithubPrLookup, JoinError>),
+    PullRequests(Result<super::pull_requests::Asked, JoinError>),
     UsageLimits(Option<rho_protocol::LimitsSectionId>, LimitsFetchResult),
     DoctorProbe(DoctorProbeOutcome),
     InfoRuntimes(Result<Vec<String>, JoinError>),
@@ -306,7 +307,7 @@ impl App {
     /// Returns whether the screen changed.
     fn apply_ui_output(&mut self, output: UiOutput) -> bool {
         match output {
-            UiOutput::GithubPr(result) => self.apply_github_pr(result),
+            UiOutput::PullRequests(result) => self.apply_pull_requests(result),
             UiOutput::UsageLimits(id, result) => self.apply_limits_fetch(id, result),
             UiOutput::DoctorProbe(outcome) => self.apply_doctor_probe(&outcome),
             UiOutput::InfoRuntimes(result) => self.apply_info_runtimes_result(result),

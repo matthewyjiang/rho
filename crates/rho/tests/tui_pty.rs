@@ -1459,6 +1459,14 @@ fn fast_command_suggestions_follow_model_switches() {
     }
 }
 
+// Covers: the status line's pull request comes from the daemon, through
+// `[forges]`: ready, conflicting, merged, in a new session, and linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_status() {
+    assert_pass("pull_request_status");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]

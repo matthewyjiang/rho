@@ -245,7 +245,17 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 
 Approval prompts are documented with [permission modes](/configuration/permissions). `plan`, `auto`, and `supervised` appear dim. `bypass` appears in warning style.
 
-When the workspace is a Git repository with a GitHub remote and `gh` is on `PATH`, the status line shows the current branch's pull request number next to the path. Ready-to-merge PRs are green. Merge conflicts, failing checks, or requested changes are red.
+Next to the path and branch, the status line shows the number of the branch's pull request, or of the newest one linked to the session when the branch has none. The [daemon](/daemon#pull-requests) reads it, from GitHub or any forge in [`[forges]`](/configuration#source-control-forges).
+
+| Color | Pull request |
+| --- | --- |
+| Green | Ready to merge: its checks passed, nothing conflicts, and no review is missing |
+| Red | A check failed, it conflicts, or a reviewer asked for changes |
+| Dim | Anything else, such as a draft, running checks or a review it still needs |
+| Accent, with `merged` | Merged |
+| Plain, with `closed` | Closed without merging |
+
+While the terminal has the focus, the daemon reads the pull request every 30 seconds. Without it, and in a terminal that doesn't report focus, it reads every 5 minutes and doesn't look for conflicts and reviews, so a pull request that changed since turns dim or red but not green. Before the first message of a folder's first session, no number shows.
 
 While Rho keeps an idle session's prompt cache warm for a long process, the status line shows `warming cache · n/max`: the pings sent so far, of the most it sends before it lets the cache expire. A terminal too narrow for every field drops this one first.
 
