@@ -271,13 +271,17 @@ Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want i
 
 A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
 
+`Esc` on a question or an approval also goes to the message box. It answers nothing: the request stays open above it, with what you chose, and `Tab` goes back. A second `Esc`, in the message box, stops the turn as usual, and the turn's requests close with it. In a request for a secret, `Esc` declines.
+
 With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
 
 ## Questionnaires
 
-A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc cancels the form. The footer under the choices lists the keys that apply.
+A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc goes to the message box and [leaves the form open](#requests-while-you-write). Ctrl+C clears the current answer, and a second Ctrl+C dismisses the form: the agent is told and goes on without an answer. The footer under the choices lists the keys that apply.
 
 You can also use the mouse. Click a question's tab to show it, and click a choice to select it; on a multi-select question, each click toggles the choice. Double-clicking a single-select choice confirms it like Enter.
+
+Afterwards the transcript shows each answer with its question.
 
 Confirmation prompts, such as deleting a session, work the same way: click an option to focus it, and double-click it to confirm.
 
@@ -289,9 +293,9 @@ its assumption; the form then shows a countdown such as `Continuing with nextest
 in 4:32`, with the assumption under it, and expires after the
 [questionnaire timeout](/configuration#questionnaire-timeout) (5 minutes by
 default). A form it truly needs you for has no fallback and waits until you
-submit or cancel it. A preselected default is never a fallback.
+submit or dismiss it. A preselected default is never a fallback.
 
-Any keyboard, paste, or mouse interaction pauses the countdown permanently for
+Any keyboard, paste, or mouse interaction, `Esc` included, pauses the countdown permanently for
 that form. Typing a message under the form does not; going to it with `Tab` does. Nothing automatically submits while you edit. Mouse movement counts
 as interaction, even without a click. Explicit submit still returns your answers
 with `source: "user"`. Expiry returns the fallback with

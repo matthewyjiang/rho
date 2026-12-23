@@ -400,6 +400,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     questionnaire::APPROVAL_CLICK_SCENARIO,
     #[cfg(unix)]
     request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
+    request_draft::QUESTION_ESC_SCENARIO,
     #[cfg(unix)]
     request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,

@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use crossterm::event::MouseEventKind;
 use ratatui::{
     layout::{Position, Rect},
     text::Line,
@@ -16,11 +17,16 @@ use super::{
     divider::{labeled_divider_line, DividerCaption},
     frame_context::FrameContext,
     palette::PaletteFrame,
+    questionnaire::DocumentScroll,
     request_focus::RequestKeys,
     screen_layout::{visible_composer_start, ScreenLayout},
     view_composer::ComposerFrame,
-    App, Theme,
+    App, ComposerMode, Theme, HISTORY_MOUSE_SCROLL_LINES,
 };
+
+/// Rows of a screen a request leaves to what is around it: history, the
+/// dividers and the statusline.
+pub(super) const REQUEST_FRAME_ROWS: usize = 6;
 
 /// Rows of a long draft that stay on screen under a request: enough to
 /// recognize it by, and the rest scrolls with its cursor.
@@ -70,9 +76,47 @@ impl App {
     /// of `width` and `height`.
     pub(super) fn request_viewport_height(&mut self, width: usize, height: usize) -> usize {
         if !self.input_ui.message_below_request() {
-            return height;
+            return self.viewport_under_rails(height);
         }
         viewport_beside(self.composer_frame(width, height).lines.len(), height)
+    }
+
+    /// A screen `height` rows high without those of the rails, which come
+    /// before a request in the message box's place.
+    pub(super) fn viewport_under_rails(&self, height: usize) -> usize {
+        height
+            .saturating_sub(self.pending_input_height())
+            .saturating_sub(self.agent_rail.desired_height())
+            .saturating_sub(self.process_panel.desired_height())
+            .saturating_sub(self.workflow_panel.desired_height())
+    }
+
+    /// The wheel over an open form scrolls what the form is about. Returns
+    /// false when it is elsewhere, or the form has nothing to scroll.
+    pub(super) fn scroll_request_document(
+        &mut self,
+        kind: MouseEventKind,
+        ctx: &FrameContext,
+        pointer: Position,
+    ) -> bool {
+        let rows = HISTORY_MOUSE_SCROLL_LINES as isize;
+        let rows = match kind {
+            MouseEventKind::ScrollUp => -rows,
+            MouseEventKind::ScrollDown => rows,
+            _ => return false,
+        };
+        let area = match &ctx.request {
+            Some(_) => ctx.layout.request,
+            None if self.input_ui.composer().is_request() => ctx.layout.composer,
+            None => return false,
+        };
+        if !area.contains(pointer) {
+            return false;
+        }
+        match self.input_ui.request_or_composer_mut() {
+            ComposerMode::Questionnaire(form) => form.scroll_document(DocumentScroll::Rows(rows)),
+            _ => false,
+        }
     }
 
     pub(super) fn request_divider_line(

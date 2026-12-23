@@ -4,6 +4,8 @@
 //! - A request that opens over an empty message box takes the keyboard. One
 //!   that opens beside a draft waits, drawn above it: `Tab` goes to the
 //!   request, and back.
+//! - `Esc` leaves an approval or a form open and goes to the message box,
+//!   where it means what it always does. It never answers.
 //! - A key pressed before the person could have read the request was not
 //!   meant for it, so it never answers ([`KeyHold`]). Text typed then, or
 //!   text the request has no field for, goes to the message box, and the
@@ -105,15 +107,6 @@ impl RequestKeys {
         match self {
             Self::Active | Self::AboveMessage => hints,
             Self::Held { .. } | Self::InMessage => String::new(),
-        }
-    }
-
-    /// Whether the message box shows below the request, for `Tab` to go to.
-    pub(in crate::tui) fn above_message(self) -> bool {
-        match self {
-            Self::AboveMessage | Self::InMessage => true,
-            Self::Held { above_message } => above_message,
-            Self::Active => false,
         }
     }
 }
@@ -247,6 +240,8 @@ impl InputUi {
         let request = self.take_composer();
         let focus = self.request_focus_mut();
         focus.beside = Some(request);
+        // Whatever it interrupted, the person is at the message now.
+        focus.interrupted = Interrupted::Message;
         // The person typing the message has seen, or will find, the request.
         focus.hold = KeyHold::Released;
     }
@@ -288,7 +283,7 @@ impl App {
 
     /// Settles whether `key` is meant for the open request that has the
     /// keyboard, before anything handles it. Returns true when it is used
-    /// up: ignored, or a `Tab` to the message box. Text meant for the
+    /// up: ignored, or a `Tab` or `Esc` to the message box. Text meant for the
     /// message box moves the keyboard there and goes on.
     pub(super) fn settle_request_key(&mut self, key: KeyEvent, now: Instant) -> bool {
         if !self.input_ui.composer().is_request() {
@@ -321,6 +316,11 @@ impl App {
         }
         if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
             questionnaire.observe_input(&Event::Key(key));
+        }
+        if key.code == KeyCode::Esc && self.request_ends_at_esc() {
+            self.go_to_message();
+            self.ctrl_c_streak = 0;
+            return true;
         }
         false
     }
@@ -426,6 +426,16 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Whether `Esc` leaves the request that has the keyboard. A secret ask
+    /// has its own, which declines; a focused panel closes first.
+    fn request_ends_at_esc(&self) -> bool {
+        matches!(
+            self.input_ui.composer(),
+            ComposerMode::Approval(_) | ComposerMode::Questionnaire(_)
+        ) && !self.pending_input_focused()
+            && !self.surfaces.has_keyboard()
     }
 
     /// Whether a plain `Tab` goes from the request to the message box, as the

@@ -22,15 +22,14 @@ use super::{
 
 /// What Esc does in the live TUI.
 ///
-/// Approval deny-and-abort stays first. Visible or focused overlays and
-/// non-input composer modes then own Esc, matching during-turn key routing,
-/// so background pending inline shells and shell mode cannot steal a key
-/// the overlay would handle. Event handling and the empty-composer hint
+/// Visible or focused overlays and non-input composer modes own Esc first,
+/// matching during-turn key routing, so background pending inline shells and
+/// shell mode cannot steal a key the overlay would handle. An approval or a
+/// question took its Esc before this ([`App::settle_request_key`]). Event handling and the empty-composer hint
 /// share this so chrome never advertises abort unless Esc would actually
 /// interrupt through the composer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RunningEscapeAction {
-    DenyApprovalAndAbort,
     CancelInlineShells,
     ExitShellMode,
     /// The focused composer owns Esc; use the normal key-routing chain.
@@ -86,6 +85,9 @@ impl App {
             return Ok(());
         }
 
+        if self.handle_form_document_key(key) {
+            return Ok(());
+        }
         if self.handle_history_key(key, terminal)? {
             return Ok(());
         }
@@ -550,17 +552,6 @@ impl App {
                         }
                         if key.code == KeyCode::Esc {
                             match self.running_escape_action() {
-                                Some(RunningEscapeAction::DenyApprovalAndAbort) => {
-                                    self.handle_approval_key(key, 1, 1).map_err(|error| {
-                                        RunningTerminalError::Recoverable(
-                                            rho_providers::model::ModelError::InvalidResponse(
-                                                error.to_string(),
-                                            ),
-                                        )
-                                    })?;
-                                    self.cancel_inline_shells();
-                                    return Ok(self.request_running_interrupt());
-                                }
                                 Some(RunningEscapeAction::CancelInlineShells) => {
                                     let _ = self.cancel_inline_shells();
                                     break 'event;
@@ -646,9 +637,7 @@ impl App {
     }
 
     pub(super) fn running_escape_action(&mut self) -> Option<RunningEscapeAction> {
-        if matches!(self.input_ui.composer(), ComposerMode::Approval(_)) {
-            Some(RunningEscapeAction::DenyApprovalAndAbort)
-        } else if self.running_escape_has_overlay_target() || self.vim_captures_esc() {
+        if self.running_escape_has_overlay_target() || self.vim_captures_esc() {
             Some(RunningEscapeAction::FocusedComposer)
         } else if !self.pending_inline_shells.is_empty() {
             Some(RunningEscapeAction::CancelInlineShells)
