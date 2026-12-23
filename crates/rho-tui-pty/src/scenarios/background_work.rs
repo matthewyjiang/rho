@@ -9,32 +9,15 @@ use crate::{
     PtyHarness,
 };
 
-/// Starts a service whose output differs from its command, so only the
-/// output view shows it.
-const START_SERVICE: Step = Step::SubmitText(
-    r#"fixture tools call [{"tool":"process","arguments":{"action":"start","kind":"service","command":"echo ready-$((40+2)); sleep 600"}}]"#,
+/// Starts two services alike, so either may be listed first. Their output
+/// differs from their command, so only the output view shows it. Both start
+/// before the stop, whose result starts a turn that a later prompt would join.
+const START_SERVICES: Step = Step::SubmitText(
+    r#"fixture tools call [{"tool":"process","arguments":{"action":"start","kind":"service","command":"echo ready-$((40+2)); sleep 600"}},{"tool":"process","arguments":{"action":"start","kind":"service","command":"echo ready-$((40+2)); sleep 600"}}]"#,
 );
-const SERVICE_ON_RAIL: Step = Step::WaitText {
-    text: "└ ⚙ echo ready",
-    timeout: STREAM,
-};
 
 fn wait_for_selected(harness: &mut PtyHarness, state: &str) -> Result<()> {
     harness.wait_for_text(&format!("→ {state}"), SETTLE)
-}
-
-/// Waits for the list to show a running process: the exit line counts what
-/// the list shows, while the rail may still show only the stopped one.
-fn wait_for_running_process(harness: &mut PtyHarness) -> Result<()> {
-    harness.wait_for_screen("a running process in the list", STREAM, |screen| {
-        screen
-            .rows_text()
-            .iter()
-            // A list row starts, inside the panel's border, with its state;
-            // the rail's rows say "running" after the command.
-            .flat_map(|row| row.split('│').skip(1))
-            .any(|cell| cell.trim_start_matches([' ', '→']).starts_with("running"))
-    })
 }
 
 // Covers: with a turn running and no mouse, the key opens the list, Enter a
@@ -51,13 +34,16 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
             text: "gpt-5.5",
             timeout: STARTUP,
         },
-        Step::Phase("start_service"),
-        START_SERVICE,
+        Step::Phase("start_services"),
+        START_SERVICES,
         Step::WaitText {
             text: "Worked for",
             timeout: STREAM,
         },
-        SERVICE_ON_RAIL,
+        Step::WaitText {
+            text: "2 processes running",
+            timeout: STREAM,
+        },
         Step::Phase("open_during_turn"),
         Step::SubmitText("fixture delay"),
         Step::WaitText {
@@ -101,15 +87,6 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::Key(Key::Esc),
-        super::TURN_IDLE,
-        START_SERVICE,
-        Step::Key(Key::Alt('j')),
-        Step::Custom(wait_for_running_process),
-        Step::Key(Key::Alt('j')),
-        Step::WaitTextGone {
-            text: "Esc close",
-            timeout: SETTLE,
-        },
         super::TURN_IDLE,
         Step::ExitCommand,
         Step::AssertText("1 process still running"),
