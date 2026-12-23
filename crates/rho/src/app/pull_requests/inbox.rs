@@ -333,12 +333,21 @@ impl PullRequestInbox {
     }
 
     /// The PR `target` names in the session's workspace, as
-    /// [`target::resolve`] reads it.
+    /// [`target::resolve`] reads it. It may wait on a forge adapter, up to a
+    /// minute for each of two calls.
     pub(crate) async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
         let links = {
             let state = self.shared.state();
-            let entry = state.sessions.get(&self.session);
-            entry.map_or_else(Vec::new, |entry| entry.record.links().to_vec())
+            let own = state.sessions.get(&self.session);
+            let own = own.map_or(&[][..], |entry| entry.record.links());
+            // rho gave the URL it made up for another session's link to
+            // whoever linked it, who may name the pull request by it here.
+            let made_up = state
+                .sessions
+                .values()
+                .flat_map(|entry| entry.record.links())
+                .filter(|link| target::names_as_made_up(target, &link.pr));
+            own.iter().chain(made_up).cloned().collect::<Vec<_>>()
         };
         target::resolve(&self.shared.forges, target, &self.cwd, &links).await
     }
@@ -422,10 +431,8 @@ impl PullRequestInbox {
         Ok(Unwatched { pr, was_watched })
     }
 
-    /// Links `target` to the session as `origin` asked, unwatched, at
-    /// `now` (unix milliseconds). The poller reads it at its next tick, and
-    /// from then at its linked cadence until it ends; a link to a session a
-    /// client looks at wakes the poller to read it at once.
+    /// Links the PR `target` names ([`Self::resolve`]) as
+    /// [`Self::link_named`] does.
     pub(crate) async fn link(
         &self,
         target: &str,
@@ -433,7 +440,21 @@ impl PullRequestInbox {
         now: u64,
     ) -> Result<Linked, PullRequestError> {
         self.shared.store()?;
-        let Named { pr, url } = self.resolve(target).await?;
+        let named = self.resolve(target).await?;
+        self.link_named(named, origin, now)
+    }
+
+    /// Links the PR `named` to the session as `origin` asked, unwatched, at
+    /// `now` (unix milliseconds). The poller reads it at its next tick, and
+    /// from then at its linked cadence until it ends; a link to a session a
+    /// client looks at wakes the poller to read it at once.
+    pub(crate) fn link_named(
+        &self,
+        Named { pr, url }: Named,
+        origin: LinkOrigin,
+        now: u64,
+    ) -> Result<Linked, PullRequestError> {
+        self.shared.store()?;
         let new = self.shared.update(|state| {
             let entry = state.entry(&self.session);
             // Changed in a copy until it is saved, so a retry after a failed
@@ -453,10 +474,21 @@ impl PullRequestInbox {
         Ok(Linked { pr, url, new })
     }
 
-    /// Unlinks `target` from the session, ending its watch if it has one.
+    /// Unlinks the PR `target` names ([`Self::resolve`]) as
+    /// [`Self::unlink_named`] does.
     pub(crate) async fn unlink(&self, target: &str) -> Result<Unlinked, PullRequestError> {
         self.shared.store()?;
-        let Named { pr, .. } = self.resolve(target).await?;
+        let named = self.resolve(target).await?;
+        self.unlink_named(named)
+    }
+
+    /// Unlinks the PR `named` from the session, ending its watch if it has
+    /// one.
+    pub(crate) fn unlink_named(
+        &self,
+        Named { pr, .. }: Named,
+    ) -> Result<Unlinked, PullRequestError> {
+        self.shared.store()?;
         let was_linked = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {
                 return Ok(false);

@@ -29,7 +29,7 @@ use crate::{
             gh::{Forge as _, ReadError},
             inbox::PullRequestError,
             model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
-            record::{LinkOrigin, SessionRecord},
+            record::LinkOrigin,
             registry::ForgeRegistry,
             service::{Detailed, PullRequests},
             target,
@@ -1046,40 +1046,95 @@ async fn a_failing_adapter_never_gives_its_references_away() {
     assert_eq!(asked(), before, "a github.com link asked an adapter");
 }
 
-// Covers: the URL rho makes up for a link names it again after a read gave
-// its forge's, though the adapter claims its own host and `resolve` doesn't
-// know that URL; and it is one for an owner no URL can hold as it is.
+// Covers: the URL rho makes up for a link names it, and no other pull
+// request, after a read gave its forge's: in its own session and in another,
+// though the adapter claims its own host and its `resolve` doesn't know that
+// URL. An owner the origin's URL holds encoded isn't the one it decodes to.
 // Owner: PR service
 #[tokio::test]
 async fn a_made_up_url_names_its_link_after_a_read() {
+    let shown = |owner: &str, page: &str| {
+        let url = format!("https://{HOST}/read/{page}");
+        answer(
+            7,
+            json!({ "repo": { "owner": owner, "name": "app" }, "url": url }),
+        )
+    };
     let fake = Fake::new(
         &format!(r#","verbs":["resolve"],"link_hosts":["{HOST}"]"#),
-        r#"case "$request" in
-*pullrequest/7*) echo '{"repo":{"owner":"org/My Project","name":"app"},"number":7}' ;;
-*) echo null ;;
+        &format!(
+            r#"case "$verb $request" in
+resolve*pullrequest/7*) echo '{{"repo":{{"owner":"org/My Project","name":"app"}},"number":7}}' ;;
+resolve*) echo null ;;
+*My%20Project*) echo '{}' ;;
+*) echo '{}' ;;
 esac"#,
+            shown("org/My%20Project", "encoded"),
+            shown("org/My Project", "decoded"),
+        ),
     );
+    let service = PullRequests::open(&fake.dir.path().join("state"), served_by(&fake));
+    let workspace = workspace();
+    let origin = format!("https://{HOST}/org/My%20Project/app.git");
+    git(workspace.path(), &["remote", "set-url", "origin", &origin]);
+    let inbox = service.inbox(&SessionId::new(), workspace.path());
+    let other = service.inbox(&SessionId::new(), workspace.path());
+    let mut links = Vec::new();
+    for (target, page) in [
+        ("#7".to_owned(), "encoded"),
+        (
+            format!("https://{HOST}/org/_git/app/pullrequest/7?_a=files"),
+            "decoded",
+        ),
+    ] {
+        let linked = inbox.link(&target, LinkOrigin::User, NOW).await.unwrap();
+        links.push((linked, format!("https://{HOST}/read/{page}")));
+    }
+    service.tick(NOW).await;
+
+    for (linked, read) in links {
+        for inbox in [&inbox, &other] {
+            let named = inbox.resolve(&linked.url).await.unwrap();
+            assert_eq!((&named.pr, &named.url), (&linked.pr, &read));
+        }
+    }
+}
+
+// Covers: a URL that is no pull request's is never linked as one, though it
+// has the form of those rho makes up, such as a line of a file: neither when
+// `resolve` says it is none, nor on the host of an adapter without one.
+// Owner: PR service
+#[tokio::test]
+async fn a_url_that_is_no_pull_requests_is_not_linked() {
+    let url = format!("https://{HOST}/projects/TEAM/repos/app/browse/src/main.rs#12");
+    for offers in [
+        format!(r#","verbs":["resolve"],"link_hosts":["{HOST}"]"#),
+        String::new(),
+    ] {
+        let fake = Fake::new(&offers, "echo null");
+        let service = PullRequests::open(&fake.dir.path().join("state"), served_by(&fake));
+        let (session, workspace) = (SessionId::new(), workspace());
+        let inbox = service.inbox(&session, workspace.path());
+
+        let refused = inbox.link(&url, LinkOrigin::User, NOW).await.unwrap_err();
+
+        let as_expected = match refused {
+            PullRequestError::NotFound(_) => !offers.is_empty(),
+            PullRequestError::InvalidTarget(_) => offers.is_empty(),
+            _ => false,
+        };
+        assert!(as_expected, "{offers}: {refused}");
+        assert_eq!(service.view(&session, NOW).linked, []);
+    }
+}
+
+/// The forges of a config whose one entry, [`HOST`]'s, is `fake`.
+fn served_by(fake: &Fake) -> ForgeRegistry {
     let config: ForgesConfig =
         toml_edit::de::from_str(&format!("\"{HOST}\".command = [\"~/adapter\"]")).unwrap();
-    let forges = ForgeRegistry::for_daemon(fake.login()).following(Box::new(move || {
+    ForgeRegistry::for_daemon(fake.login()).following(Box::new(move || {
         Box::pin(std::future::ready(config.clone()))
-    }));
-    let workspace = TempDir::new().unwrap();
-    let given = format!("https://{HOST}/org/_git/app/pullrequest/7?_a=files");
-    let named = target::resolve(&forges, &given, workspace.path(), &[])
-        .await
-        .unwrap();
-    let mut record = SessionRecord::default();
-    record.link(named.pr.clone(), named.url.clone(), LinkOrigin::Agent, 1);
-    let read = format!("https://{HOST}/org/_git/app/pullrequest/7");
-    assert!(record.keep_urls(|_| Some(&read)));
-
-    let again = target::resolve(&forges, &named.url, workspace.path(), record.links()).await;
-    assert_eq!(again.unwrap().pr, named.pr);
-    // In a session without the link too.
-    let made_up = format!("https://{HOST}/team/app#8");
-    let other = target::resolve(&forges, &made_up, workspace.path(), &[]).await;
-    assert_eq!(other.unwrap().pr.to_string(), "team/app#8");
+    }))
 }
 
 // Covers: a `reference_pattern` that is no expression by itself is refused,
