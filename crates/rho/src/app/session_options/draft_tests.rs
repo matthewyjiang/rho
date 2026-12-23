@@ -118,7 +118,9 @@ fn a_draft_follows_config_but_for_what_was_chosen() {
 
 // Covers: a config change never drops a choice the draft could not make
 // again: Auto once the classifier model is gone, which would leave the
-// session on the config's Bypass, and fast mode on a model without it.
+// session on the config's Bypass, and fast mode on a model without it. An
+// Auto carried from another session, which the daemon drops then, shows as
+// the config's mode at once.
 // Owner: session options
 #[test]
 fn a_draft_keeps_choices_the_new_config_would_refuse() {
@@ -142,6 +144,14 @@ fn a_draft_keeps_choices_the_new_config_would_refuse() {
 
     let mut without = Config::with_model("xai", "grok-4.5", "xai-oauth");
     without.permission_mode = PermissionMode::Bypass;
+    let mut carried = DraftOptions::new(classifier, Vec::new(), Vec::new(), Vec::new());
+    carried.carry(&draft.options(), draft.origins());
+    let carried_mode = carried.options().permission_mode.current;
+    carried.follow_config(without.clone());
+    assert_eq!(
+        (carried_mode, carried.options().permission_mode.current),
+        (wire::PermissionMode::Auto, wire::PermissionMode::Bypass)
+    );
     draft.follow_config(without);
     let mode = draft.options().permission_mode.current;
     draft.follow_config(Config::with_model("xai", "grok-4.7", "xai-oauth"));

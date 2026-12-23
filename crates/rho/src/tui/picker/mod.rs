@@ -455,7 +455,8 @@ impl UiPicker {
         self.layout.is_overlay()
     }
 
-    /// Whether any item carries detail text, or an error shows in its place. Shared by inline and overlay pickers.
+    /// Whether any item carries detail text, or an error shows in its place.
+    /// Shared by inline and overlay pickers.
     pub(super) fn has_item_details(&self) -> bool {
         self.error.is_some() || self.items.iter().any(|item| item.detail.is_some())
     }

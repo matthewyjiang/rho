@@ -361,11 +361,21 @@ impl DraftOptions {
     /// Takes `config`, `config.toml` as it is now settled for the draft's
     /// agent, for the settings that come from config, which the daemon will
     /// open the session on. The ones someone chose stay, unchecked: the
-    /// daemon judges them as the session opens, so none is dropped without
-    /// a word. Only the reasoning level is rounded to one a new default
-    /// model takes, as a switch to that model rounds it.
+    /// daemon judges them as the session opens, and says so when it refuses
+    /// one. It drops a carried one it refuses, so a carried permission mode
+    /// that is no longer offered comes from config here too. The reasoning
+    /// level is rounded to one a new default model takes, as a switch to
+    /// that model rounds it.
     pub(crate) fn follow_config(&mut self, config: Config) {
         let fresh = Self::new(config, self.available_auths.clone(), Vec::new(), Vec::new());
+        let mode_offered = fresh
+            .options()
+            .permission_mode
+            .available
+            .contains(&self.permission_mode.into());
+        if self.origins.permission_mode.from == SettingOrigin::Carried && !mode_offered {
+            self.origins.permission_mode = Origin::default();
+        }
         for setting in Setting::ALL {
             if self.origins.origin(setting).from != SettingOrigin::Config {
                 continue;
