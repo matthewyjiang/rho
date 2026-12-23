@@ -411,6 +411,15 @@ pub enum SessionEvent {
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.
     StartedSessionDefaults(super::StartedSessionDefaults),
+    /// Sent after [`Self::Engine`] on reset when there is a source, and
+    /// with [`Self::StartedSessionDefaults`] whenever either changes.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold StartedSessionsSource into StartedSessionDefaults.
+    ///
+    /// A new field would break Rust struct literals. Read both events until then.
+    StartedSessionsSource(super::StartedSessionsSource),
     /// Persistent reasoning for new user turns. Sent on reset when supported,
     /// and whenever availability or the setting changes. No event on reset,
     /// or `enabled` absent, means unavailable. Never inherited or restored.
