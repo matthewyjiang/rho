@@ -175,3 +175,40 @@ fn tab_in_shell_mode_stays_in_the_command() {
         assert_eq!(message_has_keyboard, in_message, "shell mode: {shell:?}");
     }
 }
+
+// Covers: once a form takes keys, a letter or paste it has no field for pauses
+// its countdown wherever the text goes; one within the pause was not for it.
+// Owner: pure key policy with an injected clock.
+#[test]
+fn text_a_form_cannot_use_still_pauses_its_countdown() {
+    for from_prompt in [false, true] {
+        for paste in [false, true] {
+            for (wait, running) in [(Duration::ZERO, true), (KEY_HOLD, false)] {
+                let mut app = test_app();
+                let drawn = Instant::now();
+                if from_prompt {
+                    app.open_theme_picker().unwrap();
+                }
+                app.open_request(confirm_form());
+                app.input_ui.mark_request_drawn(drawn);
+                let ComposerMode::Questionnaire(form) = app.input_ui.request_or_composer_mut()
+                else {
+                    panic!("the form is open");
+                };
+                form.count_down_to_fallback(Duration::from_secs(60), drawn);
+
+                if paste {
+                    app.settle_request_paste("later", drawn + wait);
+                } else {
+                    app.settle_request_key(key(KeyCode::Char('l')), drawn + wait);
+                }
+
+                assert_eq!(
+                    app.questionnaire_timeout_running(),
+                    running,
+                    "from a prompt: {from_prompt}, paste: {paste}, after {wait:?}"
+                );
+            }
+        }
+    }
+}

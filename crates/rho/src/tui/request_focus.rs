@@ -299,11 +299,13 @@ impl App {
             match self.text_target(ch.encode_utf8(&mut encoded), now) {
                 TextTarget::Request => {}
                 TextTarget::Message => {
+                    self.touch_request(now);
                     self.go_to_message();
                     return false;
                 }
                 TextTarget::Nowhere => {
-                    self.ignore_request_input(now);
+                    self.touch_request(now);
+                    self.input_ui.request_focus_mut().hold.key_ignored(now);
                     return true;
                 }
             }
@@ -323,15 +325,15 @@ impl App {
         false
     }
 
-    /// Drops text at `now` that is neither the request's nor the message's.
-    fn ignore_request_input(&mut self, now: Instant) {
-        // Once a form takes keys, anything pauses its countdown, as it says.
-        if !self.input_ui.request_holds_keys(now) {
-            if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
-                questionnaire.pause_timeout();
-            }
+    /// Text arrived at `now` that the open request has no use for. Once a
+    /// form takes keys, that pauses its countdown too, as its hint says.
+    fn touch_request(&mut self, now: Instant) {
+        if self.input_ui.request_holds_keys(now) {
+            return;
         }
-        self.input_ui.request_focus_mut().hold.key_ignored(now);
+        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+            questionnaire.pause_timeout();
+        }
     }
 
     /// Whose `text` is, typed or pasted while a request has the keyboard. It
@@ -377,11 +379,13 @@ impl App {
                 false
             }
             TextTarget::Message => {
+                self.touch_request(now);
                 self.go_to_message();
                 false
             }
             TextTarget::Nowhere => {
-                self.ignore_request_input(now);
+                self.touch_request(now);
+                self.input_ui.request_focus_mut().hold.key_ignored(now);
                 true
             }
         }
