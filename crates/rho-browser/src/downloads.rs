@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 pub(crate) use monitor::{Incoming, Monitor};
 
@@ -44,6 +45,12 @@ pub const STALL_LIMIT: Duration = Duration::from_secs(60);
 /// counted. A tripwire for a page that starts one after another in a loop,
 /// which would otherwise fill the directory and the report without end.
 pub const REPORTS_KEPT: usize = 20;
+
+/// How long after the browser says a download began, for whichever user, its
+/// file may take to show whose it is. It took up to 4 ms
+/// (chrome-headless-shell 158, Linux); past this the download is taken for
+/// another user's, though it is still claimed should its file come.
+const CLAIM_WITHIN: Duration = Duration::from_millis(100);
 
 /// Makes a private directory, or checks that it is still one, and returns
 /// its path. Called each time the directory is needed, as a cleaner of temp
@@ -102,6 +109,8 @@ struct Ledger {
     /// The frames of tabs that closed, whose downloads may still come to
     /// light. The browser uses no frame id twice.
     closed: HashSet<FrameId>,
+    /// Until when a download the browser just started may be this user's.
+    unclaimed_until: Option<Instant>,
 }
 
 struct Entry {
@@ -218,6 +227,25 @@ impl Downloads {
         self.ledger().begun
     }
 
+    /// Whether more than `before` downloads have begun, as
+    /// [`Downloads::begun`] counts them, once it is known whose any the
+    /// browser just started is, which takes at most [`CLAIM_WITHIN`].
+    pub async fn may_begin(&self, before: u64) -> bool {
+        let mut changes = self.inner.changes.subscribe();
+        while self.begun() <= before {
+            let Some(until) = self.ledger().unclaimed_until else {
+                return false;
+            };
+            if tokio::time::timeout_at(until, changes.changed())
+                .await
+                .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Waits until at least `begun` downloads have begun, as
     /// [`Downloads::begun`] counts them, and none runs, for at most `limit`.
     pub async fn settled(&self, begun: u64, limit: Duration) {
@@ -267,6 +295,12 @@ impl Downloads {
                 entry.report.outcome = Outcome::Failed(why.clone());
             }
         }
+        self.changed();
+    }
+
+    /// Notes that the browser started a download that may be this user's.
+    fn started(&self) {
+        self.ledger().unclaimed_until = Some(Instant::now() + CLAIM_WITHIN);
         self.changed();
     }
 

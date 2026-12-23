@@ -112,10 +112,15 @@ impl Fixture {
         send(&self.browser, &progress(guid, bytes, "completed"));
     }
 
-    /// The reports once `begun` downloads have begun and none runs, with
-    /// each one's name and how it ended.
+    /// What [`Fixture::told`] says once `begun` downloads have begun and none
+    /// runs.
     async fn reports(&self, begun: u64) -> Vec<(String, Ended)> {
         self.downloads.settled(begun, Duration::from_secs(10)).await;
+        self.told()
+    }
+
+    /// The reports now, with each one's name and how it ended.
+    fn told(&self) -> Vec<(String, Ended)> {
         let reports = self.downloads.take_reports();
         let ended = reports.kept.into_iter().map(|report| {
             let ended = match report.outcome {
@@ -269,11 +274,15 @@ async fn a_later_download_does_not_end_an_earlier_one() {
     }
     fixture.begin("late", "late", 90);
     fixture.begin("huge", "huge", FILE + 1);
-    while fixture.downloads.begun() < 3 {
+    // Until both later ones are refused, while the first still runs.
+    let mut together = Vec::new();
+    while together.len() < 2 {
         tokio::task::yield_now().await;
+        let told = fixture.told().into_iter();
+        together.extend(told.filter(|(_, ended)| *ended != Ended::Runs));
     }
     fixture.complete("early", 90);
-    let mut together = fixture.reports(3).await;
+    together.extend(fixture.reports(3).await);
     together.sort_by(|one, other| one.0.cmp(&other.0));
     fixture.complete("missed", 5);
     let missed = fixture.reports(4).await;

@@ -210,6 +210,9 @@ impl Following {
             if !self.running.contains_key(&guid) {
                 self.unclaimed.insert(guid.clone(), begun);
                 self.claim(&guid);
+                if self.unclaimed.contains_key(&guid) {
+                    self.downloads.started();
+                }
             }
             return;
         }

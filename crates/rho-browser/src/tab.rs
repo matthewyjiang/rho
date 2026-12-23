@@ -333,6 +333,9 @@ async fn render_at(page: &PageSession, viewport: Viewport) -> Result<(), CdpErro
 pub enum Effect {
     /// The page stayed where it was.
     Stayed,
+    /// The tab started a navigation that ended with no new document, as one
+    /// that becomes a download does, so the page stayed where it was.
+    Stopped,
     /// The tab navigated, within its document or to a new one, which is
     /// ready to read.
     Navigated,
@@ -441,7 +444,7 @@ impl Ready {
                 .parse::<FrameStoppedLoading>()
                 .and_then(Result::ok)
                 .is_some_and(|stopped| stopped.frame_id == *frame);
-        stopped.then_some(Effect::Stayed)
+        stopped.then_some(Effect::Stopped)
     }
 
     /// Whether `event` makes `frame`'s page ready. Events of other frames,

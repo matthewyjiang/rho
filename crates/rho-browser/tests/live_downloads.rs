@@ -235,6 +235,18 @@ impl Fixture {
         contents(&self.root.path().join("saved"))
     }
 
+    /// Waits until the browser, told to cancel them, has deleted what it had
+    /// of every unfinished download.
+    async fn no_unfinished(&self) {
+        tokio::time::timeout(LIMIT, async {
+            while !self.unfinished().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the unfinished files should go");
+    }
+
     /// The files left of unfinished downloads.
     fn unfinished(&self) -> Vec<PathBuf> {
         std::fs::read_dir(self.root.path().join("incoming"))
@@ -365,7 +377,7 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     .await;
     fixture.click("endless").await;
     let too_large = outcomes(fixture.ended(0).await);
-    let mut left = fixture.unfinished();
+    fixture.no_unfinished().await;
     fixture.manager.close().await;
 
     // With room for the rest to be ended before they reach the limit.
@@ -381,15 +393,7 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
         .close_tab(std::slice::from_ref(fixture.tab.frame()));
     fixture.tab.close().await.unwrap();
     let tab_closed = outcomes(fixture.ended(0).await);
-    // The browser deletes it once told to cancel it.
-    tokio::time::timeout(LIMIT, async {
-        while !fixture.unfinished().is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the unfinished file should go");
-    left.extend(fixture.files().into_iter().map(|(name, _)| name.into()));
+    fixture.no_unfinished().await;
 
     let context = fixture.context.as_ref().unwrap();
     let tab = Tab::open(
@@ -414,7 +418,6 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     };
     assert!(*limit == FILE_LIMIT && bytes > limit, "{too_large:?}");
     assert_eq!(tab_closed, [Outcome::Failed(Failure::TabClosed)]);
-    assert_eq!(left, Vec::<PathBuf>::new());
     assert_eq!(downloading, Err(LoadError::Download));
     assert_eq!(released, [Outcome::Failed(Failure::Released)]);
     assert_eq!(after, Vec::new());

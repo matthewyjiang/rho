@@ -220,7 +220,7 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
             Effect::Navigated,
             format!("http://{server}/#here"),
         ),
-        (&start, 120.0, Effect::Stayed, start.clone()),
+        (&start, 120.0, Effect::Stopped, start.clone()),
         (&start, 170.0, Effect::Stayed, start.clone()),
         // Ready at an almost idle network while its image still loads, so
         // the frame is loading when the click starts a navigation: Chrome

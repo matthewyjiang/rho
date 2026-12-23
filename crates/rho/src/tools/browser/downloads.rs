@@ -38,7 +38,7 @@ impl<'a> Started<'a> {
     /// Waits up to [`GRACE`] for downloads the call started, if any, and
     /// says what became of every one not told of yet.
     pub(super) async fn told(&self) -> Option<String> {
-        if self.downloads.begun() > self.before {
+        if self.downloads.may_begin(self.before).await {
             self.expected().await;
         }
         tell(&self.downloads.take_reports())

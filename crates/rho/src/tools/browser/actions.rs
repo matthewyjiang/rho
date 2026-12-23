@@ -101,12 +101,9 @@ impl Pointer {
 pub(super) struct Done {
     pub(super) text: String,
     pub(super) placed: Option<Placed>,
-}
-
-impl From<String> for Done {
-    fn from(text: String) -> Self {
-        Self { text, placed: None }
-    }
+    /// Whether it set off a navigation that led to no page, as one that
+    /// becomes a download does.
+    pub(super) may_download: bool,
 }
 
 /// Does `act` on `open`'s page and says what it did.
@@ -117,25 +114,23 @@ pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<Done, ToolError
             target,
             modifiers,
         } => point(open, *pointer, target, *modifiers).await,
-        Act::Type(text) => type_text(open, text).await.map(Done::from),
+        Act::Type(text) => type_text(open, text).await,
         Act::Key {
             text,
             chords,
             repeat,
-        } => press_keys(open, text, chords, *repeat)
-            .await
-            .map(Done::from),
-        Act::FormInput { element, value } => form_input(open, element, value).await.map(Done::from),
+        } => press_keys(open, text, chords, *repeat).await,
+        Act::FormInput { element, value } => form_input(open, element, value).await,
         Act::Script(script) => {
             let watch = open.watch();
             let value = opt_in::run_script(open, script).await?;
-            settle(open, watch, value).await.map(Done::from)
+            settle(open, watch, value).await
         }
         Act::Upload { element, files } => {
             let node = open.node(element).await?;
             let watch = open.watch();
             let done = opt_in::upload(open, &node, files).await?;
-            settle(open, watch, done).await.map(Done::from)
+            settle(open, watch, done).await
         }
     }
 }
@@ -361,12 +356,12 @@ async fn point(
         Target::Ref(element) => format!("element {element}"),
         Target::Point { x, y } => format!("({x}, {y})"),
     };
-    let text = settle(open, watch, pointer.done(&what)).await?;
-    Ok(Done { text, placed })
+    let done = settle(open, watch, pointer.done(&what)).await?;
+    Ok(Done { placed, ..done })
 }
 
 /// Types `text` at the page's focus.
-async fn type_text(open: &mut OpenTab, text: &str) -> Result<String, ToolError> {
+async fn type_text(open: &mut OpenTab, text: &str) -> Result<Done, ToolError> {
     let watch = open.watch();
     for step in keys::typing(text) {
         match step {
@@ -392,7 +387,7 @@ async fn press_keys(
     text: &str,
     chords: &[Chord],
     repeat: u8,
-) -> Result<String, ToolError> {
+) -> Result<Done, ToolError> {
     let watch = open.watch();
     for _ in 0..repeat {
         for chord in chords {
@@ -407,7 +402,7 @@ async fn press_keys(
 }
 
 /// Sets the form field `element` names to `value`.
-async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<String, ToolError> {
+async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<Done, ToolError> {
     let node = open.node(element).await?;
     let watch = open.watch();
     let answer = open
@@ -544,30 +539,40 @@ async fn press(open: &OpenTab, chord: &Chord) -> Result<(), ToolError> {
 }
 
 /// Waits for the input sent since `watch` began to take effect, then
-/// returns `done`, with a note when the page it led to did not load.
-async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<String, ToolError> {
+/// says `done`, with a note when the page it led to did not load.
+async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<Done, ToolError> {
     let drawn = async {
         // A page that cannot run the script has acted all the same.
         let _ = open.drawn().await;
     };
-    match watch.settle(drawn, NAVIGATION_LIMIT).await {
-        Ok(Effect::Stayed | Effect::Navigated) => Ok(done),
-        Err(LoadError::TimedOut(limit)) => Ok(format!(
+    let (text, may_download) = match watch.settle(drawn, NAVIGATION_LIMIT).await {
+        Ok(Effect::Stayed | Effect::Navigated) => (done, false),
+        Ok(Effect::Stopped) => (done, true),
+        Err(LoadError::TimedOut(limit)) => (format!(
             "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.",
             limit.as_secs()
-        )),
-        Err(LoadError::Closed) => Err(execution(format!(
-            "{done} Then the tab closed, or the browser exited."
-        ))),
+        ), false),
+        Err(LoadError::Closed) => {
+            return Err(execution(format!(
+                "{done} Then the tab closed, or the browser exited."
+            )))
+        }
         Err(
             error @ (LoadError::Cdp(_)
             | LoadError::Failed(_)
             | LoadError::Download
             | LoadError::NoHistory(_)),
-        ) => Err(execution(format!(
-            "{done} Then the browser could not tell what it did: {error}"
-        ))),
-    }
+        ) => {
+            return Err(execution(format!(
+                "{done} Then the browser could not tell what it did: {error}"
+            )))
+        }
+    };
+    Ok(Done {
+        text,
+        placed: None,
+        may_download,
+    })
 }
 
 #[cfg(test)]
