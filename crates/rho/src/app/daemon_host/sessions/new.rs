@@ -309,7 +309,6 @@ impl Sessions {
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
         let parent = parent.as_ref().map(reopen::parse_session).transpose()?;
-        let _opening_choice = self.choices.opening.read().await;
         let parent_job = parent.as_ref().and_then(|parent| self.job_writing(parent));
         let choosing = match &parent {
             Some(parent) => Some(self.choosing_session(parent, parent_job.as_ref()).await?),
@@ -460,6 +459,14 @@ impl Sessions {
             (None, Some(OpensOn::Asked(_) | OpensOn::Chosen(_)) | None) => NewModel::Chosen,
         };
         let job = JobId::generate();
+        let _opening_choice = match &local_starter {
+            Some(id) => Some(
+                self.admit_follower(id)
+                    .await
+                    .map_err(|error| worktree::kept(error, worktree.as_ref()))?,
+            ),
+            None => None,
+        };
         let mut opened = open_session(
             Opening::New {
                 workspace,
@@ -569,6 +576,30 @@ impl Sessions {
             (AskedMode::Unasked | AskedMode::OpensIn(_), None) => {}
         }
         Ok(opened)
+    }
+
+    /// Worktree setup can outlive the starter. Do not promote a stale
+    /// opening choice to a permanent fallback if deletion missed this
+    /// follower. Check existence, not the choice, then pin until registered.
+    async fn admit_follower(
+        &self,
+        id: &SessionId,
+    ) -> Result<tokio::sync::RwLockReadGuard<'_, ()>, RpcError> {
+        let guard = self.choices.opening.read().await;
+        if !self.loaded().contains_key(id) {
+            let starter = id.clone();
+            let saved = store_blocking("find the starter", move || {
+                StoredSession::workspace_of(starter.as_str())
+            })
+            .await?;
+            if saved.is_none() {
+                return Err(RpcError::new(
+                    ErrorCode::SessionOpenFailed,
+                    format!("starter {id} disappeared while opening the session"),
+                ));
+            }
+        }
+        Ok(guard)
     }
 
     /// The job writing `session`, a new session's parent (#1714): the one

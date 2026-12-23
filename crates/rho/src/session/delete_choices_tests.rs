@@ -88,6 +88,45 @@ fn batch_preserves_the_whole_source_across_workspaces() {
     );
 }
 
+// Covers: an interrupted first save leaves no snapshot to settle into.
+// Owner: session store delete preflight, before daemon teardown.
+#[test]
+fn preflight_refuses_a_header_only_follower_needing_a_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("sessions");
+    let cwd = tempfile::tempdir().unwrap();
+    save(
+        &root,
+        cwd.path(),
+        "lead",
+        None,
+        &SavedChoice {
+            record: Some(r#"{"permission_mode":"plan"}"#.into()),
+            follows: false,
+        },
+    );
+    Session::create_with_id_in_root(
+        &root,
+        cwd.path(),
+        "worker",
+        None,
+        SessionProvenance {
+            origin: SessionOrigin::Daemon,
+            parent: None,
+            started_by: Some("lead".into()),
+        },
+    )
+    .unwrap();
+    let result = super::super::check_target_in_roots(
+        &root,
+        &home.path().join("subagents"),
+        &SessionTarget::new("lead", cwd.path()),
+        &DeleteOptions::default(),
+        &[],
+    );
+    assert!(result.is_err());
+}
+
 // Covers: even a shared open in this process must veto a stale copy, but
 // need not close when its saved fallback is already current and readable.
 // Owner: session store deletion
@@ -122,6 +161,15 @@ fn held_follower_can_only_keep_a_current_readable_copy() {
             &SavedChoice::following(copy.into()),
         );
         let before = std::fs::read(child.path()).unwrap();
+        let preflight = super::super::check_target_in_roots(
+            &root,
+            &home.path().join("subagents"),
+            &SessionTarget::new("lead", cwd.path()),
+            &DeleteOptions::default(),
+            &[],
+        );
+        assert_eq!(preflight.is_err(), refused);
+        assert_eq!(std::fs::read(child.path()).unwrap(), before);
         let batch = delete_targets_in_roots(
             &root,
             &home.path().join("subagents"),

@@ -307,6 +307,7 @@ fn check_target_in_roots(
 ) -> anyhow::Result<()> {
     let resolved = SessionStore::new(session_root, &target.cwd).resolve_in_workspace(&target.id)?;
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
+    batch.prepare_choices(std::slice::from_ref(target))?;
     let lease = match open.contains(&resolved.id) {
         true => OwnLease::Skip,
         false => OwnLease::Take,
@@ -517,6 +518,8 @@ impl<'a> BatchDelete<'a> {
             OwnLease::Skip => None,
         };
         self.linked_runs(&unit, &resolved.id)?;
+        self.choices
+            .settle(self.session_root, resolved, choices::Phase::Check)?;
         for child in self.child_sessions(resolved)? {
             let checked =
                 match SessionStore::new(self.session_root, &child.cwd).resolve_local(&child.id) {
@@ -583,7 +586,8 @@ impl<'a> BatchDelete<'a> {
         }
         // Staging leaves the following mark intact: if an owned child or
         // run later blocks the delete, the starter is still authoritative.
-        self.choices.settle(self.session_root, &resolved)?;
+        self.choices
+            .settle(self.session_root, &resolved, choices::Phase::Stage)?;
         for child in &children {
             let deleted = self
                 .delete_child(child)
