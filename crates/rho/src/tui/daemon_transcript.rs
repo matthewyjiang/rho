@@ -258,6 +258,7 @@ impl App {
                 DaemonView::SettingsChanged(changed) => {
                     self.show_daemon_settings(SettingsUpdate::Changed(changed));
                 }
+                DaemonView::SettingRefused(error) => self.show_settings_error(error),
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }

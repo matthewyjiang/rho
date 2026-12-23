@@ -18,9 +18,9 @@ const PICKER_RESERVED_FEED_ROWS: usize = 5;
 
 /// Rows the inline list picker spends on its own chrome, matching what
 /// `list_picker_frame` emits around the item rows.
-fn list_picker_chrome_rows(picker: &UiPicker, footer_rows: usize) -> usize {
+fn list_picker_chrome_rows(detail_rows: usize, footer_rows: usize) -> usize {
     // filter + blank + count + blank + footer lines, plus detail + blank when shown.
-    4 + footer_rows + if picker.has_item_details() { 2 } else { 0 }
+    4 + footer_rows + if detail_rows > 0 { detail_rows + 1 } else { 0 }
 }
 
 /// Item rows a picker can list in a `viewport_height` row terminal.
@@ -28,9 +28,13 @@ fn list_picker_chrome_rows(picker: &UiPicker, footer_rows: usize) -> usize {
 /// The list grows with the terminal instead of staying at the number that fits
 /// the default height fallback, so a tall window shows a long model or session
 /// list without scrolling.
-fn picker_visible_item_cap(picker: &UiPicker, viewport_height: usize, footer_rows: usize) -> usize {
+fn picker_visible_item_cap(
+    viewport_height: usize,
+    detail_rows: usize,
+    footer_rows: usize,
+) -> usize {
     viewport_height
-        .saturating_sub(list_picker_chrome_rows(picker, footer_rows))
+        .saturating_sub(list_picker_chrome_rows(detail_rows, footer_rows))
         .saturating_sub(PICKER_RESERVED_FEED_ROWS)
         .max(1)
 }
@@ -56,7 +60,8 @@ pub(in crate::tui) fn list_picker_frame(
 ) -> ListPickerFrame {
     let footer_text = list_picker_footer_text(picker, width);
     let footer_lines = list_picker_footer_lines(&footer_text, width);
-    let item_cap = picker_visible_item_cap(picker, viewport_height, footer_text.len());
+    let detail_lines = list_picker_detail_lines(picker, width, viewport_height, footer_text.len());
+    let item_cap = picker_visible_item_cap(viewport_height, detail_lines.len(), footer_text.len());
     let matching_indices = picker.matching_indices();
     let mut lines = Vec::with_capacity(item_cap + 7);
     let mut hits = Vec::new();
@@ -127,22 +132,47 @@ pub(in crate::tui) fn list_picker_frame(
         LineFill::Natural,
     ));
     lines.push(Line::raw(""));
-    if picker.has_item_details() {
-        let detail = picker
-            .selected_detail()
-            .map(PickerDetail::plain_text)
-            .unwrap_or_default();
-        let detail = truncate_one_line(&detail, width.saturating_sub(2));
-        let detail = if width > 2 {
-            format!("  {detail}")
-        } else {
-            truncate_one_line(&detail, width)
-        };
-        lines.push(styled_line(detail, width, Theme::dim(), LineFill::Natural));
+    if !detail_lines.is_empty() {
+        lines.extend(detail_lines);
         lines.push(Line::raw(""));
     }
     lines.extend(footer_lines);
     ListPickerFrame { lines, hits }
+}
+
+/// The selected row's detail, cut to one line; none for a picker without
+/// details. An error wraps instead, over as many rows as leave one item row
+/// in a `viewport_height` row terminal.
+fn list_picker_detail_lines(
+    picker: &UiPicker,
+    width: usize,
+    viewport_height: usize,
+    footer_rows: usize,
+) -> Vec<Line<'static>> {
+    if !picker.has_item_details() {
+        return Vec::new();
+    }
+    let indent = if width > 2 { "  " } else { "" };
+    let inner_width = width - indent.len();
+    if picker.shows_error() {
+        let rows = picker_visible_item_cap(viewport_height, /*detail_rows*/ 1, footer_rows);
+        return picker
+            .wrapped_detail_lines(inner_width)
+            .iter()
+            .take(rows)
+            .cloned()
+            .map(|mut line| {
+                line.spans.insert(0, Span::raw(indent));
+                line
+            })
+            .collect();
+    }
+    let detail = picker
+        .selected_detail()
+        .map(PickerDetail::plain_text)
+        .unwrap_or_default();
+    let detail = format!("{indent}{}", truncate_one_line(&detail, inner_width));
+    vec![styled_line(detail, width, Theme::dim(), LineFill::Natural)]
 }
 
 fn list_picker_footer_text(picker: &UiPicker, width: usize) -> Vec<String> {

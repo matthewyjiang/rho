@@ -618,6 +618,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_openapi_startup::LOAD_RELEASE,
     #[cfg(unix)]
     daemon_config::DAEMON_CONFIG,
+    daemon_config::CONFIG_FEEDBACK,
     #[cfg(unix)]
     daemon_config::DAEMON_ADVISOR,
     Scenario::new(

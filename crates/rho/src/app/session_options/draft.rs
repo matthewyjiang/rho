@@ -345,14 +345,42 @@ impl DraftOptions {
     /// counted as carried. One the draft refuses stays its own, as the
     /// daemon keeps its own when it refuses a carried setting.
     pub(crate) fn carry(&mut self, options: &wire::SessionOptions, settings: &SettingOrigins) {
+        self.take_chosen(options, settings, |origin| Origin {
+            from: SettingOrigin::Carried,
+            made_on: origin.made_on.clone(),
+        });
+    }
+
+    /// Takes `config`, `config.toml` as it is now settled for the draft's
+    /// agent, for the settings that come from config, which the daemon will
+    /// open the session on. The ones someone chose stay, as they do when it
+    /// opens.
+    pub(crate) fn follow_config(&mut self, config: Config) {
+        let mut next = Self::new(
+            config,
+            self.available_auths.clone(),
+            self.commands.clone(),
+            self.added_dirs.clone(),
+        );
+        next.take_chosen(&self.options(), &self.origins, Origin::clone);
+        next.switched_model = self.switched_model;
+        *self = next;
+    }
+
+    /// Sets each setting `settings` says someone chose as `options` have
+    /// it, counted as `origin_of` its origin; one the draft refuses stays
+    /// its own.
+    fn take_chosen(
+        &mut self,
+        options: &wire::SessionOptions,
+        settings: &SettingOrigins,
+        origin_of: impl Fn(&Origin) -> Origin,
+    ) {
         let switched_model = self.switched_model;
         for setting in Setting::ALL {
             let origin = settings.origin(setting);
             if origin.from != SettingOrigin::Config && self.take(setting, options) {
-                *self.origins.origin_mut(setting) = Origin {
-                    from: SettingOrigin::Carried,
-                    made_on: origin.made_on.clone(),
-                };
+                *self.origins.origin_mut(setting) = origin_of(origin);
             }
         }
         self.switched_model = switched_model;

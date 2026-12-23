@@ -1,4 +1,5 @@
 use super::{
+    picker::{DetailBlock, DetailSheet},
     theme::{list_themes, theme_display_name, Theme, ThemeEntry, THEME_TERMINAL_ID},
     PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
@@ -20,7 +21,8 @@ pub(super) fn theme_picker(current_id: &str) -> UiPicker {
     let items = entries
         .into_iter()
         .map(|entry| {
-            let badge = if entry.id() == current {
+            let broken = matches!(entry, ThemeEntry::Broken { .. });
+            let badge = if entry.id() == current && !broken {
                 Some(PickerBadge {
                     text: "current".into(),
                     tone: PickerBadgeTone::Selected,
@@ -32,13 +34,23 @@ pub(super) fn theme_picker(current_id: &str) -> UiPicker {
                         ThemeEntry::Terminal => PickerBadgeTone::Healthy,
                         ThemeEntry::Fixed(_) if entry.is_custom() => PickerBadgeTone::Editable,
                         ThemeEntry::Fixed(_) => PickerBadgeTone::Internal,
+                        ThemeEntry::Broken { .. } => PickerBadgeTone::Error,
                     },
                 })
             };
             PickerItem {
-                detail: Some(entry.detail().into()),
+                detail: Some(if broken {
+                    DetailSheet {
+                        blocks: vec![DetailBlock::Error(entry.detail())],
+                    }
+                    .into()
+                } else {
+                    entry.detail().into()
+                }),
                 badge,
-                selection_verb: Some("apply"),
+                selection_verb: Some(if broken { "unavailable" } else { "apply" }),
+                // Configured, and named in the docs, by id.
+                search_terms: vec![entry.id().to_owned()],
                 ..PickerItem::new(entry.name().to_string(), entry.id().to_string())
             }
         })

@@ -6,6 +6,7 @@ use rho_protocol::{ModelSelection, SettingChange, SettingKey, SettingValue};
 use super::{
     advisor_status::AdvisorStatus,
     config_row::ConfigRow,
+    daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
     settings_screen::ConfigPage,
     App, ComposerMode, Entry, UiPicker,
@@ -145,9 +146,14 @@ impl App {
                 value: SettingValue::Bool(false),
             },
         ];
-        if self.send_settings(SettingsNamespace::Agent, changes, "advisor") {
-            self.set_status("advisor: off, model reset; applies next turn");
-        }
+        self.send_settings(
+            SettingsNamespace::Agent,
+            changes,
+            SettingsWords {
+                label: "advisor".into(),
+                saved: Some("advisor: off, model reset; applies next turn".into()),
+            },
+        );
     }
 
     /// Turns the advisor on with `model`, in one write.
@@ -162,9 +168,14 @@ impl App {
                 value: SettingValue::Bool(true),
             },
         ];
-        if self.send_settings(SettingsNamespace::Agent, changes, "advisor") {
-            self.set_status("advisor: on; applies next turn");
-        }
+        self.send_settings(
+            SettingsNamespace::Agent,
+            changes,
+            SettingsWords {
+                label: "advisor".into(),
+                saved: Some("advisor: on; applies next turn".into()),
+            },
+        );
     }
 }
 

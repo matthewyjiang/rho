@@ -81,6 +81,41 @@ fn applied_settings_show_in_the_options_and_carry() {
     assert_eq!(carried.options(), options);
 }
 
+// Covers: a session not opened yet shows the config saved since for what
+// nobody chose, and keeps what someone did, as the session opens.
+// Owner: session options
+#[test]
+fn a_draft_follows_config_but_for_what_was_chosen() {
+    let mut draft = draft("openai-codex", "gpt-5.5", "codex");
+    let choice = wire::SessionChange::PermissionMode {
+        mode: wire::PermissionMode::Plan,
+    };
+    draft
+        .set_permission_mode(wire::PermissionMode::Plan, &Config::default())
+        .unwrap();
+    draft.chose(&choice, Arc::new(Config::default()));
+
+    let mut saved = Config::with_model("xai", "grok-4.7", "xai-oauth");
+    saved.permission_mode = PermissionMode::Supervised;
+    draft.follow_config(saved);
+
+    let options = draft.options();
+    assert_eq!(
+        (
+            options.model.current.model.as_str(),
+            options.permission_mode.current,
+            draft.origins().of(&choice),
+            draft.picked_model(),
+        ),
+        (
+            "grok-4.7",
+            wire::PermissionMode::Plan,
+            SettingOrigin::Chosen,
+            None,
+        )
+    );
+}
+
 // Covers: a draft whose config chose no auth shows the provider's auth
 // with credentials, as the daemon starts the session, and moves with a
 // sign-in or sign-out while it is open; one whose config chose the auth,

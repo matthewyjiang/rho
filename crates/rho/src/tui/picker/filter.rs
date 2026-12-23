@@ -1,7 +1,8 @@
 //! Row matching for picker filters: regex, literal, and fuzzy modes.
 //!
-//! Each mode decides which [`PickerItem`] fields it searches. Hidden
-//! `search_terms` join every mode so nested choices stay reachable.
+//! Each mode decides which visible [`PickerItem`] fields it searches. The
+//! `search_terms` a row declares join every mode, so nested choices and ids
+//! stay reachable. A row's `value` is never searched: nobody sees it.
 
 use regex::Regex;
 
@@ -26,7 +27,7 @@ pub(super) fn picker_matching_indices_with_regex(
         .collect()
 }
 
-/// Rows whose label, value, or search term contains `filter`, ignoring case,
+/// Rows whose label or search term contains `filter`, ignoring case,
 /// in row order. Fields are checked one at a time so a match cannot span two
 /// of them.
 pub(super) fn literal_matching_indices(items: &[PickerItem], filter: &str) -> Vec<usize> {
@@ -35,8 +36,7 @@ pub(super) fn literal_matching_indices(items: &[PickerItem], filter: &str) -> Ve
         .iter()
         .enumerate()
         .filter(|(_, item)| {
-            [&item.label, &item.value]
-                .into_iter()
+            std::iter::once(&item.label)
                 .chain(&item.search_terms)
                 .any(|field| field.to_lowercase().contains(&filter))
         })
@@ -79,7 +79,6 @@ fn fuzzy_matching_indices(items: &[PickerItem], filter: &str) -> Vec<usize> {
 fn fuzzy_item_score(item: &PickerItem, filter: &str) -> Option<i64> {
     [
         Some(item.label.as_str()),
-        Some(item.value.as_str()),
         item.section.as_deref(),
         item.badge.as_ref().map(|badge| badge.text.as_str()),
     ]
@@ -105,8 +104,8 @@ fn picker_haystack(item: &PickerItem) -> String {
         .unwrap_or_default();
     let search_terms = item.search_terms.join(" ");
     format!(
-        "{} {} {} {} {} {} {}",
-        item.label, item.value, section, detail, preview, badge, search_terms
+        "{} {} {} {} {} {}",
+        item.label, section, detail, preview, badge, search_terms
     )
 }
 
