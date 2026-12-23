@@ -200,7 +200,10 @@ async fn search_item_content_preserves_snippet_when_fetch_fails() {
 
 #[tokio::test]
 async fn get_search_content_lists_available_selectors_on_query_miss() {
-    let store = WebAccessStore::new();
+    // Not the default store: it is under `RHO_HOME`, which other tests in this
+    // process point at folders they then delete.
+    let web_root = tempfile::tempdir().unwrap();
+    let store = WebAccessStore::with_root(web_root.path().to_path_buf());
     let response_id = storage::new_response_id();
     store
         .store(
