@@ -1,4 +1,4 @@
-use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode};
+use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode, Entry};
 use crate::{agent::PERMISSION_CLASSIFIER_AGENT_ID, permission::PermissionMode};
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =
@@ -34,19 +34,25 @@ impl App {
     /// learns only of its own pickers' picks otherwise; a file that does not
     /// load leaves it as it was.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
-        let Ok(path) = self.info.services.config_repository.configured_path() else {
-            return self.permission_classifier_model_configured();
-        };
-        if let Ok((saved, warnings)) = crate::config::Config::load_with_warnings(&path) {
-            for warning in warnings {
-                tracing::warn!(path = %path.display(), "{}", warning.message());
-            }
-            crate::config::take_permission_classifier_models(
-                &mut self.info.runtime.internal_agents,
-                &saved,
-            );
-        }
+        // Callers that must tell a failed read from no classifier use the
+        // load itself.
+        let _ = self.load_permission_classifier_models();
         self.permission_classifier_model_configured()
+    }
+
+    /// [`Self::refresh_permission_classifier_models`], or why the config
+    /// does not load. Waits out a save under way.
+    pub(super) fn load_permission_classifier_models(&mut self) -> anyhow::Result<()> {
+        let path = self.info.services.config_repository.configured_path()?;
+        let (saved, warnings) = crate::config::Config::load_with_warnings(&path)?;
+        for warning in warnings {
+            tracing::warn!(path = %path.display(), "{}", warning.message());
+        }
+        crate::config::take_permission_classifier_models(
+            &mut self.info.runtime.internal_agents,
+            &saved,
+        );
+        Ok(())
     }
 
     pub(super) fn permission_classifier_model_configured(&self) -> bool {
@@ -67,10 +73,16 @@ impl App {
             return Ok(());
         };
         let mode = PermissionMode::Supervised;
-        self.info
+        if let Err(error) = self
+            .info
             .services
             .config_repository
-            .update(|config| config.permission_mode = mode)?;
+            .update(|config| config.permission_mode = mode)
+        {
+            self.insert_entry(&Entry::Error(format!(
+                "could not save the permission mode: {error:#}"
+            )));
+        }
         self.configure_daemon(rho_protocol::SessionChange::PermissionMode { mode: mode.into() })?;
         self.set_status(demote.status());
         Ok(())

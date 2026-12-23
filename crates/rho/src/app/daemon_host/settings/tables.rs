@@ -38,7 +38,7 @@ impl ConfigStore {
         params: ConfigTableSetParams,
     ) -> Result<ConfigTableSetResponse, RpcError> {
         let table = editable(params.table)?;
-        let mut file = self.agent.lock().await;
+        let mut file = self.agent_to_edit().await?;
         // Locked before the revision check, so the table the client read is
         // the one changed.
         let mut edit = file::Edit::open(&self.agent_path)?;

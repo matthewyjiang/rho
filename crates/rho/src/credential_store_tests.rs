@@ -169,3 +169,30 @@ auth = "api-key"
     }
     result.unwrap();
 }
+
+// Covers: a first credential read while `config.toml` keeps changing opens
+// no store, which would stay the process's, while a file that is broken
+// still leaves the default one and an environment choice needs no file.
+// Owner: credential store backend resolution
+#[test]
+fn a_config_still_being_saved_chooses_no_store() {
+    use CredentialStoreBackend::{File, Os};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(&path, "").unwrap();
+    let read = || Ok(Config::load(Some(path.clone()))?.credential_store);
+    let (saving, mut lines) = (path.clone(), 0);
+    crate::settled_file::clock::on_pause(move |_| {
+        lines += 1;
+        fs::write(&saving, format!("# {lines}\n")).unwrap();
+    });
+    assert!(matches!(
+        backend_from(None, read),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    assert_eq!(backend_from(Some(File), read).unwrap(), File);
+
+    crate::settled_file::clock::on_pause(|_| {});
+    fs::write(&path, "[behavior").unwrap();
+    assert_eq!(backend_from(None, read).unwrap(), Os);
+}
