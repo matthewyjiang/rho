@@ -209,6 +209,7 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_picker;
+mod session_states;
 mod session_title;
 mod sessions_hub;
 mod sessions_hub_groups;
