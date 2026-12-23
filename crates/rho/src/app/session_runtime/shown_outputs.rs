@@ -23,12 +23,12 @@ pub(super) struct FinishedCall {
 
 /// Reads a turn's finished calls from its run's events.
 #[derive(Default)]
-pub(super) struct FinishedCalls {
+pub(super) struct CallWatcher {
     /// `codemode` calls still running.
     scripts: BTreeSet<ToolCallId>,
 }
 
-impl FinishedCalls {
+impl CallWatcher {
     /// The call `event` finishes, if it finishes one. Takes every event of
     /// the run, in order. Its text went through the session's secret filter
     /// before the event did.

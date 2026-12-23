@@ -6,7 +6,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{FinishedCall, FinishedCalls, UnsavedOutputs};
+use super::{CallWatcher, FinishedCall, UnsavedOutputs};
 
 fn finished(call: &str, diff: Option<&str>) -> FinishedCall {
     FinishedCall {
@@ -109,7 +109,7 @@ fn an_output_is_written_once_and_never_before_its_result() {
 fn only_a_scripts_call_count_is_taken() {
     let id = ToolCallId::from_string("call").unwrap();
     let shown = |name: &str, output: ToolOutput| {
-        let mut outputs = FinishedCalls::default();
+        let mut outputs = CallWatcher::default();
         let started = outputs.finished_by(&RunEvent::ToolStarted {
             call_id: id.clone(),
             name: name.into(),

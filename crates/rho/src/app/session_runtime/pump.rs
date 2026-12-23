@@ -31,7 +31,7 @@ use super::{
         SessionEvent, TurnControl,
     },
     persist::TurnCheckpoint,
-    shown_outputs::FinishedCalls,
+    shown_outputs::CallWatcher,
     turn::TurnIo,
     QuestionSupport,
 };
@@ -138,7 +138,7 @@ pub(super) struct PumpSources<'a> {
 /// did not get.
 pub(super) struct TurnRecorder<'a> {
     pub(super) offered: OfferedDisplays,
-    pub(super) calls: FinishedCalls,
+    pub(super) watcher: CallWatcher,
     pub(super) checkpoint: &'a TurnCheckpoint,
 }
 
@@ -154,7 +154,7 @@ impl TurnRecorder<'_> {
 
     /// Records the call `event` finishes, if any.
     fn record_finished(&mut self, event: &RunEvent) {
-        if let Some(finished) = self.calls.finished_by(event) {
+        if let Some(finished) = self.watcher.finished_by(event) {
             self.checkpoint.record_finished(finished);
         }
     }

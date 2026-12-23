@@ -78,7 +78,8 @@ pub(crate) struct DisplayMarks {
 pub(crate) struct ShownOutput {
     pub(crate) call: String,
     /// How many of the call id's results, through the node that holds this,
-    /// are newer than the one it is of: some providers reuse ids.
+    /// are newer than the one it is of, not counting interrupted calls' (see
+    /// [`finished_call`]): some providers reuse ids.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) newer: usize,
     /// The unified diff of the files the call changed, whose lines a card

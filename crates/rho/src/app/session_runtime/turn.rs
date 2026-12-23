@@ -21,7 +21,7 @@ use super::{
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
     pump::{pump, ApprovalSource, EventSource, PumpSources, TurnRecorder},
-    shown_outputs::FinishedCalls,
+    shown_outputs::CallWatcher,
     PromptScope, SessionRuntime,
 };
 use crate::app::background_delivery::BackgroundSources;
@@ -311,7 +311,7 @@ impl SessionRuntime {
                 secret_asks: secret_asks.as_mut(),
                 recorder: Some(TurnRecorder {
                     offered: displays,
-                    calls: FinishedCalls::default(),
+                    watcher: CallWatcher::default(),
                     checkpoint,
                 }),
                 hooks: self.built.runtime.hooks(),
