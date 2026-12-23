@@ -30,7 +30,8 @@ fn wait_for_running_process(harness: &mut PtyHarness) -> Result<()> {
         screen
             .rows_text()
             .iter()
-            .any(|row| row.contains("running  ") && row.contains("⚙ echo ready"))
+            // The rail's rows say "running" too, but after the command.
+            .any(|row| row.trim_start_matches([' ', '→']).starts_with("running"))
     })
 }
 
@@ -103,6 +104,10 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Alt('j')),
         Step::Custom(wait_for_running_process),
         Step::Key(Key::Alt('j')),
+        Step::WaitTextGone {
+            text: "Esc close",
+            timeout: SETTLE,
+        },
         super::TURN_IDLE,
         Step::ExitCommand,
         Step::AssertText("1 process still running"),
