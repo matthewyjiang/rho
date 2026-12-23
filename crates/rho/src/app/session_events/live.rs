@@ -610,8 +610,9 @@ impl LiveEvents {
                 finished.into_iter().chain(self.plan_change()).collect()
             }
             // Comes before its reset, so the `ProviderRetry` that says what
-            // the turn is doing follows it.
-            // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry and stop sending them as a notice.
+            // the turn is doing follows it. A compaction's retry has no reset
+            // and no `ProviderRetry`: only this notice tells of its wait.
+            // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
             RunEvent::ProviderRetryScheduled { .. } => retry_wait::long_wait_notice(event)
                 .map(|text| WireEvent::Notice { text })
                 .into_iter()

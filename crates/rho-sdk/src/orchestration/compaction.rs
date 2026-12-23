@@ -85,7 +85,6 @@ pub(super) enum OverflowRecovery {
 /// compaction alone keep their history and receive the original error, as do
 /// steps whose `limit` is blocked. History after `limit` is never summarized. Emits
 /// `ProviderStreamReset` first so hosts discard any partial attempt output.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn recover_context_overflow(
     core: &Arc<SessionCore>,
     scope: ProviderRequestScope<'_>,
@@ -104,9 +103,8 @@ pub(super) async fn recover_context_overflow(
     {
         return Ok(OverflowRecovery::GiveUp);
     }
-    emit(
-        control.events,
-        control.cancellation,
+    emit_accepting_commands(
+        control,
         RunEvent::ProviderStreamReset {
             reason: crate::ProviderStreamResetReason::ContextOverflow,
             detail: "compacting context after the provider rejected an oversized request".into(),
@@ -139,11 +137,8 @@ pub(super) async fn recover_context_overflow(
 /// carries them with the session prompt cache key, so a compactor can reuse the
 /// provider's cached prefix.
 ///
-/// A compactor that fails with a retryable provider error is asked again as a
-/// model request is, on a retry budget of its own. No `ProviderStreamReset`
-/// goes with those retries: a compaction streams nothing, and a reset would
-/// have hosts discard the finished step before it. Results of jobs that
-/// finish meanwhile are parked in `control.pending_outputs`.
+/// Results of jobs that finish meanwhile are parked in
+/// `control.pending_outputs`.
 #[allow(clippy::too_many_arguments)]
 async fn run_compaction(
     core: &Arc<SessionCore>,
@@ -155,14 +150,8 @@ async fn run_compaction(
     trigger: CompactionTrigger,
     control: &mut RunControl<'_>,
 ) -> Result<crate::CompactionOutcome, Error> {
-    let compactor = scope
-        .runtime
-        .compactor
-        .as_ref()
-        .expect("builder requires a compactor for automatic policy");
-    emit(
-        control.events,
-        control.cancellation,
+    emit_accepting_commands(
+        control,
         RunEvent::CompactionStarted {
             trigger,
             message_count: history.len(),
@@ -192,8 +181,47 @@ async fn run_compaction(
                 core.prompt_cache_key(),
             )
     };
+    let output = compact_with_retries(scope, request, control).await?;
+    let (mut replacement, usage, metadata) = output.into_parts();
+    // Do not lose accepted input if the compactor fails or gets cancelled.
+    replacement.extend_from_slice(&history[compact_end..]);
+    let outcome = core
+        .commit_compaction(previous, replacement.clone(), usage, metadata)?
+        .with_committed_snapshot(core.persistence_snapshot());
+    *history = replacement;
+    // Once committed, deliver the checkpoint even if cancellation races with backpressure.
+    let completed = control.events.send(RunEvent::CompactionCompleted {
+        trigger,
+        outcome: outcome.clone(),
+    });
+    accepting_commands(control.commands, control.steering, completed)
+        .await
+        .map_err(|_| Error::Interrupted {
+            message: "run event consumer was dropped".into(),
+            source: None,
+        })?;
+    Ok(outcome)
+}
+
+/// Asks the configured compactor for a replacement, again while it fails with
+/// a retryable provider error, as a model request is, on a retry budget of its
+/// own.
+///
+/// No `ProviderStreamReset` goes with those retries: a compaction streams
+/// nothing, and a reset would have hosts discard the finished step before it.
+async fn compact_with_retries(
+    scope: ProviderRequestScope<'_>,
+    request: impl Fn() -> crate::CompactionRequest,
+    control: &mut RunControl<'_>,
+) -> Result<crate::CompactionOutput, Error> {
+    let compactor = scope
+        .runtime
+        .compactor
+        .as_ref()
+        .expect("builder requires a compactor for automatic policy");
+    let cancellation = control.cancellation;
     let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
-    let output = loop {
+    loop {
         // A compaction may call the model, so it waits on the gate as a
         // request does. The permit is held until the compactor is done and
         // given back before any wait to retry.
@@ -212,7 +240,7 @@ async fn run_compaction(
         let result = accepting_commands(control.commands, control.steering, compaction).await;
         drop(permit);
         let error = match result {
-            Ok(output) => break output,
+            Ok(output) => return Ok(output),
             Err(error) => error,
         };
         let wait = match &error {
@@ -222,29 +250,19 @@ async fn run_compaction(
         let Some(wait) = wait else {
             return Err(error);
         };
-        emit(control.events, cancellation, retries.scheduled(wait)).await?;
+        emit_accepting_commands(control, retries.scheduled(wait)).await?;
         serving_run(control, tokio::time::sleep(wait)).await?;
-    };
-    let (mut replacement, usage, metadata) = output.into_parts();
-    // Do not lose accepted input if the compactor fails or gets cancelled.
-    replacement.extend_from_slice(&history[compact_end..]);
-    let outcome = core
-        .commit_compaction(previous, replacement.clone(), usage, metadata)?
-        .with_committed_snapshot(core.persistence_snapshot());
-    *history = replacement;
-    // Once committed, deliver the checkpoint even if cancellation races with backpressure.
-    control
-        .events
-        .send(RunEvent::CompactionCompleted {
-            trigger,
-            outcome: outcome.clone(),
-        })
-        .await
-        .map_err(|_| Error::Interrupted {
-            message: "run event consumer was dropped".into(),
-            source: None,
-        })?;
-    Ok(outcome)
+    }
+}
+
+/// [`emit`], still answering the run's commands while the event waits for
+/// room in the host's channel.
+async fn emit_accepting_commands(
+    control: &mut RunControl<'_>,
+    event: RunEvent,
+) -> Result<(), Error> {
+    let sent = emit(control.events, control.cancellation, event);
+    accepting_commands(control.commands, control.steering, sent).await
 }
 
 #[cfg(test)]
