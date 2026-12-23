@@ -15,6 +15,7 @@ use super::{
     composer_pointer::lift_hovered_hit,
     divider::{labeled_divider_line, DividerCaption},
     frame_context::FrameContext,
+    palette::PaletteFrame,
     request_focus::RequestKeys,
     screen_layout::{visible_composer_start, ScreenLayout},
     view_composer::ComposerFrame,
@@ -74,14 +75,20 @@ impl App {
         viewport_beside(self.composer_frame(width, height).lines.len(), height)
     }
 
-    pub(super) fn request_divider_line(&self, width: usize) -> Line<'static> {
+    pub(super) fn request_divider_line(
+        &self,
+        width: usize,
+        palette: &PaletteFrame,
+    ) -> Line<'static> {
         let (caption, style) = match self.input_ui.request_keys(Instant::now()) {
-            // `Tab` completes paths in shell mode.
-            RequestKeys::InMessage if self.input_ui.shell_mode().is_some() => {
+            // `Tab` completes paths in shell mode, and the row of a palette.
+            RequestKeys::InMessage
+                if self.input_ui.shell_mode().is_some() || !palette.lines.is_empty() =>
+            {
                 (Vec::new(), Theme::dim())
             }
             RequestKeys::InMessage => (vec![TO_REQUEST.to_owned()], Theme::dim()),
-            RequestKeys::Held => (Vec::new(), Theme::dim()),
+            RequestKeys::Held { .. } => (Vec::new(), Theme::dim()),
             RequestKeys::Active | RequestKeys::AboveMessage => (Vec::new(), Theme::input_prompt()),
         };
         labeled_divider_line(
@@ -96,6 +103,7 @@ impl App {
         &mut self,
         frame: &mut Frame<'_>,
         layout: &ScreenLayout,
+        palette: &PaletteFrame,
         mut request: ComposerFrame,
     ) {
         if layout.request.height == 0 {
@@ -106,7 +114,7 @@ impl App {
         let start = layout.request_start;
         self.retain_composer_window(&mut request, start..start + height);
         frame.render_widget(
-            Paragraph::new(self.request_divider_line(width)),
+            Paragraph::new(self.request_divider_line(width, palette)),
             layout.request_divider,
         );
         let lines: Vec<_> = request.lines.into_iter().skip(start).take(height).collect();

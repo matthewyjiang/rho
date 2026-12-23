@@ -181,7 +181,7 @@ impl App {
         );
         self.draw_panels(frame, surface);
         if let Some(request) = ctx.request {
-            self.draw_request_band(frame, surface.layout, request);
+            self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }
         self.draw_composer(frame, surface, ctx.composer, ctx.palette);
         self.draw_cursor(frame, surface);
@@ -586,7 +586,7 @@ impl App {
             history_count,
             &ctx.live_history.lines,
         );
-        let command_lines = ctx.palette.lines;
+        let palette = ctx.palette;
         let composer = ctx.composer;
         lines.resize(layout.history.height as usize, Line::default());
         if let Some(activity_rail) = layout.activity_rail {
@@ -609,7 +609,7 @@ impl App {
         }
         if let Some(request) = ctx.request.filter(|_| layout.request.height > 0) {
             if layout.request_divider.height > 0 {
-                lines.push(self.request_divider_line(width));
+                lines.push(self.request_divider_line(width, &palette));
             }
             let height = layout.request.height as usize;
             lines.extend(
@@ -624,7 +624,8 @@ impl App {
             lines.push(self.divider_line(width, ComposerDividerSlot::Top));
         }
         lines.extend(
-            command_lines
+            palette
+                .lines
                 .into_iter()
                 .take(layout.commands.height as usize),
         );

@@ -99,10 +99,13 @@ impl QuestionnaireComposer {
         now: Instant,
         keys: RequestKeys,
     ) -> Option<(String, Option<&str>)> {
-        // Keys in the message box leave the countdown running.
+        // Keys in the message box leave the countdown running; the caption
+        // above the form says how to go to it.
         let pause = match keys {
-            RequestKeys::InMessage => "Tab pauses",
-            RequestKeys::Active | RequestKeys::AboveMessage | RequestKeys::Held => "any key pauses",
+            RequestKeys::InMessage => "",
+            RequestKeys::Active | RequestKeys::AboveMessage | RequestKeys::Held { .. } => {
+                "; any key pauses"
+            }
         };
         match self.timeout.as_ref()? {
             QuestionnaireTimer::Running {
@@ -117,7 +120,7 @@ impl QuestionnaireComposer {
                     .saturating_add(u64::from(remaining.subsec_nanos() > 0));
                 let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
                 Some((
-                    format!("Continuing with {continuing} in {clock}; {pause}"),
+                    format!("Continuing with {continuing} in {clock}{pause}"),
                     assumption.as_deref(),
                 ))
             }
@@ -126,7 +129,7 @@ impl QuestionnaireComposer {
                 assumption,
             } => Some((
                 format!(
-                    "Waiting on an earlier request before counting down to {continuing}; {pause}"
+                    "Waiting on an earlier request before counting down to {continuing}{pause}"
                 ),
                 assumption.as_deref(),
             )),

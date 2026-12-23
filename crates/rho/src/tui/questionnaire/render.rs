@@ -346,11 +346,10 @@ fn footer_parts(questionnaire: &QuestionnaireComposer, keys: RequestKeys) -> Vec
     }
     if questionnaire.fields.len() > 1 {
         // Past either end they go to the message below instead.
-        let ends = matches!(keys, RequestKeys::AboveMessage | RequestKeys::InMessage);
-        if !(ends && questionnaire.on_first_question()) {
+        if !(keys.above_message() && questionnaire.on_first_question()) {
             parts.push("Shift+Tab previous");
         }
-        if !(ends && questionnaire.on_last_question()) {
+        if !(keys.above_message() && questionnaire.on_last_question()) {
             parts.push("Tab next");
         }
     }

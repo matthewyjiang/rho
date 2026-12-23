@@ -54,9 +54,10 @@ impl KeyHold {
         }
     }
 
-    /// A key ignored at `now` says the typing goes on.
+    /// A key or paste ignored at `now` says the typing goes on, so what
+    /// follows it is not the request's either.
     fn key_ignored(&mut self, now: Instant) {
-        if matches!(self, Self::Until(_)) {
+        if *self != Self::UntilDrawn {
             *self = Self::Until(now + KEY_HOLD);
         }
     }
@@ -92,7 +93,7 @@ pub(in crate::tui) enum RequestKeys {
     /// Its own keys work, and `Tab` ends at the message box below it.
     AboveMessage,
     /// It ignores keys for a moment, as it just opened.
-    Held,
+    Held { above_message: bool },
     /// The message box has the keyboard.
     InMessage,
 }
@@ -103,7 +104,16 @@ impl RequestKeys {
     pub(in crate::tui) fn hints(self, hints: String) -> String {
         match self {
             Self::Active | Self::AboveMessage => hints,
-            Self::Held | Self::InMessage => String::new(),
+            Self::Held { .. } | Self::InMessage => String::new(),
+        }
+    }
+
+    /// Whether the message box shows below the request, for `Tab` to go to.
+    pub(in crate::tui) fn above_message(self) -> bool {
+        match self {
+            Self::AboveMessage | Self::InMessage => true,
+            Self::Held { above_message } => above_message,
+            Self::Active => false,
         }
     }
 }
@@ -171,7 +181,9 @@ impl InputUi {
 
     pub(in crate::tui) fn request_keys(&self, now: Instant) -> RequestKeys {
         if self.request_focus().hold.holds(now) {
-            RequestKeys::Held
+            RequestKeys::Held {
+                above_message: self.request_above_message().is_some(),
+            }
         } else if self.request_focus().beside.is_some() {
             RequestKeys::InMessage
         } else if self.message_below_request() {
@@ -183,7 +195,7 @@ impl InputUi {
 
     /// Whether the open request still ignores keys.
     fn request_holds_keys(&self, now: Instant) -> bool {
-        self.composer().is_request() && self.request_keys(now) == RequestKeys::Held
+        self.composer().is_request() && self.request_focus().hold.holds(now)
     }
 
     /// Whether the request on screen still says it ignores keys, so a frame
@@ -284,9 +296,16 @@ impl App {
         }
         if let Some(ReservedComposerKey::TextInput(ch)) = ReservedComposerKey::from_key(key) {
             let mut encoded = [0; 4];
-            if self.text_target(ch.encode_utf8(&mut encoded), now) == TextTarget::Message {
-                self.go_to_message();
-                return false;
+            match self.text_target(ch.encode_utf8(&mut encoded), now) {
+                TextTarget::Request => {}
+                TextTarget::Message => {
+                    self.go_to_message();
+                    return false;
+                }
+                TextTarget::Nowhere => {
+                    self.input_ui.request_focus_mut().hold.key_ignored(now);
+                    return true;
+                }
             }
         }
         if self.input_ui.request_holds_keys(now) {
@@ -339,9 +358,11 @@ impl App {
             }
             // It may be the secret already, which is masked in its prompt
             // and given only on `Enter`, and would be readable in the message.
+            // Its own `Enter` still waits out the pause.
             TextTarget::Message
                 if matches!(self.input_ui.composer(), ComposerMode::SecretAsk(_)) =>
             {
+                self.input_ui.request_focus_mut().hold.key_ignored(now);
                 false
             }
             TextTarget::Message => {
@@ -349,7 +370,6 @@ impl App {
                 false
             }
             TextTarget::Nowhere => {
-                // The `Enter` that follows is not the request's either.
                 self.input_ui.request_focus_mut().hold.key_ignored(now);
                 true
             }
@@ -414,7 +434,7 @@ impl App {
         {
             return false;
         }
-        if self.input_ui.request_keys(Instant::now()) != RequestKeys::Held {
+        if !self.input_ui.request_focus().hold.holds(Instant::now()) {
             self.go_to_request();
         }
         self.ctrl_c_streak = 0;

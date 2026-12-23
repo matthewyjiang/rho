@@ -64,7 +64,7 @@ fn text_a_request_cannot_mean_goes_to_the_message_and_never_from_a_prompt() {
         (false, Duration::ZERO, false, true),
         (false, KEY_HOLD, false, true),
         (true, Duration::ZERO, true, false),
-        (true, KEY_HOLD, false, false),
+        (true, KEY_HOLD, true, false),
     ] {
         let mut app = test_app();
         let drawn = Instant::now();
@@ -113,22 +113,26 @@ fn a_paste_as_a_request_opens_never_answers_it() {
     }
 }
 
-// Covers: a paste dropped within the pause starts it again, as a key does, so
-// the `Enter` meant to send the paste does not answer the request.
+// Covers: a dropped paste starts the pause again, also once it is over, so the
+// `Enter` meant to send the paste does not answer the request.
 // Owner: pure paste policy with an injected clock.
 #[test]
 fn enter_after_a_dropped_paste_never_answers() {
-    let mut app = test_app();
-    app.open_theme_picker().unwrap();
-    app.open_request(free_text_form());
-    let drawn = Instant::now();
-    app.input_ui.mark_request_drawn(drawn);
+    for waited in [KEY_HOLD / 2, KEY_HOLD * 2] {
+        let mut app = test_app();
+        app.open_theme_picker().unwrap();
+        app.open_request(confirm_form());
+        let drawn = Instant::now();
+        app.input_ui.mark_request_drawn(drawn);
 
-    let pasted = drawn + KEY_HOLD / 2;
-    assert!(app.settle_request_paste("sk-123", pasted));
+        let pasted = drawn + waited;
+        app.input_ui.mark_request_drawn(pasted);
+        assert!(app.settle_request_paste("sk-123", pasted));
 
-    let enter = key(KeyCode::Enter);
-    assert!(app.settle_request_key(enter, drawn + KEY_HOLD));
+        let enter = key(KeyCode::Enter);
+        let soon = pasted + KEY_HOLD / 2 + Duration::from_millis(1);
+        assert!(app.settle_request_key(enter, soon), "after {waited:?}");
+    }
 }
 
 // Covers: `Tab` right after a letter typed into a form, still pending as a
