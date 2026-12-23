@@ -1,10 +1,12 @@
-use ratatui::{
-    layout::{Position, Rect},
-    text::Line,
-};
+use ratatui::layout::Rect;
 
 use super::{
-    activity, composer_layout::content_width, render::display_width, scrollbar::HistoryScrollbar,
+    activity,
+    composer_layout::content_width,
+    render::display_width,
+    request_band::{first_visible_line, MESSAGE_FLOOR_ROWS},
+    scrollbar::HistoryScrollbar,
+    view_composer::ComposerFrame,
     App, HistoryScroll,
 };
 
@@ -67,6 +69,8 @@ fn claim_rows(remaining: &mut usize, desired: usize, floor: usize) -> usize {
 /// Heights claimed from the interactive stack above the top divider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct InteractiveSplit {
+    /// The request band, its divider included.
+    request: usize,
     pending_input: usize,
     agents: usize,
     processes: usize,
@@ -80,6 +84,7 @@ struct InteractiveSplit {
 struct InteractiveBudget {
     budget: usize,
     composer_lines: usize,
+    desired_request: usize,
     desired_pending: usize,
     desired_agents: usize,
     desired_processes: usize,
@@ -94,6 +99,7 @@ pub(super) struct ChromeRails {
     pub(super) desired_statusline_height: usize,
     pub(super) composer_line_count: usize,
     pub(super) command_line_count: usize,
+    pub(super) desired_request: usize,
     pub(super) desired_pending: usize,
     pub(super) desired_agents: usize,
     pub(super) desired_processes: usize,
@@ -131,6 +137,7 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
     let split = split_interactive_budget(InteractiveBudget {
         budget: interactive_budget,
         composer_lines: rails.composer_line_count,
+        desired_request: rails.desired_request,
         desired_pending: rails.desired_pending,
         desired_agents: rails.desired_agents,
         desired_processes: rails.desired_processes,
@@ -152,6 +159,10 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
 /// of the frame, then painted last so it sits adjacent to the composer it will
 /// feed. Do not "fix" the mismatch by aligning the two.
 ///
+/// A request beside a message comes before all of them, as the session waits
+/// on it: it leaves the message a few rows, and history the one that says what
+/// the session waits for.
+///
 /// First pass (floors held for composer + a one-row activity history):
 /// pending reserve (capped at 2), agents, processes, workflows, then composer.
 /// Second pass: pending may grow into leftover history up to its full desired
@@ -161,6 +172,12 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
     let keep = composer_floor + input.activity_floor;
 
     let mut remaining = input.budget;
+    let message_floor = input.composer_lines.min(MESSAGE_FLOOR_ROWS);
+    let request = claim_rows(
+        &mut remaining,
+        input.desired_request,
+        message_floor + activity::ACTIVITY_RAIL_ROWS,
+    );
     let pending_reserve = claim_rows(&mut remaining, input.desired_pending.min(2), keep);
     let agents = claim_rows(&mut remaining, input.desired_agents, keep);
     let processes = claim_rows(&mut remaining, input.desired_processes, keep);
@@ -170,6 +187,7 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
     remaining = remaining.saturating_add(pending_reserve);
     let pending_input = claim_rows(&mut remaining, input.desired_pending, input.activity_floor);
     InteractiveSplit {
+        request,
         pending_input,
         agents,
         processes,
@@ -270,6 +288,12 @@ pub(super) struct ScreenLayout {
     pub(super) processes: Rect,
     pub(super) workflows: Rect,
     pub(super) pending_input: Rect,
+    /// A request drawn above the message box, under its own divider; no
+    /// rows without one.
+    pub(super) request_divider: Rect,
+    pub(super) request: Rect,
+    /// The request's first line painted into `request`.
+    pub(super) request_start: usize,
     pub(super) top_divider: Rect,
     pub(super) composer: Rect,
     pub(super) bottom_divider: Rect,
@@ -316,12 +340,12 @@ impl App {
         &mut self,
         area: Rect,
         history_len: usize,
-        composer_lines: &[Line<'_>],
-        composer_cursor: Position,
+        composer: &ComposerFrame,
+        request: Option<&ComposerFrame>,
         chrome: InteractiveChrome,
     ) -> ScreenLayout {
         let width = area.width as usize;
-        let cursor_line = (composer_cursor.y as usize).min(composer_lines.len().saturating_sub(1));
+        let cursor_line = (composer.cursor.y as usize).min(composer.lines.len().saturating_sub(1));
         let statusline_height = chrome.bottom.statusline_height;
         let bottom_divider_height = chrome.bottom.bottom_divider_height;
         let command_height = chrome.bottom.command_height;
@@ -335,7 +359,7 @@ impl App {
         let visible_composer_len = split.composer;
         let composer_start = visible_composer_start(
             cursor_line,
-            composer_lines.len(),
+            composer.lines.len(),
             visible_composer_len,
             self.input_ui.composer_view_start(),
         );
@@ -398,6 +422,13 @@ impl App {
                 StackedBand::PendingInput => pending_input = rect,
             }
         }
+        let request_divider = Rect::new(area.x, y, area.width, split.request.min(1) as u16);
+        y = y.saturating_add(request_divider.height);
+        let request_height = split.request.saturating_sub(1);
+        let request_start =
+            request.map_or(0, |request| first_visible_line(request, request_height));
+        let request = Rect::new(area.x, y, area.width, request_height as u16);
+        y = y.saturating_add(request.height);
         let top_divider = if show_top_divider {
             let rect = Rect::new(area.x, y, area.width, 1);
             y = y.saturating_add(1);
@@ -428,6 +459,9 @@ impl App {
             processes,
             workflows,
             pending_input,
+            request_divider,
+            request,
+            request_start,
             top_divider,
             composer,
             bottom_divider,

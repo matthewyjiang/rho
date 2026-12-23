@@ -522,6 +522,7 @@ impl App {
     pub(super) fn apply_external_paste(&mut self, text: &str) {
         self.flush_pending_paste_burst();
         let text = normalize_paste(text);
+        self.settle_request_paste(&text);
         // A secret goes straight into its masked field: never to a
         // surface, and never read as a media path to attach.
         match self.input_ui.composer_mut() {

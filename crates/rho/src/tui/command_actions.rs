@@ -3,7 +3,7 @@ use crate::tui::DefaultTerminal;
 use super::{
     command_palette::slash_command_args,
     daemon_gate::{command_route, CommandRoute},
-    App, ChatMedia, CommandId, CommandInvocation, Entry, PasteSegment, TurnPrompt,
+    App, ChatMedia, CommandId, CommandInvocation, Entry, PasteSegment, QueuedPrompt, TurnPrompt,
 };
 
 /// Fully-owned composer state transferred to a slash command.
@@ -73,6 +73,12 @@ impl App {
             CommandRoute::Prompt => {
                 if !self.daemon_offers_built_in(invocation.id) {
                     self.daemon_command_unavailable(&invocation.name);
+                    self.restore_pending_prompt(QueuedPrompt {
+                        prompt: turn.model,
+                        display_prompt: turn.display,
+                        paste_segments,
+                        media,
+                    });
                     return Ok(());
                 }
                 return self
@@ -149,18 +155,6 @@ impl App {
                 unreachable!("command_route sends /{} to the daemon", invocation.name)
             }
         }
-    }
-
-    pub(super) fn report_unknown_command(&mut self, name: &str) {
-        self.insert_entry(&Entry::Error(format!(
-            "unknown command '/{name}'. Type / to choose one of: {}",
-            super::commands::COMMANDS
-                .iter()
-                .map(|command| command.usage)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-        self.set_status("unknown command");
     }
 
     pub(super) fn execute_exit_command(&mut self) -> anyhow::Result<()> {

@@ -4,6 +4,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
 use rho_sdk::ApprovalDecision;
 
+use crate::tui::request_focus::RequestKeys;
+
 use super::{
     render::{approval_detail_page_lines, approval_frame_for_position, format_direct_invocation},
     ApprovalChoice, ApprovalPrompt,
@@ -127,6 +129,7 @@ fn every_rendered_line_respects_narrow_width() {
             bash(),
             write_path("src/a-very-long-directory/main.rs"),
             "a long reason that must wrap",
+            RequestKeys::Active,
         ),
         ApprovalChoice::AllowForSession,
         0,
@@ -154,6 +157,7 @@ fn detail_window_starts_at_head_and_grows_with_viewport() {
                 0,
                 width,
                 viewport_height,
+                RequestKeys::Active,
             )
             .lines,
         )
@@ -275,6 +279,7 @@ fn detail_paging_reaches_command_suffix_and_meta() {
                 offset,
                 width,
                 viewport_height,
+                RequestKeys::Active,
             )
             .lines,
         )

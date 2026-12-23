@@ -16,6 +16,7 @@ use crate::tui::{
         display_width, editable_input_visual_lines, input_visual_lines, styled_line,
         truncate_one_line, visual_caret_position, wrap_line_at_whitespace, LineFill,
     },
+    request_focus::RequestKeys,
     theme::Theme,
 };
 
@@ -30,13 +31,14 @@ pub(in crate::tui) struct QuestionnaireFrame {
 pub(in crate::tui) fn questionnaire_frame(
     questionnaire: &QuestionnaireComposer,
     width: usize,
+    keys: RequestKeys,
 ) -> QuestionnaireFrame {
     let width = width.max(1);
     let questions = questionnaire.request.questions();
     let mut lines = Vec::new();
     let mut hits = Vec::new();
 
-    push_header_lines(&mut lines, questionnaire, width);
+    push_header_lines(&mut lines, questionnaire, width, keys);
     if questions.len() > 1 {
         push_tab_lines(&mut lines, &mut hits, questionnaire, width);
         lines.push(Line::raw(""));
@@ -58,7 +60,7 @@ pub(in crate::tui) fn questionnaire_frame(
     lines.push(Line::raw(""));
     for part in crate::tui::composer_chrome::wrap_footer_parts(footer_parts(questionnaire), width) {
         lines.push(styled_line(
-            truncate_one_line(&part, width),
+            truncate_one_line(&keys.hints(part), width),
             width,
             Theme::dim(),
             LineFill::Natural,
@@ -75,6 +77,7 @@ fn push_header_lines(
     lines: &mut Vec<Line<'static>>,
     questionnaire: &QuestionnaireComposer,
     width: usize,
+    keys: RequestKeys,
 ) {
     let request = &questionnaire.request;
     if let Some(title) = request_title(request) {
@@ -83,7 +86,9 @@ fn push_header_lines(
     if let Some(reason) = request.reason() {
         push_hanging_text(lines, "", reason, width, Theme::text());
     }
-    if let Some((notice, assumption)) = questionnaire.timeout_notice(std::time::Instant::now()) {
+    if let Some((notice, assumption)) =
+        questionnaire.timeout_notice(std::time::Instant::now(), keys)
+    {
         push_hanging_text(lines, "", &notice, width, Theme::input_prompt());
         if let Some(assumption) = assumption {
             push_hanging_text(lines, "", assumption, width, Theme::dim());

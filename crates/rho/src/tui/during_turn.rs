@@ -15,6 +15,7 @@ use super::{
     command_palette::CommandPaletteKeyOutcome,
     commands::{self, CommandId, CommandInvocation},
     composer_buffer::ComposerEditKey,
+    daemon_gate::SlashWord,
     App, ApprovalKeyOutcome, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
     StreamControl,
 };
@@ -35,6 +36,14 @@ pub(super) enum RunningEscapeAction {
     /// The focused composer owns Esc; use the normal key-routing chain.
     FocusedComposer,
     AbortTurn,
+}
+
+/// What became of a command submitted while a turn runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CommandOutcome {
+    Ran,
+    /// It cannot run now, which the status or the transcript says.
+    Unavailable,
 }
 
 pub(super) enum RunningTerminalError {
@@ -72,7 +81,9 @@ impl App {
         }
 
         let size = terminal.size()?;
-        match self.handle_approval_key(key, size.width as usize, size.height as usize)? {
+        let width = usize::from(size.width);
+        let height = self.request_viewport_height(width, usize::from(size.height));
+        match self.handle_approval_key(key, width, height)? {
             ApprovalKeyOutcome::Ignored => {}
             ApprovalKeyOutcome::Handled => return Ok(()),
         }
@@ -124,6 +135,9 @@ impl App {
                 self.submit_during_turn(terminal).await?;
                 return Ok(());
             }
+        }
+        if self.handle_request_tab(key) {
+            return Ok(());
         }
         if self.handle_file_palette_key(key)? {
             return Ok(());
@@ -207,12 +221,18 @@ impl App {
         }
 
         let parsed = self.parse_input_command();
-        // The files may hold a command the list lacks since it was read;
-        // the composer waits for that, attachments and all.
-        if let Err(commands::CommandParseError::Unknown(name)) = &parsed {
-            if !self.daemon_prompt_command_available(name) && self.wait_for_command(name) {
+        let slash_word = match &parsed {
+            Err(commands::CommandParseError::Unknown(name)) => Some(self.slash_word(name)),
+            Ok(_) => None,
+        };
+        // The composer keeps what is not sent, attachments and all.
+        match &slash_word {
+            Some(SlashWord::Unsettled) => return Ok(()),
+            Some(SlashWord::Refused(notice)) => {
+                self.refuse_slash_word(notice.clone());
                 return Ok(());
             }
+            Some(SlashWord::Command | SlashWord::Message) | None => {}
         }
         // What the daemon runs as a prompt, a steer or a follow-up, takes
         // the composer's attachments with it.
@@ -231,18 +251,24 @@ impl App {
                 {
                     return self.queue_prompt(prompt, display_prompt, paste_segments, media);
                 }
-                self.execute_command_during_turn(invocation, terminal)
-                    .await?;
-            }
-            Ok(None) => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
-            }
-            Err(commands::CommandParseError::Unknown(name)) => {
-                self.clear_submitted_input();
-                if self.daemon_prompt_command_available(&name) {
-                    return self.queue_prompt(prompt, display_prompt, paste_segments, media);
+                match self
+                    .execute_command_during_turn(invocation, terminal)
+                    .await?
+                {
+                    CommandOutcome::Ran => {}
+                    CommandOutcome::Unavailable => self.restore_pending_prompt(QueuedPrompt {
+                        prompt,
+                        display_prompt,
+                        paste_segments,
+                        media,
+                    }),
                 }
-                self.daemon_command_unavailable(&name);
+            }
+            Err(_) if matches!(slash_word, Some(SlashWord::Command)) => {
+                return self.queue_prompt(prompt, display_prompt, paste_segments, media);
+            }
+            Ok(None) | Err(_) => {
+                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
             }
         }
         Ok(())
@@ -317,19 +343,21 @@ impl App {
         &mut self,
         invocation: CommandInvocation,
         terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<CommandOutcome> {
         match super::daemon_gate::command_route(invocation.id) {
             super::daemon_gate::CommandRoute::Options => {
-                return self.execute_daemon_option_command(&invocation)
+                self.execute_daemon_option_command(&invocation)?;
+                return Ok(CommandOutcome::Ran);
             }
             super::daemon_gate::CommandRoute::Prompt => {
                 if !self.daemon_offers_built_in(invocation.id) {
                     self.daemon_command_unavailable(&invocation.name);
-                    return Ok(());
+                    return Ok(CommandOutcome::Unavailable);
                 }
                 // Raw arguments keep `/agents create`'s sub-action.
                 let prompt = format!("/{} {}", invocation.name, invocation.raw_args.trim());
-                return self.queue_prompt(prompt.clone(), prompt, Vec::new(), Vec::new());
+                self.queue_prompt(prompt.clone(), prompt, Vec::new(), Vec::new())?;
+                return Ok(CommandOutcome::Ran);
             }
             super::daemon_gate::CommandRoute::Ui => {}
         }
@@ -358,6 +386,7 @@ impl App {
                 super::mcp_actions::McpCommand::Login(_) => {
                     if !self.refuse_second_daemon_login() {
                         self.set_status("/mcp login is unavailable while a model turn is running");
+                        return Ok(CommandOutcome::Unavailable);
                     }
                     Ok(())
                 }
@@ -400,9 +429,10 @@ impl App {
                     "/{} is unavailable while a model turn is running",
                     invocation.name
                 ));
-                Ok(())
+                return Ok(CommandOutcome::Unavailable);
             }
-        }
+        }?;
+        Ok(CommandOutcome::Ran)
     }
 
     pub(super) fn next_running_frame_deadline(
@@ -460,6 +490,9 @@ impl App {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         self.clear_selections();
                         self.clear_rail_pointer_state();
+                        if self.settle_request_key(key, Instant::now()) {
+                            break 'event;
+                        }
                         if key.code == KeyCode::Esc {
                             match self.running_escape_action() {
                                 Some(RunningEscapeAction::DenyApprovalAndAbort) => {

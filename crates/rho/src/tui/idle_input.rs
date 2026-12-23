@@ -7,6 +7,7 @@ use super::{
     command_palette::{slash_command_args, CommandPaletteKeyOutcome},
     commands,
     composer_buffer::ComposerEditKey,
+    daemon_gate::SlashWord,
     ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
     TurnPrompt,
 };
@@ -159,6 +160,10 @@ impl App {
             }
         }
 
+        if self.handle_request_tab(key) {
+            return Ok(());
+        }
+
         if self.handle_file_palette_key(key)? {
             return Ok(());
         }
@@ -264,26 +269,21 @@ impl App {
             Err(commands::CommandParseError::Unknown(name)) => {
                 // `/skill:<name>` goes as the daemon's `/$<name>`, which
                 // loads the skill or says why the session cannot.
-                if let Some(skill) = name.strip_prefix("skill:") {
-                    if !self.daemon_may_load_skill(skill) {
-                        // The files may hold it since the list was read.
-                        if self.wait_for_command(&name) {
-                            return Ok(());
-                        }
-                        self.clear_submitted_input();
-                        self.report_unknown_command(&name);
+                let word = match name.strip_prefix("skill:") {
+                    Some(skill) if self.daemon_may_load_skill(skill) => {
+                        turn = TurnPrompt::command(turn.model, turn.display)
+                            .with_skill(skill.to_owned());
+                        SlashWord::Command
+                    }
+                    _ => self.slash_word(&name),
+                };
+                match word {
+                    SlashWord::Unsettled => return Ok(()),
+                    SlashWord::Refused(notice) => {
+                        self.refuse_slash_word(notice);
                         return Ok(());
                     }
-                    turn =
-                        TurnPrompt::command(turn.model, turn.display).with_skill(skill.to_owned());
-                } else if !self.daemon_prompt_command_available(&name) {
-                    // The files may hold it since the list was read.
-                    if self.wait_for_command(&name) {
-                        return Ok(());
-                    }
-                    self.clear_submitted_input();
-                    self.daemon_command_unavailable(&name);
-                    return Ok(());
+                    SlashWord::Command | SlashWord::Message => {}
                 }
                 if self.daemon_prompt_needs_login() {
                     // The held text is what Enter sends after login, so a

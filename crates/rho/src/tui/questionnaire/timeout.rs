@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use super::QuestionnaireComposer;
+use crate::tui::request_focus::RequestKeys;
 
 /// Once touched, a form stays paused until explicit submit or cancel. There is
 /// no idle-resume timer that could submit a user's partially edited answers.
@@ -93,7 +94,16 @@ impl QuestionnaireComposer {
     /// The countdown line at `now`, with the fallback it continues with,
     /// and the agent's assumption to show under it while it runs; `None`
     /// for a form that does not count down.
-    pub(super) fn timeout_notice(&self, now: Instant) -> Option<(String, Option<&str>)> {
+    pub(super) fn timeout_notice(
+        &self,
+        now: Instant,
+        keys: RequestKeys,
+    ) -> Option<(String, Option<&str>)> {
+        // Keys in the message box leave the countdown running.
+        let pause = match keys {
+            RequestKeys::InMessage => "Tab pauses",
+            RequestKeys::Active | RequestKeys::Held => "any key pauses",
+        };
         match self.timeout.as_ref()? {
             QuestionnaireTimer::Running {
                 opened,
@@ -107,7 +117,7 @@ impl QuestionnaireComposer {
                     .saturating_add(u64::from(remaining.subsec_nanos() > 0));
                 let clock = format!("{}:{:02}", seconds / 60, seconds % 60);
                 Some((
-                    format!("Continuing with {continuing} in {clock}; any key pauses"),
+                    format!("Continuing with {continuing} in {clock}; {pause}"),
                     assumption.as_deref(),
                 ))
             }
@@ -116,7 +126,7 @@ impl QuestionnaireComposer {
                 assumption,
             } => Some((
                 format!(
-                    "Waiting on an earlier request before counting down to {continuing}; any key pauses"
+                    "Waiting on an earlier request before counting down to {continuing}; {pause}"
                 ),
                 assumption.as_deref(),
             )),

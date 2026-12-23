@@ -81,14 +81,103 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
     }
 }
 
+/// What a message's leading `/word` is, when it names no built-in command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SlashWord {
+    /// A command the session lists, which its daemon runs.
+    Command,
+    /// Prose or a path: the message goes to the model as typed.
+    Message,
+    /// The session's commands are read again first, and the submit with
+    /// them.
+    Unsettled,
+    /// Meant as a command there is none of, and why.
+    Refused(String),
+}
+
+/// Whether `name` can only be a command's: `<namespace>:<name>`, as a
+/// prompt template, workflow, agent or MCP prompt is named.
+fn is_namespaced(name: &str) -> bool {
+    name.contains(':') && !name.contains('/') && name.split(':').all(|part| !part.is_empty())
+}
+
+/// Whether one slip of the keys turns `name` into `command`: a letter
+/// missed, added, or wrong, or two swapped.
+fn is_one_slip_from(name: &str, command: &str) -> bool {
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let command: Vec<char> = command.to_lowercase().chars().collect();
+    let same_start = name
+        .iter()
+        .zip(&command)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (name, command) = (&name[same_start..], &command[same_start..]);
+    match (name, command) {
+        ([], []) => false,
+        ([a, b, name @ ..], [c, d, command @ ..]) if (a, b) == (d, c) && name == command => true,
+        ([_, name @ ..], [_, command @ ..]) if name == command => true,
+        ([_, rest @ ..], _) if rest == command => true,
+        (_, [_, rest @ ..]) => rest == name,
+        _ => false,
+    }
+}
+
 impl App {
-    /// Says that the daemon's session does not offer the prompt command
-    /// `/name`, or that Rho 3 removed it.
+    /// Settles what the unknown command `/name` a message starts with is.
+    /// A daemon sends one it does not know to the model, so only what is
+    /// plainly meant as a command is refused.
+    pub(super) fn slash_word(&mut self, name: &str) -> SlashWord {
+        if self.daemon_prompt_command_available(name) {
+            return SlashWord::Command;
+        }
+        // No command is named like a path, so there is none to look for.
+        if name.contains('/') && !name.contains(':') {
+            return SlashWord::Message;
+        }
+        // The files may hold it since the list was read.
+        if self.wait_for_command(name) {
+            return SlashWord::Unsettled;
+        }
+        if let Some(removed) = crate::commands::removed_command_notice(name) {
+            return SlashWord::Refused(removed.to_owned());
+        }
+        if let Some(command) = self.command_one_slip_from(name) {
+            return SlashWord::Refused(format!(
+                "unknown command '/{name}'; did you mean /{command}?"
+            ));
+        }
+        if is_namespaced(name) {
+            return SlashWord::Refused(format!("unknown command '/{name}'"));
+        }
+        SlashWord::Message
+    }
+
+    /// The command `name` is a mistyping of, if any.
+    fn command_one_slip_from(&self, name: &str) -> Option<String> {
+        let listed = self
+            .daemon_options
+            .iter()
+            .flat_map(|options| &options.commands)
+            .filter(|command| command.kind == rho_protocol::CommandKind::Slash)
+            .map(|command| command.name.as_str());
+        crate::commands::COMMANDS
+            .iter()
+            .map(|command| command.name)
+            .chain(listed)
+            .find(|command| is_one_slip_from(name, command))
+            .map(str::to_owned)
+    }
+
+    /// Says why the message in the composer was not sent; it stays there.
+    pub(super) fn refuse_slash_word(&mut self, notice: String) {
+        self.insert_entry(&Entry::Notice(notice.clone()));
+        self.set_status(notice);
+    }
+
+    /// Says that the daemon's session does not offer the built-in prompt
+    /// command `/name`.
     pub(super) fn daemon_command_unavailable(&mut self, name: &str) {
-        let notice = crate::commands::removed_command_notice(name).map_or_else(
-            || format!("/{name} is not available in a daemon session yet"),
-            str::to_owned,
-        );
+        let notice = format!("/{name} is not available in a daemon session yet");
         self.insert_entry(&Entry::Notice(notice.clone()));
         self.set_status(notice);
     }
@@ -127,3 +216,7 @@ impl App {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_gate_tests.rs"]
+mod tests;

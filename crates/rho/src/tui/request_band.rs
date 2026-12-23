@@ -1,0 +1,170 @@
+//! An open request drawn above the message box, so a draft and what is
+//! asked are on screen together. Without a draft the request takes the
+//! message box's rows instead ([`super::view_composer`]).
+
+use std::time::Instant;
+
+use ratatui::{
+    layout::{Position, Rect},
+    text::Line,
+    widgets::Paragraph,
+    Frame,
+};
+
+use super::{
+    composer_pointer::lift_hovered_hit,
+    divider::{labeled_divider_line, DividerCaption},
+    frame_context::FrameContext,
+    request_focus::RequestKeys,
+    screen_layout::{visible_composer_start, ScreenLayout},
+    view_composer::ComposerFrame,
+    App, Theme,
+};
+
+/// Rows of a long draft that stay on screen under a request: enough to
+/// recognize it by, and the rest scrolls with its cursor.
+pub(super) const MESSAGE_FLOOR_ROWS: usize = 3;
+
+/// The caption that says how to give the request the keyboard.
+const TO_REQUEST: &str = "Tab answer";
+/// The caption that says how to give the message box the keyboard back.
+pub(super) const TO_MESSAGE: &str = "Tab message";
+
+/// Rows the band wants for `request`: its divider, then its lines.
+pub(super) fn desired_rows(request: Option<&ComposerFrame>) -> usize {
+    request.map_or(0, |request| request.lines.len() + 1)
+}
+
+/// The request's first line painted into `height` rows: its cursor stays
+/// in view, and otherwise it shows from the top.
+pub(super) fn first_visible_line(request: &ComposerFrame, height: usize) -> usize {
+    visible_composer_start(
+        usize::from(request.cursor.y),
+        request.lines.len(),
+        height,
+        /*current_start*/ 0,
+    )
+}
+
+/// A screen `height` rows high without those a request has only beside a
+/// message of `message_rows`: the message's, and the divider between them.
+fn viewport_beside(message_rows: usize, height: usize) -> usize {
+    height.saturating_sub(message_rows.min(MESSAGE_FLOOR_ROWS) + 1)
+}
+
+impl App {
+    /// The request to draw above the message box, for a screen `height`
+    /// rows high where the message has `message_rows`.
+    pub(super) fn request_band_frame(
+        &self,
+        width: usize,
+        height: usize,
+        message_rows: usize,
+    ) -> Option<ComposerFrame> {
+        let request = self.input_ui.request_above_message()?;
+        self.request_frame(request, width, viewport_beside(message_rows, height))
+    }
+
+    /// The viewport height the open request sizes its rows by, on a screen
+    /// of `width` and `height`.
+    pub(super) fn request_viewport_height(&mut self, width: usize, height: usize) -> usize {
+        if !self.input_ui.message_below_request() {
+            return height;
+        }
+        viewport_beside(self.composer_frame(width, height).lines.len(), height)
+    }
+
+    pub(super) fn request_divider_line(&self, width: usize) -> Line<'static> {
+        let (caption, style) = match self.input_ui.request_keys(Instant::now()) {
+            RequestKeys::InMessage => (vec![TO_REQUEST.to_owned()], Theme::dim()),
+            RequestKeys::Held => (Vec::new(), Theme::dim()),
+            RequestKeys::Active => (Vec::new(), Theme::input_prompt()),
+        };
+        labeled_divider_line(
+            DividerCaption::new(caption, Theme::input_prompt()),
+            /*right*/ None,
+            style,
+            width,
+        )
+    }
+
+    pub(super) fn draw_request_band(
+        &mut self,
+        frame: &mut Frame<'_>,
+        layout: &ScreenLayout,
+        mut request: ComposerFrame,
+    ) {
+        if layout.request.height == 0 {
+            return;
+        }
+        let width = usize::from(layout.request.width);
+        let height = usize::from(layout.request.height);
+        let start = layout.request_start;
+        self.retain_composer_window(&mut request, start..start + height);
+        frame.render_widget(
+            Paragraph::new(self.request_divider_line(width)),
+            layout.request_divider,
+        );
+        let lines: Vec<_> = request.lines.into_iter().skip(start).take(height).collect();
+        frame.render_widget(Paragraph::new(lines), layout.request);
+        lift_hovered_hit(
+            frame.buffer_mut(),
+            &request.choice_hits,
+            layout.request,
+            start,
+            self.last_mouse_position,
+        );
+        self.input_ui.mark_request_drawn(Instant::now());
+    }
+
+    /// Where the text cursor goes: in the request above a message while that
+    /// has the keyboard, else in the composer.
+    pub(super) fn text_caret(&self, ctx: &FrameContext) -> TextCaret {
+        match &ctx.request {
+            Some(request) if self.input_ui.composer().is_request() => TextCaret {
+                area: ctx.layout.request,
+                start: ctx.layout.request_start,
+                position: request.cursor,
+            },
+            Some(_) | None => TextCaret {
+                area: ctx.layout.composer,
+                start: ctx.layout.composer_start,
+                position: ctx.composer.cursor,
+            },
+        }
+    }
+}
+
+/// The text cursor of the field that has the keyboard.
+#[derive(Clone, Copy)]
+pub(super) struct TextCaret {
+    /// Where the field's lines are painted, from line `start`.
+    area: Rect,
+    start: usize,
+    /// Among all of the field's lines.
+    position: Position,
+}
+
+impl TextCaret {
+    /// Puts the terminal's cursor there; nowhere when the field has no rows,
+    /// so it never parks on foreign chrome.
+    pub(super) fn place(self, frame: &mut Frame<'_>) {
+        let Self {
+            area,
+            start,
+            position,
+        } = self;
+        if area.height == 0 {
+            return;
+        }
+        let column = position.x.min(area.width.max(1).saturating_sub(1));
+        let row = position
+            .y
+            .saturating_sub(start as u16)
+            .min(area.height.saturating_sub(1));
+        frame.set_cursor_position(Position {
+            x: area.x.saturating_add(column),
+            y: area.y.saturating_add(row),
+        });
+    }
+}

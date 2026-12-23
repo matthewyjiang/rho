@@ -22,6 +22,8 @@ fn layout_with_band_heights(agents: u16, processes: u16, pending: u16) -> Screen
     let processes = place(processes);
     let workflows = place(0);
     let pending_input = place(pending);
+    let request_divider = place(0);
+    let request = place(0);
     let top_divider = place(1);
     ScreenLayout {
         history,
@@ -34,6 +36,9 @@ fn layout_with_band_heights(agents: u16, processes: u16, pending: u16) -> Screen
         processes,
         workflows,
         pending_input,
+        request_divider,
+        request,
+        request_start: 0,
         top_divider,
         composer: place(1),
         bottom_divider: place(1),
@@ -176,6 +181,7 @@ fn interactive_split_follows_claim_priority() {
     let split = split_interactive_budget(InteractiveBudget {
         budget: 8,
         composer_lines: 3,
+        desired_request: 0,
         desired_pending: 5,
         desired_agents: 2,
         desired_processes: 2,
@@ -191,6 +197,7 @@ fn interactive_split_follows_claim_priority() {
     let grown = split_interactive_budget(InteractiveBudget {
         budget: 10,
         composer_lines: 1,
+        desired_request: 0,
         desired_pending: 5,
         desired_agents: 2,
         desired_processes: 2,
@@ -206,6 +213,7 @@ fn interactive_split_follows_claim_priority() {
     let starved = split_interactive_budget(InteractiveBudget {
         budget: 4,
         composer_lines: 2,
+        desired_request: 0,
         desired_pending: 3,
         desired_agents: 2,
         desired_processes: 2,
