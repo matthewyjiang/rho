@@ -135,3 +135,23 @@ fn steers_carry_attachments_and_skip_withdrawn() {
         )
     );
 }
+
+/// Covers: the run's own message goes into a turn in flight ahead of a full
+/// queue, and one still waiting as the turn ends starts no turn, which
+/// would replace the run's answer.
+/// Owner: turn-boundary handoff on the parent-message port.
+#[tokio::test]
+async fn the_runs_own_message_goes_first_and_starts_no_turn() {
+    let (handle, mut inbox) = message_channel();
+    for index in 0..PARENT_MESSAGE_QUEUE_CAPACITY {
+        handle.send(format!("m{index}")).unwrap();
+    }
+    inbox.put_first(ParentMessage::parent("own".into()));
+    let in_turn = inbox.recv().await.map(text);
+
+    let (_handle, mut ending) = message_channel();
+    ending.put_first(ParentMessage::parent("own".into()));
+    let at_end = ending.take_next_or_close().map(text);
+
+    assert_eq!((in_turn, at_end), (Some("own".to_owned()), None));
+}

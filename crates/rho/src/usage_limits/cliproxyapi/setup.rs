@@ -160,7 +160,8 @@ pub(super) fn connection_problem(error: reqwest::Error) -> Problem {
     while let Some(err) = cause {
         if matches!(
             err.downcast_ref::<rustls::Error>(),
-            Some(rustls::Error::InvalidCertificate(_))
+            // `crate::tls` refuses with `General` on a machine without CA certificates.
+            Some(rustls::Error::InvalidCertificate(_) | rustls::Error::General(_))
         ) {
             return Problem::Certificate;
         }

@@ -9,6 +9,7 @@
 //! to persist rate limits) stays with the runtime that owns the tool (Claude
 //! Code, Antigravity).
 
+pub(crate) mod after_compaction;
 pub(crate) mod agent_event;
 mod child;
 mod executable;

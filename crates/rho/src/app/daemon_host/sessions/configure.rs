@@ -52,8 +52,8 @@ use crate::{
         daemon_host::runtimes,
         session_options::{reasoning_from_wire, resolve_model, AuthPick},
         session_runtime::{
-            AddDirError, RewoundConversation, SelectNodeError, SessionRuntime, SettingChangeError,
-            StartedModel,
+            AddDirError, CurrentModel, RewoundConversation, SelectNodeError, SessionRuntime,
+            SettingChangeError, StartedModel,
         },
         workspace_rewind::rewind_audit_text,
     },
@@ -263,7 +263,7 @@ impl Sessions {
             Engine::Rho(runtime) => runtime,
             Engine::Acp(turns) => {
                 let mode_change = matches!(change, Change::PermissionMode(_));
-                let changed = agent_change(&session, turns, change);
+                let changed = agent_change(&session, turns, change).await;
                 // The tools the session serves its agent take the mode now,
                 // reading the classifier models as they are now, as a Rho
                 // session's mode change does.
@@ -677,27 +677,8 @@ impl Change {
                 // Refused now rather than in each session it starts: on
                 // rho's loop a model this session could not switch to, on
                 // another runtime one its list does not carry.
-                let model = match (on, model) {
-                    (_, None) => None,
-                    (AgentRuntime::Rho, Some(model)) => {
-                        let selection =
-                            model_selection(runtime, &model, /*auth*/ None, auths)?;
-                        Some(StartedModel {
-                            provider: selection.provider,
-                            model: selection.model,
-                        })
-                    }
-                    (
-                        on @ (AgentRuntime::ClaudeCli
-                        | AgentRuntime::Antigravity
-                        | AgentRuntime::Devin
-                        | AgentRuntime::Kiro),
-                        Some(model),
-                    ) => {
-                        runtimes::check_listed_model(on, &model).map_err(invalid)?;
-                        Some(model.into())
-                    }
-                };
+                let current = runtime.current_model();
+                let model = started_model(on, model, Some(&current), auths)?;
                 return runtime
                     .set_started_session_runtime(on, model)
                     .map(|()| Applied::StartedSessionDefaults)
@@ -707,6 +688,38 @@ impl Change {
         applied
             .map(|()| Applied::Setting { notice: None })
             .map_err(setting_error)
+    }
+}
+
+/// `model` as a choice for the sessions a session starts on `on`: on rho's
+/// loop resolved as a switch from `current`, the session's own model there,
+/// with an auth in `auths`, and on another runtime one its list carries.
+fn started_model(
+    on: AgentRuntime,
+    model: Option<wire::ModelRef>,
+    current: Option<&CurrentModel>,
+    auths: &[String],
+) -> Result<Option<StartedModel>, RpcError> {
+    let Some(model) = model else {
+        return Ok(None);
+    };
+    match on {
+        AgentRuntime::Rho => {
+            let auth = AuthPick::AnyOf(auths);
+            let selection = resolve_model(&model.provider, &model.model, current, auth)
+                .map_err(|refused| invalid(refused.to_string()))?;
+            Ok(Some(StartedModel {
+                provider: selection.provider,
+                model: selection.model,
+            }))
+        }
+        AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => {
+            runtimes::check_listed_model(on, &model).map_err(invalid)?;
+            Ok(Some(model.into()))
+        }
     }
 }
 
@@ -761,7 +774,9 @@ mod handoff;
 
 #[path = "configure_new_session.rs"]
 mod new_session;
-pub(super) use new_session::{set_up_new_session, set_up_started_agent_session, NewModel};
+pub(super) use new_session::{
+    check_agent_model, set_up_new_session, set_up_started_agent_session, AgentModel, NewModel,
+};
 
 #[cfg(test)]
 #[path = "configure_tests.rs"]

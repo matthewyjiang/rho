@@ -73,6 +73,20 @@ async fn committed_compaction_event_survives_cancelled_backpressure() {
         let (events, mut receiver) = mpsc::channel(1);
         let run_id = RunId::new();
         let mut history = original;
+        let hooks = super::RunHooks::new(&runtime, session_id.clone(), run_id.clone());
+        let (_commands, mut commands) = mpsc::channel(1);
+        let mut steering = SteeringQueue::new();
+        let mut async_jobs = super::AsyncJobSet::new(runtime.max_parallel_tools);
+        let mut pending_outputs = super::pending_tool_outputs::PendingToolOutputs::default();
+        let mut control = super::RunControl {
+            hooks: &hooks,
+            cancellation: &cancellation,
+            events: &events,
+            commands: &mut commands,
+            steering: &mut steering,
+            async_jobs: &mut async_jobs,
+            pending_outputs: &mut pending_outputs,
+        };
         let compact = super::maybe_compact(
             &core,
             super::ProviderRequestScope {
@@ -86,8 +100,7 @@ async fn committed_compaction_event_survives_cancelled_backpressure() {
             super::CompactionLimit::History {
                 preserve_from: None,
             },
-            &cancellation,
-            &events,
+            &mut control,
         );
         tokio::pin!(compact);
         assert!(poll_fn(|cx| Poll::Ready(compact.as_mut().poll(cx)))

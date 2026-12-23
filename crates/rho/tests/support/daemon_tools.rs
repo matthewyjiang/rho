@@ -45,7 +45,7 @@ fn recorded_pid(workspace: &Path, file: &str) -> Option<libc::pid_t> {
 /// a container's PID 1 may never reap it, so on Linux a zombie counts as
 /// ended, as in `process_tree::process_is_running`, which tests outside
 /// the crate cannot call.
-fn running(pid: libc::pid_t) -> bool {
+pub(super) fn running(pid: libc::pid_t) -> bool {
     // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
     // exists without sending anything.
     let exists = unsafe { libc::kill(pid, 0) } == 0;

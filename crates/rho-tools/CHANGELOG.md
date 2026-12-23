@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.29.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.28.0...rho-agent-tools-v2.29.0) (2026-12-23)
+
+
+### Features
+
+* **sessions:** run rho's agents, such as lead, on Claude Code ([#2631](https://github.com/matthewyjiang/rho/issues/2631)) ([1ae95bd](https://github.com/matthewyjiang/rho/commit/1ae95bd5a7824a956c10f7a2c399894142a2027b))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.8.0 to 6.9.0
+
 ## [2.28.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.27.0...rho-agent-tools-v2.28.0) (2026-12-22)
 
 

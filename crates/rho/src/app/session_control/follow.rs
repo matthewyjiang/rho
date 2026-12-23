@@ -80,8 +80,9 @@ impl Via {
 enum Observer {
     /// Boxed: a connection is far larger than a link's route.
     Own(Box<Connection>),
-    /// The session's route on a link's connection.
-    Link(Route),
+    /// The session's route on a link's connection, which `_link` keeps
+    /// open while the observation reads it.
+    Link { route: Route, _link: PeerLink },
 }
 
 /// What the connection read next for the observed session.
@@ -133,7 +134,7 @@ impl Attached {
                 let response =
                     within_timeout(&machine, link.client.request::<SessionObserve>(&params))
                         .await??;
-                (Observer::Link(route), response)
+                (Observer::Link { route, _link: link }, response)
             }
         };
         Ok(Self {
@@ -151,7 +152,7 @@ impl Attached {
                     let notifications: &mut Notifications = &mut connection.notifications;
                     notifications.recv().await
                 }
-                Observer::Link(route) => route.recv().await,
+                Observer::Link { route, .. } => route.recv().await,
             };
             match notification {
                 Some(DaemonNotification::SessionEvent(params))

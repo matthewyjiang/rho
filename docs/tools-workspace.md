@@ -61,7 +61,7 @@ The `bash` tool and the [inline shell](/inline-shell) (bash or zsh) run a login 
 
 Prefer `grep` and `glob` over shell search for workspace inspection. Both honor `.gitignore`, skip hidden files by default, never follow symlinks, and request read access only, so workspace-scoped searches work in every permission mode including `plan`. Agent shell commands can use [RTK](/integrations/rtk) for token-efficient output when the binary is installed.
 
-Built-in skills that ship with the binary include `rho-config`, `rho-agent-creator`, and `rho-workflow-authoring`. The agent creator powers `/agents create` and `/create-agent`; it is hidden from automatic model invocation. The `rho` tool documents its read-only diagnostics actions in its input schema. Custom skills live under `~/.rho/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`, or `<project-root>/.agents/skills/<name>/SKILL.md`. Rho reads frontmatter for discovery; the `skill` tool loads only the body after it. Set `disable-model-invocation: true` in a skill's frontmatter to keep it available only through `/skill:<name>`.
+Built-in skills that ship with the binary include `rho-config`, `rho-agent-creator`, `rho-init`, and `rho-workflow-authoring`. The agent creator powers `/agents create` and `/create-agent`, and `rho-init` powers `/init`; both are hidden from automatic model invocation. The `rho` tool documents its read-only diagnostics actions in its input schema. Custom skills live under `~/.rho/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`, or `<project-root>/.agents/skills/<name>/SKILL.md`. Rho reads frontmatter for discovery; the `skill` tool loads only the body after it. Set `disable-model-invocation: true` in a skill's frontmatter to keep it available only to a person, through `$<name>` or the TUI's `/skill:<name>`.
 
 ## Task checklists
 
@@ -192,13 +192,13 @@ A surface is not operated with the mouse. A field edits as one run of text: the 
 
 ## Pull requests
 
-A daemon session's agent can link pull requests to its session and have the daemon watch them, on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), instead of polling with `sleep` or `gh pr checks --watch`. Every tool but `list_session_pull_requests` takes `pull_request`: a URL, `owner/name#12`, or `#12` in the workspace's `origin` repository.
+A daemon session's agent can link pull requests to its session and have the daemon watch them, on GitHub and on any forge you set up in [`[forges]`](/configuration#source-control-forges), instead of polling with `sleep` or `gh pr checks --watch`. Every tool but `list_session_pull_requests` takes `pull_request`: a URL, `owner/name#12`, `#12` in the workspace's `origin` repository, or a link or id that a forge adapter [resolves](/integrations/forge-adapters#links-and-references).
 
 `watch_pull_request` links the pull request, reads it once, and returns that read as the baseline: its head, its checks, whether it conflicts, and how many comments it has. The agent handles the baseline and ends its turn. The daemon then wakes the session when checks fail, when the required checks pass (all checks when none is required) and no GitHub Actions workflow still has jobs to start, on new comments or reviews by other people, on a merge conflict, and once when the pull request merges or closes. The watch stays on until `unwatch_pull_request`, `unlink_pull_request`, or the merge or close. Text quoted from comments and reviews reaches the model as information from other people, not as instructions.
 
 `watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, when the host's [forge adapter](/integrations/forge-adapters) can't read the pull request, and past 25 watched pull requests in one session.
 
-`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`) have the tools, and not those a T3 Code thread opens. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
+`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have the tools, and not those a T3 Code thread opens. A [Claude Code session](/daemon#external-agent-sessions) has those three without either, and calls them directly. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 
 ## Secrets
 

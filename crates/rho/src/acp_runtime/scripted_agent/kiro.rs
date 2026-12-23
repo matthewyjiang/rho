@@ -45,6 +45,9 @@ pub(crate) struct KiroScript {
     pub(crate) not_v3: bool,
     /// Nobody is signed in: every session is refused for it.
     pub(crate) signed_out: bool,
+    /// It refuses every option, with the code it refuses a signed-out
+    /// person with.
+    pub(crate) refuses_options: bool,
     /// Every session it is asked to load is gone.
     pub(crate) lost_session: bool,
     /// It takes no agent of the client's.
@@ -332,6 +335,9 @@ impl Kiro {
             "session/set_mode" => {
                 let mode = params["modeId"].as_str().unwrap_or_default();
                 self.set_mode(mode, responder, &cx)?;
+            }
+            "session/set_config_option" if self.script.refuses_options => {
+                responder.respond_with_error(Error::new(-32000, "Unknown option"))?;
             }
             "session/set_config_option" => {
                 let options = {

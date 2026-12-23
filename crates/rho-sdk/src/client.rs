@@ -266,7 +266,9 @@ impl RhoBuilder {
     }
 
     /// Sets how many times one model turn asks the provider again after its
-    /// first request; `0` never retries.
+    /// first request; `0` never retries. A compaction within a run gets as
+    /// many of its own: the runtime calls the [`crate::Compactor`] again when
+    /// it fails with a retryable [`crate::Error::Provider`].
     ///
     /// Only retryable failures and malformed responses use retries, and a
     /// malformed response is retried once however many remain. The wait

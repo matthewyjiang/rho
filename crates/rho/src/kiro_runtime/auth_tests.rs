@@ -40,7 +40,7 @@ fn only_a_refusal_that_says_so_wants_a_sign_in() {
             Some(name) => error.data(serde_json::json!({ "errorType": name })),
             None => error,
         };
-        wants_sign_in(&error).is_some()
+        wants_sign_in(&error)
     };
     assert_eq!(
         [

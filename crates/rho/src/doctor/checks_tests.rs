@@ -495,3 +495,46 @@ fn permission_screen_row_reports_the_allow_threshold() {
         },
     );
 }
+
+// Covers: every unused model prompt file must be listed, and only a problem
+// that stops sessions on the selected model may fail the report, since
+// `rho doctor`'s exit status follows it.
+// Owner: model prompt doctor row
+#[test]
+fn model_prompt_problems_fail_only_for_the_selected_model() {
+    const VALID: &str = "---\nprovider: p\nmodel: m\n---\nbody";
+    const BROKEN: &str = "---\nprovider: p\nmodel: m\n---\n";
+    const NAMELESS: &str = "no frontmatter";
+    let cases = [
+        (vec![], "m", DoctorStatus::Info),
+        (vec![("a.md", VALID)], "m", DoctorStatus::Ok),
+        (vec![("a.md", BROKEN)], "m", DoctorStatus::Fail),
+        (
+            vec![("a.md", BROKEN), ("b.md", NAMELESS)],
+            "other",
+            DoctorStatus::Warn,
+        ),
+    ];
+    for (files, model, status) in cases {
+        let home = tempfile::tempdir().unwrap();
+        let folder = crate::prompt::model_prompts::directory(home.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, text) in &files {
+            std::fs::write(folder.join(name), text).unwrap();
+        }
+        let selected = NamedModel {
+            provider: "p".into(),
+            model: model.into(),
+        };
+
+        let check = model_prompts_check(ModelPromptCatalog::read(home.path()), &selected);
+
+        assert_eq!(check.status, status, "{files:?} on {model}");
+        if check.status.is_issue() {
+            let hint = check.hint.unwrap();
+            for (name, _) in &files {
+                assert!(hint.contains(name), "{name} in {hint}");
+            }
+        }
+    }
+}

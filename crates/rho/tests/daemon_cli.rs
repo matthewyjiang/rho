@@ -65,6 +65,17 @@ mod acp_sessions;
 #[path = "support/daemon_acp_steer.rs"]
 mod acp_steer;
 
+// Unix: its agents are shell shims, one of which execs the scripted ACP
+// agent.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_sign_in.rs"]
+mod runtime_sign_in;
+
+// Unix: its agents are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_runtime_login.rs"]
+mod runtime_login;
+
 // Unix: its `devin` is a shell shim that execs the scripted ACP agent.
 #[cfg(unix)]
 #[path = "support/daemon_devin_sessions.rs"]
@@ -85,6 +96,11 @@ mod runtime_switch;
 #[path = "support/daemon_acp_children.rs"]
 mod acp_children;
 
+// Unix: its agent is a shell shim that execs the scripted ACP agent.
+#[cfg(unix)]
+#[path = "support/daemon_acp_leads.rs"]
+mod acp_leads;
+
 #[path = "support/daemon_forks.rs"]
 mod forks;
 
@@ -93,6 +109,9 @@ mod surfaces;
 
 #[path = "support/daemon_configure.rs"]
 mod configure;
+
+#[path = "support/daemon_model_prompts.rs"]
+mod model_prompts;
 
 #[path = "support/daemon_catalog.rs"]
 mod catalog;
@@ -170,6 +189,11 @@ mod login;
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;
 
+// Linux: other systems' trust stores do not read `SSL_CERT_FILE`.
+#[cfg(target_os = "linux")]
+#[path = "support/daemon_no_certificates.rs"]
+mod no_certificates;
+
 #[path = "support/daemon_headless.rs"]
 mod headless;
 
@@ -192,6 +216,8 @@ mod ended_background;
 mod agents;
 #[path = "support/daemon_config.rs"]
 mod config;
+#[path = "support/daemon_config_secrets.rs"]
+mod config_secrets;
 #[path = "support/daemon_config_tables.rs"]
 mod config_tables;
 #[path = "support/daemon_configured.rs"]
@@ -204,6 +230,8 @@ mod hooks_config;
 mod hooks_file;
 #[path = "support/daemon_plugins.rs"]
 mod plugins;
+#[path = "support/daemon_skills.rs"]
+mod skills;
 #[path = "support/daemon_sync.rs"]
 mod sync;
 // Unix: only there does `rho daemon bridge setup` record a bridge to pair

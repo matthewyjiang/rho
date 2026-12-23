@@ -1,13 +1,15 @@
-use std::future::Future;
-
 use crate::{
     model::{Message, ModelResponse, ModelUsage},
     ProviderError, ProviderErrorKind, Retryability, RunEvent,
 };
 
 use super::{
-    accept_non_tool_command, emit, forward_job_notice, provider_turn, retry_delay::retry_delay,
-    stream_capture::StreamCapture, Rho, RunControl, INVALID_RESPONSE_ATTEMPTS,
+    emit,
+    provider_retries::ProviderRetries,
+    provider_turn,
+    run_wait::{admit_request, serving_run},
+    stream_capture::StreamCapture,
+    Rho, RunControl, INVALID_RESPONSE_ATTEMPTS,
 };
 
 pub(super) struct RequestFailure {
@@ -18,6 +20,15 @@ pub(super) struct RequestFailure {
 impl RequestFailure {
     pub(super) fn boxed(error: ProviderError, capture: StreamCapture) -> Box<Self> {
         Box::new(Self { error, capture })
+    }
+
+    /// The run stopped between attempts, so there is no partial output to
+    /// commit.
+    fn between_attempts(error: crate::Error) -> Box<Self> {
+        Self::boxed(
+            ProviderError::interrupted(error.to_string()),
+            StreamCapture::default(),
+        )
     }
 }
 
@@ -40,14 +51,14 @@ pub(super) async fn request_valid_response(
 ) -> Result<(ModelResponse, StreamCapture), Box<RequestFailure>> {
     let mut next_attempt_index = 1;
     // Malformed responses and retryable failures share one retry budget.
-    let max_retries = scope.runtime.provider_max_retries;
-    let mut retries = 0u32;
+    let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
     let mut invalid_responses = 0;
-    let mut failed_requests = 0u32;
     loop {
         // Held for the attempt, its stream drained, and given back before
         // any wait to retry.
-        let permit = admit_request(scope.runtime, scope.session_id, control).await?;
+        let permit = admit_request(scope.runtime, scope.session_id, control)
+            .await
+            .map_err(RequestFailure::between_attempts)?;
         let result = provider_turn(
             scope.runtime,
             history,
@@ -93,28 +104,16 @@ pub(super) async fn request_valid_response(
                 )
                 .await;
                 next_attempt_index += 1;
-                failed_requests = failed_requests.saturating_add(1);
-                if control.cancellation.is_cancelled()
-                    || !failure.error.is_retryable()
-                    || retries >= max_retries
-                {
+                if control.cancellation.is_cancelled() {
                     return Err(failure);
                 }
-                retries += 1;
-                let detail = format!(
-                    "provider retry {retries} of {max_retries}: {}",
-                    failure.error.message()
-                );
-                let retry_after = failure.error.retry_after();
-                let wait = retry_delay(failed_requests, retry_after);
+                let Some(wait) = retries.take_after(&failure.error) else {
+                    return Err(failure);
+                };
                 let _ = emit(
                     control.events,
                     control.cancellation,
-                    RunEvent::ProviderRetryScheduled {
-                        retry: retries,
-                        max_retries,
-                        wait,
-                    },
+                    retries.scheduled(wait),
                 )
                 .await;
                 let _ = emit(
@@ -123,16 +122,21 @@ pub(super) async fn request_valid_response(
                     RunEvent::ProviderStreamReset {
                         reason: crate::ProviderStreamResetReason::RetryableFailure {
                             kind: failure.error.kind(),
-                            retry_after: retry_after.filter(|delay| !delay.is_zero()),
+                            retry_after: failure
+                                .error
+                                .retry_after()
+                                .filter(|delay| !delay.is_zero()),
                         },
-                        detail,
+                        detail: retries.describe(failure.error.message()),
                     },
                 )
                 .await;
                 // ProviderStreamReset already abandoned this attempt, so a
                 // cancel here must not commit its partials as
-                // AbortedAssistant: `serving_run` fails with none.
-                serving_run(control, tokio::time::sleep(wait)).await?;
+                // AbortedAssistant.
+                serving_run(control, tokio::time::sleep(wait))
+                    .await
+                    .map_err(RequestFailure::between_attempts)?;
                 continue;
             }
         };
@@ -140,7 +144,7 @@ pub(super) async fn request_valid_response(
             return Ok((response, capture));
         };
         invalid_responses += 1;
-        if invalid_responses >= INVALID_RESPONSE_ATTEMPTS || retries >= max_retries {
+        if invalid_responses >= INVALID_RESPONSE_ATTEMPTS || !retries.take() {
             // Invalid attempts are discarded; do not install stream fragments
             // into session history on the terminal failure path.
             return Err(RequestFailure::boxed(
@@ -152,15 +156,12 @@ pub(super) async fn request_valid_response(
                 StreamCapture::default(),
             ));
         }
-        retries += 1;
-        let detail =
-            format!("provider retry {retries} of {max_retries}: malformed provider response");
         let _ = emit(
             control.events,
             control.cancellation,
             RunEvent::ProviderStreamReset {
                 reason: crate::ProviderStreamResetReason::InvalidResponse,
-                detail,
+                detail: retries.describe("malformed provider response"),
             },
         )
         .await;
@@ -214,61 +215,4 @@ async fn record_request_usage(
             context, usage, outcome,
         ))
         .await;
-}
-
-/// Waits for the runtime's [`crate::ModelRequestGate`] to admit the next
-/// provider request of `session_id`. The run is served meanwhile: a job may
-/// be what frees the capacity the gate waits for.
-async fn admit_request(
-    runtime: &Rho,
-    session_id: &crate::SessionId,
-    control: &mut RunControl<'_>,
-) -> Result<crate::ModelRequestPermit, Box<RequestFailure>> {
-    let Some(gate) = runtime.model_request_gate.as_ref() else {
-        return Ok(crate::ModelRequestPermit::free());
-    };
-    serving_run(control, gate.admit(session_id)).await
-}
-
-/// Awaits `work`, taking the run's commands and serving its background jobs
-/// meanwhile, as a request in flight does. A cancel ends the wait at once,
-/// with no partial output to commit.
-async fn serving_run<T>(
-    control: &mut RunControl<'_>,
-    work: impl Future<Output = T>,
-) -> Result<T, Box<RequestFailure>> {
-    tokio::pin!(work);
-    let mut commands_open = true;
-    loop {
-        tokio::select! {
-            // A cancel wins over work ready in the same poll, so no
-            // request starts after it.
-            biased;
-            () = control.cancellation.cancelled() => {
-                return Err(RequestFailure::boxed(
-                    ProviderError::interrupted("provider request cancelled"),
-                    StreamCapture::default(),
-                ));
-            }
-            output = &mut work => return Ok(output),
-            command = control.commands.recv(), if commands_open => match command {
-                Some(command) => accept_non_tool_command(command, control.steering),
-                None => commands_open = false,
-            },
-            notice = control.async_jobs.poll_event() => {
-                if let Err(error) = forward_job_notice(
-                    notice,
-                    control.pending_outputs,
-                    control.hooks,
-                    control.events,
-                    control.cancellation,
-                ).await {
-                    return Err(RequestFailure::boxed(
-                        ProviderError::interrupted(error.to_string()),
-                        StreamCapture::default(),
-                    ));
-                }
-            }
-        }
-    }
 }

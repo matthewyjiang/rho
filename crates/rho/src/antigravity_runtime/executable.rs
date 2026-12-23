@@ -1,9 +1,10 @@
 //! Locate `agy` and build the `agy acp` command line.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, path::Path};
 
 use crate::{
     cli_runtime::CliExecutable,
+    paths::without_verbatim_prefix,
     session_environment::{Ambient, PathOwner},
 };
 
@@ -41,12 +42,18 @@ pub(crate) fn resolve(environment: &Ambient) -> Result<CliExecutable, Antigravit
 pub(crate) const SERVER_ARGS: &[&str] = &["acp", "--cli_dir_name", RHO_CLI_DIR];
 
 /// `agy acp` argv for one delegated run: [`SERVER_ARGS`], then the run's
-/// agent workspace root and agent (see `agent_file`).
-pub(crate) fn server_args(agent: &RunAgent) -> Vec<OsString> {
+/// log (see `agent_check`), agent workspace root and agent (see `agent_file`).
+///
+/// The run directory is canonical, so verbatim (`\\?\C:\…`) on Windows, and
+/// agy 1.5.0 finds no agent under a root spelled so. It gets plain paths
+/// where those name the same files.
+pub(crate) fn server_args(agent: &RunAgent, log: &Path) -> Vec<OsString> {
     let mut argv: Vec<OsString> = SERVER_ARGS.iter().map(OsString::from).collect();
     argv.extend([
+        "--log-file".into(),
+        without_verbatim_prefix(log.to_path_buf()).into(),
         "--add-dir".into(),
-        agent.root.clone().into(),
+        without_verbatim_prefix(agent.root.clone()).into(),
         "--agent".into(),
         agent.name.clone().into(),
     ]);

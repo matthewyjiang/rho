@@ -10,10 +10,10 @@ use agent_client_protocol::{
         InitializeRequest, InitializeResponse, LoadSessionRequest, McpCapabilities,
         NewSessionRequest, NewSessionResponse, PermissionOption, PromptCapabilities, PromptRequest,
         PromptResponse, RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
-        SessionCapabilities, SessionConfigOption, SessionMode, SessionModeState,
-        SessionNotification, SessionResumeCapabilities, SessionUpdate,
-        SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-        SetSessionModeResponse, StopReason, ToolCallUpdate,
+        SessionAdditionalDirectoriesCapabilities, SessionCapabilities, SessionConfigOption,
+        SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
+        SetSessionModeRequest, SetSessionModeResponse, StopReason, ToolCallUpdate,
     },
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
@@ -75,6 +75,11 @@ pub(crate) struct Script {
     pub(crate) steer_reply: Option<Value>,
     #[serde(default)]
     pub(crate) steer_error: Option<String>,
+    /// Refuse this method (`session/new`, `session/resume` or
+    /// `session/prompt`) with ACP's "Authentication required", on either
+    /// protocol version, as a signed-out agent does.
+    #[serde(default)]
+    pub(crate) wants_sign_in_at: Option<String>,
     pub(crate) turns: Vec<Vec<Step>>,
     /// Advertise `sessionCapabilities.resume`, and play these turns, instead
     /// of `turns`, in a process that resumed its session.
@@ -92,6 +97,10 @@ pub(crate) struct Script {
     /// `session/prompt`, as `claude-agent-acp` and `agy` do.
     #[serde(default)]
     pub(crate) image_prompts: bool,
+    /// Advertise `sessionCapabilities.additionalDirectories`, as
+    /// claude-agent-acp does.
+    #[serde(default)]
+    pub(crate) added_dirs: bool,
     /// `mcp/message` envelopes sent, in order, before `session/new` is
     /// answered, as claude-agent-acp discovers and lists a server while it
     /// sets the session up; `"$server"` as in [`Step::Mcp`].
@@ -297,7 +306,7 @@ impl ScriptedAgent {
             signals,
         } = self;
         if let Some(v2) = script.v2 {
-            return v2::run(v2, record, signals, transport).await;
+            return v2::run(v2, script.wants_sign_in_at, record, signals, transport).await;
         }
         if let Some(kiro) = script.kiro {
             return kiro::run(kiro, script.turns, record, signals, transport).await;
@@ -310,6 +319,12 @@ impl ScriptedAgent {
         let authenticate_record = Arc::clone(&record);
         let new_record = Arc::clone(&record);
         let new_error = script.new_session_error;
+        let wants_sign_in = Arc::new(WantsSignIn(script.wants_sign_in_at));
+        let (new_sign_in, resume_sign_in, prompt_sign_in) = (
+            Arc::clone(&wants_sign_in),
+            Arc::clone(&wants_sign_in),
+            wants_sign_in,
+        );
         let setup_mcp = script.setup_mcp;
         let modes = script.modes;
         let mode_record = Arc::clone(&record);
@@ -347,6 +362,7 @@ impl ScriptedAgent {
         let advertise_steering = script.steering;
         let mcp_over_acp = script.mcp_over_acp;
         let image_prompts = script.image_prompts;
+        let added_dirs = script.added_dirs;
         let new_stdio_script = script.stdio_mcp;
         let resume_stdio_script = new_stdio_script.clone();
         let stdio: SharedStdio = Arc::default();
@@ -383,9 +399,13 @@ impl ScriptedAgent {
                                     AgentCapabilities::new()
                                         .load_session(loads)
                                         .session_capabilities(
-                                            SessionCapabilities::new().resume(
-                                                resumes.then(SessionResumeCapabilities::new),
-                                            ),
+                                            SessionCapabilities::new()
+                                                .resume(
+                                                    resumes.then(SessionResumeCapabilities::new),
+                                                )
+                                                .additional_directories(added_dirs.then(
+                                                    SessionAdditionalDirectoriesCapabilities::new,
+                                                )),
                                         )
                                         .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp))
                                         .prompt_capabilities(
@@ -415,6 +435,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: NewSessionRequest, responder, cx| {
                     record_request(&new_record, "session/new", &request);
+                    if new_sign_in.at("session/new") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     if let Some(message) = &new_error {
                         return responder.respond_with_error(fake_error(message));
                     }
@@ -448,6 +471,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: ResumeSessionRequest, responder, cx| {
                     record_request(&resume_record, "session/resume", &request);
+                    if resume_sign_in.at("session/resume") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     if refuse_resume_once.as_deref().is_some_and(first_to_mark) {
                         return responder
                             .respond_with_error(fake_error("could not restore the conversation"));
@@ -508,6 +534,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: PromptRequest, responder, cx| {
                     record_request(&prompt_record, "session/prompt", &request);
+                    if prompt_sign_in.at("session/prompt") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     let _ = prompt_signals.send(Signal::Prompt);
                     let steps = turns
                         .lock()
@@ -710,6 +739,15 @@ fn record_request(record: &Mutex<Record>, method: &str, request: &impl Serialize
         .lock()
         .expect("script record")
         .push_request(json!({"method": method, "params": request}));
+}
+
+/// [`Script::wants_sign_in_at`].
+struct WantsSignIn(Option<String>);
+
+impl WantsSignIn {
+    fn at(&self, method: &str) -> bool {
+        self.0.as_deref() == Some(method)
+    }
 }
 
 fn fake_error(message: &str) -> Error {

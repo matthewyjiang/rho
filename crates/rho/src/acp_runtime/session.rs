@@ -4,6 +4,7 @@ use super::{
     adapters::{Adapter, ADAPTERS},
     driver::{self, DriverOutcome},
     policy::{AcpAgentPolicy, AcpProtocol},
+    sign_in::say_signed_out,
     transport::child_transport,
     turn::TurnClassification,
     v2::{self, Driven},
@@ -11,6 +12,7 @@ use super::{
 };
 use crate::{
     cli_runtime::{
+        after_compaction::AfterCompaction,
         agent_event::{render::EventRenderer, AgentEvent},
         parent_messages::{ParentMessage, ParentMessageInbox},
         read_log_from, read_log_tail,
@@ -88,26 +90,36 @@ fn prepare<P: AcpAgentPolicy>(request: &AcpSessionRequest, policy: &mut P) -> Re
 }
 
 /// The run's first prompt as the agent gets it: the overrides' preamble,
-/// which nothing records, then the prompt; and the background results it
-/// carries ahead of that, as a content block of their own, which show once
-/// it is sent. Takes the results from the overrides.
+/// which nothing records, then the prompt; and what it carries ahead of
+/// that, each a content block of its own, which shows once it is sent: the
+/// message owed after a compaction, and the background results, which it
+/// takes from the overrides.
 fn sent_prompt(request: &mut AcpSessionRequest) -> SentPrompt {
     let prompt = match &request.overrides.preamble {
         Some(preamble) => request.prompt.with_preamble(preamble),
         None => request.prompt.clone(),
     };
+    let owed = request
+        .overrides
+        .after_compaction
+        .as_mut()
+        .filter(|after| after.is_owed())
+        .map(AfterCompaction::message);
     SentPrompt {
         prompt,
-        results: request.overrides.prompt_results.take(),
+        carried: owed
+            .into_iter()
+            .chain(request.overrides.prompt_results.take())
+            .collect(),
     }
 }
 
-/// The run's first prompt ([`sent_prompt`]). Its results stay here until a
-/// prompt carries them, so an agent process that never prompted, as one
-/// that answered v1 to v2, leaves them for the next.
+/// The run's first prompt ([`sent_prompt`]). What it carries stays here until
+/// a prompt takes it, so an agent process that never prompted, as one
+/// that answered v1 to v2, leaves it for the next.
 struct SentPrompt {
     prompt: CliPrompt,
-    results: Option<ParentMessage>,
+    carried: Vec<ParentMessage>,
 }
 
 pub(super) async fn run_child<P: AcpAgentPolicy>(
@@ -129,6 +141,7 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
     };
     let log_path = policy.log_path(&request.output_file);
     let asked = policy.protocol();
+    let sign_in = policy.sign_in();
     // Shared with the connection after setup; callers keep no mutable
     // policy while the agent is running.
     let policy = Arc::new(Mutex::new(policy));
@@ -143,12 +156,30 @@ pub(super) async fn run_child<P: AcpAgentPolicy>(
         }),
     };
     let mut protocol = start_on(asked, &mut run);
-    loop {
-        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await?;
-        match after_process(protocol, driven, &mut run) {
-            ControlFlow::Break(outcome) => return outcome,
-            ControlFlow::Continue(next) => protocol = next,
+    let outcome = loop {
+        let driven = run_process(protocol, &policy, &mut run, &executable, &log_path).await;
+        match driven.map(|driven| after_process(protocol, driven, &mut run)) {
+            Ok(ControlFlow::Break(outcome)) => break outcome,
+            Ok(ControlFlow::Continue(next)) => protocol = next,
+            Err(error) => break Err(error),
         }
+    };
+    match sign_in {
+        Some(sign_in) => {
+            // A frozen executable runs only as its launch checked it.
+            let checkable = cached.then_some(&executable);
+            say_signed_out(
+                outcome,
+                sign_in,
+                checkable,
+                &request.cwd,
+                &request.environment,
+                &request.cancellation,
+                sink,
+            )
+            .await
+        }
+        None => outcome,
     }
 }
 
@@ -306,12 +337,14 @@ async fn drive<P: AcpAgentPolicy>(
         prompt: &prompt.prompt,
         cwd: &request.cwd,
         resume: request.overrides.resume.as_deref(),
+        added_dirs: &request.overrides.added_dirs,
         cancellation: &request.cancellation,
         inbox: &mut request.parent_messages,
         renderer,
         sink,
         person: request.overrides.person.as_ref(),
-        prompt_results: &mut prompt.results,
+        prompt_results: &mut prompt.carried,
+        after_compaction: request.overrides.after_compaction.as_mut(),
         background_work: request.overrides.background_work,
         runtime_children: request.overrides.runtime_children.clone(),
         adapter: *adapter,
@@ -410,6 +443,7 @@ pub(super) async fn settle(mut sink: StatusSink, outcome: Result<DriverOutcome, 
         (
             TurnClassification::Failure { .. }
             | TurnClassification::AgentFailed { .. }
+            | TurnClassification::SignedOut { .. }
             | TurnClassification::Invalid,
             detail,
         ) => {
@@ -435,6 +469,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
         Ok(()) => {
             let mut prompt = sent_prompt(&mut request);
             let asked = policy.protocol();
+            let sign_in = policy.sign_in();
             let policy = Arc::new(Mutex::new(policy));
             let mut run = Run {
                 request: &mut request,
@@ -444,7 +479,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                 adapter,
             };
             let mut protocol = start_on(asked, &mut run);
-            loop {
+            let outcome = loop {
                 let driven = match drive(protocol, connect(), &policy, &mut run).await {
                     Ok(driven) => driven,
                     Err(error) => break Err(error),
@@ -453,6 +488,21 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
                     ControlFlow::Break(outcome) => break outcome,
                     ControlFlow::Continue(next) => protocol = next,
                 }
+            };
+            match sign_in {
+                Some(sign_in) => {
+                    say_signed_out(
+                        outcome,
+                        sign_in,
+                        /*executable*/ None,
+                        &request.cwd,
+                        &request.environment,
+                        &request.cancellation,
+                        &mut sink,
+                    )
+                    .await
+                }
+                None => outcome,
             }
         }
         Err(error) => Err(error),

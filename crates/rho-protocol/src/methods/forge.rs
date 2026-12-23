@@ -458,6 +458,18 @@ pub enum ForgePullRequestAction {
         method: PullRequestMergeMethod,
         head_oid: String,
     },
+    /// Do the forge's own action `id`, one of
+    /// [`super::PullRequestDetail::custom_actions`], with `head_oid` when
+    /// it is `pinned`: then it is done only while the head is still that
+    /// commit, as a merge is. An `id` the forge does not offer, or one
+    /// sent to `gh`, which offers none, gets
+    /// [`crate::ErrorCode::InvalidParams`] or
+    /// [`crate::ErrorCode::HostCallFailed`] saying so.
+    Custom {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head_oid: Option<String>,
+    },
     /// An action a newer client names that this daemon does not know; it
     /// answers [`crate::ErrorCode::InvalidParams`].
     #[serde(other)]

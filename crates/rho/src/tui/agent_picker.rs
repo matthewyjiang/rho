@@ -116,7 +116,7 @@ pub(super) fn agent_picker(catalog: AgentCatalog, models: AgentModelView<'_>) ->
     UiPicker::view_agent("Loaded agents", items)
         .with_restore_status("loaded agents")
         .with_key_hints(super::PickerKeyHints {
-            row_delete: super::RowDeleteKeys::DeleteOnly,
+            row_delete: true,
             ..Default::default()
         })
         .with_layout(PickerLayout::Overlay)

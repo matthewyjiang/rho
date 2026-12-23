@@ -1,18 +1,21 @@
-//! The user's global instructions and prompt templates read and changed
-//! through the daemon's socket (`rho/instructions/file/*`,
-//! `rho/prompt_templates/*`), as a settings screen does. The rules for the
+//! The user's global instructions, prompt templates and per-model prompts
+//! read and changed through the daemon's socket (`rho/instructions/file/*`,
+//! `rho/prompt_templates/*`, `rho/model_prompts/*`), as a settings screen does. The rules for the
 //! files themselves are unit tested beside the daemon's `global_files`.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        InstructionsFileGet, InstructionsFileSet, Method, PromptTemplatesFileDelete,
-        PromptTemplatesFileSet, PromptTemplatesList,
+        InstructionsFileGet, InstructionsFileSet, Method, ModelPromptsFileDelete,
+        ModelPromptsFileSet, ModelPromptsList, PromptTemplatesFileDelete, PromptTemplatesFileSet,
+        PromptTemplatesList,
     },
     Client, ClientError, ErrorCode, InstructionsFileGetParams, InstructionsFileGetResponse,
-    InstructionsFileSetParams, PromptTemplate, PromptTemplateFile, PromptTemplateSource,
-    PromptTemplateStatus, PromptTemplatesFileDeleteParams, PromptTemplatesFileSetParams,
-    PromptTemplatesListParams, MAX_LINE_BYTES,
+    InstructionsFileSetParams, ModelPromptFile, ModelPromptMode, ModelPromptStatus,
+    ModelPromptsFileDeleteParams, ModelPromptsFileSetParams, ModelPromptsListParams,
+    PromptTemplate, PromptTemplateFile, PromptTemplateSource, PromptTemplateStatus,
+    PromptTemplatesFileDeleteParams, PromptTemplatesFileSetParams, PromptTemplatesListParams,
+    MAX_LINE_BYTES,
 };
 
 use super::sessions::Sandbox;
@@ -158,4 +161,74 @@ async fn a_client_manages_the_global_prompt_templates() {
         Err(ErrorCode::InternalError)
     );
     assert_eq!(instructions(&client).await.text, None);
+}
+
+// Covers: of two clients editing a per-model prompt at one revision one wins
+// and the other gets a conflict; an agent's connection may list and not
+// change; and a client repairs a broken file it lists, then deletes it.
+// Owner: daemon model prompts protocol.
+#[tokio::test]
+async fn a_client_manages_the_per_model_prompts() {
+    let sandbox = Sandbox::new();
+    let folder = sandbox.isolated.home.join(".rho").join("model-prompts");
+    let client = sandbox.start_daemon("fixed").await;
+    let other = sandbox.connect().await;
+    let agent = sandbox.connect_as_agent().await;
+    let set = |replaces, text: &str| {
+        ModelPromptsFileSetParams::new(
+            replaces,
+            "xai".to_owned(),
+            "grok-4.6".to_owned(),
+            ModelPromptMode::Append,
+            text.to_owned(),
+        )
+    };
+
+    std::fs::create_dir_all(&folder).unwrap();
+    let broken = "---\nprovider: xai\nmodel: grok-4.6\nmode: bad\n---\nbody\n";
+    std::fs::write(folder.join("mine.md"), broken).unwrap();
+    let listed = call::<ModelPromptsList>(&agent, ModelPromptsListParams::new())
+        .await
+        .unwrap();
+    assert_eq!(listed.directory, folder);
+    let [prompt] = &listed.prompts[..] else {
+        panic!("one prompt: {listed:?}");
+    };
+    assert!(matches!(prompt.status, ModelPromptStatus::Invalid { .. }));
+    let read = ModelPromptFile::new(prompt.file.clone(), prompt.revision.clone());
+    let delete =
+        |read: ModelPromptFile| ModelPromptsFileDeleteParams::new(read.file, read.revision);
+    assert_eq!(
+        (
+            call::<ModelPromptsFileSet>(&agent, set(Some(read.clone()), "x")).await,
+            call::<ModelPromptsFileDelete>(&agent, delete(read.clone())).await,
+        ),
+        (
+            Err(ErrorCode::CapabilityRequired),
+            Err(ErrorCode::CapabilityRequired)
+        )
+    );
+
+    let (one, two) = tokio::join!(
+        call::<ModelPromptsFileSet>(&client, set(Some(read.clone()), "one")),
+        call::<ModelPromptsFileSet>(&other, set(Some(read.clone()), "two")),
+    );
+    let (saved, text) = match (one, two) {
+        (Ok(saved), Err(ErrorCode::ConfigConflict)) => (saved, "one"),
+        (Err(ErrorCode::ConfigConflict), Ok(saved)) => (saved, "two"),
+        both => panic!("one save wins and the other conflicts: {both:?}"),
+    };
+    let listed = call::<ModelPromptsList>(&client, ModelPromptsListParams::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        (&listed.prompts[0].text, &listed.prompts[0].status),
+        (&Some(text.to_owned()), &ModelPromptStatus::Used)
+    );
+
+    let saved = ModelPromptFile::new(saved.file, saved.revision);
+    call::<ModelPromptsFileDelete>(&client, delete(saved))
+        .await
+        .unwrap();
+    assert!(!folder.join("mine.md").exists());
 }

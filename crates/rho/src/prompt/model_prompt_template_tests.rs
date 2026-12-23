@@ -150,7 +150,7 @@ fn cached_render_and_explicit_reload_have_distinct_file_lifetimes() {
         &reloaded.model_prompt.as_ref().unwrap().sha256,
         &original.model_prompt.as_ref().unwrap().sha256
     );
-    std::fs::write(&path, "invalid frontmatter").unwrap();
+    std::fs::write(&path, "---\nprovider: test\nmodel: model\n---\n").unwrap();
     assert!(template.build(&running).is_err());
     // Failed validation must not leak into hydration.
     let after_failure = template.render(&running, original.model_prompt.as_ref());

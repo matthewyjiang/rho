@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.9.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.8.0...rho-sdk-v6.9.0) (2026-12-23)
+
+
+### Features
+
+* **sessions:** let rho's agents on Claude Code report, ask and lead ([#2642](https://github.com/matthewyjiang/rho/issues/2642)) ([d3971b4](https://github.com/matthewyjiang/rho/commit/d3971b4b5e2bf5333df1f55d49e1342d168eb67e))
+
 ## [6.8.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.7.0...rho-sdk-v6.8.0) (2026-12-22)
 
 

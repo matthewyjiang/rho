@@ -86,6 +86,12 @@ pub(crate) fn without_verbatim_unc(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Whether a path with this name, of an entry some other system made, opens
+/// another entry here: Windows drops the dots and spaces a name ends in.
+pub(crate) fn opens_another_entry(name: &OsStr) -> bool {
+    cfg!(windows) && name.to_string_lossy().ends_with(['.', ' '])
+}
+
 /// Whether Windows takes `name` as written in a plain path: it is no DOS
 /// device name, with or without an extension, and ends in neither a dot nor
 /// a space.

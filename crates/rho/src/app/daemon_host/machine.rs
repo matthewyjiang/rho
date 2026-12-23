@@ -3,7 +3,8 @@
 //! logged with the connection and client that made it, since host calls
 //! read the user's files and environment outside any session's approvals.
 //! Updating rho there is `machine_update.rs`'s, and installing a runtime's
-//! program `runtime_installs.rs`'s.
+//! program `runtime_installs.rs`'s. Asking whether its agent is signed in
+//! is `runtime_sign_in.rs`'s, and signing it in `runtime_logins.rs`'s.
 
 use std::{
     future::Future,
@@ -13,21 +14,26 @@ use std::{
 use rho_protocol::{
     methods::{
         HostStreamId, DAEMON_RESTART, DAEMON_UPDATE, DAEMON_UPDATE_CHECK, DAEMON_UPDATE_RESULT,
-        HOST_INFO, RUNTIME_INSTALL,
+        HOST_INFO, RUNTIME_INSTALL, RUNTIME_LOGIN, RUNTIME_LOGIN_CODE, RUNTIME_SIGN_IN_STATUS,
     },
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, RpcError, RuntimeInstallParams, RuntimeInstallResponse, ShellService,
+    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
+    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, WorktreeDeleteParams,
+    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
     devices::Devices,
+    logins::Logins,
     machine_forge::Web,
     machine_shell::Shells,
     machine_update::{self, Daemon, RhoInstall, Updates},
     mesh::Mesh,
     runtime_installs::{LoginEnvironment, RuntimeInstalls},
+    runtime_logins, runtime_sign_in,
     sessions::session_environment,
 };
 use crate::{
@@ -56,6 +62,8 @@ pub(super) struct Machine {
     updates: Updates,
     /// Answers `rho/runtime/install`.
     runtime_installs: std::sync::Arc<RuntimeInstalls>,
+    /// Runs `rho/runtime/login`.
+    logins: std::sync::Arc<Logins>,
     /// The shells `rho/host/shell/*` runs, by connection.
     shells: Shells,
     /// Answers `rho/device/*`, knowing the bridge devices connected now.
@@ -82,6 +90,12 @@ impl Machine {
             runtime_installs: installs,
             ..self
         }
+    }
+
+    /// The machine, whose `rho/runtime/login` takes its place among
+    /// `logins`, the daemon's.
+    pub(super) fn with_logins(self, logins: std::sync::Arc<Logins>) -> Self {
+        Self { logins, ..self }
     }
 
     /// The machine of the daemon `this_machine`, which its links name,
@@ -168,6 +182,8 @@ impl Machine {
                 rho_home,
                 daemon.shutdown.clone(),
             )),
+            // Its own too.
+            logins: std::sync::Arc::new(Logins::new(daemon.shutdown.clone())),
             updates: Updates::new(RhoInstall, daemon),
             shells: Shells::default(),
             // Off; the daemon's machine hands over its push.
@@ -244,6 +260,23 @@ impl Machine {
         self.sessions
             .upgrade()
             .ok_or_else(|| RpcError::new(ErrorCode::DaemonStopping, "daemon stopping"))
+    }
+}
+
+impl rho_protocol::WorktreeService for Machine {
+    async fn list(&self, params: WorktreeListParams) -> Result<WorktreeListResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let folders = sessions.list_worktree_folders(params.measure).await?;
+        Ok(WorktreeListResponse::new(folders))
+    }
+
+    async fn delete(
+        &self,
+        params: WorktreeDeleteParams,
+    ) -> Result<WorktreeDeleteResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let results = sessions.delete_worktree_folders(params.worktrees).await?;
+        Ok(WorktreeDeleteResponse::new(results))
     }
 }
 
@@ -352,7 +385,7 @@ impl HostService for Machine {
         caller: Caller,
         params: RuntimeInstallParams,
     ) -> Result<RuntimeInstallResponse, RpcError> {
-        log_call(&caller, RUNTIME_INSTALL, []);
+        log_runtime_call(&caller, RUNTIME_INSTALL, params.runtime);
         RuntimeInstalls::check(params.runtime)?;
         // npm runs as in a login there, as an update's installer does.
         let (environment, origin) = self
@@ -382,6 +415,35 @@ impl HostService for Machine {
             })
             .await?;
         Ok(RuntimeInstallResponse::default())
+    }
+
+    /// Runs the agent's own sign-in in the environment `params` carries,
+    /// not the login's, since it is where that client's sessions look.
+    async fn login_runtime(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginParams,
+    ) -> Result<(RuntimeLoginResponse, LoginStream), RpcError> {
+        log_runtime_call(&caller, RUNTIME_LOGIN, params.runtime);
+        runtime_logins::start(&self.logins, params).await
+    }
+
+    async fn runtime_login_code(
+        &self,
+        caller: Caller,
+        params: RuntimeLoginCodeParams,
+    ) -> Result<RuntimeLoginCodeResponse, RpcError> {
+        log_call(&caller, RUNTIME_LOGIN_CODE, []);
+        runtime_logins::hand_code(&self.logins, params)
+    }
+
+    async fn runtime_sign_in_status(
+        &self,
+        caller: Caller,
+        params: RuntimeSignInStatusParams,
+    ) -> Result<RuntimeSignInStatusResponse, RpcError> {
+        log_runtime_call(&caller, RUNTIME_SIGN_IN_STATUS, params.runtime);
+        runtime_sign_in::status(params).await
     }
 
     /// Answered in `machine_fs/`.
@@ -428,6 +490,10 @@ impl HostService for Machine {
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
         &super::mcp_status::McpStatus
     }
+
+    fn worktrees(&self) -> &impl rho_protocol::WorktreeService {
+        self
+    }
 }
 
 /// Logs a host call: which, who made it, and the `paths` it names, if
@@ -447,6 +513,18 @@ pub(super) fn log_call<'a>(
         client_version = ?caller.client.version,
         method,
         paths,
+        "host call"
+    );
+}
+
+/// Logs a host call about `runtime`'s agent, as [`log_call`] does.
+pub(super) fn log_runtime_call(caller: &Caller, method: &str, runtime: rho_protocol::AgentRuntime) {
+    tracing::info!(
+        connection = ?caller.connection,
+        client = ?caller.client.name,
+        client_version = ?caller.client.version,
+        method,
+        ?runtime,
         "host call"
     );
 }

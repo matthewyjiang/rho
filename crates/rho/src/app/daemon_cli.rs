@@ -429,6 +429,8 @@ async fn run_foreground(
         store_environment,
         crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
     ));
+    // Connections made meanwhile wait: serving starts after.
+    host.recover_worktree_deletes().await;
     // Not awaited: a credential store that waits, as a keychain asking to
     // trust a new binary does, must not hold the daemon's start. Until it
     // reads, hellos don't name push.

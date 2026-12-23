@@ -2,11 +2,14 @@
 //! of the format that no type holds. An error says what is wrong with the
 //! answer, for the person who wrote the adapter.
 
+use std::collections::HashSet;
+
 use rho_protocol::{
     forge_adapter::{self as format, ActionKind, Description, OptionalVerb, OrLater},
     methods::PullRequestActionKind,
 };
 
+use super::{custom, links::Links};
 use crate::app::pull_requests::model::{
     ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
     PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
@@ -29,10 +32,20 @@ pub(crate) struct Offers {
     /// Without `merge` when there is no `detail`, which says how a
     /// repository lets one merge.
     pub(crate) actions: Vec<PullRequestActionKind>,
+    /// Its custom actions, each id once. `actions` holds `custom` when
+    /// there are any.
+    pub(crate) custom: Vec<format::CustomAction>,
+    /// The groups of `custom`, each id once.
+    pub(crate) groups: Vec<format::CustomGroup>,
+    /// The references `resolve` is asked about: none without that verb.
+    pub(crate) links: Links,
 }
 
-impl From<Description> for Offers {
-    fn from(description: Description) -> Self {
+impl TryFrom<Description> for Offers {
+    /// Why its `reference_pattern` is wrong.
+    type Error = String;
+
+    fn try_from(description: Description) -> Result<Self, String> {
         let has = |verb| description.verbs.contains(&OrLater::Known(verb));
         let detail = has(OptionalVerb::Detail);
         let kinds = [
@@ -41,24 +54,61 @@ impl From<Description> for Offers {
             (ActionKind::Draft, PullRequestActionKind::Draft),
             (ActionKind::Merge, PullRequestActionKind::Merge),
         ];
-        let actions = kinds
+        let mut actions: Vec<_> = kinds
             .into_iter()
             .filter(|(kind, _)| description.actions.contains(&OrLater::Known(*kind)))
             .filter(|(kind, _)| detail || *kind != ActionKind::Merge)
             .map(|(_, action)| action)
             .collect();
-        Self {
+        let mut custom = description.custom_actions;
+        let mut seen = HashSet::new();
+        custom.retain(|action| seen.insert(action.id.clone()));
+        if !custom.is_empty() {
+            actions.push(PullRequestActionKind::Custom);
+        }
+        let mut groups = description.groups;
+        let mut seen = HashSet::new();
+        groups.retain(|group| seen.insert(group.id.clone()));
+        let links = Links::read(
+            description.link_hosts,
+            description.reference_pattern.as_deref(),
+        )?;
+        Ok(Self {
             detail,
             status: has(OptionalVerb::Status),
             actions,
+            custom,
+            groups,
+            links: if has(OptionalVerb::Resolve) {
+                links
+            } else {
+                Links::default()
+            },
             name: description.name,
-        }
+        })
     }
 }
 
 impl Offers {
     pub(crate) fn merges(&self) -> bool {
         self.actions.contains(&PullRequestActionKind::Merge)
+    }
+
+    /// Whether it can merge a pull request in `state`.
+    pub(crate) fn merges_in(&self, state: PrState) -> bool {
+        self.merges() && matches!(state, PrState::Open | PrState::Draft)
+    }
+
+    /// Whether the head of a pull request in `state` must be known: to
+    /// merge it, or to do a pinned custom action offered for it.
+    fn pins(&self, state: PrState) -> bool {
+        let mut pinned = self.custom.iter().filter(|action| action.pinned);
+        self.merges_in(state) || pinned.any(|action| custom::allows(action, state))
+    }
+
+    /// The custom action `id`, if it offers one.
+    pub(crate) fn custom(&self, id: &str) -> Option<&format::CustomAction> {
+        self.custom.iter().find(|action| action.id.as_str() == id)
     }
 }
 
@@ -100,12 +150,11 @@ pub(crate) fn summary(
         format::PullRequestState::Closed => PrState::Closed,
         _ => return Err("`state`: rho doesn't know that state".to_owned()),
     };
-    let open = matches!(state, PrState::Open | PrState::Draft);
-    if open && offers.merges() && answer.head_oid.is_none() {
-        return Err(
-            "`head_oid`: missing, and an adapter that can merge gives it for every open pull request"
-                .to_owned(),
-        );
+    if offers.pins(state) && answer.head_oid.is_none() {
+        return Err(format!(
+            "`head_oid`: missing, and the adapter can merge a pull request that is {}, or offers a pinned action for it",
+            state.word()
+        ));
     }
     Ok(PrSummary {
         id,
@@ -119,6 +168,22 @@ pub(crate) fn summary(
         },
         opened_at: answer.opened_at.map(|at| at.unix_seconds()),
         merged_at: answer.merged_at.map(|at| at.unix_seconds()),
+    })
+}
+
+/// The pull request on `host` that `resolve` named.
+pub(crate) fn resolved(host: &str, answer: format::Resolved) -> Result<PrId, String> {
+    let format::Resolved { repo, number, .. } = answer;
+    if repo.owner.is_empty() || repo.name.is_empty() || number == 0 {
+        return Err("it names no repository and number of a pull request".to_owned());
+    }
+    Ok(PrId {
+        repo: RepoId {
+            host: host.to_owned(),
+            owner: repo.owner,
+            name: repo.name,
+        },
+        number,
     })
 }
 
@@ -136,7 +201,9 @@ fn rollup(rollup: Option<format::Rollup>) -> Rollup {
 /// has no `detail`.
 pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
     let checks = Checks::new(Vec::new(), None, &summary);
+    let custom = custom::offered(offers, summary.state, &[], Vec::new());
     PrDetail {
+        custom,
         summary,
         author: String::new(),
         head: String::new(),
@@ -169,11 +236,18 @@ pub(crate) fn detail(
     offers: &Offers,
 ) -> Result<PrDetail, String> {
     let summary = summary(About::This(pr), answer.summary, offers)?;
+    let custom = custom::offered(
+        offers,
+        summary.state,
+        &answer.custom_actions,
+        answer.scheduled,
+    );
     let checks = answer.checks.into_iter().map(check).collect();
     let checks = Checks::new(checks, answer.checks_total, &summary);
     let page = summary.url.clone();
     let post = |answer| post(answer, &page);
     Ok(PrDetail {
+        custom,
         author: answer.author.unwrap_or_default(),
         head: answer.head.unwrap_or_default(),
         base: answer.base.unwrap_or_default(),

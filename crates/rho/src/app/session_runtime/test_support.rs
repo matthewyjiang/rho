@@ -378,7 +378,6 @@ impl SessionRuntime {
             host_mcp: Default::default(),
             added_dirs: Default::default(),
             permission,
-            reopen_notice: None,
             credentials: SessionCredentials::Scripted,
             providers,
         })

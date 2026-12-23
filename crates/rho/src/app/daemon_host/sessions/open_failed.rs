@@ -3,14 +3,16 @@
 use rho_protocol::{ErrorCode, RpcError};
 
 use crate::{
-    agent::AgentRuntime,
+    agent::{AgentRuntime, CannotRun, CannotRunOn},
     app::{agent_binding::ExternalAgent, session_runtime::CredentialFailure},
     permission::PermissionMode,
 };
 
 /// The error for a session the daemon could not open: `ModelRequired` when
 /// it needed the conversation model and nobody has chosen one,
-/// `InvalidParams` for a [`rho_protocol::SessionSetup::model`] it cannot run,
+/// `InvalidParams` for a [`rho_protocol::SessionSetup::model`] it cannot run
+/// or an agent its runtime can't, `AgentNotForSessions` for one only the
+/// `agent` tool runs,
 /// `PermissionModeUnsupported` for a mode its runtime does not take,
 /// `SignInRequired` when signing in can fix it, in Rho's words with the
 /// full cause only in the daemon's log, else `SessionOpenFailed`.
@@ -35,14 +37,15 @@ pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
             format!("could not open session: {refused}"),
         );
     }
-    if let Some(refused) = error.downcast_ref::<NotForSessions>() {
-        let data =
-            rho_protocol::AgentNotForSessions::new(refused.agent.clone(), refused.runtime.into());
-        return RpcError::new(
-            ErrorCode::AgentNotForSessions,
-            format!("could not open session: {refused}"),
-        )
-        .with_data(serde_json::to_value(data).expect("an agent refusal serializes"));
+    // Says itself what could not open.
+    if let Some(refused) = error.downcast_ref::<CannotRunOn>() {
+        let message = refused.to_string();
+        let CannotRun::NotForSessions(own) = refused.why else {
+            return RpcError::new(ErrorCode::InvalidParams, message);
+        };
+        let data = rho_protocol::AgentNotForSessions::new(refused.agent.to_string(), own.into());
+        return RpcError::new(ErrorCode::AgentNotForSessions, message)
+            .with_data(serde_json::to_value(data).expect("an agent refusal serializes"));
     }
     match CredentialFailure::find(&error) {
         Some(failure) => {
@@ -57,20 +60,6 @@ pub(super) fn open_failed(error: anyhow::Error) -> RpcError {
             format!("could not open session: {error:#}"),
         ),
     }
-}
-
-/// A session asked to run as `agent`, a definition on another runtime than
-/// rho's: only that runtime's built-in agent runs a session on it, which
-/// `rho/session/new`'s `runtime` picks. Such an agent runs through the
-/// `agent` tool.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "agent '{agent}' runs on {}, which runs a session only as its built-in agent; open the session on that runtime instead",
-    runtime.as_str()
-)]
-pub(super) struct NotForSessions {
-    pub(super) agent: String,
-    pub(super) runtime: AgentRuntime,
 }
 
 /// A new session's permission mode, the one its client asked for or else

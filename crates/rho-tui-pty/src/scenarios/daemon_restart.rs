@@ -5,8 +5,10 @@
 use anyhow::{ensure, Result};
 
 use super::{
+    assert_helpers::wait_for_turn_completion_after,
     daemon_config::{close_config, open_category},
     daemon_resume::write_daemon_config,
+    model_prompts::{APPENDED, REPLACEMENT},
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
 use crate::{
@@ -35,13 +37,16 @@ const IDLE_COMPOSER: &str = "Type a message";
 // registers and reads its settings again; a TUI whose session had saved nothing yet,
 // which the restarted daemon cannot reopen, goes on in a new session that
 // keeps the settings the person changed, and one whose first prompt had not
-// opened it yet opens it in the restarted daemon with them.
+// opened it yet opens it in the restarted daemon with them. That new session
+// keeps the person's model when only the config's model has a broken prompt
+// file, and says so when the kept model's file is the broken one.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
     write_daemon_config(&home)?;
     let plan = RhoLaunchPlan::matrix(&runner.binary, &home, DEFAULT_SIZE)
-        .with_env("OPENAI_API_KEY", "sk-test-matrix");
+        .with_env("OPENAI_API_KEY", "sk-test-matrix")
+        .with_env("XAI_API_KEY", "sk-test-matrix");
     let spawn = || -> Result<PtyHarness> {
         let mut harness = PtyHarness::spawn_named(&plan, SCENARIO.id)?;
         harness.enable_timing(runner.record_timing);
@@ -147,6 +152,54 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             !screen.contains("could not"),
             "the TUI showed an error across the restart:\n{screen}"
         );
+        let code = harness.quit_with_exit_command()?;
+        ensure!(code == 0, "the TUI exited with code {code}");
+
+        harness = spawn()?;
+        harness.set_phase("restart_unsaved_with_a_broken_prompt_file");
+        harness.wait_for_text("gpt-5.5", STARTUP)?;
+        harness.submit_text("/model xai/grok-4.6")?;
+        harness.wait_for_text("model switched to xai/grok-4.6", SETTLE)?;
+        harness.submit_text("/context")?;
+        harness.wait_for_text("System prompt", SETTLE)?;
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        APPENDED.write_broken(&home.home)?;
+        restart()?;
+        harness.wait_for_text("(new session)", STREAM)?;
+        let screen = harness.screen().contents();
+        ensure!(
+            screen.contains("grok-4.6") && !screen.contains("could not"),
+            "the new session lost its model to the config's model's file:\n{screen}"
+        );
+        APPENDED.write(&home.home)?;
+        REPLACEMENT.write_broken(&home.home)?;
+        restart()?;
+        harness.wait_for_text("could not keep xai/grok-4.6", STREAM)?;
+        let code = harness.quit_with_exit_command()?;
+        ensure!(code == 0, "the TUI exited with code {code}");
+
+        // One `/new` carried its model to opened on it, not on the config's.
+        REPLACEMENT.write(&home.home)?;
+        harness = spawn()?;
+        harness.set_phase("restart_unsaved_on_a_carried_model");
+        harness.wait_for_text("gpt-5.5", STARTUP)?;
+        harness.submit_text("/model xai/grok-4.6")?;
+        harness.wait_for_text("model switched to xai/grok-4.6", SETTLE)?;
+        harness.submit_text("run on the picked model")?;
+        // A running turn refuses `/new`, whose palette row also says "new session".
+        let reply = "fixture response: run on the picked model";
+        harness.wait_for_text(reply, STREAM)?;
+        wait_for_turn_completion_after(&mut harness, reply)?;
+        harness.submit_text("/new")?;
+        harness.wait_for_text_gone(reply, SETTLE)?;
+        harness.submit_text("/context")?;
+        harness.wait_for_text("System prompt", SETTLE)?;
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        REPLACEMENT.write_broken(&home.home)?;
+        restart()?;
+        harness.wait_for_text("could not keep xai/grok-4.6", STREAM)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the TUI exited with code {code}");
         Ok(())

@@ -84,6 +84,7 @@ pub(crate) enum DoctorCheckId {
     Rtk,
     Herdr,
     ConfigPath,
+    ModelPrompts,
     SessionRoot,
     ClipboardText,
     ClipboardImage,
@@ -112,9 +113,11 @@ impl DoctorCheckId {
             | Self::Kiro
             | Self::Rtk
             | Self::Herdr => DoctorSectionId::Runtimes,
-            Self::ConfigPath | Self::SessionRoot | Self::ClipboardText | Self::ClipboardImage => {
-                DoctorSectionId::Workspace
-            }
+            Self::ConfigPath
+            | Self::ModelPrompts
+            | Self::SessionRoot
+            | Self::ClipboardText
+            | Self::ClipboardImage => DoctorSectionId::Workspace,
             Self::Mcp | Self::Plugins => DoctorSectionId::Extensions,
             Self::DaemonProcess
             | Self::DaemonSocket

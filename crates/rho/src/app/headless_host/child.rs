@@ -28,6 +28,7 @@ use crate::{
         shutdown_signal::ShutdownSignals,
         subagent_messaging::{NoticePoster, SteeringSlot, CHILD_COMMUNICATION_CONTRACT},
         subagent_pool::ChildEventSender,
+        tools_prompt::ModelSettles,
     },
     session::SessionPersistence,
     subagent::RunStatus,
@@ -278,7 +279,14 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         // as the launch agent.
         let mut runtime = match saved {
             None => {
-                SessionRuntime::open_new(opening, id, persistence, /*started_by*/ None).await?
+                SessionRuntime::open_new(
+                    opening,
+                    id,
+                    persistence,
+                    /*started_by*/ None,
+                    ModelSettles::AtOpen,
+                )
+                .await?
             }
             Some(stored) => SessionRuntime::open_saved(opening, stored).await?,
         };

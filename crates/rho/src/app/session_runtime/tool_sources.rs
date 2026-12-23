@@ -166,11 +166,12 @@ impl SessionRuntime {
             );
             let running = PromptModel::from_sdk_identity(&self.built.provider.identity());
             let built = template.render(&running, self.built.prompt.loaded.as_ref());
-            self.built.prompt.adopt(
-                crate::app::active_prompt::ActivePrompt::from_prepared(built),
-                &self.built.diagnostics,
-                self.built.tools.advisor(),
-            );
+            let mut next = crate::app::active_prompt::ActivePrompt::from_prepared(built);
+            // The model stays, and so does any problem with its file.
+            next.refused = self.built.prompt.refused.clone();
+            self.built
+                .prompt
+                .adopt(next, &self.built.diagnostics, self.built.tools.advisor());
             if let SystemPrompt::Custom(text) = &self.built.prompt.system {
                 replace_system_prompt(&self.built.session, text)?;
             }

@@ -89,7 +89,7 @@ fn set_compact_threshold(harness: &mut PtyHarness) -> Result<()> {
     }
     harness.type_into_field("101")?;
     harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text("must be at most 100; got 101", SETTLE)?;
+    harness.wait_for_text("must be at most 100 (code", SETTLE)?;
     close_config(harness)
 }
 

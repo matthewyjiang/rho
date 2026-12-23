@@ -260,9 +260,24 @@ impl TurnTask {
         // Declared after the lock, so even a panic records the end (see
         // `DaemonView`'s drop) before the lock is released.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message);
-        // What started the turn, for a Rho runtime's, which its end marks
-        // the session by (see `marks::turn_ended`).
-        let mut origin: Option<marks::TurnOrigin> = None;
+        // What started the turn, which its end marks the session by (see
+        // `marks::turn_ended`); none for one the stop ends before it runs.
+        // Read before the prompt saves anything, which moves the session's
+        // `updated_at`.
+        let origin = runtime
+            .as_ref()
+            .filter(|_| !stopping.is_cancelled())
+            .map(|engine| {
+                let marked = marks::Marked::of(engine);
+                match &input {
+                    TurnInput::Prompt { sender, .. } => {
+                        marks::TurnOrigin::prompt(&session, marked, *sender, prompted_at)
+                    }
+                    TurnInput::Daemon(_) => {
+                        marks::TurnOrigin::daemon(&session, marked, prompted_at)
+                    }
+                }
+            });
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
             // The daemon began stopping while the turn waited for the
@@ -310,7 +325,7 @@ impl TurnTask {
                     };
                     // Its agent makes its own model requests, so it lends
                     // its slot only while the agent waits on the served
-                    // tools alone.
+                    // tools or a person alone.
                     let lending = Lending::WhileAgentBlocked;
                     let run = slot.run_budgeted(&session, lending, Box::pin(run));
                     tokio::pin!(run);
@@ -329,16 +344,6 @@ impl TurnTask {
                 within_limit(&session, limit, &cancel, turn).await
             }
             Some(Engine::Rho(runtime)) => {
-                // Before the prompt saves anything, which moves the
-                // session's `updated_at`.
-                origin = Some(match &input {
-                    TurnInput::Prompt { sender, .. } => {
-                        marks::TurnOrigin::prompt(&session, runtime, *sender, prompted_at)
-                    }
-                    TurnInput::Daemon(_) => {
-                        marks::TurnOrigin::daemon(&session, runtime, prompted_at)
-                    }
-                });
                 let (fresh, wake_prompt) = match &input {
                     TurnInput::Prompt {
                         admitted, input, ..
@@ -439,22 +444,23 @@ impl TurnTask {
         // After the turn's last save, so the mark is not before it, and
         // before its end is told.
         let settle = match (origin, &*runtime) {
-            (Some(origin), Some(Engine::Rho(runtime))) => {
+            (Some(origin), Some(engine)) => {
                 let close = marks::TurnClose {
                     end: &end,
                     outcome: outcome.as_ref(),
                     began: view.began_by(&end),
                 };
-                marks::turn_ended(&session, runtime, origin, &close)
+                marks::turn_ended(&session, marks::Marked::of(engine), origin, &close)
             }
             _ => None,
         };
         view.end(outcome, end);
         // Its forge lookup delays no client's news of the end; still under
         // the runtime's lock, so the next prompt's turn starts after it.
-        if let (Some(settle), Some(Engine::Rho(runtime))) = (settle, &*runtime) {
+        if let (Some(settle), Some(engine)) = (settle, &*runtime) {
+            let marked = marks::Marked::of(engine);
             tokio::select! {
-                () = settle.settle(&session, runtime, &pull_requests) => {}
+                () = settle.settle(&session, marked, &pull_requests) => {}
                 () = stopping.cancelled() => {}
             }
         }

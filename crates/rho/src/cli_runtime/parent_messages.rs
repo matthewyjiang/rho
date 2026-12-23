@@ -232,12 +232,24 @@ impl ParentMessageHandle {
 pub(crate) struct ParentMessageInbox {
     gate: Arc<Mutex<Option<mpsc::Sender<ParentMessage>>>>,
     receiver: mpsc::Receiver<ParentMessage>,
+    /// The run's own message, which goes ahead of the queue and takes no
+    /// place in it, so a full queue never keeps it out.
+    first: Option<ParentMessage>,
 }
 
 impl ParentMessageInbox {
     /// Reject later sends; bodies already queued remain drainable through recv.
     pub(crate) fn seal(&self) {
         *self.gate.lock().expect("parent message gate") = None;
+    }
+
+    /// Puts the run's own `message` ahead of the queued ones, in place of
+    /// one still waiting there, for a turn in flight to take
+    /// ([`Self::recv`]). One still waiting as the turn ends starts no turn
+    /// ([`Self::take_next_or_close`]), whose reply would replace the run's
+    /// answer; one the agent refused goes as the next turn, as any does.
+    pub(crate) fn put_first(&mut self, message: ParentMessage) {
+        self.first = Some(message);
     }
 
     /// The next queued message, or close the port when none is queued.
@@ -261,6 +273,9 @@ impl ParentMessageInbox {
     /// The next message, once one is queued; a steer its person withdrew
     /// is skipped.
     pub(crate) async fn recv(&mut self) -> Option<ParentMessage> {
+        if let Some(first) = self.first.take() {
+            return Some(first);
+        }
         loop {
             let message = self.receiver.recv().await?;
             if message.take() {
@@ -351,7 +366,11 @@ pub(crate) fn message_channel() -> (ParentMessageHandle, ParentMessageInbox) {
         ParentMessageHandle {
             gate: Arc::clone(&gate),
         },
-        ParentMessageInbox { gate, receiver },
+        ParentMessageInbox {
+            gate,
+            receiver,
+            first: None,
+        },
     )
 }
 

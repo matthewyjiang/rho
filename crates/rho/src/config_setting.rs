@@ -14,7 +14,7 @@ use rho_protocol::{
 };
 use toml_edit::{Item, Value};
 
-use super::document::{shown, ConfigDocument};
+use super::document::ConfigDocument;
 
 #[path = "config_setting_model.rs"]
 mod model;
@@ -210,6 +210,11 @@ impl<S: Default + 'static, T: SettingType> AnySetting<S> for Setting<S, T> {
 }
 
 /// A problem found while loading a settings file, by key when it has one.
+///
+/// It reaches logs, clients and saved conversations, so `message` says what
+/// the file should hold and where it does not, never what it holds: a value
+/// may be a secret. The names of settings, and those a person gave a table,
+/// are fine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConfigError {
     pub(crate) key: Option<String>,
@@ -233,6 +238,8 @@ impl ConfigError {
     }
 }
 
+impl std::error::Error for ConfigError {}
+
 impl fmt::Display for ConfigError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.key {
@@ -251,7 +258,8 @@ pub(crate) fn load_settings<S>(
 ) {
     for setting in settings {
         if let Err(message) = setting.load(doc, store) {
-            errors.push(ConfigError::at(setting.key(), message));
+            let path = setting.key().split('.').collect::<Vec<_>>();
+            errors.push(ConfigError::at(setting.key(), doc.placed(&path, message)));
         }
     }
 }
@@ -281,9 +289,10 @@ pub(crate) fn unknown_keys<S>(
             !tables.iter().any(|table| path_starts_with(path, table))
                 && !settings.iter().any(|setting| setting.owns(path))
         })
-        .map(|path| ConfigError {
-            key: None,
-            message: format!("unknown key `{}`", path.join(".")),
+        .map(|path| {
+            let name = format!("unknown key `{}`", path.join("."));
+            let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+            ConfigError::unkeyed(doc.placed_name(&path, name))
         })
         .collect()
 }
@@ -331,12 +340,12 @@ fn integer_in(value: &SettingValue, spec: &IntegerSpec) -> Result<u64, String> {
         return takes("a whole number");
     };
     if *number < spec.min {
-        return Err(format!("must be at least {}; got {number}", spec.min));
+        return Err(format!("must be at least {}", spec.min));
     }
     // The file stores integers as i64.
     let max = spec.max.unwrap_or(i64::MAX as u64);
     if *number > max {
-        return Err(format!("must be at most {max}; got {number}"));
+        return Err(format!("must be at most {max}"));
     }
     Ok(*number)
 }
@@ -370,7 +379,7 @@ fn read_string(doc: &ConfigDocument, key: &str) -> Result<Option<String>, String
             value
                 .as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| format!("must be a string; got {}", shown(value)))
+                .ok_or_else(|| "must be a string".to_owned())
         })
         .transpose()
 }
@@ -384,15 +393,15 @@ fn read_integer(
         return Ok(None);
     };
     let Some(number) = value.as_integer() else {
-        return Err(format!("must be a whole number; got {}", shown(value)));
+        return Err("must be a whole number".into());
     };
-    let too_small = || format!("must be at least {}; got {number}", spec.min);
+    let too_small = || format!("must be at least {}", spec.min);
     let number_u64 = u64::try_from(number).map_err(|_| too_small())?;
     if number_u64 < spec.min {
         return Err(too_small());
     }
     if let Some(max) = spec.max.filter(|max| number_u64 > *max) {
-        return Err(format!("must be at most {max}; got {number}"));
+        return Err(format!("must be at most {max}"));
     }
     Ok(Some(number_u64))
 }
@@ -413,7 +422,7 @@ impl SettingType for bool {
             .map(|value| {
                 value
                     .as_bool()
-                    .ok_or_else(|| format!("must be true or false; got {}", shown(value)))
+                    .ok_or_else(|| "must be true or false".to_owned())
             })
             .transpose()
     }
@@ -491,10 +500,7 @@ impl SettingType for Option<NonZeroUsize> {
             return Ok(Some(None));
         }
         if !value.is_integer() {
-            return Err(format!(
-                "must be {COUNT_OR_UNLIMITED}; got {}",
-                shown(value)
-            ));
+            return Err(format!("must be {COUNT_OR_UNLIMITED}"));
         }
         read_integer(doc, key, spec)?
             .map(|number| count(number).map(Some))
@@ -530,7 +536,7 @@ fn count(number: u64) -> Result<NonZeroUsize, String> {
     usize::try_from(number)
         .ok()
         .and_then(NonZeroUsize::new)
-        .ok_or_else(|| format!("must be at least 1; got {number}"))
+        .ok_or_else(|| "must be at least 1".to_owned())
 }
 
 fn integer_kind(spec: &IntegerSpec) -> SettingKind {
@@ -623,7 +629,7 @@ fn read_choice<T: Choice>(doc: &ConfigDocument, key: &str) -> Result<Option<T>, 
                 .map(|choice| choice.choice_value())
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("must be one of {expected}; got {}", shown(value))
+            format!("must be one of {expected}")
         })
 }
 
@@ -640,7 +646,7 @@ fn choice_from_wire<T: Choice>(value: &SettingValue) -> Result<T, String> {
                 .map(|choice| choice.choice_value())
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("must be one of {expected}; got \"{text}\"")
+            format!("must be one of {expected}")
         })
 }
 

@@ -20,7 +20,9 @@ use super::super::{
     },
     SessionIndexRecord,
 };
-use super::{indexed_file, indexed_file_from_row, open_index, upsert_record, IndexedFile};
+use super::{
+    indexed_file, indexed_file_from_row, open_spelled, upsert_record, IndexedFile, OpenIndex,
+};
 
 pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
     reconcile_sessions(
@@ -61,7 +63,18 @@ pub(super) fn reconcile_sessions_with_hook<F>(
 where
     F: FnOnce() -> anyhow::Result<()>,
 {
-    let connection = open_index(session_root)?;
+    let OpenIndex {
+        db: connection,
+        spelling,
+    } = open_spelled(session_root)?;
+    // Everything below compares with rows and writes them, so it reads the
+    // transcripts under the name rows give the root.
+    let session_root = spelling.stored_root();
+    if !session_root.is_dir() {
+        // The home moved since its index was opened. That is no evidence that
+        // its sessions, whose titles and marks only the rows hold, are gone.
+        return Ok(());
+    }
     let indexed_files = {
         let connection = connection
             .lock()
@@ -249,7 +262,7 @@ fn indexed_files_for_scope(
         ReconcileScope::Workspace { workspace_key } => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        added_dirs, agent_starter
+                        added_dirs, agent_starter, effective_format_version
                  from sessions where workspace_key = ?1",
             )?;
             let rows = statement.query_map(params![workspace_key], indexed_file_from_row)?;
@@ -258,7 +271,7 @@ fn indexed_files_for_scope(
         ReconcileScope::All => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        added_dirs, agent_starter
+                        added_dirs, agent_starter, effective_format_version
                  from sessions",
             )?;
             let rows = statement.query_map([], indexed_file_from_row)?;
@@ -309,7 +322,7 @@ fn apply_reconciliation_transaction(
     stale_keys: &[IndexKey],
 ) -> anyhow::Result<()> {
     for ((workspace_key, _), record) in records {
-        upsert_record(&transaction, workspace_key, record)?;
+        upsert_record(&transaction, &record.summary.path, workspace_key, record)?;
     }
     for (workspace_key, id) in stale_keys {
         transaction.execute(

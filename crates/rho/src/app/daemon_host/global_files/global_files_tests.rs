@@ -379,6 +379,17 @@ fn files_keep_their_mode_and_read_only_ones_their_text() {
         (mode(&reference), mode(&reference), 0o664)
     );
 
+    // One that can be written and not read, whose text the client can't know.
+    let unread = home.path().join("unread");
+    fs::write(&unread, "unseen").unwrap();
+    symlink(&unread, home.folder.join("unread.md")).unwrap();
+    set_mode(&unread, 0o200);
+    let replaces = PromptTemplateFile::new("unread.md".into(), revision(None));
+    home.set(Some(replaces), "unread", "new").unwrap_err();
+    set_mode(&unread, 0o600);
+    assert_eq!(fs::read_to_string(&unread).unwrap(), "unseen");
+    fs::remove_file(home.folder.join("unread.md")).unwrap();
+
     let deleted = templates::delete(
         home.path(),
         PromptTemplatesFileDeleteParams::new("locked.md".into(), revision(Some(b"old"))),

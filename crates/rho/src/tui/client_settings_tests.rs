@@ -53,7 +53,7 @@ fn missing_files_are_the_defaults() {
     );
 }
 
-// Covers: a bad client value fails startup with the key, limit, and value
+// Covers: a bad client value fails startup with the key, limit, and place
 // instead of being clamped; agent keys and `editing_mode` in the wrong file
 // are rejected.
 // Owner: TUI settings
@@ -62,14 +62,20 @@ fn bad_client_settings_are_rejected() {
     for (text, expected) in [
         (
             "prompt_history_limit = 10001\n",
-            "`prompt_history_limit`: must be at most 10000; got 10001",
+            "`prompt_history_limit`: must be at most 10000 (line 1, column 24)",
         ),
         (
             "max_tool_output_lines = 0\n",
-            "`max_tool_output_lines`: must be at least 1; got 0",
+            "`max_tool_output_lines`: must be at least 1 (line 1, column 25)",
         ),
-        ("theme = \"dark\"\n", "unknown key `theme`"),
-        ("[behavior]\nrtk = true\n", "unknown key `behavior.rtk`"),
+        (
+            "theme = \"dark\"\n",
+            "unknown key `theme` (line 1, column 1)",
+        ),
+        (
+            "[behavior]\nrtk = true\n",
+            "unknown key `behavior.rtk` (line 2, column 1)",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "clients/tui.toml", text);

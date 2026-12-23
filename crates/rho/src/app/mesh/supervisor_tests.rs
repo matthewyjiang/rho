@@ -1,11 +1,22 @@
-use std::time::Duration;
+use std::{path::Path, sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{AwayReason, DaemonId};
+use rho_protocol::{
+    AwayReason, BridgeToken, Client, ClientHello, ClientInfo, DaemonId, DaemonIdentity, LinkOpener,
+    PROTOCOL_VERSION,
+};
+use rho_sdk::CancellationToken;
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
 
 use super::{
-    super::dial_budget::{DialStop, Stalled},
-    replaces, DialFailed, Down, LinkUnavailable, Peers,
+    super::{
+        dial_budget::{DialStop, Stalled},
+        received::Received,
+        store::{DialToken, Finish, LinkSet},
+    },
+    answers, replaces, DialFailed, Down, Halves, LinkUnavailable, Links, Loaded, Opened, Outbox,
+    Peers, ThisMachine,
 };
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
@@ -136,4 +147,142 @@ fn a_machine_not_found_before_the_first_read_may_yet_be_linked() {
         (unread.lookup("b"), read.lookup("b")),
         (Err(LinkUnavailable::NotReadYet), Ok(None))
     );
+}
+
+/// A daemon's end of a connection: takes the hello, and answers whatever
+/// comes after it with an error, as a daemon that knows no such method.
+async fn answer(stream: DuplexStream) {
+    let (read, mut write) = tokio::io::split(stream);
+    let mut lines = BufReader::new(read).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let mut answer = json!({"jsonrpc": "2.0", "id": request["id"]});
+        if request["method"] == "rho/hello" {
+            answer["result"] = json!({
+                "protocol": PROTOCOL_VERSION,
+                "daemon": {"version": "test", "pid": 1, "build": "test"},
+            });
+        } else {
+            answer["error"] = json!({"code": -32601, "message": "no such method"});
+        }
+        if write
+            .write_all(format!("{answer}\n").as_bytes())
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// A connection `dialer` opened, on which the other daemon asks until
+/// `other_ends` when this one dialed it.
+async fn opened(opened_by: LinkOpener, dialer: &str, other_ends: &CancellationToken) -> Opened {
+    let (near, far) = tokio::io::duplex(64 * 1024);
+    let mut halves = Halves::default();
+    halves.asking.spawn(answer(far));
+    let (handshake, io) = Client::handshake_with_io(
+        near,
+        ClientHello::agent(ClientInfo {
+            name: "test".to_owned(),
+            version: "0".to_owned(),
+        }),
+    );
+    halves.asking.spawn(io);
+    let (client, notifications, _) = handshake.await.unwrap();
+    if opened_by == LinkOpener::ThisMachine {
+        let other_ends = other_ends.clone();
+        halves
+            .answering
+            .spawn(async move { other_ends.cancelled().await });
+    }
+    Opened {
+        client,
+        notifications,
+        opened_by,
+        dialer: DaemonId::new(dialer).unwrap(),
+        halves,
+        close: CancellationToken::new(),
+    }
+}
+
+/// The links of the daemon with the lower id, linked with the one with the
+/// higher, whose bridge it doesn't know, so it dials nothing itself.
+async fn linked_with_the_higher(state_dir: &Path) -> Links {
+    fn identity(id: &str, name: &str) -> DaemonIdentity {
+        DaemonIdentity::new(DaemonId::new(id).unwrap(), name)
+    }
+    let load = || {
+        let token = |digit: &str| -> BridgeToken {
+            format!("rho_daemon_{}", digit.repeat(64)).parse().unwrap()
+        };
+        let mut links = LinkSet::default();
+        let its_token = token("1");
+        links
+            .redeemed(identity(HIGHER, "workstation"), &its_token, 0)
+            .unwrap();
+        links.finished(
+            its_token.secret(),
+            Finish {
+                dial_token: DialToken::from(&token("2")),
+                url: None,
+                may_there: None,
+            },
+            0,
+        );
+        Ok(Loaded {
+            links,
+            vouches_accepted: false,
+        })
+    };
+    let links = Links::new(
+        ThisMachine::new(state_dir.to_owned(), identity(LOWER, "laptop")),
+        Arc::new(load),
+        Outbox::load(state_dir),
+        Received::load(state_dir),
+        Arc::new(|_, _| {}),
+    );
+    links.reload().await.unwrap();
+    links
+}
+
+// Covers: a daemon whose peer stopped asking on their connection, as one
+// that woke from sleep and dials again, tells its dial loop at once to dial
+// too and takes whichever connection comes up next, though the peer has the
+// higher id, while what runs on the one given up still finishes.
+// Owner: mesh::supervisor.
+#[tokio::test]
+async fn a_connection_the_other_daemon_gave_up_gives_way_to_any() {
+    let higher = DaemonId::new(HIGHER).unwrap();
+    for (next_by, dialer) in [(LinkOpener::Peer, HIGHER), (LinkOpener::ThisMachine, LOWER)] {
+        let dir = tempfile::tempdir().unwrap();
+        let links = linked_with_the_higher(dir.path()).await;
+        let (gives_up, stays) = (CancellationToken::new(), CancellationToken::new());
+        links.install(
+            &higher,
+            opened(LinkOpener::ThisMachine, LOWER, &gives_up).await,
+        );
+        let running = links.link(&higher).unwrap();
+        let mut up = links.peers().by_id[&higher].up.subscribe();
+
+        gives_up.cancel();
+        tokio::time::timeout(Duration::from_secs(30), up.wait_for(|up| !up))
+            .await
+            .expect("the dial loop hears that the connection was given up")
+            .unwrap();
+        links.install(&higher, opened(next_by, dialer, &stays).await);
+
+        let next = links.link(&higher).unwrap();
+        assert_eq!(
+            (
+                links.view(&higher).opened_by,
+                Arc::ptr_eq(&next.client, &running.client),
+                *up.borrow(),
+                answers(&running.client).await,
+            ),
+            (Some(next_by), false, true, true),
+            "next opened by {next_by:?}"
+        );
+        links.stop();
+    }
 }

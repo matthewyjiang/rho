@@ -130,7 +130,9 @@ pub(super) fn resolve_headers(
     }
     for (name, variable) in headers_from_env {
         let value = environment.read(variable).with_context(|| {
-            format!("environment variable `{variable}` for MCP header `{name}` is not set")
+            format!(
+                "the environment variable that MCP header `{name}` takes its value from is not set"
+            )
         })?;
         headers.insert(header_name(name)?, header_value(name, &value)?);
     }

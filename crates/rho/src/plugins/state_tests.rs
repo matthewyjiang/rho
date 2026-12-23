@@ -98,6 +98,19 @@ fn rejects_invalid_state_files() {
     for (name, text) in cases {
         assert!(parse_state_file(text).is_err(), "{name}");
     }
+    // An error says where, and never quotes a value or a refused name.
+    for (text, expected) in [
+        (
+            "version = 1\n\n[plugins.\"https://me:sk-MADEUP@x\"]\nenabled = false\n",
+            "invalid plugin key: plugin name may only use lowercase letters, digits, '-' and '.' (line 3, column 10)",
+        ),
+        (
+            "version = 1\n[plugins.demo]\nenabled = \"sk-MADEUP\"\n",
+            "expected a boolean (line 3, column 11)",
+        ),
+    ] {
+        assert_eq!(parse_state_file(text).unwrap_err(), expected);
+    }
 
     let ok = parse_state_file(
         r#"

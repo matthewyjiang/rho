@@ -18,6 +18,7 @@ use crate::{
         write_bytes_atomically,
     },
     daemon::FileIdentity,
+    toml_text::TomlProblem,
 };
 
 /// A file's state as `stat` reports it. Comparing two tells whether the
@@ -46,7 +47,7 @@ impl Stat {
 pub(super) enum ReadError {
     Io(io::Error),
     /// Not valid TOML, so no change can be merged into it.
-    Parse(String),
+    Parse(TomlProblem),
 }
 
 impl ReadError {
@@ -61,8 +62,7 @@ impl ReadError {
 /// The document at `path`; a missing file is an empty one.
 pub(super) fn read(path: &Path) -> Result<ConfigDocument, ReadError> {
     match std::fs::read_to_string(path) {
-        Ok(text) => ConfigDocument::parse(&text)
-            .map_err(|error| ReadError::Parse(error.to_string().trim_end().to_owned())),
+        Ok(text) => ConfigDocument::parse(&text).map_err(ReadError::Parse),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ConfigDocument::default()),
         Err(error) => Err(ReadError::Io(error)),
     }

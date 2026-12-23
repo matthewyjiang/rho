@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.18.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.0...rho-providers-v3.18.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **tls:** open sessions on a machine without CA certificates ([#2666](https://github.com/matthewyjiang/rho/issues/2666)) ([f016cdb](https://github.com/matthewyjiang/rho/commit/f016cdb478c3aec1f5bbe46d161595229f3c40ee))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.8.0 to 6.9.0
+
 ## [3.18.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.17.0...rho-providers-v3.18.0) (2026-12-22)
 
 

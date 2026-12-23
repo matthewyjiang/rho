@@ -1,7 +1,7 @@
 //! What binding an agent yields for the runtime it runs on.
 
 use crate::{
-    agent::{AgentCapabilities, AgentRuntime, AntigravityTool, ReasoningLevel},
+    agent::{AgentCapabilities, AgentRuntime, AntigravityTool, ReasoningLevel, RhoTools},
     config::Config,
     permission::PermissionMode,
     runtime_options::RuntimeOptions,
@@ -32,6 +32,9 @@ pub(crate) enum BoundRuntime {
         /// means inherit Claude's own default.
         model: Option<String>,
         tools: Vec<String>,
+        /// The tools it gets besides those: rho's, where a session serves
+        /// them, and Claude's own subagents.
+        rho_tools: RhoTools,
         inherit_claude_config: bool,
         /// Snapshot of the parent permission mode at bind time. Claude spawn
         /// maps this; it is not a Rho model/provider config.

@@ -89,7 +89,7 @@ const INLINE_CHOICE_CLICK_STEPS: &[Step] = &[
         text: "inline choice click target",
         timeout: SETTLE,
     },
-    Step::Key(Key::Char('d')),
+    Step::Key(Key::Delete),
     Step::WaitText {
         text: "Permanently remove this saved session",
         timeout: SETTLE,

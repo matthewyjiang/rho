@@ -1,15 +1,15 @@
-//! What a person chose for the sessions a session an agent runs starts: a
-//! copy of the choice that applied to the session as it opened, as a
-//! session of rho's keeps one (see `session_runtime/started_sessions.rs`),
-//! so the sessions the agent starts through the `sessions` tool rho serves
-//! it open with it in turn. No change sets it afterwards: such a session
-//! takes no started-session change.
+//! What a person chose for the sessions a session an agent runs starts, as
+//! a session of rho's keeps it (see `session_runtime/started_sessions.rs`):
+//! a copy of the choice that applied to the session as it opened, or, for
+//! an agent of rho's a person opened on another runtime, that runtime (see
+//! `new.rs`), until a person changes it, where the runtime delegates (see
+//! `capabilities.rs`). The sessions the agent starts through the
+//! `sessions` tool rho serves it open with it in turn.
 //!
 //! The session's folder keeps it in [`STARTED_SESSIONS_FILE`], as the
 //! record a session of rho's keeps in its snapshot metadata. A file that
-//! does not read refuses every session started under it for as long as the
-//! session lasts: unlike a session of rho's, it takes no change that would
-//! replace it.
+//! does not read refuses every session started under it until a person sets
+//! their permission mode again, which replaces it.
 
 use std::path::Path;
 
@@ -33,7 +33,10 @@ pub(in crate::app::daemon_host::sessions) fn saved_by_id(
     id: &str,
 ) -> anyhow::Result<StartedSessions> {
     match StoredSession::engine_by_id(cwd, id)? {
-        Some(SessionEngine::AcpSession { artifacts, .. }) => Ok(kept_or_saved(
+        Some(
+            SessionEngine::AcpSession { artifacts, .. }
+            | SessionEngine::AgentSession { artifacts, .. },
+        ) => Ok(kept_or_saved(
             &artifacts.directory(&crate::paths::rho_dir()?),
             cwd,
             id,
@@ -84,12 +87,44 @@ pub(in crate::app::daemon_host::sessions) fn read_kept(
     }
 }
 
-/// Saves `chosen` in the session folder `artifacts`; nothing chosen
-/// writes nothing.
-pub(super) fn write(artifacts: &Path, chosen: &StartedSessionDefaults) -> anyhow::Result<()> {
-    if *chosen == StartedSessionDefaults::default() {
-        return Ok(());
+/// The choice a session keeps for the sessions it starts.
+impl super::AcpTurns {
+    /// What the sessions this session starts open with.
+    pub(in crate::app::daemon_host::sessions) fn started_sessions(&self) -> &StartedSessions {
+        &self.started_sessions
     }
+
+    /// Opens the sessions this session starts with `chosen`, which it keeps
+    /// as it opens: a copy of the choice that applied to it, saved in its
+    /// folder first. Nothing chosen writes nothing.
+    pub(in crate::app::daemon_host::sessions) fn keep_started_sessions(
+        &mut self,
+        chosen: StartedSessionDefaults,
+    ) -> anyhow::Result<()> {
+        self.choose_started_sessions(StartedSessions::Chosen(chosen))
+    }
+
+    /// Opens the sessions this session starts with `chosen`, saved in its
+    /// folder first, unless it is what the session has.
+    pub(in crate::app::daemon_host::sessions) fn choose_started_sessions(
+        &mut self,
+        chosen: StartedSessions,
+    ) -> anyhow::Result<()> {
+        if self.started_sessions == chosen {
+            return Ok(());
+        }
+        if let StartedSessions::Chosen(defaults) = &chosen {
+            write(&self.artifacts, defaults)?;
+        }
+        self.started_sessions = chosen;
+        Ok(())
+    }
+}
+
+/// Saves `chosen` in the session folder `artifacts`. Nothing chosen is
+/// saved too: a cleared choice stays cleared, whatever the session's own
+/// file kept before a handoff.
+fn write(artifacts: &Path, chosen: &StartedSessionDefaults) -> anyhow::Result<()> {
     subagent::ensure_private_directory(artifacts)?;
     let path = artifacts.join(STARTED_SESSIONS_FILE);
     crate::config_writer::write_bytes_atomically(&path, &serde_json::to_vec(chosen)?)

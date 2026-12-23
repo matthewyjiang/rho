@@ -19,7 +19,12 @@ use std::path::{Path, PathBuf};
 
 use crate::workspace::ProjectTrusts;
 
+mod found;
 pub(crate) mod mention;
+
+pub(crate) use found::{
+    entry_names, Candidate, Found, Origin, Standing, Unusable, UserFolder, SKILL_FILE,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkillSource {
@@ -96,88 +101,15 @@ pub(crate) fn find_builtin(name: &str) -> Option<Skill> {
 }
 
 pub fn discover_with_home(cwd: &Path, home: Option<&Path>, trust: ProjectTrusts) -> Vec<Skill> {
-    let plugin_skills = crate::plugins::skills_by_precedence(cwd, home, trust);
-    discover_with_plugin_skills(cwd, home, plugin_skills)
+    Found::find(cwd, home, trust).into_used()
 }
 
 pub(crate) fn discover_with_plugin_skills(
     cwd: &Path,
     home: Option<&Path>,
-    plugin_skills: Vec<Skill>,
+    plugin_skills: Vec<Candidate>,
 ) -> Vec<Skill> {
-    let mut roots = Vec::new();
-    if let Some(home) = home {
-        roots.extend(crate::paths::user_skill_dirs(home));
-    }
-    roots.extend(
-        crate::workspace::project_ancestor_dirs(cwd)
-            .into_iter()
-            .rev()
-            .map(|path| path.join(".agents").join("skills")),
-    );
-
-    // Candidates arrive in precedence order: built-ins, loose user, loose
-    // project, then plugin skills (project plugins before user plugins).
-    let mut candidates = builtin_skills();
-    candidates.extend(
-        roots
-            .into_iter()
-            .flat_map(|root| skill_paths(&root))
-            .filter_map(|path| match read_skill(&path) {
-                Ok(skill) => Some(skill),
-                Err(error) => {
-                    tracing::warn!(skill = %path.display(), error = %error, "skipping invalid skill");
-                    None
-                }
-            }),
-    );
-    candidates.extend(plugin_skills);
-
-    let mut skills: Vec<Skill> = Vec::with_capacity(candidates.len());
-    for candidate in candidates {
-        if let Some(winner) = skills.iter().find(|skill| skill.name == candidate.name) {
-            tracing::warn!(
-                skill = %candidate.name,
-                selected = %winner.source,
-                ignored = %candidate.source,
-                "duplicate skill name; keeping the higher-precedence source"
-            );
-            continue;
-        }
-        skills.push(candidate);
-    }
-    // Sort after precedence/dedup so every presentation surface shares one order.
-    skills.sort_by(|left, right| {
-        left.name
-            .to_ascii_lowercase()
-            .cmp(&right.name.to_ascii_lowercase())
-    });
-    skills
-}
-
-fn skill_paths(root: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-
-    let mut paths: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            if path.is_dir() {
-                Some(path.join("SKILL.md"))
-            } else {
-                None
-            }
-        })
-        .collect();
-    paths.sort();
-    paths
-}
-
-fn read_skill(path: &Path) -> anyhow::Result<Skill> {
-    let contents = std::fs::read_to_string(path)?;
-    parse_skill(&contents, SkillSource::file(path.to_path_buf()), Some(path))
+    Found::with_plugin_skills(cwd, home, plugin_skills).into_used()
 }
 
 fn builtin_skills() -> Vec<Skill> {
@@ -328,7 +260,8 @@ fn validate_frontmatter(frontmatter: &SkillFrontmatter) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn validate_name(name: &str) -> anyhow::Result<()> {
+/// Whether `name` can be a skill's, and so its folder's.
+pub(crate) fn validate_name(name: &str) -> anyhow::Result<()> {
     if name.is_empty() || name.len() > 64 {
         anyhow::bail!("skill name must be 1-64 characters");
     }

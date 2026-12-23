@@ -126,7 +126,7 @@ pub(crate) fn person_options(
 /// the option.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RuntimeOptionError {
-    #[error("rho's own loop takes no runtime options ({options}); they are for Claude Code, Antigravity, Devin and Kiro")]
+    #[error("rho's own loop takes no runtime options ({options}); they are for Claude Code, Antigravity and Devin")]
     OnRho { options: String },
     #[error("`{id}` is {agent}'s model, which the session's model sets; choose the model instead")]
     Model { agent: &'static str, id: String },

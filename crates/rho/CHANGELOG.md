@@ -1,5 +1,46 @@
 # Changelog
 
+## [3.30.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.29.0...rho-coding-agent-v3.30.0) (2026-12-23)
+
+
+### Features
+
+* **acp:** remind an agent of its instructions after it compacts ([#2634](https://github.com/matthewyjiang/rho/issues/2634)) ([1a842d2](https://github.com/matthewyjiang/rho/commit/1a842d24d4c86bb14ac22d57700b5570d7dbf29a))
+* **antigravity:** keep your own MCP servers out of delegated runs ([#2684](https://github.com/matthewyjiang/rho/issues/2684)) ([f370a9e](https://github.com/matthewyjiang/rho/commit/f370a9eda9265cbae27f301d624a2b89c9fed1e0))
+* **claude:** tell the sign-in on macOS and Windows too ([#2675](https://github.com/matthewyjiang/rho/issues/2675)) ([507f9d3](https://github.com/matthewyjiang/rho/commit/507f9d3da395007ce361bd8233f2e3b7cdcd60fe))
+* **daemon:** leads on Claude Code can work across added directories ([#2688](https://github.com/matthewyjiang/rho/issues/2688)) ([7fed218](https://github.com/matthewyjiang/rho/commit/7fed218b4f92ed1d7f30d6638d966373f8ccd76a))
+* **daemon:** say when Claude Code or Antigravity is signed out ([#2671](https://github.com/matthewyjiang/rho/issues/2671)) ([103dad7](https://github.com/matthewyjiang/rho/commit/103dad7b23a50223dc3ca07f3e635a07cb898c85))
+* **daemon:** sign Claude Code and Antigravity in for a client ([#2672](https://github.com/matthewyjiang/rho/issues/2672)) ([c898028](https://github.com/matthewyjiang/rho/commit/c898028a95e60a74f698fd43ffbe24fadc681b26))
+* **sessions:** let rho's agents on Claude Code report, ask and lead ([#2642](https://github.com/matthewyjiang/rho/issues/2642)) ([d3971b4](https://github.com/matthewyjiang/rho/commit/d3971b4b5e2bf5333df1f55d49e1342d168eb67e))
+* **sessions:** run rho's agents, such as lead, on Claude Code ([#2631](https://github.com/matthewyjiang/rho/issues/2631)) ([1ae95bd](https://github.com/matthewyjiang/rho/commit/1ae95bd5a7824a956c10f7a2c399894142a2027b))
+* **sessions:** switch on rho's agents on Claude Code ([#2645](https://github.com/matthewyjiang/rho/issues/2645)) ([bd72f86](https://github.com/matthewyjiang/rho/commit/bd72f864ebba272656ab51f68ec481772a44be79))
+
+
+### Bug Fixes
+
+* **antigravity:** list rho's MCP server in the form agy accepts ([#2680](https://github.com/matthewyjiang/rho/issues/2680)) ([d6a4090](https://github.com/matthewyjiang/rho/commit/d6a409029613d8ca2f497324f521f05002e968fc))
+* **antigravity:** load rho's tools eagerly in agy sessions ([#2668](https://github.com/matthewyjiang/rho/issues/2668)) ([27304a6](https://github.com/matthewyjiang/rho/commit/27304a6d49564a98e195419a6816f6b7f09f1ca0))
+* **antigravity:** refuse a run that agy keeps off rho's agent ([#2682](https://github.com/matthewyjiang/rho/issues/2682)) ([17c1117](https://github.com/matthewyjiang/rho/commit/17c1117a39881c69fbca3fd7b768c41ecb804302))
+* **config:** keep file text out of settings errors ([#2663](https://github.com/matthewyjiang/rho/issues/2663)) ([236f6c2](https://github.com/matthewyjiang/rho/commit/236f6c2ba2adef285e6b122beaf40fe7bb54b14b))
+* **daemon:** deliver a pairing's answer when a stop or upgrade begins ([#2664](https://github.com/matthewyjiang/rho/issues/2664)) ([a300e9d](https://github.com/matthewyjiang/rho/commit/a300e9df65319739907d8cdbb13a755b573d7bfe))
+* **daemon:** keep guest links and agents' tools when out of open files ([#2653](https://github.com/matthewyjiang/rho/issues/2653)) ([24d18fa](https://github.com/matthewyjiang/rho/commit/24d18fa683a329bee66a92960cc2b18d4a81c13e))
+* **daemon:** keep request handlers off the dispatcher's stack ([#2644](https://github.com/matthewyjiang/rho/issues/2644)) ([ad29551](https://github.com/matthewyjiang/rho/commit/ad29551d51cfb1e546168fff41d5ecaf275a4347))
+* **daemon:** stop a read early when an adapter's forge is unreachable ([#2655](https://github.com/matthewyjiang/rho/issues/2655)) ([290130e](https://github.com/matthewyjiang/rho/commit/290130e3bc13df877ccd8c502e3bef5fab768012))
+* **mesh:** keep pair --all waiting for a machine whose bridge is starting ([#2654](https://github.com/matthewyjiang/rho/issues/2654)) ([c47a636](https://github.com/matthewyjiang/rho/commit/c47a6365a154b922acc3ed6fbaf681a419c193b9))
+* **prompt:** stop only the sessions of the model a broken prompt file names ([#2667](https://github.com/matthewyjiang/rho/issues/2667)) ([2203616](https://github.com/matthewyjiang/rho/commit/22036164bdaea31962410338baaadf08c9e27297))
+* **tls:** open sessions on a machine without CA certificates ([#2666](https://github.com/matthewyjiang/rho/issues/2666)) ([f016cdb](https://github.com/matthewyjiang/rho/commit/f016cdb478c3aec1f5bbe46d161595229f3c40ee))
+* **tui:** delete saved sessions and workflows with Delete, not d ([#2665](https://github.com/matthewyjiang/rho/issues/2665)) ([767d4a2](https://github.com/matthewyjiang/rho/commit/767d4a2b1ea4fa5e2e17b6144f8e825ee7fe7c47))
+* **tui:** keep the screen when a picture can't be shown ([#2681](https://github.com/matthewyjiang/rho/issues/2681)) ([dd751c7](https://github.com/matthewyjiang/rho/commit/dd751c70f07757937bdeea688d034989209b5e69))
+* **tui:** show the cache-warming counter in the status line ([#2662](https://github.com/matthewyjiang/rho/issues/2662)) ([5077103](https://github.com/matthewyjiang/rho/commit/5077103248a7dfa8277fe738318542b1b1101354))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.8.0 to 6.9.0
+    * rho-providers bumped from 3.18.0 to 3.18.1
+
 ## [3.29.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.28.0...rho-coding-agent-v3.29.0) (2026-12-22)
 
 

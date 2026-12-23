@@ -783,8 +783,8 @@ fn parse_first_run_override(value: &str) -> Option<SetupEntry> {
 }
 
 /// The setup entry for this launch: the override when it is set, otherwise
-/// [`SetupEntry::Auto`] when `bound` runs on Rho with no model, as on a
-/// machine where nobody chose a conversation model. An agent on another
+/// [`SetupEntry::NoLaunchModel`] when `bound` runs on Rho with no model, as
+/// on a machine where nobody chose a conversation model. An agent on another
 /// runtime runs its own model.
 fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEntry> {
     if let Ok(value) = std::env::var(FIRST_RUN_OVERRIDE_VAR) {
@@ -795,7 +795,7 @@ fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEnt
     bound
         .rho_config()
         .is_some_and(|config| config.conversation_model.is_none())
-        .then_some(SetupEntry::Auto)
+        .then_some(SetupEntry::NoLaunchModel)
 }
 
 fn validate_terminal_mode(cli: &Cli) -> anyhow::Result<()> {

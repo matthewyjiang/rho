@@ -2,7 +2,7 @@
 
 use super::{
     agent_tools::{self, AgentTools, Served},
-    asks::{self, Asker, PendingAsk},
+    asks::{self, Asker, PendingAsk, Reply},
     connection,
     deciders::Deciders,
     handshake::{self, error, AgentFeatures, HANDSHAKE_STEP_BUDGET},
@@ -15,6 +15,7 @@ use super::{
     ExtensionAnswer,
 };
 use crate::cli_runtime::{
+    after_compaction::AfterCompaction,
     agent_event::{render::EventRenderer, AgentEvent},
     parent_messages::{Delivered, ParentMessage, ParentMessageInbox},
     status_sink::StatusSink,
@@ -36,7 +37,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
@@ -132,6 +133,9 @@ pub(super) struct DriverContext<'a> {
     pub(super) cwd: &'a Path,
     /// The agent's session to reopen instead of starting one.
     pub(super) resume: Option<&'a str>,
+    /// The directories beside `cwd` the session opens with
+    /// ([`crate::cli_runtime::CliSessionOverrides::added_dirs`]).
+    pub(super) added_dirs: &'a [PathBuf],
     pub(super) cancellation: &'a RunCancellation,
     pub(super) inbox: &'a mut Option<ParentMessageInbox>,
     pub(super) renderer: &'a mut EventRenderer,
@@ -139,12 +143,17 @@ pub(super) struct DriverContext<'a> {
     /// Who answers what the agent asks a person; `None` when nobody
     /// attends the run.
     pub(super) person: Option<&'a Person>,
-    /// Background results the first prompt carries, as a content block
-    /// ahead of `prompt`, delivered once it is sent
+    /// Messages the first prompt carries, each a content block ahead of
+    /// `prompt`, delivered once it is sent: the reminder owed after a
+    /// compaction, and background results
     /// ([`crate::cli_runtime::CliSessionOverrides::prompt_results`]).
     /// Taken by the prompt that carries them, so an agent process that
     /// never prompted leaves them for the next.
-    pub(super) prompt_results: &'a mut Option<ParentMessage>,
+    pub(super) prompt_results: &'a mut Vec<ParentMessage>,
+    /// What the run tells the agent after it compacted its conversation,
+    /// which only a v2 agent reports: a v1 run carries what an earlier run
+    /// left owed.
+    pub(super) after_compaction: Option<&'a mut AfterCompaction>,
     /// What the run does with work the agent leaves running (v2 only).
     pub(super) background_work: BackgroundWork,
     /// Who records the children the agent starts on its own (v2 only).
@@ -170,12 +179,14 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         prompt,
         cwd,
         resume,
+        added_dirs,
         cancellation,
         inbox,
         renderer,
         sink,
         person,
         prompt_results,
+        after_compaction,
         background_work,
         // A v1 agent reports no children of its own.
         runtime_children: _,
@@ -244,6 +255,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise promptCapabilities.image",
                 ));
             }
+            let added_dirs = connection::added_dirs(added_dirs, features.added_dirs, "sessionCapabilities.additionalDirectories", &policy)?;
             let served = connection::serve(served.as_deref(), features.mcp_over_acp, "mcpCapabilities.acp", renderer, sink);
             let mcp_servers: Vec<_> = served.iter().map(|served| served.declaration()).collect();
             // Only startup is bounded: once the session exists, turns have
@@ -252,11 +264,11 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 None => {
                     // A v1 agent reports no children it starts.
                     let meta = policy.lock().expect("ACP policy").session_meta(NestedAgents::Off);
-                    let request = NewSessionRequest::new(cwd).meta(meta).mcp_servers(mcp_servers);
+                    let request = NewSessionRequest::new(cwd).meta(meta).additional_directories(added_dirs).mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        setup = handshake::new_session(&cx, request, &policy) => setup?,
+                        setup = handshake::new_session(&cx, request, &policy, &features) => setup?,
                     };
                     (session, response.into())
                 }
@@ -265,10 +277,15 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         sink.conversation_not_restored();
                         return Err(error("acp: the agent cannot reopen its session: it advertises neither sessionCapabilities.resume (session/resume) nor loadSession (session/load)"));
                     };
+                    let may_reopen = policy.lock().expect("ACP policy").may_reopen(id);
+                    if let Err(why) = may_reopen {
+                        sink.conversation_not_restored();
+                        return Err(handshake::refusal(why));
+                    }
                     let reopened = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Ok(DriverOutcome::stopped(renderer, None)),
-                        reopened = reopen::reopen(&cx, how, id, cwd, mcp_servers, &policy, &replay) => reopened?,
+                        reopened = reopen::reopen(&cx, how, id, (cwd, added_dirs), mcp_servers, &policy, &replay) => reopened?,
                     };
                     reopened.map_err(|refused| connection::reopen_refused(&policy, sink, how.method(), refused))?
                 }
@@ -291,7 +308,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 render(renderer, sink, AgentEvent::Notice(format!("{agent}: running without `{option}`, which its model does not take")));
             }
             let fenced = Fenced { policy: &policy, latest: &latest };
-            turns(session, fenced, features, served, DriverContext { prompt, cwd, resume, cancellation, inbox, renderer, sink, person, prompt_results, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
+            turns(session, fenced, features, served, DriverContext { prompt, cwd, resume, /* sent already */ added_dirs: &[], cancellation, inbox, renderer, sink, person, prompt_results, after_compaction, background_work, runtime_children: None, /* initialized already */ adapter: None, runtime_options }, &events_tx, &mut events_rx).await
         }).await;
     connection::ended(outcome, cancellation, renderer, sink, |stopped| stopped)
 }
@@ -475,16 +492,18 @@ async fn turns<P: AcpAgentPolicy>(
         sink,
         person,
         prompt_results,
+        after_compaction,
         ..
     } = context;
     let policy = fenced.policy;
+    let mut after_compaction = after_compaction;
     let session_id = session.session_id().to_string();
     fenced.check(&session_id)?;
     sink.mark_running();
-    let prompt_results = prompt_results.take();
+    let prompt_results = std::mem::take(prompt_results);
     session.send_prompt_blocks(connection::v1_blocks(connection::first_prompt(
         prompt,
-        prompt_results.as_ref(),
+        &prompt_results,
     )))?;
     connection::prompt_sent(sink, prompt_results, &session_id);
     let connection = session.connection().clone();
@@ -553,8 +572,9 @@ async fn turns<P: AcpAgentPolicy>(
                     }
                 }
                 SessionMessage::PromptResponse(response) => {
-                    let response = response.map_err(|refused| connection::explained(policy, refused))?;
+                    let response = response.map_err(|refused| connection::classified(policy, refused))?;
                     let stop = response.stop_reason;
+                    if let Some(after) = after_compaction.as_mut() { after.prompt_taken(); }
                     let classification = classify_stop(&stop, cancelled_by_us);
                     // A steer racing the end of a successful turn is settled
                     // first, so a declined message still becomes the next
@@ -688,14 +708,18 @@ async fn dispatch_update<'a, P: AcpAgentPolicy>(
         })
         .await
         .if_request(async |request: RequestPermissionRequest, responder| {
-            let reply = Box::new(move |response| responder.respond(response));
+            let reply = Reply::new(responder.cancellation(), move |response| {
+                responder.respond(response)
+            });
             *pending.lock().expect("pending ask") =
                 asks::permission(request, reply, deciders, asker, &mut tracking.rejected)?;
             Ok(())
         })
         .await
         .if_request(async |request: CreateElicitationRequest, responder| {
-            let reply = Box::new(move |response| responder.respond(response));
+            let reply = Reply::new(responder.cancellation(), move |response| {
+                responder.respond(response)
+            });
             *pending.lock().expect("pending ask") = asks::form(&request, reply, asker)?;
             Ok(())
         })

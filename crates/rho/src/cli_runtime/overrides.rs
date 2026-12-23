@@ -20,6 +20,10 @@ pub(crate) struct CliSessionOverrides {
     /// The run then sends its prompt alone: the session already has the
     /// agent's instructions.
     pub(crate) resume: Option<String>,
+    /// Directories beside the run's own the agent works in, sent each time
+    /// its session opens or reopens: a daemon session's added ones. An agent
+    /// that does not take them fails the run. Taken by an ACP run only.
+    pub(crate) added_dirs: Vec<std::path::PathBuf>,
     /// Where the run's attach journal starts, for a run whose launcher
     /// wrote its starting status: after an earlier turn's, for a later turn.
     pub(crate) journal: crate::run_artifacts::JournalStart,
@@ -41,6 +45,14 @@ pub(crate) struct CliSessionOverrides {
     /// sent: a daemon session's agent gets what its work left since its
     /// last turn this way. Taken by an ACP run only.
     pub(crate) prompt_results: Option<super::parent_messages::ParentMessage>,
+    /// Whether the run asks its agent, after the agent compacted its own
+    /// conversation, to read the files its instructions name again: set by
+    /// a daemon session whose instructions may name some, which puts it in
+    /// [`Self::after_compaction`]. No other run reads it.
+    pub(crate) reread_after_compaction: bool,
+    /// What the run tells its agent after such a compaction, if anything.
+    /// Taken by an ACP run only, and heard of on ACP v2 only.
+    pub(crate) after_compaction: Option<super::after_compaction::AfterCompaction>,
     /// Rho's tools the run serves its ACP agent, when its host offers
     /// them ([`crate::acp_runtime::agent_tools`]).
     pub(crate) agent_tools: Option<std::sync::Arc<dyn crate::acp_runtime::agent_tools::AgentTools>>,

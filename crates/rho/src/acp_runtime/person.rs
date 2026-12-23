@@ -14,7 +14,8 @@ use crate::permission::PermissionMode;
 /// Whether a person attends a run, decided when its session opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attendance {
-    /// A person opened the session and answers what its agent asks.
+    /// A person answers what the session's agent asks: one who opened it, or
+    /// anyone, for a session that reports to the one that started it.
     Attended,
     /// Nobody answers: the run's policy answers every ask itself.
     Unattended,

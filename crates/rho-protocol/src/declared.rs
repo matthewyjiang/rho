@@ -277,10 +277,23 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_REMOVE_EVERYWHERE,
     MESH_RENAME,
     MESH_UNLINK,
+    // A per-model prompt joins the system prompt of the model's later
+    // sessions, so a model must not write one for itself.
+    MODEL_PROMPTS_FILE_DELETE,
+    MODEL_PROMPTS_FILE_SET,
+    // A plugin brings MCP servers, skills and agents to later sessions, so
+    // which ones are installed and enabled is a person's choice.
+    PLUGINS_INSTALL,
+    PLUGINS_REMOVE,
+    PLUGINS_SET_ENABLED,
+    PLUGINS_UPDATE,
     // A person sends a template's text as their own prompt, so a model must
     // not choose what it says.
     PROMPT_TEMPLATES_FILE_DELETE,
     PROMPT_TEMPLATES_FILE_SET,
+    // The sign-in of a runtime's agent on this machine acts for the person
+    // whose browser approves it, and runs a program for them.
+    RUNTIME_LOGIN,
     // An approval or a plan approval waits for a person.
     SESSION_ANSWER,
     SESSION_EXPORT_BEGIN,
@@ -288,12 +301,20 @@ const NEEDS_ANSWER: &[&str] = &[
     SESSION_EXPORT_READ,
     SESSION_HOLD,
     SESSION_SURFACE_ACTION,
+    // A skill tells every later session what to do, so a model must not write
+    // one for itself, and deleting one cannot be undone.
+    SKILLS_DELETE,
+    SKILLS_FILE_SET,
     // Exporting hands saved keys to whoever made the recipient key, and
     // comparing tells whether a guessed secret is right.
     SYNC_COMPARE,
     SYNC_EXPORT,
     // Reveals activity across the entire home, not just the caller's sessions.
     USAGE_HISTORY_READ,
+    // A delete takes uncommitted work with it, after a person saw what it
+    // loses; the list is what they see, and hands out what a delete needs.
+    WORKTREE_DELETE,
+    WORKTREE_LIST,
 ];
 
 /// The methods a linked machine's connection may call, in name order: session

@@ -9,6 +9,7 @@ use rho_protocol::DaemonFeature;
 /// [`DaemonFeature::Browser`] only when built with the `browser` feature.
 fn always() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
+        DaemonFeature::AgentRuntimes,
         DaemonFeature::AnswerFingerprints,
         DaemonFeature::ControlAct,
         DaemonFeature::DaemonUpdate,
@@ -40,6 +41,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::PromptedBy,
         DaemonFeature::ReplayWindows,
         DaemonFeature::RuntimeOptions,
+        DaemonFeature::RuntimeSignIn,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
         DaemonFeature::StartedSessionReasoning,
@@ -53,6 +55,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::ToldStarter,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,
+        DaemonFeature::WorktreeDelete,
     ]);
     if cfg!(feature = "browser") {
         features.insert(DaemonFeature::Browser);

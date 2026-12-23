@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{ErrorKind, Write},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -10,9 +10,11 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use tempfile::{NamedTempFile, TempDir};
 
-use super::model_prompts;
-use crate::config_writer::edit_lock::{acquire_lock_file, EditFileLock};
-use crate::model_identity::PromptModel;
+use super::model_prompts::{self, ModelPromptCatalog, ModelPromptMode, NamedModel};
+use crate::config_writer::{
+    edit_lock::{acquire_lock_file, EditFileLock},
+    ensure_writable, replace_regular_file_atomically,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum EditOutcome {
@@ -22,8 +24,7 @@ pub(crate) enum EditOutcome {
 
 pub(crate) struct ModelPromptEdit {
     home: PathBuf,
-    provider: String,
-    model: String,
+    target: NamedModel,
     existing: Option<PathBuf>,
     original: Vec<u8>,
     draft: TempDir,
@@ -31,43 +32,26 @@ pub(crate) struct ModelPromptEdit {
 }
 
 impl ModelPromptEdit {
+    /// Drafts the one file that names this model, even a broken one, so it can
+    /// be repaired, or a new one. Other models' files don't matter.
     pub(crate) fn prepare(home: &Path, provider: &str, model: &str) -> Result<Self> {
-        let directory = home.join(".rho/model-prompts");
+        let directory = model_prompts::directory(home);
         fs::create_dir_all(&directory).with_context(|| {
             format!(
                 "could not create model prompt directory {}",
                 directory.display()
             )
         })?;
-        let _lock = lock_catalog(&directory)?;
-        let selected = model_prompts::load(Some(home), &identity(provider, model))?;
-        let (existing, original) = if let Some(prompt) = selected {
-            editable_metadata(&prompt.path)?;
-            let bytes = fs::read(&prompt.path).with_context(|| {
-                format!("could not read model prompt {}", prompt.path.display())
-            })?;
-            let source = std::str::from_utf8(&bytes).context("model prompt is not UTF-8")?;
-            let (_, reread) = model_prompts::parse(&prompt.path, source)?;
-            if reread.sha256 != prompt.sha256 {
-                bail!(
-                    "model prompt changed while preparing edit: {}",
-                    prompt.path.display()
-                );
-            }
-            (Some(prompt.path), bytes)
+        let _lock = lock_for_editor(&directory)?;
+        let target = NamedModel {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        };
+        let (existing, original) = if let Some((path, bytes)) = current_file(home, &target)? {
+            editable_target(&path)?;
+            (Some(path), bytes)
         } else {
-            #[derive(Serialize)]
-            struct Seed<'a> {
-                provider: &'a str,
-                model: &'a str,
-                mode: &'static str,
-            }
-            let yaml = serde_yaml_ng::to_string(&Seed {
-                provider,
-                model,
-                mode: "append",
-            })?;
-            let seed = format!("---\n{yaml}---\n\n");
+            let seed = format!("{}\n", frontmatter(&target, ModelPromptMode::Append, "\n")?);
             // Validate identifiers with the loader, without relaxing its nonempty-body rule.
             model_prompts::parse(Path::new("draft.md"), &format!("{seed}validation"))?;
             (None, seed.into_bytes())
@@ -82,8 +66,7 @@ impl ModelPromptEdit {
         fs::write(&draft_path, &original).context("could not write model prompt draft")?;
         Ok(Self {
             home: home.to_owned(),
-            provider: provider.to_owned(),
-            model: model.to_owned(),
+            target,
             existing,
             original,
             draft,
@@ -122,114 +105,169 @@ impl ModelPromptEdit {
         }
         let source = std::str::from_utf8(&bytes).context("edited model prompt is not UTF-8")?;
         let (frontmatter, _) = model_prompts::parse(self.path(), source)?;
-        if frontmatter.provider != self.provider || frontmatter.model != self.model {
-            bail!(
-                "edited model prompt must retain provider {} and model {}",
-                self.provider,
-                self.model
-            );
+        let NamedModel { provider, model } = &self.target;
+        if frontmatter.provider != *provider || frontmatter.model != *model {
+            bail!("edited model prompt must retain provider {provider} and model {model}");
         }
-        let directory = self.home.join(".rho/model-prompts");
-        let _lock = lock_catalog(&directory)?;
-        let selected =
-            model_prompts::load(Some(&self.home), &identity(&self.provider, &self.model))?;
-        let (destination, permissions) = if let Some(path) = &self.existing {
-            let metadata = editable_metadata(path)?;
-            if selected.as_ref().map(|prompt| &prompt.path) != Some(path)
-                || fs::read(path).with_context(|| format!("could not reread {}", path.display()))?
-                    != self.original
+        let directory = model_prompts::directory(&self.home);
+        let _lock = lock_for_editor(&directory)?;
+        let current = current_file(&self.home, &self.target)?;
+        if let Some(path) = &self.existing {
+            if current
+                .as_ref()
+                .is_none_or(|(now, bytes)| now != path || *bytes != self.original)
             {
                 bail!("model prompt changed during editing: {}", path.display());
             }
-            (path.clone(), Some(metadata.permissions()))
-        } else {
-            if let Some(prompt) = selected {
-                bail!(
-                    "model prompt was created during editing: {}",
-                    prompt.path.display()
-                );
-            }
-            (
-                available_path(&directory, &self.provider, &self.model)?,
-                None,
-            )
-        };
+            replace_regular_file_atomically(&editable_target(path)?, &bytes)
+                .with_context(|| format!("could not save model prompt {}", path.display()))?;
+            return Ok(EditOutcome::Saved(path.clone()));
+        }
+        if let Some((path, _)) = current {
+            bail!(
+                "model prompt was created during editing: {}",
+                path.display()
+            );
+        }
+        let destination = available_path(&directory, &self.target)?;
         // A separate staging file keeps the user's draft intact if persistence fails.
         let mut staged = NamedTempFile::new_in(self.draft.path())
             .context("could not stage model prompt save")?;
         staged
             .write_all(&bytes)
             .context("could not write staged model prompt")?;
-        if let Some(permissions) = permissions {
-            staged
-                .as_file()
-                .set_permissions(permissions)
-                .context("could not preserve model prompt permissions")?;
-        }
         staged
             .as_file()
             .sync_all()
             .context("could not sync staged model prompt")?;
-        if self.existing.is_some() {
-            staged.persist(&destination)
-        } else {
-            staged.persist_noclobber(&destination)
-        }
-        .with_context(|| format!("could not save model prompt {}", destination.display()))?;
+        staged
+            .persist_noclobber(&destination)
+            .with_context(|| format!("could not save model prompt {}", destination.display()))?;
         Ok(EditOutcome::Saved(destination))
     }
 }
 
-fn identity(provider: &str, model: &str) -> PromptModel {
-    PromptModel::Rho {
-        provider: provider.to_owned(),
-        model: model.to_owned(),
+/// The frontmatter that names `target`, its fences included, with `ending`
+/// after each line.
+fn frontmatter(target: &NamedModel, mode: ModelPromptMode, ending: &str) -> Result<String> {
+    #[derive(Serialize)]
+    struct Fields<'a> {
+        provider: &'a str,
+        model: &'a str,
+        mode: ModelPromptMode,
     }
+    let yaml = serde_yaml_ng::to_string(&Fields {
+        provider: &target.provider,
+        model: &target.model,
+        mode,
+    })?;
+    Ok(format!("---\n{yaml}---\n").replace('\n', ending))
 }
 
-fn editable_metadata(path: &Path) -> Result<fs::Metadata> {
-    let metadata = fs::symlink_metadata(path)
-        .with_context(|| format!("could not inspect model prompt {}", path.display()))?;
-    if metadata.is_symlink() {
+/// The whole file that makes `body` the prompt of `target`, for a client
+/// that sends no frontmatter. It keeps the frontmatter of `original`, the
+/// file it replaces, byte for byte when that says the same, and else its
+/// line endings. Fails rather than return a file a session would refuse.
+pub(crate) fn compose(
+    target: &NamedModel,
+    mode: ModelPromptMode,
+    body: &str,
+    original: Option<&str>,
+) -> Result<String> {
+    let says_so = |source: &str| -> Result<bool> {
+        let (names, prompt) = model_prompts::parse(Path::new("model prompt"), source)?;
+        Ok(names.provider == target.provider
+            && names.model == target.model
+            && prompt.mode == mode
+            && prompt.body == body)
+    };
+    let first_line = original
+        .unwrap_or(body)
+        .split_inclusive('\n')
+        .next()
+        .unwrap_or_default();
+    let ending = if first_line.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if let Some((original, split)) =
+        original.and_then(|original| Some((original, crate::frontmatter::split(original).ok()?)))
+    {
+        let mut kept = original[..original.len() - split.body.len()].to_owned();
+        // The closing fence of a file without a body may end the file.
+        if !kept.ends_with('\n') {
+            kept.push_str(ending);
+        }
+        kept.push_str(body);
+        if says_so(&kept).unwrap_or(false) {
+            return Ok(kept);
+        }
+    }
+    let written = frontmatter(target, mode, ending)? + body;
+    if !says_so(&written)? {
         bail!(
-            "refusing to replace symlink model prompt {}",
-            path.display()
+            "provider {:?} and model {:?} cannot be written as YAML",
+            target.provider,
+            target.model
         );
     }
-    if !metadata.is_file() {
-        bail!("model prompt is not a regular file: {}", path.display());
-    }
-    crate::config_writer::ensure_writable(path)
-        .with_context(|| format!("model prompt is not writable: {}", path.display()))?;
-    Ok(metadata)
+    Ok(written)
 }
 
-/// Exclusive catalog lock. The guard unlocks explicitly on drop: a child
-/// process spawned elsewhere in Rho shares this lock until it execs, so
-/// closing the handle alone can leave the catalog locked for the next save.
-fn lock_catalog(directory: &Path) -> Result<EditFileLock> {
+/// The one file that names `target` and its bytes, valid or not.
+fn current_file(home: &Path, target: &NamedModel) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let catalog = ModelPromptCatalog::read(home)?;
+    // A file whose model could be read has bytes.
+    Ok(catalog
+        .only_file_naming(target)?
+        .and_then(|file| Some((file.path.clone(), file.bytes.clone()?))))
+}
+
+/// The file an edit of `path` writes: its own, or the one the link there
+/// leads to, so the link stays.
+fn editable_target(path: &Path) -> Result<PathBuf> {
+    let target = path
+        .canonicalize()
+        .with_context(|| format!("could not inspect model prompt {}", path.display()))?;
+    if !target.is_file() {
+        bail!("model prompt is not a regular file: {}", path.display());
+    }
+    ensure_writable(&target)
+        .with_context(|| format!("model prompt is not writable: {}", path.display()))?;
+    Ok(target)
+}
+
+/// Exclusive catalog lock, which every rho writer of the folder takes; its
+/// error is `WouldBlock` while another holds it. The guard unlocks explicitly
+/// on drop: a child process spawned elsewhere in Rho shares this lock until
+/// it execs, so closing the handle alone can leave the catalog locked for the
+/// next save.
+pub(crate) fn lock_catalog(directory: &Path) -> io::Result<EditFileLock> {
     let path = directory.join(".edit.lock");
     if fs::symlink_metadata(&path)
         .is_ok_and(|metadata| metadata.is_symlink() || !metadata.is_file())
     {
-        bail!(
-            "model prompt lock is not a regular file: {}",
-            path.display()
-        );
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
     }
-    match acquire_lock_file(&path) {
-        Ok(lock) => Ok(lock),
-        Err(error) if error.kind() == ErrorKind::WouldBlock => bail!(
-            "could not acquire model prompt catalog lock {}; another edit may be saving",
-            path.display()
-        ),
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "could not acquire model prompt catalog lock {}",
-                path.display()
-            )
-        }),
-    }
+    acquire_lock_file(&path)
+}
+
+/// [`lock_catalog`] for the editor, whose person reads the error.
+fn lock_for_editor(directory: &Path) -> Result<EditFileLock> {
+    lock_catalog(directory).map_err(|error| {
+        let hint = match error.kind() {
+            ErrorKind::WouldBlock => "; another edit may be saving",
+            _ => "",
+        };
+        anyhow::Error::new(error).context(format!(
+            "could not lock the model prompts in {}{hint}",
+            directory.display()
+        ))
+    })
 }
 
 fn safe_part(value: &str) -> String {
@@ -247,8 +285,14 @@ fn safe_part(value: &str) -> String {
     output
 }
 
-fn available_path(directory: &Path, provider: &str, model: &str) -> Result<PathBuf> {
-    let mut stem = format!("{}_{}", safe_part(provider), safe_part(model));
+/// The path of a new file for `target`, where nothing is yet. Call it under
+/// the catalog lock.
+pub(crate) fn available_path(directory: &Path, target: &NamedModel) -> Result<PathBuf> {
+    let mut stem = format!(
+        "{}_{}",
+        safe_part(&target.provider),
+        safe_part(&target.model)
+    );
     if stem.starts_with('.') {
         stem.insert(0, '_');
     }

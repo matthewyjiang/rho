@@ -27,7 +27,7 @@ use rho_protocol::{
 use rho_sdk::CancellationToken;
 
 use super::{
-    logins::{drive_login, LoginKey, Logins, Slot},
+    logins::{drive_login, FromClient, LoginKey, Logins, Slot},
     mcp_probe::saved_server,
     sessions::{session_environment, Sessions},
     settings::ConfigStore,
@@ -141,7 +141,10 @@ async fn wait(signing_in: &SigningIn, relay: &LoginRelay) -> anyhow::Result<Redi
     } = signing_in;
     let mut login = begin_login(identity, server, options, redirect.clone()).await?;
     if let Some(callback) = login.take_client_callback() {
-        logins.take_from_client(&LoginKey::McpServer(identity.clone()), callback);
+        logins.take_from_client(
+            &LoginKey::McpServer(identity.clone()),
+            FromClient::Redirect(callback),
+        );
     }
     relay.prompt(LoginPrompt {
         url: login.url().to_owned(),

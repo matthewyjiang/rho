@@ -4,8 +4,9 @@
 //!
 //! A session runs on rho's own loop, or on an agent of another runtime
 //! (Claude Code, Antigravity, Devin, Kiro) over ACP, which keeps its own
-//! conversation. Such a session runs as that runtime's built-in agent,
-//! which the daemon picks from [`super::SessionNewQuery::runtime`]: an
+//! conversation. [`super::SessionNewQuery::runtime`] picks it. Such a
+//! session runs as that runtime's built-in agent, or, on Claude Code, as an
+//! agent of rho's that can run there ([`super::AgentInfo::runtimes`]). An
 //! agent definition of a user's whose runtime is not rho runs only through
 //! the `agent` tool.
 
@@ -41,6 +42,24 @@ pub const RUNTIME_LIST: &str = "rho/runtime/list";
 /// runtime the daemon cannot install is
 /// [`crate::ErrorCode::InvalidParams`].
 pub const RUNTIME_INSTALL: &str = "rho/runtime/install";
+
+/// Ask whether a runtime's agent is signed in on the daemon's machine, as a
+/// session a client opens from this environment would find it. It waits for
+/// the agent's own check, which takes up to a few seconds, and never opens
+/// a sign-in. The check is not an error when it cannot tell: see
+/// [`RuntimeSignInState::Unknown`].
+///
+/// Asking about Claude Code leaves the stored sign-in as it is, so a client
+/// may ask as it shows the runtime. Antigravity can only be asked with its
+/// service, which may renew the stored sign-in, so ask about it only once
+/// the person has chosen it.
+///
+/// It serves `claude-cli` and `antigravity`; any other runtime is
+/// [`crate::ErrorCode::InvalidParams`]. It is a host call: it needs
+/// [`ClientCapability::Answer`](super::ClientCapability::Answer), and a
+/// linked machine may not make it. A daemon that predates it answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const RUNTIME_SIGN_IN_STATUS: &str = "rho/runtime/sign_in_status";
 
 /// What runs a session's turns. On the wire it is the `runtime:` an agent
 /// definition names. Protocol minors may add values.
@@ -118,6 +137,72 @@ impl RuntimeInstallParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct RuntimeInstallResponse {}
+
+/// Params of [`RUNTIME_SIGN_IN_STATUS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeSignInStatusParams {
+    pub runtime: AgentRuntime,
+    /// The asking client's environment. The daemon finds the runtime's
+    /// program on its `PATH` and runs the check in it, as a session that
+    /// client opens runs, so the answer is about the sign-in that session
+    /// would use.
+    pub environment: ClientEnvironment,
+}
+
+impl RuntimeSignInStatusParams {
+    /// Ask about `runtime` in `environment`.
+    pub fn new(runtime: AgentRuntime, environment: ClientEnvironment) -> Self {
+        Self {
+            runtime,
+            environment,
+        }
+    }
+}
+
+/// Result of [`RUNTIME_SIGN_IN_STATUS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RuntimeSignInStatusResponse {
+    pub state: RuntimeSignInState,
+    /// What a person runs in a terminal on that machine to sign in by hand,
+    /// quoted for its shell. Present whenever the runtime's program is
+    /// there, whatever the state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+impl RuntimeSignInStatusResponse {
+    /// Builds it from each of its fields.
+    pub fn new(state: RuntimeSignInState, command: Option<String>) -> Self {
+        Self { state, command }
+    }
+}
+
+/// Whether a runtime's agent is signed in ([`RUNTIME_SIGN_IN_STATUS`]), as
+/// far as the agent says without a turn. An API key counts as signed in
+/// where the agent takes one, whether or not its service accepts it.
+/// Protocol minors may add values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RuntimeSignInState {
+    /// A sign-in is there. Its service may still refuse it, which only a
+    /// turn shows.
+    SignedIn,
+    /// A sign-in is stored, but past the date it was said to last: it may
+    /// have ended.
+    Expired,
+    /// The agent said nobody is signed in. Antigravity also says so when it
+    /// cannot reach its service to renew a sign-in.
+    SignedOut,
+    /// The daemon cannot tell, as when the program is missing or did not
+    /// answer, or a value a newer daemon sends that this crate does not
+    /// know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
 
 /// Result of [`RUNTIME_LIST`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -372,9 +457,10 @@ impl RuntimeOptionValue {
 
 /// The models a session on one runtime may run, as far as the daemon knows
 /// them before such a session runs, tagged by `source`. A session opens on
-/// its runtime's default; a client that chose another sends it as a setup
-/// [`super::SessionChange::Model`] once the session opened, which a session
-/// on another runtime than rho's takes only while its
+/// its runtime's default, or on the one a client names in
+/// [`super::SessionSetup::model`], which rho 3.30 and earlier ignore on
+/// another runtime than rho's: there, a client sends it as a setup
+/// [`super::SessionChange::Model`] once the session opened, while its
 /// [`SessionCapability::SwitchModel`] is available. Protocol minors may add
 /// sources.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

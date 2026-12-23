@@ -4,7 +4,7 @@ title: Kiro as a runtime (preview)
 
 Parent: [Agents and delegation](/subagents).
 
-> **Preview.** Nobody has run Rho on real Kiro yet. Rho's side is tested against a scripted stand-in built from Kiro's documentation and other clients' recordings. Expect rough edges.
+> **Preview.** Nobody has checked Plan and Supervised, or anything else here, on real Kiro yet. Rho's side is tested against a scripted stand-in built from Kiro's documentation and other clients' recordings. Expect rough edges.
 
 Rho can run an agent on [Kiro](https://kiro.dev), AWS's coding agent, instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Kiro runs the turns on your machine with its own tools, and Rho shows the run, answers its permission requests, attaches to it, and cancels it. Model choice and runtime choice stay separate: `runtime: kiro` is not a Rho provider.
 
@@ -18,6 +18,8 @@ flowchart TD
     session --> kiro
     kiro --> service[Kiro, on your sign-in]
 ```
+
+While Kiro is a preview, the tools Rho gives an agent don't mention it, so no agent picks it unasked. Ask for it by name, `runtime` `kiro`, and an agent can start a session on it. An agent of yours with `runtime: kiro` is offered like your others.
 
 ## Before you use it
 
@@ -90,7 +92,7 @@ A message you send while a Kiro turn runs goes to Kiro at once, and Kiro reads i
 
 - **Token counts and dollars.** Kiro reports neither, so a Kiro run's usage shows none. Each turn's transcript has a line with the credits and context use Kiro reports instead.
 - **MCP arguments in approvals.** Kiro's request names the server and the tool, not what the call passes.
-- **Compacting by hand.** Kiro compacts its own conversation. `/compact` is refused.
+- **Compacting by hand.** Kiro compacts its own conversation. `/compact` is refused. Rho doesn't repeat its instructions right after Kiro compacts: it sends them again with your next prompt to the idle session. A message that was still waiting as a turn ended goes to the same Kiro process, without them.
 - **Kiro's own questions.** Rho can't show them, so it answers each as dismissed. In a daemon session, it can ask through Rho's `questionnaire` tool instead.
 - **Background commands.** Rho ends Kiro's process with each turn, so it turns Kiro's background jobs off.
 

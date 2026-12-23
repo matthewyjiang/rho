@@ -17,7 +17,9 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
+    server_skills::SkillsCall,
     server_sync::SyncCall,
+    server_worktrees::WorktreeService as _,
     ErrorCode, RpcError,
 };
 
@@ -109,6 +111,8 @@ pub(crate) enum ServiceCall {
     SeeSession(SessionSeenParams),
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
+    ListWorktrees(WorktreeListParams),
+    DeleteWorktrees(WorktreeDeleteParams),
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ReadUsageHistory(UsageHistoryReadParams),
@@ -153,6 +157,7 @@ pub(crate) enum ServiceCall {
     SetConfigTable(ConfigTableSetParams),
     RefreshModels(ModelRefreshParams),
     GlobalFiles(GlobalFilesCall),
+    Skills(SkillsCall),
     Sync(SyncCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
@@ -182,6 +187,9 @@ impl ServiceCall {
         match method {
             method if GlobalFilesCall::handles(method) => {
                 GlobalFilesCall::decode(method, params).map(Self::GlobalFiles)
+            }
+            method if method.starts_with(SkillsCall::PREFIX) => {
+                SkillsCall::decode(method, params).map(Self::Skills)
             }
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
@@ -293,6 +301,8 @@ impl ServiceCall {
             SESSION_SEEN => decode_params::<SessionSeenMethod>(params).map(Self::SeeSession),
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
+            WORKTREE_LIST => decode_params::<WorktreeList>(params).map(Self::ListWorktrees),
+            WORKTREE_DELETE => decode_params::<WorktreeDelete>(params).map(Self::DeleteWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
             LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
@@ -428,6 +438,8 @@ impl ServiceCall {
             | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
+            | Self::ListWorktrees(_)
+            | Self::DeleteWorktrees(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -474,6 +486,7 @@ impl ServiceCall {
             // Tells the change in the job list, not the session's events.
             | Self::SeeSession(_)
             | Self::GlobalFiles(_)
+            | Self::Skills(_)
             | Self::Sync(_) => None,
         }
     }
@@ -548,6 +561,8 @@ impl ServiceCall {
             | Self::SeeSession(_)
             | Self::DeleteSession(_)
             | Self::PruneWorktrees(_)
+            | Self::ListWorktrees(_)
+            | Self::DeleteWorktrees(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -592,6 +607,7 @@ impl ServiceCall {
             | Self::SetConfigTable(_)
             | Self::RefreshModels(_)
             | Self::GlobalFiles(_)
+            | Self::Skills(_)
             | Self::Sync(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
@@ -767,6 +783,12 @@ impl ServiceCall {
             Self::PruneWorktrees(params) => {
                 answer::<WorktreePrune, _>(|| service.prune_worktrees(params))
             }
+            Self::ListWorktrees(params) => {
+                answer::<WorktreeList, _>(|| service.host().worktrees().list(params))
+            }
+            Self::DeleteWorktrees(params) => {
+                answer::<WorktreeDelete, _>(|| service.host().worktrees().delete(params))
+            }
             Self::ListRuntimes(params) => {
                 answer::<RuntimeList, _>(|| service.list_runtimes(params))
             }
@@ -890,6 +912,7 @@ impl ServiceCall {
                 answer::<ModelRefresh, _>(|| service.refresh_models(params))
             }
             Self::GlobalFiles(call) => call.run(service),
+            Self::Skills(call) => call.run(service),
             Self::Sync(call) => call.run(service),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
             Self::Browser(call) => boxed(|| call.run(service, caller.connection)),

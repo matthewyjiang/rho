@@ -112,6 +112,12 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   option (`default`, `plan`, `bypassPermissions`) and image prompts. Its one
   turn reports `running`, says `rho-claude-v2-working`, waits for a steering
   `session/prompt`, says `rho-claude-v2-steered`, and goes `idle`.
+- `session_v2_answers.json`: `session_v2_steer.json`'s agent, without
+  images, whose one turn says `rho-claude-v2-reply` and goes `idle`.
+- `session_v2_compacts.json`: `session_v2_answers.json`'s agent, whose one
+  turn says `rho-claude-v2-before`, compacts its conversation as
+  claude-agent-acp 0.114.0 reports it, `completed` twice, waits for a
+  steering `session/prompt`, says `rho-claude-v2-after`, and goes `idle`.
 - `session_v2_subagent.json`: `session_v2_steer.json`'s agent, whose one
   turn starts a subagent as claude-agent-acp 0.114.0 does for its Task tool:
   it announces child `child-1` (`Reply pong`, `general-purpose`) on the

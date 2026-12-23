@@ -83,6 +83,7 @@ mod file_picker;
 mod first_run;
 mod frame_context;
 mod frame_scheduler;
+mod handled_panic;
 mod handoff_display;
 mod handoff_need;
 mod line_editor;
@@ -302,7 +303,7 @@ use login::SecretInput;
 use paste_burst::PasteBurstEnter;
 use picker::{
     sort_items_by_ascii_label, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerCursor,
-    PickerItem, PickerKeyHints, PickerLayout, RowDeleteKeys, TabKey, UiPicker,
+    PickerItem, PickerKeyHints, PickerLayout, TabKey, UiPicker,
 };
 use process_panel::ProcessPanel;
 use questionnaire::{

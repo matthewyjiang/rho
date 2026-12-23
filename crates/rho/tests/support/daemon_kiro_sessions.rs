@@ -395,9 +395,10 @@ async fn a_kiro_session_is_fenced_as_its_mode_says_and_again_after_a_restart() {
 
 // Covers: a run stops before its first prompt, saying why, when Kiro does
 // not run it as fenced: it falls back to its own agent while it answers
-// success, has a shell in Plan, is not the V3 agent, is too old to leave the
-// person's hooks out, or has nobody signed in; and it stops mid-turn when
-// Kiro leaves the agent.
+// success, has a shell in Plan, refuses an option the fence needs, is not the
+// V3 agent, is too old to leave the person's hooks out, or has nobody signed
+// in, which alone fails the turn as an authentication error; and it stops
+// mid-turn when Kiro leaves the agent.
 // Owner: daemon sessions on Kiro (kiro_runtime watch, policy, auth).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kiro_run_that_is_not_fenced_never_prompts() {
@@ -429,16 +430,27 @@ async fn a_kiro_run_that_is_not_fenced_never_prompts() {
         ),
         (json!({"not_v3": true}), &answers, "update Kiro CLI", 0),
         (json!({"signed_out": true}), &answers, "`kiro-cli login`", 0),
+        (
+            json!({"refuses_options": true}),
+            &answers,
+            "Unknown option",
+            0,
+        ),
         (json!({}), &left, "`vibe`", 1),
     ];
     for (setup, turns, why, prompts) in cases {
         kiro.play(&script(setup.clone(), turns.clone()));
         let session = open(&client, &kiro.query(&sandbox, PermissionMode::Plan)).await;
         let (_, failed) = turn(&sandbox, &client, &session, &kiro, "Go.").await;
-        let said = failed.map(|(_, message)| message).unwrap_or_default();
+        let (kind, said) = failed.expect("the turn fails");
+        let wants_sign_in = !setup["signed_out"].is_null();
         assert_eq!(
-            (said.contains(why), kiro.prompts().len()),
-            (true, prompts),
+            (
+                said.contains(why),
+                kiro.prompts().len(),
+                kind == TurnErrorKind::Authentication
+            ),
+            (true, prompts, wants_sign_in),
             "{setup}\nsaid: {said}\nlog:\n{}",
             sandbox.isolated.daemon_log()
         );

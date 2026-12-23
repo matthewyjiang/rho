@@ -124,6 +124,7 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod keyed_locks;
 mod limit;
 mod line;
 mod locate;
@@ -185,6 +186,7 @@ mod unloaded;
 pub(super) mod uploads;
 mod workflows;
 mod worktree;
+mod worktree_delete;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -243,7 +245,8 @@ pub(super) struct Sessions {
     /// is cancelled.
     stop_told: std::sync::OnceLock<rho_protocol::DetachReason>,
     /// Read-held from each idle unload decision through its teardown, and
-    /// through each delete; the stop write-locks it to wait for them.
+    /// through each delete or prune of a worktree; the stop write-locks it
+    /// to wait for them.
     unloading: tokio::sync::RwLock<()>,
     /// The daemon's Rho home, whose saved sessions [`marks`] marks.
     rho_home: PathBuf,
@@ -252,12 +255,8 @@ pub(super) struct Sessions {
     /// Where the sessions' T3 wake watchers keep their files (see
     /// [`t3_wake`]).
     wakes: WakeDir,
-    /// Where the daemon adds the worktrees sessions ask to work in, under
-    /// its rho home (see `crate::worktree`).
-    worktrees: PathBuf,
-    /// How many worktrees cleanup may check at once, over every pass
-    /// running: a person can ask again while a pass still runs.
-    worktree_checks: tokio::sync::Semaphore,
+    /// The folder the daemon adds the worktrees sessions ask for in.
+    worktrees: worktree::Folders,
     /// This, for the tasks that start a turn on their own (see
     /// [`idle_wake`]).
     myself: Weak<Sessions>,
@@ -384,6 +383,9 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// What a session on Claude Code runs on, for one its agent starts on
+    /// the same; `None` on another runtime.
+    claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
     /// Whether a turn of a session an agent runs started its agent's work,
     /// which opened the agent's session on its runtime options
     /// (`AcpTurns::turn_started`), as its clients are told
@@ -526,9 +528,9 @@ impl LoadedSession {
             engine,
         } = parts;
         let runtime = engine.runtime();
-        let turn_started = match &engine {
-            Engine::Rho(_) => false,
-            Engine::Acp(turns) => turns.turn_started(),
+        let (turn_started, claude_model) = match &engine {
+            Engine::Rho(_) => (false, None),
+            Engine::Acp(turns) => (turns.turn_started(), turns.claude_model()),
         };
         feed.seed_engine(capabilities::SessionEngine {
             runtime,
@@ -545,6 +547,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
             push: std::sync::OnceLock::new(),
@@ -787,8 +790,7 @@ impl Sessions {
             rho_home: rho_home.to_path_buf(),
             made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             wakes: WakeDir::in_home(rho_home),
-            worktrees: crate::worktree::root(rho_home),
-            worktree_checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
+            worktrees: worktree::Folders::new(rho_home),
             restart_resumes: RestartResumes::default(),
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
@@ -855,9 +857,7 @@ impl Sessions {
         first: FirstTurn,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         let session = opened.engine.session_id().clone();
-        if let Some(runtime) = opened.engine.as_rho() {
-            self.keep_added_dirs(runtime.added_dirs().as_slice());
-        }
+        self.keep_added_dirs(opened.engine.added_dirs().as_slice());
         let agent = opened.engine.job_agent();
         // A session new to the daemon leaves nothing saved if it is refused;
         // a reopened one keeps its file.

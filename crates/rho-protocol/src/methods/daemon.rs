@@ -649,6 +649,45 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Forges,
+    /// It runs an agent written for rho's loop, such as `lead`, on another
+    /// runtime: `rho/session/new` takes `runtime` with an `agent` that is
+    /// not the runtime's own, and [`super::AgentInfo::runtimes`] lists where
+    /// each agent can run. An earlier daemon refuses the pair with
+    /// [`crate::ErrorCode::InvalidParams`], so a client offers it only where
+    /// the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AgentRuntimes feature gate; every daemon runs an agent on each runtime it lists.
+    ///
+    /// A daemon of an earlier minor refuses such a session, so a client
+    /// tells one that opens it by this name until then.
+    AgentRuntimes,
+    /// It tells whether Claude Code or Antigravity is signed in on its
+    /// machine and runs their own sign-ins for a client: it serves
+    /// [`super::RUNTIME_SIGN_IN_STATUS`], [`super::RUNTIME_LOGIN`] and
+    /// [`super::RUNTIME_LOGIN_CODE`]. A daemon that does not name it may
+    /// answer them with [`crate::ErrorCode::MethodNotFound`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RuntimeSignIn feature gate; every daemon signs runtimes' agents in.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    RuntimeSignIn,
+    /// It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to
+    /// a connection that declared [`ClientCapability::Answer`]. An earlier
+    /// daemon answers them with [`crate::ErrorCode::MethodNotFound`], so a
+    /// client offers to delete a worktree only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    WorktreeDelete,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

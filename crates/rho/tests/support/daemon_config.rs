@@ -674,7 +674,7 @@ async fn a_broken_config_fails_the_new_session_not_the_daemon() {
             Err(RpcError::new(
                 ErrorCode::SessionOpenFailed,
                 format!(
-                    "could not open session: invalid config file {}:\n`behavior.edit_tool`: must be one of auto, str_replace, apply_patch; got \"sed\"",
+                    "could not open session: invalid config file {}:\n`behavior.edit_tool`: must be one of auto, str_replace, apply_patch (line 12, column 13)",
                     sandbox.shown_config_path().display()
                 ),
             )),
@@ -846,7 +846,7 @@ async fn a_stale_or_refused_change_writes_nothing() {
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
-                "`display.zen_mode`: no such setting\n`compaction.compact_threshold_percent`: must be at most 100; got 101",
+                "`display.zen_mode`: no such setting\n`compaction.compact_threshold_percent`: must be at most 100",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -959,7 +959,7 @@ async fn a_hand_edit_is_served_and_a_broken_one_keeps_the_last_good_values() {
             global(SettingValue::Integer(4096)),
             vec![ConfigError {
                 key: Some(SettingKey::new("output.max_output_bytes")),
-                message: "must be at least 1; got 0".into(),
+                message: "must be at least 1 (line 13, column 20)".into(),
             }]
         )
     );
@@ -970,7 +970,7 @@ async fn a_hand_edit_is_served_and_a_broken_one_keeps_the_last_good_values() {
         Err(RpcError::new(
             ErrorCode::SessionOpenFailed,
             format!(
-                "could not open session: invalid config file {}:\n`output.max_output_bytes`: must be at least 1; got 0",
+                "could not open session: invalid config file {}:\n`output.max_output_bytes`: must be at least 1 (line 13, column 20)",
                 sandbox.shown_config_path().display()
             ),
         ))

@@ -1,34 +1,35 @@
 //! [`ExternalForge`]: reads, acts and says how it is through an adapter.
 
 use std::{
+    collections::{HashSet, VecDeque},
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
-    },
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
-use futures_util::{stream, StreamExt as _};
+use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
-        read_acted, read_branch, read_description, read_detail, read_status, read_summary,
-        ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod, PullRequestRequest,
-        Repo, Status,
+        read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
+        read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
+        PullRequestRequest, Repo, ResolveRequest, Status,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
+use tokio::time::Instant;
 
 use super::{
     answer::{self, About, Offers},
+    custom,
     run::{Adapter, AdapterFailed, FailedAs, Ready, Verb},
 };
 use crate::{
     app::{
         pull_requests::{
             gh::{Forge, ReadError},
+            interest::SHOWN_POLL,
             model::{
                 Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrState, PrSummary, RepoId,
             },
@@ -46,16 +47,47 @@ use crate::{
 /// 4.1 s, 1.1 s, 1.0 s and 1.1 s.
 pub(super) const CALLS_AT_ONCE: usize = 8;
 
+/// A call that failed after at least this long may have waited for a forge
+/// that is out of reach. One that failed sooner costs a read little: at this
+/// long each, a read of [`super::super::gh_query::SUMMARIES_PER_QUERY`] pull
+/// requests ends in 13 rounds, 65 s, about one call's deadline.
+///
+/// Receipt (2026-12-22): on a Gitea on this machine the slowest of
+/// [`CALLS_AT_ONCE`] calls took 0.4 s. The documented adapter gives an
+/// unreachable forge 30 s.
+pub(super) const SLOW_FAILURE: Duration = Duration::from_secs(5);
+
 /// How long rho believes what an adapter's `describe` said. Listing the
-/// forges asks it anew, and so does any edit of `[forges]`.
-const DESCRIBED_FOR: Duration = Duration::from_secs(10 * 60);
+/// forges asks it anew, and so does an edit of its entry.
+pub(super) const DESCRIBED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How long a failed `describe` answers for the next references. Chosen: the
+/// time between reads of a pull request on screen, so an adapter that works
+/// again claims its references about when its pull requests show again.
+const FAILED_FOR: Duration = SHOWN_POLL;
 
 /// The forge of a host whose entry has a `command`: it runs that adapter
 /// once for each branch, summary and detail a read asks.
 pub(crate) struct ExternalForge {
     adapter: Adapter,
-    /// What `describe` last answered, and when.
-    described: Mutex<Option<(Instant, Arc<Offers>)>>,
+    described: Mutex<Described>,
+}
+
+/// What `describe` last did, and when.
+#[derive(Default)]
+struct Described {
+    /// Its last answer.
+    last: Option<(Instant, Arc<Offers>)>,
+    /// Why a reference got no answer since then.
+    failed: Option<(Instant, AdapterFailed)>,
+}
+
+/// Whether an adapter claims a reference.
+pub(crate) enum Claim {
+    Yes,
+    No,
+    /// It has never said what it claims, and this is why it didn't now.
+    Unsaid(AdapterFailed),
 }
 
 /// How an adapter is, for `rho/forge/list`.
@@ -68,6 +100,7 @@ pub(crate) struct Look {
 }
 
 /// One call a read makes.
+#[derive(Clone, Copy)]
 enum Ask<'a> {
     Branch(&'a BranchId),
     Summary(&'a PrId),
@@ -133,8 +166,10 @@ impl ExternalForge {
         }
     }
 
-    /// Does `action` to `pr`. A merge reads the summary again first, and is
-    /// refused when the head is no longer the commit the person saw; the
+    /// Does `action` to `pr`. A merge, or a pinned custom action, reads the
+    /// summary again first, and is refused when the head is no longer the
+    /// commit the person saw (and a custom action when the pull request's
+    /// state no longer offers it); the
     /// adapter then passes that commit to its forge, which refuses a push
     /// that came since.
     pub(crate) async fn act(
@@ -165,6 +200,31 @@ impl ExternalForge {
                     Action::merge(method, head_oid),
                 )
             }
+            ForgePullRequestAction::Custom { id, head_oid } => {
+                let Some(offered) = offers.custom(&id) else {
+                    return refused(format!(
+                        "The forge adapter for {} doesn't offer that action.",
+                        self.adapter.host()
+                    ));
+                };
+                let head_oid = match (offered.pinned, head_oid) {
+                    (false, _) => None,
+                    (true, None) => {
+                        return refused(
+                            "That action needs the head commit you saw, as head_oid.".to_owned(),
+                        )
+                    }
+                    (true, Some(head_oid)) => {
+                        Some(CommitId::try_from(head_oid).map_err(|error| {
+                            AdapterFailed::new(FailedAs::Failed, error.to_string())
+                        })?)
+                    }
+                };
+                (
+                    PullRequestActionKind::Custom,
+                    Action::custom(offered.id.clone(), head_oid),
+                )
+            }
             _ => return refused("rho doesn't know that action.".to_owned()),
         };
         if !offers.actions.contains(&kind) {
@@ -173,9 +233,27 @@ impl ExternalForge {
                 self.adapter.host()
             ));
         }
-        if let Action::Merge { head_oid, .. } = &action {
-            let summary = self.summary(&ready, pr, &offers).await?;
-            may_merge(&summary, head_oid.as_str()).or_else(refused)?;
+        match &action {
+            Action::Merge { head_oid, .. } => {
+                let summary = self.summary(&ready, pr, &offers).await?;
+                may_merge(&summary, head_oid.as_str()).or_else(refused)?;
+            }
+            Action::Custom {
+                id,
+                head_oid: Some(head_oid),
+                ..
+            } => {
+                let summary = self.summary(&ready, pr, &offers).await?;
+                let offered = offers.custom(id.as_str());
+                if !offered.is_some_and(|offered| custom::allows(offered, summary.state)) {
+                    return refused(format!(
+                        "The pull request is {} now, and that action isn't offered for it.",
+                        summary.state.word()
+                    ));
+                }
+                may_act_at(&summary, head_oid.as_str(), "try again").or_else(refused)?;
+            }
+            _ => {}
         }
         let request = ActRequest::new(self.adapter.host(), repo(&pr.repo), pr.number, action);
         let about = pr.to_string();
@@ -185,14 +263,60 @@ impl ExternalForge {
             .map(|_| ())
     }
 
+    /// Whether `reference` is one of its forge's links or ids, which only
+    /// its `resolve` reads. While it doesn't answer `describe`, what it last
+    /// said still holds.
+    pub(crate) async fn claims(&self, reference: &str) -> Claim {
+        let offers = match self.offers_or_recent_failure().await {
+            Ok(offers) => offers,
+            Err(failed) => match self.described().last.clone() {
+                Some((_, offers)) => offers,
+                None => return Claim::Unsaid(failed),
+            },
+        };
+        if offers.links.claims(reference) {
+            Claim::Yes
+        } else {
+            Claim::No
+        }
+    }
+
+    /// [`Self::offers`], or why it failed when that is less than
+    /// [`FAILED_FOR`] ago: an adapter that hangs doesn't hold up each
+    /// reference anew.
+    async fn offers_or_recent_failure(&self) -> Result<Arc<Offers>, AdapterFailed> {
+        if let Some((at, failed)) = &self.described().failed {
+            if at.elapsed() < FAILED_FOR {
+                return Err(failed.clone());
+            }
+        }
+        let asked = async { self.offers(&self.adapter.ready().await?).await }.await;
+        if let Err(failed) = &asked {
+            self.described().failed = Some((Instant::now(), failed.clone()));
+        }
+        asked
+    }
+
+    /// The pull request `reference`, which it claims, names as `resolve`
+    /// reads it: `None` when it is none of the forge's. The reference is at
+    /// most [`rho_protocol::forge_adapter::REFERENCE_MAX_CHARS`] characters.
+    pub(crate) async fn resolve(&self, reference: &str) -> Result<Option<PrId>, AdapterFailed> {
+        let ready = self.adapter.ready().await?;
+        let host = self.adapter.host();
+        let request = ResolveRequest::new(host, reference);
+        let answer = ready
+            .ask(Verb::Resolve, "", &request, read_resolved)
+            .await?;
+        answer
+            .map(|answer| answer::resolved(host, answer))
+            .transpose()
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Resolve, why))
+    }
+
     /// What it said it can do, asked again once that is
     /// [`DESCRIBED_FOR`] old.
     async fn offers(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
-        let kept = self
-            .described
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let kept = self.described().last.clone();
         match kept {
             Some((at, offers)) if at.elapsed() < DESCRIBED_FOR => Ok(offers),
             Some(_) | None => self.describe(ready).await,
@@ -202,13 +326,20 @@ impl ExternalForge {
     async fn describe(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
         let request = HostRequest::new(self.adapter.host());
         let asked = ready.ask(Verb::Describe, "", &request, read_description);
-        let offers = Arc::new(Offers::from(asked.await?));
-        let mut described = self
-            .described
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *described = Some((Instant::now(), Arc::clone(&offers)));
+        let offers = Offers::try_from(asked.await?)
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Describe, why))?;
+        let offers = Arc::new(offers);
+        *self.described() = Described {
+            last: Some((Instant::now(), Arc::clone(&offers))),
+            failed: None,
+        };
         Ok(offers)
+    }
+
+    fn described(&self) -> MutexGuard<'_, Described> {
+        self.described
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn summary(
@@ -295,36 +426,92 @@ impl ExternalForge {
     }
 
     /// Asks everything in `plan`, [`CALLS_AT_ONCE`] at a time. Each failure
-    /// is its own branch's or pull request's. While the last call to end is
-    /// one that hung, the forge is taken to be down, and the rest fail
-    /// without a call: they would hold up the host's reads for a minute per
-    /// [`CALLS_AT_ONCE`] of them.
+    /// is its own branch's or pull request's. After one that
+    /// [`may_be_out_of_reach`] no call starts until one that is running says
+    /// otherwise. When none does, it may be their repositories that are
+    /// broken, so one call each asks about others. When those say the same,
+    /// or there are none, the rest fail without a call: they would hold up
+    /// the host's reads for up to a minute per [`CALLS_AT_ONCE`] of them.
     async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, AdapterFailed> {
         let ready = &self.adapter.ready().await?;
         let offers = &*self.offers(ready).await?;
-        let down = &AtomicBool::new(false);
         let branches = plan.branches.iter().map(Ask::Branch);
         let links = plan.links.iter().map(Ask::Summary);
         let details = plan.details.iter().map(Ask::Detail);
-        let calls: Vec<_> = branches
-            .chain(links)
-            .chain(details)
-            .map(|ask| async move {
-                if down.load(Ordering::Relaxed) {
-                    return ask.given_up();
-                }
-                let answered = self.answer(ready, offers, ask).await;
-                down.store(answered.timed_out(), Ordering::Relaxed);
-                answered
-            })
-            .collect();
+        let mut asks: VecDeque<_> = branches.chain(links).chain(details).collect();
+        let call = |ask| async move {
+            let repo = Ask::repo(ask);
+            let started = Instant::now();
+            let answered = self.answer(ready, offers, ask).await;
+            (repo, answered, started.elapsed())
+        };
         let mut batch = Batch::default();
-        let mut answers = stream::iter(calls).buffer_unordered(CALLS_AT_ONCE);
-        while let Some(answered) = answers.next().await {
+        let mut running = FuturesUnordered::new();
+        running.extend(asks.drain(..asks.len().min(CALLS_AT_ONCE)).map(call));
+        // The repositories of the slow failures since a call last said that
+        // the forge is there.
+        let mut silent = HashSet::new();
+        let mut asked_others = false;
+        while let Some((repo, answered, took)) = running.next().await {
+            if may_be_out_of_reach(answered.failed_as(), took) {
+                silent.insert(repo);
+                if running.is_empty() && !asked_others {
+                    asked_others = true;
+                    // The silent ones go last, or an answer about another
+                    // would only start more calls about them.
+                    asks.make_contiguous()
+                        .sort_by_key(|ask| silent.contains(ask.repo()));
+                    running.extend(take_one_per_repo(&mut asks, &mut silent).map(call));
+                }
+            } else {
+                silent.clear();
+                asked_others = false;
+                let free = asks.len().min(CALLS_AT_ONCE - running.len());
+                running.extend(asks.drain(..free).map(call));
+            }
             answered.keep(&mut batch);
+        }
+        for ask in asks {
+            ask.given_up().keep(&mut batch);
         }
         Ok(batch)
     }
+}
+
+/// Whether a call that `took` this long, and failed as `failed` if it did,
+/// may have failed because the forge is out of reach, and not for its own
+/// branch or pull request alone.
+pub(super) fn may_be_out_of_reach(failed: Option<FailedAs>, took: Duration) -> bool {
+    match failed {
+        Some(FailedAs::TimedOut | FailedAs::Failed) => took >= SLOW_FAILURE,
+        // The forge answered, or the program never ran.
+        None
+        | Some(
+            FailedAs::NoProgram
+            | FailedAs::NoVariable
+            | FailedAs::NotStarted
+            | FailedAs::BadAnswer
+            | FailedAs::NotFound
+            | FailedAs::SignedOut,
+        ) => false,
+    }
+}
+
+/// Takes the first of `asks` about each repository that isn't in `asked`
+/// yet, up to [`CALLS_AT_ONCE`], and adds those repositories to it.
+fn take_one_per_repo<'a>(
+    asks: &mut VecDeque<Ask<'a>>,
+    asked: &mut HashSet<&'a RepoId>,
+) -> impl Iterator<Item = Ask<'a>> {
+    let mut taken = Vec::new();
+    asks.retain(|ask| {
+        let take = taken.len() < CALLS_AT_ONCE && asked.insert(ask.repo());
+        if take {
+            taken.push(*ask);
+        }
+        !take
+    });
+    taken.into_iter()
 }
 
 /// Whether `summary` may merge at `head`, the commit the person saw, or why
@@ -335,13 +522,19 @@ fn may_merge(summary: &PrSummary, head: &str) -> Result<(), String> {
         PrState::Merged => return Err("The pull request is merged already.".to_owned()),
         PrState::Closed => return Err("The pull request is closed.".to_owned()),
     }
+    may_act_at(summary, head, "merge")
+}
+
+/// Whether `summary`'s head is still `head`, the commit the person saw, or
+/// why not, telling them to look again and then `then`.
+fn may_act_at(summary: &PrSummary, head: &str, then: &str) -> Result<(), String> {
     let now = &summary.change.head_oid;
     if now.eq_ignore_ascii_case(head) {
         return Ok(());
     }
     let short = now.get(..7).unwrap_or(now);
     Err(format!(
-        "The pull request has changed since you saw it: its head is now {short}. Look at it again, then merge."
+        "The pull request has changed since you saw it: its head is now {short}. Look at it again, then {then}."
     ))
 }
 
@@ -349,11 +542,17 @@ fn repo(repo: &RepoId) -> Repo {
     Repo::new(&repo.owner, &repo.name)
 }
 
-impl Ask<'_> {
+impl<'a> Ask<'a> {
+    fn repo(self) -> &'a RepoId {
+        match self {
+            Self::Branch(branch) => &branch.repo,
+            Self::Summary(pr) | Self::Detail(pr) => &pr.repo,
+        }
+    }
+
     fn given_up(self) -> Answered {
         let failed = || {
-            let why =
-                "The adapter didn't answer rho's last call in time, so rho didn't make this one.";
+            let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
             AdapterFailed::new(FailedAs::TimedOut, why)
         };
         match self {
@@ -365,13 +564,13 @@ impl Ask<'_> {
 }
 
 impl Answered {
-    fn timed_out(&self) -> bool {
+    fn failed_as(&self) -> Option<FailedAs> {
         let failed = match self {
             Self::Branch(_, found) => found.as_ref().err(),
             Self::Summary(_, summary) => summary.as_ref().err(),
             Self::Detail(_, detail) => detail.as_ref().err(),
         };
-        failed.is_some_and(|failed| failed.kind == FailedAs::TimedOut)
+        failed.map(|failed| failed.kind)
     }
 
     fn keep(self, batch: &mut Batch) {

@@ -3,7 +3,7 @@
 //! conversation never reaches the run.
 
 use super::{
-    handshake::{bounded_by, step_budget, SetUp},
+    handshake::{bounded_by, SetUp},
     policy::{AcpAgentPolicy, NestedAgents},
 };
 use agent_client_protocol::{
@@ -12,7 +12,7 @@ use agent_client_protocol::{
     Agent, Error,
 };
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -76,25 +76,27 @@ impl Replay {
     }
 }
 
-/// Reopens the agent's session `id` as `how` says, within the policy's
-/// step budget. The inner error is the agent's own refusal.
+/// Reopens the agent's session `id` as `how` says, in `cwd` with
+/// `added_dirs` beside it, within the policy's step budget. The inner error
+/// is the agent's own refusal.
 pub(super) async fn reopen<P: AcpAgentPolicy>(
     cx: &ConnectionTo<Agent>,
     how: Reopen,
     id: &str,
-    cwd: &Path,
+    (cwd, added_dirs): (&Path, Vec<PathBuf>),
     mcp_servers: Vec<McpServer>,
     policy: &Mutex<P>,
     replay: &Replay,
 ) -> Result<Result<(ActiveSession<'static, Agent>, SetUp), Error>, Error> {
     // A v1 agent reports no children it starts.
     let nested = NestedAgents::Off;
-    bounded_by(step_budget(policy), how.method(), async {
+    bounded_by(policy, how.method(), async {
         Ok(match how {
             Reopen::Resume => {
                 let meta = policy.lock().expect("ACP policy").session_meta(nested);
                 let request = ResumeSessionRequest::new(id.to_owned(), cwd)
                     .meta(meta)
+                    .additional_directories(added_dirs)
                     .mcp_servers(mcp_servers);
                 let resumed = cx.resume_session_from(request).block_task();
                 let setup = resumed.start_session().await;
@@ -104,6 +106,7 @@ pub(super) async fn reopen<P: AcpAgentPolicy>(
                 let meta = policy.lock().expect("ACP policy").load_meta(nested);
                 let request = LoadSessionRequest::new(id.to_owned(), cwd)
                     .meta(meta)
+                    .additional_directories(added_dirs)
                     .mcp_servers(mcp_servers);
                 replay.0.store(true, Ordering::SeqCst);
                 let loaded = cx.load_session_from(request).block_task();

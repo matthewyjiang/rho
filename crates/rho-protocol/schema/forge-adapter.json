@@ -133,6 +133,34 @@
             "head_oid"
           ],
           "type": "object"
+        },
+        {
+          "description": "Do the action of `describe`'s `custom_actions` named `id`. rho asks\nonly for one `describe` offers.",
+          "properties": {
+            "head_oid": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The commit the person saw, for an action that is `pinned`, and\nabsent for one that isn't. Pass it to the forge as for a merge."
+            },
+            "id": {
+              "$ref": "#/$defs/CustomId"
+            },
+            "kind": {
+              "const": "custom",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -266,12 +294,146 @@
       "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
       "type": "string"
     },
+    "CustomAction": {
+      "description": "An action `describe` offers, in `custom_actions`.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Note"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it does, for people, such as a client's tooltip."
+        },
+        "destructive": {
+          "default": false,
+          "description": "Whether it can't be undone or skips a safeguard, so a client asks\nbefore doing it. Absent: `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The group of `groups` it shows in, or `merge`, the merge control.\nAbsent, or a group `groups` doesn't list: on its own."
+        },
+        "id": {
+          "$ref": "#/$defs/CustomId",
+          "description": "The adapter's own name for it, which rho sends back to `act`."
+        },
+        "label": {
+          "$ref": "#/$defs/Label",
+          "description": "What a client shows on its button, such as `Merge when the pipeline\nsucceeds`."
+        },
+        "order": {
+          "default": 0,
+          "description": "Where it goes among the others in its place, lowest first; those\nwith the same `order` keep the order `custom_actions` gives. In\n`merge`, rho's own methods are at 0, so one below 0 comes before\nthem. Absent: 0.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pinned": {
+          "default": false,
+          "description": "Whether it acts only at the head commit the person saw, as `merge`\ndoes: rho reads the summary again, refuses if `head_oid` has changed,\nand sends `head_oid` to `act`. Absent: `false`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "states": {
+          "description": "The states of the pull requests rho offers it for. Absent: `open`\nand `draft`.",
+          "items": {
+            "$ref": "#/$defs/PullRequestState"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "CustomAvailability": {
+      "description": "Whether a pull request lets the account do an action now, in `detail`'s\n`custom_actions`. An action `detail` leaves out is available.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/CustomId",
+          "description": "An action `describe` offers. rho ignores one it doesn't."
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Note"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it isn't available, for people, such as `Only maintainers can\nmerge without approvals.`"
+        }
+      },
+      "required": [
+        "id",
+        "available"
+      ],
+      "type": "object"
+    },
+    "CustomGroup": {
+      "description": "A menu of actions, in `describe`'s `groups`, such as a client's split\nbutton.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/CustomId"
+        },
+        "label": {
+          "$ref": "#/$defs/Label",
+          "description": "What a client shows on the menu's button."
+        },
+        "order": {
+          "default": 0,
+          "description": "Where it goes among the other groups and the actions on their own,\nlowest first. Absent: 0.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "CustomId": {
+      "description": "The name of a custom action or group: 1 to 64 lowercase ASCII letters,\ndigits, `_`, `-` and `.`, starting with a letter.",
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+      "type": "string"
+    },
     "Description": {
       "description": "What `describe` answers: who the adapter is and what it can do.",
       "properties": {
         "actions": {
           "default": [],
-          "description": "What the adapter's `act` can do. With none, rho never runs `act`.\n`merge` needs the verb `detail`, whose `merge_methods` rho offers.\nrho ignores an action it does not know.",
+          "description": "What the adapter's `act` can do. With none, and no `custom_actions`,\nrho never runs `act`.\n`merge` needs the verb `detail`, whose `merge_methods` rho offers.\nrho ignores an action it does not know.",
           "items": {
             "anyOf": [
               {
@@ -289,6 +451,39 @@
             "null"
           ]
         },
+        "custom_actions": {
+          "default": [],
+          "description": "What the forge can do that `actions` can't say, each with the id\n`act` gets back as `{\"kind\": \"custom\", \"id\": ...}`. rho keeps the\nfirst of two with one id.",
+          "items": {
+            "$ref": "#/$defs/CustomAction"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "groups": {
+          "default": [],
+          "description": "The menus `custom_actions` show in. `merge` need not be listed: it\nis the merge control, and listing it names its button.",
+          "items": {
+            "$ref": "#/$defs/CustomGroup"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "link_hosts": {
+          "default": [],
+          "description": "The hosts of the forge's links to its pull requests, when they are\nnot rho's forms on the forge's own host. rho asks `resolve` about a\nlink on one of them. Needs the verb `resolve`.",
+          "items": {
+            "$ref": "#/$defs/LinkHost"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "name": {
           "description": "The forge's name, as rho shows it, such as `Gitea`.",
           "type": "string"
@@ -299,6 +494,13 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
+        },
+        "reference_pattern": {
+          "description": "A regular expression, of up to 512 characters, that the forge's\nbare ids for a pull request match whole, such as `PR-[0-9]+`. rho\nasks `resolve` about a reference it matches, trimmed. Needs the verb\n`resolve`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "verbs": {
           "default": [],
@@ -389,6 +591,17 @@
             "null"
           ]
         },
+        "custom_actions": {
+          "default": [],
+          "description": "Which of `describe`'s `custom_actions` the account can't do to it\nnow, and why. One left out is available.",
+          "items": {
+            "$ref": "#/$defs/CustomAvailability"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "deletions": {
           "description": "Lines deleted.",
           "maximum": 4294967295,
@@ -414,7 +627,7 @@
               "type": "null"
             }
           ],
-          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`."
+          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
         "merge_commit": {
           "anyOf": [
@@ -550,6 +763,17 @@
           ],
           "description": "How its checks stand together. Absent when the adapter does not say,\nwhich is not the same as `none`."
         },
+        "scheduled": {
+          "default": [],
+          "description": "What the forge will do to it on its own, such as a merge once its\npipeline passes.",
+          "items": {
+            "$ref": "#/$defs/Scheduled"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "state": {
           "$ref": "#/$defs/PullRequestState"
         },
@@ -644,6 +868,16 @@
       ],
       "type": "object"
     },
+    "Label": {
+      "description": "A button's or a step's text: 1 to 80 characters of plain text, with\nno control characters, newlines included.",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,80}$",
+      "type": "string"
+    },
+    "LinkHost": {
+      "description": "A host an adapter's links are on: `review.example.com`, or\n`*.review.example.com` for each of its subdomains and not itself. In\nlowercase, with no scheme, port or path.",
+      "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
+      "type": "string"
+    },
     "MergeMethod": {
       "description": "A way to merge a pull request.",
       "oneOf": [
@@ -681,13 +915,27 @@
         }
       ]
     },
+    "Note": {
+      "description": "A description or a reason: up to 500 characters of plain text, with\nno control characters, newlines included.",
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{0,500}$",
+      "type": "string"
+    },
     "OptionalVerb": {
       "description": "A verb an adapter may leave out.",
-      "enum": [
-        "detail",
-        "status"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "detail",
+            "status"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "resolve",
+          "description": "Turns a link or id of `link_hosts` or `reference_pattern` into a\npull request.",
+          "type": "string"
+        }
+      ]
     },
     "Post": {
       "description": "A comment, or a review.",
@@ -827,6 +1075,44 @@
       ],
       "type": "object"
     },
+    "ResolveRequest": {
+      "description": "What `resolve` reads: a reference the adapter claims, as the person or\nthe agent gave it, trimmed. A URL keeps its query and fragment.",
+      "properties": {
+        "host": {
+          "description": "The forge's host, as the entry in `config.toml` names it.",
+          "type": "string"
+        },
+        "reference": {
+          "description": "At most [`REFERENCE_MAX_CHARS`] characters. Anyone may have written\nit: read it as data.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "reference"
+      ],
+      "type": "object"
+    },
+    "Resolved": {
+      "description": "What `resolve` answers when the reference names one of its forge's pull\nrequests, and otherwise `null`.",
+      "properties": {
+        "number": {
+          "description": "The pull request's number in `repo`.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository the pull request is in, as `summary` reads it."
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "type": "object"
+    },
     "Review": {
       "description": "Where a pull request's review is.",
       "oneOf": [
@@ -871,6 +1157,48 @@
         }
       ]
     },
+    "Scheduled": {
+      "description": "A step the forge will take on its own, such as a merge once the\npipeline passes, in `detail`'s `scheduled`.",
+      "properties": {
+        "by": {
+          "description": "The login that set it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The action of `describe` that cancels it. rho ignores one it doesn't\noffer."
+        },
+        "label": {
+          "$ref": "#/$defs/Label",
+          "description": "What it will do, for people, such as `Merges when the pipeline\nsucceeds`."
+        },
+        "since": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was set."
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "Status": {
       "description": "What `status` answers.",
       "properties": {
@@ -906,7 +1234,7 @@
               "type": "null"
             }
           ],
-          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`."
+          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
         "merged_at": {
           "anyOf": [
@@ -1102,6 +1430,19 @@
     },
     "failure": {
       "$ref": "#/$defs/Failure"
+    },
+    "resolve_input": {
+      "$ref": "#/$defs/ResolveRequest"
+    },
+    "resolve_output": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Resolved"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "status_input": {
       "$ref": "#/$defs/HostRequest"

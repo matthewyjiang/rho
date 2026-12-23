@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::CommitId;
+use super::{CommitId, CustomId};
 
 /// What `describe` and `status` read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -134,6 +134,16 @@ pub enum Action {
         /// merging, and fail if it differs.
         head_oid: CommitId,
     },
+    /// Do the action of `describe`'s `custom_actions` named `id`. rho asks
+    /// only for one `describe` offers.
+    #[non_exhaustive]
+    Custom {
+        id: CustomId,
+        /// The commit the person saw, for an action that is `pinned`, and
+        /// absent for one that isn't. Pass it to the forge as for a merge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head_oid: Option<CommitId>,
+    },
 }
 
 impl Action {
@@ -143,6 +153,10 @@ impl Action {
 
     pub fn merge(method: MergeMethod, head_oid: CommitId) -> Self {
         Self::Merge { method, head_oid }
+    }
+
+    pub fn custom(id: CustomId, head_oid: Option<CommitId>) -> Self {
+        Self::Custom { id, head_oid }
     }
 }
 

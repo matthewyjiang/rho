@@ -3,8 +3,8 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities, McpClient,
-    Reach, SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT, SERVED,
+    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities,
+    served_within, McpClient, Reach, SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use crate::{
     agent::{AgentCapabilities, AntigravityTool, ToolCapability},
@@ -27,12 +27,7 @@ use crate::{
 
 /// Every capability rho may serve an agent.
 fn every_served() -> AgentCapabilities {
-    AgentCapabilities::new(
-        SERVED
-            .into_iter()
-            .map(|(capability, _)| capability)
-            .collect(),
-    )
+    AgentCapabilities::new(served_within(&Reach::ALL).collect())
 }
 
 /// The reach of a Claude definition with `tools`.

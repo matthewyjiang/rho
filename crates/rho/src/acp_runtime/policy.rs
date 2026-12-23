@@ -10,6 +10,7 @@ use crate::{
         stream_effect::StreamEffect,
         CliExecutable,
     },
+    runtime_sign_in::SignIn,
     session_environment::Ambient,
 };
 use agent_client_protocol::{
@@ -85,8 +86,9 @@ pub(crate) enum NestedAgents {
 }
 
 /// What one ACP agent needs from Rho, and how Rho answers agent requests.
-/// Implementors supply synchronous policy; only executable resolution and
-/// `prepare` may perform I/O. `prepare` must only write per-run configuration
+/// Implementors supply synchronous policy; only executable resolution,
+/// `prepare`, `config_seen`, `opened` and `may_reopen` may perform I/O, the
+/// last three briefly. `prepare` must only write per-run configuration
 /// under `run_dir`. Never mutate process environment or await another ACP
 /// request while answering a request.
 /// The driver owns process supervision, timeout budgets, rendering, and terminal
@@ -117,10 +119,10 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     fn recognize(&self, _answer: &InitializeResponse) -> Result<(), String> {
         Ok(())
     }
-    /// How a person signs in, when `refused`, the agent's v1 answer to a
-    /// request, says nobody is; `None` for any other refusal.
-    fn wants_sign_in(&self, refused: &Error) -> Option<String> {
-        (refused.code == ErrorCode::AUTH_REQUIRED).then(|| refused.to_string())
+    /// Whether `refused`, the agent's v1 answer to a request, says that
+    /// nobody is signed in.
+    fn wants_sign_in(&self, refused: &Error) -> bool {
+        refused.code == ErrorCode::AUTH_REQUIRED
     }
     /// What to do about an agent process whose run failed, when `log`, the
     /// end of what it wrote to stderr, says; the run then fails with it.
@@ -218,12 +220,25 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// The select options a new session of the agent offered, before Rho
     /// set any: what it would run on unasked. Not called for a resumed
     /// session, whose options are what an earlier run left them at. Called
-    /// with the policy's lock held. With
-    /// [`Self::new_session_told`], the one place besides `prepare` a policy
-    /// may do I/O, to keep a cache of its runtime's own, such as the
-    /// models it offers; failing to is the policy's to log, never the
+    /// with the policy's lock held. May keep a cache of the runtime's own,
+    /// such as the models it offers, as [`Self::new_session_told`] may;
+    /// failing to is the policy's to log, never the
     /// run's.
     fn config_seen(&self, _options: &[SessionConfigOption]) {}
+    /// Whether the session `session` the agent just opened, before anything
+    /// is set or sent in it, is one the run may prompt. `agent_version` is
+    /// what `initialize` named. An `Err`, a message for people, fails the
+    /// run. Asked on ACP v1 only.
+    fn opened(&self, _session: &str, _agent_version: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    /// Whether the run may reopen the agent's session `session`, asked
+    /// before it does. An `Err`, a message for people, fails the run as one
+    /// whose conversation could not be restored. Asked on
+    /// ACP v1 only.
+    fn may_reopen(&self, _session: &str) -> Result<(), String> {
+        Ok(())
+    }
     fn decide_permission(&self, request: &RequestPermissionRequest) -> PermissionDecision;
     /// The tool call `request` asks for, as a person is asked about it: by
     /// its title, for an agent whose titles name all a call does.
@@ -259,6 +274,11 @@ pub(crate) trait AcpAgentPolicy: Send + 'static {
     /// Answer any blocking extension request, including methods without a
     /// session id or underscore prefix. None replies method_not_found.
     fn answer_extension(&self, method: &str, params: &Value) -> Option<ExtensionAnswer>;
+    /// The sign-in the agent keeps itself, for one whose run says in Rho's
+    /// words that nobody is signed in. `None` reports what the agent said.
+    fn sign_in(&self) -> Option<SignIn> {
+        None
+    }
     /// Where this agent's subscription rate-limit observations are kept.
     /// `None` records nothing.
     fn rate_limit_recorder(&self) -> Option<Box<dyn RateLimitRecorder>> {

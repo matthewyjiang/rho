@@ -4,10 +4,19 @@
 
 use std::path::Path;
 
+use futures_util::future::join_all;
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use rho_protocol::forge_adapter::WebUrl;
 
+#[cfg(doc)]
+use super::adapter::ExternalForge;
 use super::{
-    checkout::origin, inbox::PullRequestError, model::PrId, model::RepoId, record::Link,
+    adapter::{run::FailedAs, too_long, web_host, Claim},
+    checkout::origin,
+    inbox::PullRequestError,
+    model::PrId,
+    model::RepoId,
+    record::Link,
     registry::ForgeRegistry,
 };
 use crate::git::remote::without_user;
@@ -18,17 +27,18 @@ pub(crate) struct Named {
     pub(crate) pr: PrId,
     /// Where it shows, until a read says: the URL the text gave. Only an
     /// adapter knows its forge's URLs, so for a shorthand on such a host it
-    /// is `https://host/owner/name#12`, which names it again.
+    /// is one rho makes up ([`made_up`]).
     pub(crate) url: String,
 }
 
-/// The PR `target` names in `workspace`, for a session linked to `links`:
-/// one of those by its URL, a URL or `owner/name#N` as it is, and `#N` in
-/// the repository of the workspace's `origin`, whatever its checkout. Only a
-/// PR on a host `forges` trusts or on the host of the workspace's `origin`
-/// is read: a read sends that host the user's sign-in for it, so neither the
-/// agent nor a client can pick the host. Git is asked for `origin` only when
-/// nothing before settles it.
+/// The PR `target` names in `workspace`, given the session's `links` and
+/// each other session's that `target` [`names_as_made_up`]: one of those by
+/// its URL, what an adapter claims as its `resolve` reads it, a URL or
+/// `owner/name#N` as it is, and `#N` in the repository of the workspace's
+/// `origin`, whatever its checkout. Only a PR on a host `forges` trusts or
+/// on the host of the workspace's `origin` is read: a read sends that host
+/// the user's sign-in for it, so neither the agent nor a client can pick the
+/// host. Git is asked for `origin` only when nothing before settles it.
 pub(super) async fn resolve(
     forges: &ForgeRegistry,
     target: &str,
@@ -37,13 +47,41 @@ pub(super) async fn resolve(
 ) -> Result<Named, PullRequestError> {
     let target = target.trim();
     // Clients name a linked PR by its link's URL, whose form only the
-    // forge that gave it may know.
-    if let Some(link) = links.iter().find(|link| link.url == target) {
+    // forge that gave it may know, or by the one rho made up for it before
+    // a read gave that.
+    let names = |link: &&Link| link.url == target || names_as_made_up(target, &link.pr);
+    if let Some(link) = links.iter().find(names) {
         return Ok(Named {
             pr: link.pr.clone(),
             url: link.url.clone(),
         });
     }
+    match claimed(forges, target).await? {
+        Claimed::By(named) => Ok(named),
+        Claimed::ByNone => by_form(forges, target, workspace).await,
+        Claimed::Unsaid(why) => match web_host(target) {
+            // rho's own forms may read it as another repository's, which a
+            // link would then keep.
+            Some(host) if forges.adapter(&host).await.is_some() => Err(PullRequestError::Read(why)),
+            // It names its host, so they can't read it as another forge's.
+            Some(_) => {
+                let named = by_form(forges, target, workspace).await;
+                named.map_err(|error| PullRequestError::InvalidTarget(format!("{error} {why}")))
+            }
+            None => Err(PullRequestError::Read(format!(
+                "{why} Give the pull request's URL instead."
+            ))),
+        },
+    }
+}
+
+/// The PR `target`, which no adapter claims, names in one of rho's own
+/// forms.
+async fn by_form(
+    forges: &ForgeRegistry,
+    target: &str,
+    workspace: &Path,
+) -> Result<Named, PullRequestError> {
     let invalid = |why: &str| PullRequestError::InvalidTarget(why.to_owned());
     if let Some((host, _)) = split_url(target) {
         if forges.adapter(&host).await.is_some() {
@@ -88,6 +126,87 @@ pub(super) async fn resolve(
     )))
 }
 
+/// What the adapters say of a text.
+enum Claimed {
+    /// One claims it, and its `resolve` says which PR it names.
+    By(Named),
+    ByNone,
+    /// None that says claims it, and one that may didn't say: which and why,
+    /// for people.
+    Unsaid(String),
+}
+
+/// Asks the adapters, all at once, whether `target` is one of their forge's
+/// links or ids ([`ExternalForge::claims`]), and the `resolve` of the one
+/// that claims it, which alone may say what it names. A URL on a trusted
+/// host is that host's own: no other adapter may claim it, so none is asked.
+async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRequestError> {
+    let adapters = match web_host(target) {
+        Some(host) if forges.trusts(&host).await => {
+            let own = forges.adapter(&host).await;
+            own.map(|adapter| (host, adapter)).into_iter().collect()
+        }
+        Some(_) | None => forges.adapters().await,
+    };
+    let asked = adapters.iter().map(|(_, adapter)| adapter.claims(target));
+    let said = join_all(asked).await;
+    let mut claims = Vec::new();
+    let mut unsaid = None;
+    for ((host, adapter), claim) in adapters.into_iter().zip(said) {
+        match claim {
+            Claim::Yes => claims.push((host, adapter)),
+            Claim::No => {}
+            Claim::Unsaid(failed) => {
+                unsaid.get_or_insert_with(|| {
+                    format!(
+                        "The forge adapter for {host} may know it, but doesn't say what it can do: {}",
+                        failed.message
+                    )
+                });
+            }
+        }
+    }
+    let (host, adapter) = match claims.len() {
+        0 => return Ok(unsaid.map_or(Claimed::ByNone, Claimed::Unsaid)),
+        1 => claims.remove(0),
+        _ => {
+            let hosts: Vec<&str> = claims.iter().map(|(host, _)| host.as_str()).collect();
+            return Err(PullRequestError::InvalidTarget(format!(
+                "The forge adapters for {} all claim that reference, so rho can't tell which forge's it is. Change one's link_hosts or reference_pattern in its adapter.",
+                hosts.join(" and ")
+            )));
+        }
+    };
+    if let Some(why) = too_long(target) {
+        return Err(PullRequestError::InvalidTarget(why));
+    }
+    match adapter.resolve(target).await {
+        Ok(Some(pr)) => {
+            // A query or fragment may be all that tells its link from
+            // another's, and `page` cuts it.
+            let whole = Some(target).filter(|target| !target.contains(['?', '#']));
+            let url = whole
+                .and_then(page)
+                .or_else(|| made_up(&pr))
+                .ok_or_else(|| PullRequestError::InvalidTarget(SHORT_FORMS.to_owned()))?;
+            Ok(Claimed::By(Named { pr, url }))
+        }
+        Ok(None) => Err(PullRequestError::NotFound(format!(
+            "The forge adapter for {host} says that is none of its pull requests."
+        ))),
+        Err(failed) => Err(match failed.kind {
+            FailedAs::NotFound => PullRequestError::NotFound(failed.message),
+            FailedAs::NoProgram
+            | FailedAs::NoVariable
+            | FailedAs::NotStarted
+            | FailedAs::TimedOut
+            | FailedAs::BadAnswer
+            | FailedAs::SignedOut
+            | FailedAs::Failed => PullRequestError::Read(failed.message),
+        }),
+    }
+}
+
 const ADAPTER_FORMS: &str = "That URL is not a pull request's; rho reads one that ends in \
                              /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12.";
 const SHORT_FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
@@ -106,28 +225,21 @@ fn split_url(url: &str) -> Option<(String, &str)> {
 /// The PR a URL on a host with an adapter names, by the word before its
 /// number: `/pull/N` (GitHub's), `/pulls/N` (Gitea's), `/-/merge_requests/N`
 /// (GitLab's), or `/pull-requests/N` (Bitbucket's), whatever tab of the PR
-/// follows; or the `owner/name#N` that [`Named::url`] has.
+/// follows. Not one rho made up: only a link tells that from the URL of a
+/// file's line ([`names_as_made_up`]).
 pub(crate) fn adapter_url(url: &str) -> Option<Named> {
     let (host, path) = split_url(url)?;
-    let (path, fragment) = match path.split_once('#') {
-        Some((path, fragment)) => (path, Some(fragment)),
-        None => (path, None),
-    };
+    let path = path.split_once('#').map_or(path, |(path, _)| path);
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     let mut words = segments.iter().zip(segments.iter().skip(1)).enumerate();
     // The owner and the name come first, so a repository named `pull` is no
     // such word.
-    let found = words.find_map(|(at, (word, number))| {
+    let (at, number) = words.find_map(|(at, (word, number))| {
         let word = matches!(*word, "pull" | "pulls" | "merge_requests" | "pull-requests");
         (at >= 2 && word).then(|| Some((at, number_of(number)?)))?
-    });
-    let (repo, number) = match found {
-        Some((at, number)) => {
-            let repo = &segments[..at];
-            (repo.strip_suffix(&["-"]).unwrap_or(repo), number)
-        }
-        None => (&segments[..], number_of(fragment?)?),
-    };
+    })?;
+    let repo = &segments[..at];
+    let repo = repo.strip_suffix(&["-"]).unwrap_or(repo);
     let (name, owner) = repo.split_last().filter(|(_, owner)| !owner.is_empty())?;
     let repo = RepoId {
         host,
@@ -135,10 +247,7 @@ pub(crate) fn adapter_url(url: &str) -> Option<Named> {
         name: (*name).to_owned(),
     };
     Some(Named {
-        url: match found {
-            Some(_) => page(url)?,
-            None => made_up(&repo, number)?,
-        },
+        url: page(url)?,
         pr: PrId { repo, number },
     })
 }
@@ -161,6 +270,10 @@ fn web(url: String) -> Option<String> {
 /// The PR `#N`, `N` or `owner/name#N` names in a workspace whose `origin` is
 /// a repository of an adapter's host.
 fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
+    // Prose.
+    if text.contains(char::is_whitespace) {
+        return None;
+    }
     let (repo, number) = match text.split_once('#') {
         None => (origin.clone(), text),
         Some(("", number)) => (origin.clone(), number),
@@ -177,16 +290,47 @@ fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
             (repo, number)
         }
     };
+    // `origin`'s too: they reach prompts.
+    if [&repo.owner, &repo.name]
+        .iter()
+        .any(|part| part.contains(char::is_control))
+    {
+        return None;
+    }
     let number = number_of(number)?;
+    let pr = PrId { repo, number };
     Some(Named {
-        url: made_up(&repo, number)?,
-        pr: PrId { repo, number },
+        url: made_up(&pr)?,
+        pr,
     })
 }
 
-fn made_up(repo: &RepoId, number: u32) -> Option<String> {
-    let RepoId { host, owner, name } = repo;
-    web(format!("https://{host}/{owner}/{name}#{number}"))
+/// What [`made_up`] keeps of an owner's and a name's characters: those no
+/// URL gives a meaning.
+const KEPT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// The URL of `pr` until a read gives its forge's, when the text that named
+/// it is none: `https://host/owner/name#12`, with the owner and name
+/// encoded, `%` too, so that no two pull requests share one. rho never reads
+/// such a URL, which may be another page's, but compares it with those of
+/// the links it has ([`names_as_made_up`]).
+fn made_up(pr: &PrId) -> Option<String> {
+    let RepoId { host, owner, name } = &pr.repo;
+    let path: Vec<String> = owner
+        .split('/')
+        .chain([name.as_str()])
+        .map(|part| utf8_percent_encode(part, KEPT).to_string())
+        .collect();
+    web(format!("https://{host}/{}#{}", path.join("/"), pr.number))
+}
+
+/// Whether `target` is the URL rho makes up for `pr`.
+pub(super) fn names_as_made_up(target: &str, pr: &PrId) -> bool {
+    made_up(pr).as_deref() == Some(target.trim())
 }
 
 fn number_of(text: &str) -> Option<u32> {

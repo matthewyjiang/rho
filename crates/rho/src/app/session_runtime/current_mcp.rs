@@ -26,9 +26,8 @@ impl CurrentMcp {
                 servers: config.mcp,
                 notice: None,
             },
-            // Without the error, which quotes the line that failed to
-            // parse: one of `[mcp]`'s may hold a secret, and the notice is
-            // saved.
+            // Names the command rather than list every problem of the file,
+            // most of which do not concern `[mcp]`.
             Err(_) => {
                 let path = crate::paths::without_verbatim_prefix(config_path.to_path_buf());
                 let path = path.display();

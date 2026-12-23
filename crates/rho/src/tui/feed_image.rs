@@ -1,6 +1,9 @@
 use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
 
-use image::DynamicImage;
+use image::{
+    error::{DecodingError, ImageFormatHint},
+    DynamicImage, ImageError,
+};
 use ratatui::{
     layout::{Rect, Size},
     text::Line,
@@ -12,6 +15,8 @@ use ratatui_image::{
     FontSize, Resize,
 };
 use rho_sdk::tool::ToolAsset;
+
+use super::handled_panic;
 
 /// Compact-terminal floor so reserved images stay paintable in short panes.
 pub(super) const COMPACT_IMAGE_HEIGHT: u16 = 12;
@@ -153,9 +158,17 @@ impl FeedImage {
         Self::decode(asset.bytes()).map(|image| image.to_feed_image(picker))
     }
 
-    /// Decode and resize under the shared tool/display preview budgets.
+    /// Decode and resize under the shared tool/display preview budgets. Every
+    /// picture that can't be decoded is an error, whichever thread this runs on.
     pub(super) fn decode(bytes: &[u8]) -> image::ImageResult<DecodedFeedImage> {
-        rho_tools::decode_preview_image(bytes).map(|image| DecodedFeedImage { image })
+        handled_panic::catch(|| rho_tools::decode_preview_image(bytes))
+            .unwrap_or_else(|| {
+                Err(ImageError::Decoding(DecodingError::new(
+                    ImageFormatHint::Unknown,
+                    "the picture could not be read",
+                )))
+            })
+            .map(|image| DecodedFeedImage { image })
     }
 
     /// Decode a full-resolution base64 image under the shared bounds, then

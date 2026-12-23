@@ -199,7 +199,7 @@ use mcp::{
 };
 use mermaid::MERMAID_FLOWCHART_RESIZE_SCENARIO;
 use no_save::NO_SAVE_SESSION_SCENARIO;
-use paste::PASTE_MULTILINE_SCENARIO;
+use paste::{PASTE_AFTER_ESC_SCENARIO, PASTE_MULTILINE_SCENARIO};
 use pickers::{
     setup_edit_user_agent, setup_invalid_user_agent, setup_pinned_models,
     CYCLE_AND_PINNED_MODEL_PICKER_STEPS, DELETE_USER_AGENT_STEPS, EDIT_USER_AGENT_STEPS,
@@ -374,6 +374,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(any(target_os = "linux", target_os = "android"))]
     workflow_result_rail::SCENARIO,
     PASTE_MULTILINE_SCENARIO,
+    PASTE_AFTER_ESC_SCENARIO,
     composer_unicode::COMPOSER_UNICODE_SCENARIO,
     composer_vim::COMPOSER_VIM_SCENARIO,
     questionnaire_timeout::TIMEOUT,
@@ -648,6 +649,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_env(OPENAI_AND_XAI_KEY_ENV),
     model_prompts::MODEL_PROMPTS_SCENARIO,
     model_prompts::BEFORE_FIRST_PROMPT_SCENARIO,
+    model_prompts::BROKEN_CONFIG_MODEL_SCENARIO,
     model_cycle_reasoning::IDLE,
     model_cycle_reasoning::QUEUED,
     config_2x_upgrade::SCENARIO,
@@ -663,7 +665,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ),
     Scenario::new(
         WORKFLOW_HUB_UNSUPPORTED_ID,
-        "List records saved before Rho 2.15 in the workflows hub and explain them without exiting",
+        "List records saved before Rho 2.15 in the workflows hub and explain and delete them without exiting",
         DEFAULT_SIZE,
         WORKFLOW_HUB_UNSUPPORTED_STEPS,
         false,
@@ -818,6 +820,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     ATTACH_VIEW_QUIT_RESTORES_SCENARIO,
     #[cfg(unix)]
     keep_warm::KEEP_WARM_PINGS_SCENARIO,
+    #[cfg(unix)]
+    keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,

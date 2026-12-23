@@ -11,7 +11,7 @@ use windows_sys::Win32::{
     System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
 };
 
-use super::{fail_teardown, DAEMON_TEARDOWN_TIMEOUT};
+use super::{fail_teardown, unfinished_exit, DAEMON_TEARDOWN_TIMEOUT};
 use crate::env::IsolatedHome;
 
 /// The pipe the recorded daemon listens on, while it exists. Pipes are
@@ -62,8 +62,9 @@ pub(super) fn kill(pid: u32) {
 /// process is gone, and until then it holds what it inherited from the test
 /// that started it, the test runner's output pipes among them.
 ///
-/// A daemon still running [`DAEMON_TEARDOWN_TIMEOUT`] later is killed.
-pub(super) fn reap(pid: u32) {
+/// A daemon still running [`DAEMON_TEARDOWN_TIMEOUT`] later is killed, and fails the
+/// teardown.
+pub(super) fn reap(home: &IsolatedHome, pid: u32) {
     // SAFETY: the call takes no pointers.
     let process = unsafe {
         OpenProcess(PROCESS_SYNCHRONIZE, /*bInheritHandle*/ 0, pid)
@@ -80,9 +81,8 @@ pub(super) fn reap(pid: u32) {
         waited == WAIT_OBJECT_0
     };
     if !exited {
+        let failure = unfinished_exit(home, pid);
         kill(pid);
-        fail_teardown(&format!(
-            "rho daemon (pid {pid}) released its lock but had not exited DAEMON_TEARDOWN_TIMEOUT ({DAEMON_TEARDOWN_TIMEOUT:?}) later"
-        ));
+        fail_teardown(&failure);
     }
 }

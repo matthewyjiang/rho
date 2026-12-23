@@ -88,13 +88,19 @@ impl App {
         }
         self.start_catalog_hydrate();
         self.start_github_pr_fetch();
-        let open_resume_after_draw = self.info.session.open_resume_picker;
-        self.info.session.open_resume_picker = false;
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
         self.start_setup_screen(terminal);
-        self.reconcile_auto_classifier_gate()?;
+        // Setup that opened keeps the screen: a picker inside it would leave
+        // it over the session picked.
+        let open_resume_after_draw = std::mem::take(&mut self.info.session.open_resume_picker)
+            && self.setup_step().is_none();
+        // The picker needs a free composer; Esc in it runs the gate for the
+        // new session, which then stays.
+        if !open_resume_after_draw {
+            self.reconcile_auto_classifier_gate()?;
+        }
         if self.tool_sources_pending() {
             self.set_status_quiet("loading external tools");
             // Claim the status so `show_daemon_tool_sources_loaded` clears
@@ -137,6 +143,11 @@ impl App {
                     first_frame = false;
                     if open_resume_after_draw {
                         self.open_resume_picker()?;
+                        // Nothing to pick, so the new session stays.
+                        if matches!(self.input_ui.composer(), ComposerMode::Input) {
+                            self.start_setup_screen(terminal);
+                            self.reconcile_auto_classifier_gate()?;
+                        }
                     }
                     // Only skip the first event wait when startup work still
                     // needs a loop-top poll. A blanket continue changed paste
@@ -177,15 +188,6 @@ impl App {
             } else {
                 Duration::from_secs(3600)
             };
-            // Wake for a due keep-warm ping even when nothing else is active.
-            let idle_timeout = self
-                .usage
-                .cache_warm
-                .next_wake()
-                .map_or(idle_timeout, |wake| {
-                    wake.saturating_duration_since(Instant::now())
-                        .min(idle_timeout)
-                });
             // About to wait for the user: a turn that finished since the
             // last wait notifies now, once per batch of turns, and the
             // terminal hears the resting status at the same moment.
@@ -242,7 +244,6 @@ impl App {
             let mut needs_redraw = self.apply_finished_tasks(terminal).await?;
             needs_redraw |= self.release_pending_held_turn(terminal).await?;
             needs_redraw |= self.start_next_follow_up(terminal).await?;
-            needs_redraw |= self.poll_cache_warm();
             if !first_frame {
                 needs_redraw |= self.start_startup_prompt(terminal).await?;
             }
@@ -650,7 +651,7 @@ impl App {
         self.usage.latest_usage = None;
         self.usage.model_performance.clear();
         self.usage.cache_stats.reset();
-        self.reset_cache_warm();
+        self.usage.daemon_cache_warm = None;
     }
 
     fn exit_receipt(&self) -> Option<ExitReceipt> {

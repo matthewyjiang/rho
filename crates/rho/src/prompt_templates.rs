@@ -191,9 +191,7 @@ impl Definition {
             Err(error) => Contents::Unreadable(error),
         };
         let skipped = match &contents {
-            Contents::Text(text) => validate_entry(&name, text)
-                .err()
-                .map(|error| error.to_string()),
+            Contents::Text(text) => validate_entry(&name, text).err(),
             Contents::NotUtf8(_) => Some("the file is not UTF-8 text".to_owned()),
             Contents::Unreadable(error) => Some(format!("could not read the file: {error}")),
         };
@@ -227,38 +225,53 @@ fn template_paths(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-pub fn validate(templates: &PromptTemplates) -> anyhow::Result<()> {
+/// The first of some templates that may not be defined, and why.
+#[derive(Debug)]
+pub(crate) struct Misfit {
+    /// What the file calls it, which may itself be what is wrong.
+    pub(crate) name: String,
+    /// Never quotes the template, nor a name that is what is wrong.
+    pub(crate) reason: String,
+}
+
+pub(crate) fn validate(templates: &PromptTemplates) -> Result<(), Misfit> {
     let mut names = BTreeSet::new();
     for (name, template) in templates {
-        validate_entry(name, template)?;
+        let misfit = |reason| Misfit {
+            name: name.clone(),
+            reason,
+        };
+        validate_entry(name, template).map_err(misfit)?;
         if !names.insert(name.to_ascii_lowercase()) {
-            anyhow::bail!(
+            return Err(misfit(format!(
                 "prompt template name '/{name}' conflicts with another template name (names are case-insensitive)"
-            );
+            )));
         }
     }
     Ok(())
 }
 
 /// Whether a template file or `config.toml` may define `name` as `template`.
-pub(crate) fn validate_entry(name: &str, template: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_entry(name: &str, template: &str) -> Result<(), String> {
     if name.is_empty()
         || !name
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
     {
-        anyhow::bail!(
-            "invalid prompt template name '{name}': use only letters, numbers, '-' and '_'"
+        return Err(
+            "invalid prompt template name: use only letters, numbers, '-' and '_'".to_owned(),
         );
     }
     if crate::commands::COMMANDS
         .iter()
         .any(|command| command.name.eq_ignore_ascii_case(name))
     {
-        anyhow::bail!("prompt template '/{name}' conflicts with a built-in command");
+        return Err(format!(
+            "prompt template '/{name}' conflicts with a built-in command"
+        ));
     }
     if template.trim().is_empty() {
-        anyhow::bail!("prompt template '/{name}' cannot be empty");
+        return Err(format!("prompt template '/{name}' cannot be empty"));
     }
     Ok(())
 }

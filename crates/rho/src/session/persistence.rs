@@ -44,9 +44,12 @@ pub(super) const MIN_SESSION_VERSION: u32 = 4;
 /// reference same-node model messages (`display_rows::MODEL_REF_VERSION`);
 /// older binaries reject the header instead of misreading rows.
 pub(super) const SESSION_VERSION: u32 = 5;
-/// Version of a file a handoff moved to another runtime, which its header
-/// takes as that handoff is saved (`engine_change.rs`): an older binary would
-/// reopen it on the runtime the header names, so it rejects the header.
+/// Version of a file whose turns run on a runtime its agent's id does not
+/// say: one a handoff moved to another runtime, which its header takes as
+/// that handoff is saved (`engine_change.rs`), or one an agent that isn't its
+/// runtime's own runs (`SessionEngine::AgentSession`), from its creation. An
+/// older binary would reopen it on the runtime the header or the agent
+/// names, so it rejects the header.
 /// Rows are stored as in version 5.
 pub(super) const ENGINE_CHANGE_VERSION: u32 = 6;
 /// Newest header version this binary opens.
@@ -493,7 +496,7 @@ impl Session {
         engine: Option<&SessionEngine>,
     ) -> anyhow::Result<()> {
         self.append_entry(&SessionEntry::Session {
-            version: SESSION_VERSION,
+            version: SessionEngine::header_version(engine),
             id,
             timestamp: created_at.to_string(),
             cwd: self.cwd.clone(),
@@ -508,7 +511,7 @@ impl Session {
             engine: engine.cloned(),
         })?;
         let id = agent.map(|agent| agent.id.as_str());
-        let _ = index::record_created(self, created_at, id, provenance);
+        let _ = index::record_created(self, created_at, id, engine, provenance);
         Ok(())
     }
 

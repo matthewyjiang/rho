@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol::SessionWorktree;
 
-use super::{canonical, succeeded, unowned, WorktreeError};
+use super::{answered, canonical, succeeded, unowned, Linked, WorktreeError};
 
 pub(crate) fn present(path: &Path) -> Result<bool, WorktreeError> {
     match std::fs::symlink_metadata(path) {
@@ -26,13 +26,13 @@ fn invalid(path: &Path, detail: &str) -> WorktreeError {
     }
 }
 
-struct Repository {
-    root: PathBuf,
-    admin: PathBuf,
-    common: PathBuf,
+pub(super) struct Repository {
+    pub(super) root: PathBuf,
+    pub(super) admin: PathBuf,
+    pub(super) common: PathBuf,
 }
 
-async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
+pub(super) async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
     let args = [
         "rev-parse",
         "--path-format=absolute",
@@ -57,40 +57,35 @@ async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
     })
 }
 
-/// Resolve an operational copy only; reports and session identity keep the original workspace.
-pub(crate) async fn for_prune(
+/// The checkout whose `HEAD` says whether a session's `worktree`, which git
+/// has as `linked`, is merged: its origin, or, once that is gone, the
+/// repository's main checkout.
+pub(crate) async fn merge_origin(
     worktree: &SessionWorktree,
-) -> Result<(SessionWorktree, PathBuf), WorktreeError> {
-    let listed = unowned::read(worktree.path.clone()).await?;
-    let child = checkout(&worktree.path).await?;
-    if child.root != worktree.path
-        || child.admin == child.common
-        || child.common.starts_with(&child.root)
-    {
-        return Err(invalid(&worktree.path, "not a linked checkout"));
-    }
-    let mut resolved = worktree.clone();
+    linked: &Linked,
+) -> Result<PathBuf, WorktreeError> {
     let missing = !present(&worktree.origin)?;
-    if missing {
-        resolved.origin = canonical(&listed.worktree.origin)?;
-    }
-    let base = checkout(&resolved.origin).await?;
-    if base.root.starts_with(&child.root)
-        || base.admin == child.admin
-        || base.common != child.common
+    let origin = match missing {
+        true => {
+            let listed = unowned::read(worktree.path.clone()).await?;
+            canonical(&listed.worktree.origin)?
+        }
+        false => worktree.origin.clone(),
+    };
+    let base = checkout(&origin).await?;
+    if base.root.starts_with(&worktree.path)
+        || base.admin == linked.admin
+        || base.common != linked.common
     {
         return Err(invalid(
-            &resolved.origin,
+            &origin,
             "not an independent checkout of the session's repository",
         ));
     }
-    if missing && (base.root != resolved.origin || base.admin != child.common) {
-        return Err(invalid(
-            &resolved.origin,
-            "not the repository's main checkout",
-        ));
+    if missing && (base.root != origin || base.admin != linked.common) {
+        return Err(invalid(&origin, "not the repository's main checkout"));
     }
-    Ok((resolved, child.common))
+    Ok(origin)
 }
 
 /// Git can add and remove worktrees directly from the shared Git directory,
@@ -119,4 +114,29 @@ pub(crate) async fn for_restore(
         resolved.origin = common.to_owned();
     }
     Ok(resolved)
+}
+
+/// The canonical Git directory every worktree of the repository at `path`
+/// shares, a bare one's too.
+pub(crate) async fn git_dir_of(path: &Path) -> Result<PathBuf, WorktreeError> {
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    canonical(Path::new(&succeeded(path, "rev-parse", args).await?))
+}
+
+/// Whether the repository at `origin` lists a worktree at `path`, on disk
+/// or not.
+pub(crate) async fn lists(origin: &Path, path: &Path) -> Result<bool, WorktreeError> {
+    let args = ["worktree", "list", "--porcelain"];
+    let listed = succeeded(origin, "worktree list", args).await?;
+    Ok(listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|listed| Path::new(listed) == path))
+}
+
+/// The commit `branch` is at in the repository at `origin`, if it has one.
+pub(crate) async fn tip_of(origin: &Path, branch: &str) -> Result<Option<String>, WorktreeError> {
+    let tip = format!("refs/heads/{branch}^{{commit}}");
+    let verify = ["rev-parse", "--verify", "--quiet", tip.as_str()];
+    answered(origin, "rev-parse", verify).await
 }

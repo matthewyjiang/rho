@@ -165,6 +165,7 @@ impl Mesh {
                 return Err(vouch_refused(VouchRefusal::NoAnswer, message));
             }
         };
+        drop(link);
         let joined = join_all(
             vouched
                 .machines

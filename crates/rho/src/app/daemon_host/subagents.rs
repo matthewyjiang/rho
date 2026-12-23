@@ -55,7 +55,7 @@ use crate::{
         },
     },
     config::DEFAULT_AGENT_CONCURRENCY,
-    subagent::{RunState, RunStatus},
+    subagent::{RunFailure, RunState, RunStatus},
 };
 
 /// The daemon-wide budget and the jobs of the runs it admits.
@@ -435,13 +435,23 @@ pub(in crate::app::daemon_host) fn outcome(end: &TurnEnd, run: &RunStatus) -> Op
         TurnEnd::Cancelled => Some(TurnOutcome::Cancelled),
         TurnEnd::Failed(message) => Some(TurnOutcome::Failed {
             error: TurnError {
-                kind: TurnErrorKind::Other,
+                kind: failure_kind(run.failure),
                 message: message.clone(),
             },
         }),
         TurnEnd::Interrupted => None,
         // A run has no time limit of the daemon's.
         TurnEnd::TimedOut { .. } => None,
+    }
+}
+
+/// What clients are told of a failed run of an external agent's, from what
+/// its status says of the failure.
+pub(super) fn failure_kind(failure: Option<RunFailure>) -> TurnErrorKind {
+    match failure {
+        Some(RunFailure::ConversationNotRestored) => TurnErrorKind::ConversationNotRestored,
+        Some(RunFailure::SignInRequired) => TurnErrorKind::Authentication,
+        Some(RunFailure::Other) | None => TurnErrorKind::Other,
     }
 }
 

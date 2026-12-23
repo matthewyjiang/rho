@@ -35,6 +35,7 @@ fn v2_stop_reasons_classify_the_turn() {
             (
                 TurnClassification::AgentFailed {
                     message: Some("model overloaded".to_owned()),
+                    wants_sign_in: false,
                 },
                 None,
             ),

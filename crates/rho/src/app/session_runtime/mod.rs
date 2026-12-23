@@ -111,7 +111,7 @@ pub(crate) use handle::{SessionHandle, SteerError};
 pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
 pub(crate) use left_out::LeftOut;
-pub(crate) use mode::{ModeMove, SameMode, SessionPermission};
+pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
@@ -192,9 +192,6 @@ struct OpenedSession {
     /// Launch `--add-dir` values plus the host's own roots.
     added_dirs: AddedDirs,
     permission: SessionPermission,
-    /// A notice found while reopening, such as a changed model prompt,
-    /// reported with the first turn.
-    reopen_notice: Option<String>,
     /// What the session's provider read its credentials at (#1662).
     credentials: SessionCredentials,
     /// The configured providers the session was built on.
@@ -238,6 +235,8 @@ pub(crate) struct SessionRuntime {
     /// because hosts such as T3 Code discard live updates while a load is in
     /// flight.
     opening_notices: Vec<String>,
+    /// The problems with other models' prompt files already reported.
+    reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
@@ -274,14 +273,13 @@ impl SessionRuntime {
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice,
             credentials,
             providers,
         } = opened;
         built.tools.bind_recall(storage.file());
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
-        Self {
+        let mut runtime = Self {
             persistent_enabled: false,
             turn_provider: persistent::TurnProvider::bind(&built),
             continuation: persistent::Continuation::load(&built.session.snapshot()),
@@ -300,13 +298,34 @@ impl SessionRuntime {
             completed_runs: 0,
             title: TitleState::Unasked,
             unsaved_compaction: false,
-            opening_notices: Vec::from_iter(reopen_notice),
+            opening_notices: Vec::new(),
+            reported_model_prompts: Vec::new(),
             held_notices: None,
             child_questions: None,
             settings,
             // Restored from the file a reopen or a fork reads.
             started_sessions: StartedSessions::default(),
             checkpoints_paused: false,
+        };
+        runtime.report_ignored_model_prompts();
+        runtime
+    }
+
+    /// Tells the person, with the next turn, which other models' prompt files
+    /// the prompt just installed ignored, each problem once a session. A
+    /// subagent only logs them, not to repeat its parent's: a parent that
+    /// never reads the folder, as one on another runtime, tells nobody, but
+    /// `rho doctor` lists them all the same.
+    fn report_ignored_model_prompts(&mut self) {
+        for problem in std::mem::take(&mut self.built.prompt.ignored) {
+            if self.reported_model_prompts.contains(&problem) {
+                continue;
+            }
+            tracing::warn!("ignored {problem}");
+            if self.build.run.role.parent().is_none() {
+                self.opening_notices.push(format!("ignored {problem}"));
+            }
+            self.reported_model_prompts.push(problem);
         }
     }
 
@@ -430,41 +449,6 @@ impl SessionRuntime {
     /// with its first prompt.
     pub(crate) fn is_saved(&self) -> bool {
         self.storage.file().is_some()
-    }
-
-    /// Replaces the saved session's mark with what `change` makes of the
-    /// one it has and of the time now, as
-    /// [`crate::session::Session::change_mark`] does; `None`, and nothing
-    /// changes, for a session with no file.
-    pub(crate) fn change_mark(
-        &self,
-        change: impl FnOnce(
-            Option<crate::session::SessionMark>,
-            u64,
-        ) -> Option<crate::session::SessionMark>,
-    ) -> anyhow::Result<Option<crate::session::MarkChange>> {
-        self.storage
-            .file()
-            .map(|stored| stored.change_mark(change))
-            .transpose()
-    }
-
-    /// The saved session's `updated_at` as its index row lists it, as
-    /// [`crate::session::Session::listed_updated_at`] reads it; `None` for a
-    /// session with no file.
-    pub(crate) fn listed_updated_at(&self) -> anyhow::Result<Option<u64>> {
-        self.storage
-            .file()
-            .map_or(Ok(None), crate::session::Session::listed_updated_at)
-    }
-
-    /// The saved session's mark as its index row lists it, as
-    /// [`crate::session::Session::listed_mark`] reads it; `None` for a
-    /// session with no file.
-    pub(crate) fn listed_mark(&self) -> anyhow::Result<Option<crate::session::SessionMark>> {
-        self.storage
-            .file()
-            .map_or(Ok(None), crate::session::Session::listed_mark)
     }
 
     /// Tells the session's hooks what it does, for a host that reports

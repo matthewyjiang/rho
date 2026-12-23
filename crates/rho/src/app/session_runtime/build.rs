@@ -19,7 +19,7 @@ use crate::{
         },
         subagent_messaging::NoticePoster,
         subagent_pool::SubagentPool,
-        tools_prompt::{ToolSourceAttach, ToolSourceLoad},
+        tools_prompt::{ModelSettles, ToolSourceAttach, ToolSourceLoad},
     },
     config::Config,
     credential_store::AppCredentialStore,
@@ -369,7 +369,7 @@ pub(super) async fn build_session(
     config: &Config,
     workspace: &Path,
     added_dirs: &AddedDirs,
-    tool_source_load: ToolSourceLoad,
+    model_settles: ModelSettles,
     session_options: impl FnOnce(Arc<dyn ModelProvider>) -> anyhow::Result<SessionOptions>,
 ) -> anyhow::Result<(BuiltSession, SessionPermission)> {
     let credentials = build.host.environment.credentials();
@@ -403,15 +403,25 @@ pub(super) async fn build_session(
         max_steps,
         hook_labels,
     } = &build.run;
+    // A session opened only to be read sends no model a prompt, so it keeps
+    // the one it was saved with, and no broken prompt file stops the read.
+    let (no_system_prompt, host_prompt) = match build.host.session_use {
+        SessionUse::Run(_) => (
+            build.launch.left_out.system_prompt,
+            build.launch.host_prompt.as_ref(),
+        ),
+        SessionUse::Read => (true, None),
+    };
     let SessionAssembly {
         built,
         workspace_root,
         session_writes,
     } = assemble_session(SessionAssemblyOptions {
+        model_settles,
         config,
         config_path: build.launch.config_path.clone(),
         cwd: workspace,
-        no_system_prompt: build.launch.left_out.system_prompt,
+        no_system_prompt,
         no_tools: build.launch.left_out.tools,
         no_subagents: build.launch.left_out.subagents,
         questionnaire_enabled: questions,
@@ -428,7 +438,7 @@ pub(super) async fn build_session(
             SessionUse::Run(_) => ToolSourceAttach::Connect,
             SessionUse::Read => ToolSourceAttach::None,
         },
-        tool_source_load,
+        tool_source_load: build.host.tool_sources,
         hook_start: match build.host.session_use {
             SessionUse::Run(_) => HookStart::Start,
             SessionUse::Read => HookStart::Skip,
@@ -478,7 +488,7 @@ pub(super) async fn build_session(
             with_plan_exit(tools, build, agent, config)
         },
         system_prompt_suffix: build.launch.prompt_suffix,
-        host_prompt: build.launch.host_prompt.as_ref(),
+        host_prompt,
         approval: |inputs: ApprovalInputs| Ok(build.host.approvals.wire(inputs)),
         session_options,
     })

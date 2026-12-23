@@ -12,9 +12,9 @@ use serde_json::Value;
 use super::{
     gh::{classify, Ended, ReadError, GH_ACTIONS},
     model::{
-        Batch, Budget, ChangeKey, CheckRun, CheckStatus, FetchPlan, Found, MergeMethod, Mergeable,
-        Post, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState,
-        Verdict,
+        Batch, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
+        MergeMethod, Mergeable, Post, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        Thread, ThreadState, Verdict,
     },
 };
 
@@ -895,6 +895,7 @@ impl GhDetail {
             merged_by: self.merged_by.map(|author| author.login),
             merge_commit: self.merge_commit.map(|commit| commit.oid),
             actions: GH_ACTIONS.to_vec(),
+            custom: CustomOffers::default(),
         }
     }
 }

@@ -120,7 +120,7 @@ impl SessionPermission {
 
 /// `config` in `mode`, or [`SettingChangeError::Unsupported`] when it
 /// cannot run `mode`: auto without a classifier model.
-fn config_in_mode(
+pub(crate) fn config_in_mode(
     config: &Config,
     mode: PermissionMode,
     credentials: &dyn CredentialStore,

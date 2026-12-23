@@ -8,7 +8,31 @@ use super::{
 };
 
 /// Heads one chain of AGENTS.md files in a prompt.
-pub(super) const AGENTS_MD_HEADER: &str = "\nAdditional instructions from AGENTS.md files follow. More specific files appear later and take precedence:\n";
+const AGENTS_MD_HEADER: &str = "\nAdditional instructions from AGENTS.md files follow. More specific files appear later and take precedence:\n";
+
+/// Heads the AGENTS.md files of a session with `added_dirs`. Separate chains
+/// are concatenated once directories are added, so "later wins" would let
+/// one tree's root override another's leaf.
+pub(super) fn agents_md_header(added_dirs: &[PathBuf]) -> &'static str {
+    if added_dirs.is_empty() {
+        AGENTS_MD_HEADER
+    } else {
+        "\nAdditional instructions from AGENTS.md files follow. The user's global file applies everywhere. Each project file applies to its own directory and everything below it. Where files conflict, the file in the deeper directory takes precedence; files in unrelated directories do not override each other:\n"
+    }
+}
+
+/// Lists the directories a session added, if any.
+pub(super) fn push_added_dirs(text: &mut String, added_dirs: &[PathBuf]) {
+    if added_dirs.is_empty() {
+        return;
+    }
+    text.push_str("\nAdditional workspace directories added for this session:\n");
+    for dir in added_dirs {
+        text.push_str("- ");
+        text.push_str(&crate::paths::prompt_data(dir));
+        text.push('\n');
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct ProjectInstructions {
@@ -57,25 +81,14 @@ impl ProjectInstructions {
     pub(super) fn append_to(&self, text: &mut String, sources: &mut Vec<PromptSource>) {
         if !self.added_dirs.is_empty() {
             let start = text.len();
-            text.push_str("\nAdditional workspace directories added for this session:\n");
-            for dir in &self.added_dirs {
-                text.push_str("- ");
-                text.push_str(&crate::paths::prompt_data(dir));
-                text.push('\n');
-            }
+            push_added_dirs(text, &self.added_dirs);
             sources[0].bytes += text.len() - start;
         }
         if self.files.is_empty() {
             return;
         }
         let start = text.len();
-        // Separate chains are concatenated once directories are added, so
-        // "later wins" would let one tree's root override another's leaf.
-        text.push_str(if self.added_dirs.is_empty() {
-            AGENTS_MD_HEADER
-        } else {
-            "\nAdditional instructions from AGENTS.md files follow. The user's global file applies everywhere. Each project file applies to its own directory and everything below it. Where files conflict, the file in the deeper directory takes precedence; files in unrelated directories do not override each other:\n"
-        });
+        text.push_str(agents_md_header(&self.added_dirs));
         sources[0].bytes += text.len() - start;
         for (path, contents) in &self.files {
             let start = text.len();

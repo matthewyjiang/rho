@@ -50,6 +50,7 @@ pub(crate) enum Verb {
     Summary,
     Detail,
     Status,
+    Resolve,
     Act,
 }
 
@@ -61,6 +62,7 @@ impl Verb {
             Self::Summary => "summary",
             Self::Detail => "detail",
             Self::Status => "status",
+            Self::Resolve => "resolve",
             Self::Act => "act",
         }
     }
@@ -84,7 +86,8 @@ pub(crate) enum FailedAs {
     NoVariable,
     /// The program didn't start, or the login shell that finds it failed.
     NotStarted,
-    /// It ran past [`CALL_DEADLINE`].
+    /// It ran past [`CALL_DEADLINE`], or rho didn't run it as the calls before
+    /// it found the forge out of reach.
     TimedOut,
     /// It printed something that isn't the format's.
     BadAnswer,

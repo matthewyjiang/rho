@@ -17,6 +17,7 @@ use agent_client_protocol::Error;
 
 use crate::{
     cli_runtime::{run_bounded_probe_in, signed_out::SignedOutHints, CliExecutable},
+    runtime_sign_in::SignInState,
     session_environment::Ambient,
 };
 
@@ -46,16 +47,15 @@ const SIGN_IN_WANTED: [&str; 3] = [
 ];
 const SIGN_IN_ERROR_TYPES: [&str; 2] = ["ModelRegistryUnauthenticatedError", "SignInRequiredError"];
 
-/// How to sign in, when `refused` says nobody is.
-pub(super) fn wants_sign_in(refused: &Error) -> Option<String> {
+/// Whether `refused` says nobody is signed in.
+pub(super) fn wants_sign_in(refused: &Error) -> bool {
     let said = refused.message.to_lowercase();
     let error_type = refused
         .data
         .as_ref()
         .and_then(|data| data["errorType"].as_str());
-    let wanted = SIGN_IN_WANTED.iter().any(|words| said.contains(words))
-        || error_type.is_some_and(|name| SIGN_IN_ERROR_TYPES.contains(&name));
-    wanted.then(|| format!("kiro is not signed in: run `{LOGIN_COMMAND}`, then try again"))
+    SIGN_IN_WANTED.iter().any(|words| said.contains(words))
+        || error_type.is_some_and(|name| SIGN_IN_ERROR_TYPES.contains(&name))
 }
 
 /// What `kiro-cli whoami` says about sign-in.
@@ -139,6 +139,15 @@ pub(crate) async fn login() -> anyhow::Result<()> {
         "could not sign in to kiro: `{LOGIN_COMMAND}` exited with {status}"
     );
     Ok(())
+}
+
+/// What `kiro-cli whoami` says now, as every agent's sign-in is told.
+pub(crate) async fn sign_in_state(kiro: &CliExecutable, environment: &Ambient) -> SignInState {
+    match sign_in(kiro, environment).await {
+        SignIn::In => SignInState::SignedIn,
+        SignIn::Out => SignInState::SignedOut,
+        SignIn::Unknown => SignInState::Unknown,
+    }
 }
 
 async fn sign_in(kiro: &CliExecutable, environment: &Ambient) -> SignIn {

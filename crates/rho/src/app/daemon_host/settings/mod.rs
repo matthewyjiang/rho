@@ -250,7 +250,11 @@ impl ConfigStore {
     ) -> Result<ConfigRevision, RpcError> {
         file.seen = Some(edit.write()?);
         log_warnings(&self.agent_path, &warnings);
-        Ok(self.publish_loaded(&edit.doc, config))
+        // An MCP server that does not load says its place in the file, which
+        // the edit may have moved.
+        let doc = edit.doc.saved();
+        let config = resolve_document(&doc).map_or(config, |(config, _)| config);
+        Ok(self.publish_loaded(&doc, config))
     }
 
     /// Reads `config.toml` again if it changed since `seen`, the agent

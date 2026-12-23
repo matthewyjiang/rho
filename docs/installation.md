@@ -16,6 +16,16 @@ irm https://matthewyjiang.github.io/rho/install.ps1 | iex
 
 The macOS and Linux installer writes to `$HOME/.local/bin` by default. The Windows installer writes to `%LOCALAPPDATA%\Programs\rho\bin` and adds that directory to your user `PATH`.
 
+The prebuilt Linux binary needs glibc 2.28 or newer, as in Amazon Linux 2023, Debian 10, RHEL 8, and Ubuntu 20.04. `ldd --version` prints yours. On an older glibc, rho stops at startup with `version 'GLIBC_2.x' not found`. Rho 3.29.0 and earlier may need glibc 2.35.
+
+The Linux install script needs `curl` or `wget`, `tar`, and `gzip`. The Amazon Linux 2023 container image has no `tar` or `gzip`, so install them first, as root:
+
+```bash
+dnf install -y tar gzip
+```
+
+On Linux, Rho uses the system's CA certificates for HTTPS. A minimal container may have none: sessions still open and a model server on plain HTTP works, but HTTPS requests fail. Install the `ca-certificates` package and open a new session. If push notifications, usage limits or images from a forge still fail then, run `rho daemon stop` and open Rho again. To use another bundle instead, set `SSL_CERT_FILE`, run `rho daemon stop` and open Rho again.
+
 The credential backend stays unset, and Rho uses the OS store until you choose. The first interactive `/login` asks. Set `RHO_CREDENTIAL_STORE=os|file` during install, or later run `rho credential-store set os` or `rho credential-store set file`, to skip that picker. `file` is a local file protected by filesystem permissions, not encrypted at rest. See [where credentials live](/authentication-and-models#where-credentials-live).
 
 ```bash

@@ -238,7 +238,7 @@ fn set_private_directory_permissions(path: &Path) -> Result<(), std::io::Error> 
     Ok(())
 }
 
-fn set_private_file_permissions(path: &Path) -> Result<(), std::io::Error> {
+pub(crate) fn set_private_file_permissions(path: &Path) -> Result<(), std::io::Error> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -249,7 +249,12 @@ fn set_private_file_permissions(path: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-fn set_sidecar_permissions(path: &Path) -> Result<(), std::io::Error> {
+/// Makes the WAL and shared-memory files of the database at `path` private.
+///
+/// Another connection deletes both when it is the last to close, at any moment
+/// until this caller has one open, so a missing file is fine. Checking for it
+/// first would not help: it can go between the check and the change.
+pub(crate) fn set_sidecar_permissions(path: &Path) -> Result<(), std::io::Error> {
     for suffix in ["-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);

@@ -108,8 +108,12 @@ impl ListParams {
 }
 
 /// What runs a session `new` opens.
+// Taken as a string, so that a schema holds nobody to the runtimes the text
+// for models names: that text leaves Kiro out while it is experimental, so no
+// agent starts it unasked, and an agent told to use it still can. Doc
+// comments here reach that text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[serde(try_from = "String")]
 pub(crate) enum Runtime {
     /// Rho's own loop.
     Rho,
@@ -121,6 +125,23 @@ pub(crate) enum Runtime {
     Devin,
     /// Kiro, through `kiro-cli`.
     Kiro,
+}
+
+impl TryFrom<String> for Runtime {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        match name.as_str() {
+            "rho" => Ok(Self::Rho),
+            "claude-cli" => Ok(Self::ClaudeCli),
+            "antigravity" => Ok(Self::Antigravity),
+            "devin" => Ok(Self::Devin),
+            "kiro" => Ok(Self::Kiro),
+            _ => Err(format!(
+                "unknown runtime `{name}`; expected `rho`, `claude-cli`, `antigravity` or `devin`"
+            )),
+        }
+    }
 }
 
 impl From<Runtime> for rho_protocol::AgentRuntime {
@@ -324,14 +345,16 @@ pub(crate) struct NewParams {
     /// path.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
-    /// default agent when absent. Only an agent of rho's runtime: a session
-    /// on another runs as that runtime's own agent (see `runtime`).
+    /// default agent when absent. Only an agent of rho's runtime, which
+    /// `runtime` may run on Claude Code.
     #[serde(default)]
     pub(crate) agent: Option<String>,
     /// What runs the session: `rho`, the default, or `claude-cli`,
-    /// `antigravity` or `devin` (a preview), which run it as that runtime's own agent,
-    /// with its own tools, model and conversation; `agent` and `model` are
-    /// then left out.
+    /// `antigravity` or `devin` (a preview), which run it as that runtime's
+    /// own agent, with its own tools, model and conversation, when `agent`
+    /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also runs an `agent` that adds instructions
+    /// to rho's, names no model of its own, and lists only tools Claude Code
+    /// or rho can give it there, such as `lead`. `model` is then left out.
     #[serde(default)]
     pub(crate) runtime: Option<Runtime>,
     /// The model, as `provider/model` or a model id one provider alone

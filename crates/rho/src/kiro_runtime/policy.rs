@@ -29,6 +29,7 @@ use crate::{
     agent::PromptPolicy,
     cli_runtime::{status_sink::RuntimeLabel, stream_effect::StreamEffect, CliExecutable},
     permission::PermissionMode,
+    runtime_sign_in::SignIn,
     session_environment::Ambient,
 };
 
@@ -159,8 +160,12 @@ impl AcpAgentPolicy for KiroAcpPolicy {
         Err("kiro: this kiro-cli did not start Kiro's V3 agent, the one Rho can hold to a permission mode: update Kiro CLI, then try again".into())
     }
 
-    fn wants_sign_in(&self, refused: &Error) -> Option<String> {
+    fn wants_sign_in(&self, refused: &Error) -> bool {
         auth::wants_sign_in(refused)
+    }
+
+    fn sign_in(&self) -> Option<SignIn> {
+        Some(SignIn::Kiro)
     }
 
     fn explain_exit(&self, log: &str) -> Option<String> {

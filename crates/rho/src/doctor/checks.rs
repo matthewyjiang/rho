@@ -31,6 +31,7 @@ use crate::{
     kiro_runtime::auth::{KiroStatus, SignIn},
     kiro_runtime::executable::KiroExecutableError,
     plugins::{PluginLoadReport, PluginLoadSummary},
+    prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::{McpLoadMode, McpSessionSummary},
 };
 
@@ -384,6 +385,53 @@ pub(super) fn path_check(
         (DoctorStatus::Fail, "not writable")
     };
     DoctorCheck::new(id, label, status, summary).with_hint(path.display().to_string())
+}
+
+/// Lists every model prompt file that is not used, and why. Only one for the
+/// selected model, or an unreadable folder, stops the sessions that would
+/// run on it.
+pub(super) fn model_prompts_check(
+    catalog: anyhow::Result<ModelPromptCatalog>,
+    selected: &NamedModel,
+) -> DoctorCheck {
+    let row = |status, summary: String| {
+        DoctorCheck::new(
+            DoctorCheckId::ModelPrompts,
+            "Model prompts",
+            status,
+            summary,
+        )
+    };
+    let catalog = match catalog {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            return row(DoctorStatus::Fail, "unreadable".into()).with_hint(format!("{error:#}"));
+        }
+    };
+    let problems = catalog.problems();
+    if problems.is_empty() {
+        return match catalog.files.len() {
+            0 => row(DoctorStatus::Info, "none".into()),
+            files => row(
+                DoctorStatus::Ok,
+                format!("{files} file{}", plural_suffix(files)),
+            ),
+        };
+    }
+    let stops_selected = problems
+        .iter()
+        .any(|problem| problem.names() == Some(selected));
+    let status = if stops_selected {
+        DoctorStatus::Fail
+    } else {
+        DoctorStatus::Warn
+    };
+    let hints: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    row(
+        status,
+        format!("{} problem{}", hints.len(), plural_suffix(hints.len())),
+    )
+    .with_hint(hints.join("; "))
 }
 
 pub(super) fn clipboard_checks(clipboard: &ClipboardDoctorReport) -> Vec<DoctorCheck> {

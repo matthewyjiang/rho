@@ -25,6 +25,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_setup_resume.rs"]
+mod setup_resume;
 
 use std::{fs, path::PathBuf, time::Duration};
 
@@ -310,6 +312,13 @@ fn ctrl_r_recalls_prompt_from_history_search() {
     assert_pass("prompt_history_search");
 }
 
+// Covers: a paste in the same terminal read as Esc stays one paste.
+// Owner: interactive TUI terminal input.
+#[test]
+fn paste_in_the_same_read_as_esc_is_one_paste() {
+    assert_pass("paste_after_esc");
+}
+
 // Covers: vim editing mode, its mode indicator, and composer undo.
 // Owner: interactive TUI composer.
 #[test]
@@ -329,7 +338,11 @@ fn remember_appends_instructions_without_model_turn() {
 // interrupt the interactive session. Owner: interactive TUI lifecycle.
 #[test]
 fn model_prompt_switch_and_invalid_file_recovery() {
-    for scenario in ["model_prompt_switch", "model_prompt_before_first_prompt"] {
+    for scenario in [
+        "model_prompt_switch",
+        "model_prompt_before_first_prompt",
+        "model_prompt_broken_for_config_model",
+    ] {
         assert_pass(scenario);
     }
 }
@@ -600,6 +613,14 @@ fn workflow_cancel_then_resume_preserves_completed_nodes() {
 #[test]
 fn workflow_hub_retries_planned_run() {
     assert_pass("workflow_hub_planned_retry");
+}
+
+// Covers: runs and plans saved before Rho 2.15 are listed but not opened, and
+// Delete, then Enter, removes each from its filtered workflow list.
+// Owner: workflow hub UX.
+#[test]
+fn workflow_hub_explains_and_deletes_unsupported_records() {
+    assert_pass("workflow_hub_unsupported_records");
 }
 
 // Covers: pasting an absolute document path must attach extracted text instead of parsing it as a
@@ -1512,11 +1533,21 @@ fn keep_warm_is_not_offered_when_the_setting_is_off() {
 
 // Covers: the daemon pings an idle session's prompt cache as its schedule
 // comes due, a ping that read the cache earns another, one that missed stops
-// the warming with a notice, and `/info` totals the spend.
+// the warming with a notice, the status line counts the pings only while it
+// warms, and `/info` totals the spend.
 // Owner: interactive UX (PTY)
 #[test]
 fn keep_warm_pings_the_prompt_cache_while_a_process_holds_it() {
     assert_pass("keep_warm_pings");
+}
+
+// Covers: the status line drops the cache-warming counter when the daemon
+// that warmed restarts or stops, which nothing reports to the TUI.
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn keep_warm_counter_goes_with_the_daemon_that_warmed() {
+    assert_pass("keep_warm_daemon_gone");
 }
 
 // Covers: Esc cancels an inline shell, idle or during a model turn, which goes
@@ -1535,8 +1566,9 @@ fn daemon_resume_shows_the_saved_conversation() {
     assert_pass("daemon_resume");
 }
 
-// Covers: `/resume` lists a session by its Markdown prompt as plain text,
-// and deletes it after a cancelled confirm.
+// Covers: `/resume` lists a session by its Markdown prompt as plain text;
+// typing `d` and a space into its filter deletes nothing; and Delete removes
+// the filtered session after a cancelled confirm.
 // Owner: interactive TUI resume picker
 #[test]
 fn resume_picker_shows_plain_prompts_and_deletes() {

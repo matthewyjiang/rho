@@ -61,41 +61,6 @@ fn filter_accepts_shift_modified_characters() {
     assert_eq!(picker.filter, "Q");
 }
 
-// Covers: row-delete bindings map keys exactly; under DeleteOnly, `d` must
-// still type into the filter (agent ids are filtered by name).
-// Owner: tui picker key dispatch
-#[test]
-fn row_delete_keys_map_per_binding() {
-    use super::super::RowDeleteKeys;
-    let cases = [
-        (RowDeleteKeys::Disabled, KeyCode::Char('d'), false),
-        (RowDeleteKeys::Disabled, KeyCode::Delete, false),
-        (RowDeleteKeys::DOrDelete, KeyCode::Char('d'), true),
-        (RowDeleteKeys::DOrDelete, KeyCode::Delete, true),
-        (RowDeleteKeys::DeleteOnly, KeyCode::Char('d'), false),
-        (RowDeleteKeys::DeleteOnly, KeyCode::Delete, true),
-    ];
-    for (binding, code, deletes) in cases {
-        let mut picker = UiPicker::new("list", vec![item("a")], PickerAction::ViewAgent)
-            .with_key_hints(PickerKeyHints {
-                row_delete: binding,
-                ..Default::default()
-            });
-        let effect = apply_picker_key(
-            &mut picker,
-            key(code),
-            None,
-            /*space_confirms*/ false,
-            &keys(),
-        );
-        assert_eq!(
-            effect == PickerKeyEffect::DeleteRow,
-            deletes,
-            "{binding:?} {code:?}"
-        );
-    }
-}
-
 // Covers: Tab completes the selected row only when Tab is bound to
 // CompleteFilter; without a binding it leaves the filter alone.
 // Owner: tui picker key dispatch

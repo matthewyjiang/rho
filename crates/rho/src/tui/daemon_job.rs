@@ -5,7 +5,9 @@
 use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
 
 use super::{agent_rail::SubagentAttachTarget, session_picker::short_session_id};
-use crate::agent::{agent_display_name, session_agent_runtime, AgentRuntime};
+use crate::agent::{
+    agent_display_name, agent_display_name_on, session_agent_runtime, AgentRuntime,
+};
 
 /// The run of its own `job` follows, to open read-only in place: a
 /// delegated subagent's, or one its parent's agent runtime started. A
@@ -100,22 +102,15 @@ impl ChildAgent {
     /// other agent with the runtime that runs it after it, unless that is
     /// rho's own loop.
     pub(super) fn label(&self) -> Option<String> {
-        let runtime = match self.engine.map(AgentRuntime::try_from) {
-            None | Some(Ok(AgentRuntime::Rho)) => None,
-            Some(Ok(
-                runtime @ (AgentRuntime::ClaudeCli
-                | AgentRuntime::Antigravity
-                | AgentRuntime::Devin
-                | AgentRuntime::Kiro),
-            )) => Some(runtime.display_label()),
-            Some(Err(_)) => Some("another runtime".into()),
-        };
-        match runtime {
-            Some(runtime) if session_agent_runtime(&self.id).is_none() => {
-                Some(format!("{} ({runtime})", self.id))
+        let label = match self.engine.map(AgentRuntime::try_from) {
+            None => agent_display_name(&self.id),
+            Some(Ok(runtime)) => agent_display_name_on(&self.id, runtime),
+            Some(Err(_)) if session_agent_runtime(&self.id).is_none() => {
+                Some(format!("{} (another runtime)", self.id).into())
             }
-            Some(_) | None => agent_display_name(&self.id).map(std::borrow::Cow::into_owned),
-        }
+            Some(Err(_)) => agent_display_name(&self.id),
+        };
+        label.map(std::borrow::Cow::into_owned)
     }
 }
 

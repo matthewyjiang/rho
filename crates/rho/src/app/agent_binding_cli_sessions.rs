@@ -3,6 +3,8 @@
 //! plus what one run launches with, including the environment it runs in
 //! (#1659).
 
+use rho_sdk::ReasoningLevel;
+
 use super::{BoundAgent, BoundRuntime};
 use crate::{
     acp_runtime::person::Attendance,
@@ -66,6 +68,9 @@ impl BoundAgent {
             BoundRuntime::Rho { .. } => Launch::Rho(self),
             BoundRuntime::ClaudeCli {
                 tools,
+                // What a session serves, and whether it records subagents,
+                // which the run's caller sets.
+                rho_tools: _,
                 inherit_claude_config,
                 permission_mode,
                 max_turns,
@@ -172,6 +177,9 @@ impl BoundAgent {
 pub(crate) struct ExternalAgent {
     agent: BoundAgent,
     attendance: Attendance,
+    /// The effort it takes from its session's starter
+    /// ([`Self::follow_effort`]).
+    starters_effort: Option<ReasoningLevel>,
 }
 
 /// One run of an [`ExternalAgent`]: its runtime's session request.
@@ -197,6 +205,7 @@ impl BoundAgent {
                     agent: self,
                     // The safe default; a daemon session's open sets it.
                     attendance: Attendance::Unattended,
+                    starters_effort: None,
                 })
             }
         }
@@ -220,6 +229,17 @@ impl ExternalAgent {
     /// The runtime the agent runs on.
     pub(crate) fn runtime(&self) -> crate::agent::AgentRuntime {
         self.agent.runtime.runtime()
+    }
+
+    /// Whether the agent may start subagents of its runtime's own.
+    pub(crate) fn starts_subagents(&self) -> bool {
+        match &self.agent.runtime {
+            BoundRuntime::ClaudeCli { rho_tools, .. } => rho_tools.starts_subagents(),
+            BoundRuntime::Antigravity { .. }
+            | BoundRuntime::Devin { .. }
+            | BoundRuntime::Kiro { .. } => true,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
     }
 
     /// The permission mode the agent's runs take: the one it was bound in,
@@ -311,6 +331,34 @@ impl ExternalAgent {
         }
     }
 
+    /// The level the agent reasons at: `None` for its runtime's default, or
+    /// a runtime that takes none.
+    pub(crate) fn reasoning(&self) -> Option<ReasoningLevel> {
+        match &self.agent.runtime {
+            BoundRuntime::ClaudeCli { reasoning, .. } => *reasoning,
+            BoundRuntime::Antigravity { .. }
+            | BoundRuntime::Devin { .. }
+            | BoundRuntime::Kiro { .. } => None,
+            BoundRuntime::Rho { .. } => unreachable!("{NEVER_RHO}"),
+        }
+    }
+
+    /// Runs the agent's later runs at `effort`, that of the session that
+    /// started its own. An agent that names its own level keeps it.
+    pub(crate) fn follow_effort(&mut self, effort: ReasoningLevel) {
+        if let BoundRuntime::ClaudeCli { reasoning, .. } = &mut self.agent.runtime {
+            if reasoning.is_none() || self.starters_effort.is_some() {
+                *reasoning = Some(effort);
+                self.starters_effort = Some(effort);
+            }
+        }
+    }
+
+    /// The effort the agent took from its session's starter, if it did.
+    pub(crate) fn starters_effort(&self) -> Option<ReasoningLevel> {
+        self.starters_effort
+    }
+
     /// Opens the agent's later sessions with `options`, in place of the
     /// ones it was bound with. Its agent refuses one it does not offer as
     /// that run starts.
@@ -363,13 +411,14 @@ impl ExternalLaunch {
     /// Gives the run rho's instructions for a daemon session's agent
     /// ([`agent_session_instructions`]) in place of its definition's text,
     /// with how to use `served`, the tools of rho's the run serves the
-    /// agent, if any. Reads the run's attendance from its overrides, so
-    /// call it once they are set.
+    /// agent, if any. Reads the run's attendance and added
+    /// directories from its overrides, so call it once they are set.
     pub(in crate::app) fn give_session_instructions(
         &mut self,
         home: Option<&std::path::Path>,
         served: Option<&ServedToolGuide>,
     ) -> SessionInstructions {
+        let added_dirs = self.overrides_mut().added_dirs.clone();
         let (system_prompt, cwd, project, skills, resumed) = match self {
             Self::ClaudeCli(request) => {
                 let project = match request.reads_project_instructions() {
@@ -414,7 +463,15 @@ impl ExternalLaunch {
         };
         let text = match system_prompt {
             PromptPolicy::Extend(text) => {
-                *text = agent_session_instructions(text, cwd, home, project, served, skills);
+                *text = agent_session_instructions(
+                    text,
+                    cwd,
+                    &added_dirs,
+                    home,
+                    project,
+                    served,
+                    skills,
+                );
                 text.clone()
             }
             // A definition that replaces the agent's system prompt owns all

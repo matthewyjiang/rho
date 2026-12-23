@@ -30,15 +30,18 @@
 //!
 //! The agent of a turn on another runtime makes its own model requests,
 //! which rho cannot hold back, so such a turn lends its slot only while it
-//! does not run alone and the agent waits on rho's served tools alone
-//! ([`Lending::WhileAgentBlocked`], `agent_activity`): blocked on one of its
-//! requests to them, a `tools/call` or, over the stdio bridge, an `await` of a
-//! call still running, with no tool call of its own in progress, since a
-//! Claude Code Task subagent makes model requests while its agent waits.
+//! does not run alone and the agent waits on rho's served tools or a person
+//! alone ([`Lending::WhileAgentBlocked`], `agent_activity`): blocked on one
+//! of its requests to the tools, a `tools/call` or, over the stdio bridge, an
+//! `await` of a call still running, or on a person's answer to what it
+//! asked them, with no tool call of its own in progress but those that wait
+//! for that answer, since a Claude Code Task subagent makes model requests
+//! while its agent waits.
 //! Not running alone, for such a turn, means waiting on sessions or
 //! subagents it started, or on a person: a served call's approval or
 //! question puts its job waiting for input, so a turn whose agent waits in
-//! that call lends.
+//! that call lends, and so does the agent's own ask, whose answer takes the
+//! slot back before the agent hears it (`acp_asks`).
 //! The turn decides to lend under the slot's lock, where a request's answer
 //! looks for a lent slot to take back ([`ModelSlot::give_back_if`]). Each
 //! request takes a slot back for the turn, in line, its job requeued while
@@ -65,7 +68,8 @@
 //!   the background, as a Claude Code `run_in_background` Bash or Task call
 //!   may (not verified against the agent): the call no longer counts as in
 //!   progress (`OwnCalls`), so the turn may lend while that work makes
-//!   model requests.
+//!   model requests, and, while that work asks a person for approval, while
+//!   the agent itself makes them.
 
 use std::{
     convert::Infallible,
@@ -153,11 +157,11 @@ pub(super) enum Lending {
     /// Whenever: a Rho turn, whose runtime takes a slot back before each
     /// model request ([`ModelSlot`] as its [`ModelRequestGate`]).
     WhileWaiting,
-    /// Only while the session's agent waits on the served tools alone
-    /// ([`super::agent_activity::Activity::waits_on_served_tools`]): a
-    /// turn on another runtime, whose agent makes its own model
-    /// requests. Each request takes a slot back before its answer goes
-    /// back ([`ModelSlot::retake`]).
+    /// Only while the session's agent waits on the served tools or a person
+    /// alone ([`super::agent_activity::Activity::waits`]): a turn on another
+    /// runtime, whose agent makes its own model requests. Each request, and
+    /// each ask, takes a slot back before its answer goes back
+    /// ([`ModelSlot::retake`]).
     WhileAgentBlocked,
 }
 
@@ -168,7 +172,7 @@ impl Lending {
     fn lends_now(self, activity: &AgentActivity, jobs: &JobRegistry, job: &JobId) -> bool {
         let agent_allows = match self {
             Self::WhileWaiting => true,
-            Self::WhileAgentBlocked => activity.now().waits_on_served_tools(),
+            Self::WhileAgentBlocked => activity.now().waits(),
         };
         agent_allows && !jobs.runs_alone(job)
     }

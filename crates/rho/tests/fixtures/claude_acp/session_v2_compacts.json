@@ -1,0 +1,90 @@
+{
+  "turns": [],
+  "v2": {
+    "config_options": [
+      {
+        "configId": "mode",
+        "name": "mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "default"
+          },
+          {
+            "value": "plan",
+            "name": "plan"
+          },
+          {
+            "value": "bypassPermissions",
+            "name": "bypassPermissions"
+          }
+        ]
+      }
+    ],
+    "turns": [
+      [
+        {
+          "step": "running"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-before"
+            }
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "compaction_update",
+            "compactionId": "compaction-1",
+            "status": "in_progress"
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "compaction_update",
+            "compactionId": "compaction-1",
+            "status": "completed"
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "compaction_update",
+            "compactionId": "compaction-1",
+            "status": "completed"
+          }
+        },
+        {
+          "step": "await_steer"
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "message",
+            "content": {
+              "type": "text",
+              "text": "rho-claude-v2-after"
+            }
+          }
+        },
+        {
+          "step": "idle",
+          "stop_reason": {
+            "stopReason": "end_turn"
+          }
+        }
+      ]
+    ]
+  }
+}

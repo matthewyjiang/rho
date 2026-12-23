@@ -46,7 +46,7 @@ async fn new_agent_session(
 
 /// `rho/session/new` of a session on Antigravity in `sandbox`'s workspace,
 /// from `environment`, started by `parent`.
-fn on_antigravity(
+pub(super) fn on_antigravity(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
@@ -56,7 +56,7 @@ fn on_antigravity(
 
 /// A new daemon session on Claude Code in the sandbox's workspace, from
 /// `environment`, started by session `parent` if any.
-fn on_claude_code(
+pub(super) fn on_claude_code(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
@@ -297,7 +297,7 @@ fn heard(journal: &Path) -> Vec<String> {
 }
 
 /// The prompts and the agent's whole messages `events` show, in order.
-fn conversation(events: &[SessionEvent]) -> Vec<String> {
+pub(super) fn conversation(events: &[SessionEvent]) -> Vec<String> {
     let mut shown: Vec<String> = Vec::new();
     let mut in_message = false;
     for event in events {
@@ -1260,8 +1260,8 @@ async fn a_claude_agents_next_turn_runs_on_the_model_a_person_picks() {
 // keeps the choice, so one it starts runs on Claude Code; on a client
 // whose machine lacks the Claude adapter the start is refused rather than
 // opened on rho's loop; and a `new` naming only an agent that reports to
-// its starter, which runs only on rho's loop, is refused rather than run
-// there on a model nobody chose, unless it names rho's runtime too.
+// its starter opens on Claude Code and that model too, unless it names
+// rho's runtime.
 // Owner: daemon sessions other sessions start (sessions/new.rs).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_started_session_runs_on_the_runtime_a_person_chose() {
@@ -1393,11 +1393,129 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
         (
             Ok(opus.clone()),
             parents_model.clone(),
-            Ok(opus),
+            Ok(opus.clone()),
             Ok(parents_model.clone()),
             Err(Some(ErrorCode::SessionOpenFailed)),
-            Err(Some(ErrorCode::SessionOpenFailed)),
+            Ok(opus),
             Ok(parents_model),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a session on another runtime opens on the model its client names,
+// over the one chosen for the sessions its parent starts, and still runs on
+// it after a daemon restart; a model of another provider is refused as
+// `InvalidParams`, whether `runtime` or `agent` names the runtime, with no
+// session saved and no worktree or branch added.
+// Owner: daemon sessions on an external runtime (sessions/new.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agents_session_opens_on_the_model_its_client_names() {
+    use super::git_repo::{git, init_repo};
+
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("bypass");
+    init_repo(&sandbox.workspace);
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let parent = sandbox.new_session(&client).await;
+    let claudes = |model: &str| ModelRef {
+        provider: "claude-code".to_owned(),
+        model: model.to_owned(),
+    };
+    client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: parent.clone(),
+            change: SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::ClaudeCli,
+                model: Some(claudes("opus")),
+            },
+        })
+        .await
+        .expect("the daemon takes Claude Code's listed model");
+    let naming = |model: ModelRef, parent: Option<SessionId>| {
+        let mut query = on_claude_code(&sandbox, environment.clone(), parent);
+        query.params.setup.model = Some(SetupModel::new(model));
+        query
+    };
+    let open = |query: SessionNewQuery| {
+        let client = &client;
+        async move {
+            client
+                .request::<SessionNewQueried>(&query)
+                .await
+                .map(|opened| (opened.session, opened.options.model.current))
+                .map_err(|error| match error {
+                    ClientError::Rpc { error, .. } => error.error_code(),
+                    error => panic!("the open failed outside the protocol: {error}"),
+                })
+        }
+    };
+    let left_behind = || {
+        let sessions = walkdir(&sandbox.isolated.rho_home().join("sessions"))
+            .into_iter()
+            .filter(|path| path.file_name().is_some_and(|name| name == "session.jsonl"))
+            .count();
+        (
+            sessions,
+            git(&sandbox.workspace, &["worktree", "list", "--porcelain"]),
+            git(&sandbox.workspace, &["branch", "--list"]),
+        )
+    };
+
+    let before = left_behind();
+    let anothers = ModelRef {
+        provider: "anthropic".to_owned(),
+        model: "claude-opus".to_owned(),
+    };
+    let mut by_runtime = naming(anothers, /*parent*/ None);
+    by_runtime.params.worktree = true;
+    let mut by_agent = by_runtime.clone();
+    by_agent.runtime = None;
+    by_agent.params.agent = Some("claude-cli".to_owned());
+    let refused = [open(by_runtime).await, open(by_agent).await];
+    assert_eq!(
+        (refused, left_behind()),
+        (
+            [
+                Err(Some(ErrorCode::InvalidParams)),
+                Err(Some(ErrorCode::InvalidParams)),
+            ],
+            before,
+        )
+    );
+
+    let (_, persons) = open(naming(claudes("sonnet"), /*parent*/ None))
+        .await
+        .expect("a person's session opens on the model it names");
+    let (session, started) = open(naming(claudes("sonnet"), Some(parent)))
+        .await
+        .expect("a started session opens on the model its `new` names");
+    prompt(&client, &session, "First.", &environment).await;
+    let first = settled_job(&sandbox, &client, &session).await.state;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    prompt(&client, &session, "Second.", &environment).await;
+    let reopened = settled_job(&sandbox, &client, &session).await.state;
+    // One line per process of the agent; how many probe its ACP version
+    // first is not this test's.
+    let ran_on: std::collections::BTreeSet<String> =
+        std::fs::read_to_string(fake_claude_journal(&sandbox).with_file_name(CLAUDE_MODELS))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+
+    assert_eq!(
+        (persons, started, [first, reopened], ran_on),
+        (
+            claudes("sonnet"),
+            claudes("sonnet"),
+            [JobState::Completed; 2],
+            ["sonnet".to_owned()].into(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

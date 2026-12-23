@@ -17,7 +17,8 @@
 //! it re-executes continues the session turns that restart interrupted
 //! (`sessions/restart_resume.rs`). It updates rho on its machine for a
 //! person's frontend, then moves onto it (`machine_update.rs`), and installs
-//! a runtime's missing program there (`runtime_installs.rs`).
+//! a runtime's missing program there (`runtime_installs.rs`) and runs its
+//! agent's own sign-in for a client (`runtime_logins.rs`).
 
 use std::{
     collections::BTreeSet,
@@ -82,10 +83,13 @@ mod plugins;
 mod providers;
 mod push;
 mod runtime_installs;
+mod runtime_logins;
+mod runtime_sign_in;
 mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
+mod skills;
 mod store;
 mod subagents;
 mod sync;
@@ -132,6 +136,8 @@ pub(super) struct DaemonHost {
     hooks_store: hooks_store::HooksStore,
     /// The user's global instructions and prompt templates.
     global_files: Arc<global_files::GlobalFiles>,
+    /// The user's own skills.
+    skills: Arc<skills::Skills>,
     /// Shared with the machine's updates, which answer from a replacement
     /// the watch already probed.
     upgrades: Arc<Upgrades>,
@@ -181,7 +187,7 @@ impl DaemonHost {
         sessions.resume_after_restart(interrupted_by_restart);
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
-        let logins = Arc::new(Logins::new());
+        let logins = Arc::new(Logins::new(shutdown.clone()));
         let upgrades = Arc::new(Upgrades::default());
         let work = Work {
             jobs: Arc::clone(&jobs),
@@ -211,6 +217,7 @@ impl DaemonHost {
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads, &sessions, login)
                 .with_runtime_installs(Arc::clone(&work.installs))
+                .with_logins(Arc::clone(&logins))
                 .with_push(Arc::clone(&push))
                 .with_mesh(this_machine.clone(), Arc::clone(&sessions)),
             work,
@@ -219,6 +226,7 @@ impl DaemonHost {
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
             hooks_store: hooks_store::HooksStore::new(rho_home),
             global_files: Arc::new(global_files::GlobalFiles::new(rho_home)),
+            skills: Arc::new(skills::Skills::new()),
             upgrades,
             clients: AtomicU64::new(0),
             shutdown,
@@ -312,6 +320,12 @@ impl DaemonHost {
         self.sessions.poll_pull_requests().await;
     }
 
+    /// Finishes or undoes the deletes of worktrees the last daemon left
+    /// midway. Run it before serving, so no session opens before.
+    pub(super) async fn recover_worktree_deletes(&self) {
+        self.sessions.recover_worktree_deletes().await;
+    }
+
     /// Prunes the worktrees soon after the daemon starts and once a day after
     /// that, until the daemon starts stopping.
     pub(super) async fn prune_worktrees_daily(&self) {
@@ -320,14 +334,16 @@ impl DaemonHost {
 
     /// Stops the turns under way, waits for them to save, and records them
     /// interrupted; that wait's budget runs from `stop_requested`. Waits too
-    /// for the runtime install the stop cut short to kill its npm. Call once
+    /// for the runtime install the stop cut short to kill its npm, and the
+    /// sign-ins of runtimes' agents to end theirs. Call once
     /// the transport stopped serving, before releasing the daemon lock.
     /// Returns whether all of it finished in time: a turn stuck past the
     /// budget still holds processes only exiting ends.
     pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
-        let (drained, ()) = tokio::join!(
+        let (drained, (), ()) = tokio::join!(
             self.sessions.stop(stop_requested),
-            self.work.installs.stopped()
+            self.work.installs.stopped(),
+            self.logins.agents_stopped()
         );
         drained
     }
@@ -848,7 +864,7 @@ impl Service for DaemonHost {
             measure: measure && dry_run,
         };
         Ok(WorktreePruneResponse {
-            worktrees: self.sessions.prune_worktrees(pass).await,
+            worktrees: self.sessions.prune_worktrees(pass).await?,
         })
     }
 

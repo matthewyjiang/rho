@@ -65,6 +65,8 @@ fn prepared_run_pins_agent_mode_permissions_and_model() {
                     "acp".into(),
                     "--cli_dir_name".into(),
                     "rho".into(),
+                    "--log-file".into(),
+                    run_dir.path().join("agy-server.log").into_os_string(),
                     "--add-dir".into(),
                     agent.root.into_os_string(),
                     "--agent".into(),
@@ -174,4 +176,85 @@ fn reads_rhos_served_tools_from_agys_mcp_names() {
             "{name} {kind:?}"
         );
     }
+}
+
+// Covers: a run that serves rho's tools asks agy to load them eagerly, with
+// or without a system prompt, in the `_meta` of `session/new` and
+// `session/resume` and in that of `session/load`; a run that serves none
+// sends its prompt alone, or nothing. Without it agy 1.5.26 and later calls
+// the tools through `call_mcp_tool`, which Plan refuses.
+// Owner: Antigravity policy (session `_meta`).
+#[test]
+fn a_run_serving_rhos_tools_asks_agy_to_load_them_eagerly() {
+    let policy = |prompt: &str| {
+        AntigravityAcpPolicy::new(
+            None,
+            vec![AntigravityTool::ReadFile],
+            PermissionMode::Plan,
+            PathBuf::from("/work"),
+            PromptPolicy::Extend(prompt.into()),
+        )
+    };
+    let cases = [
+        (
+            policy("be brief").serving_rho_tools(),
+            Some(json!({"antigravity": {
+                "systemPrompt": {"append": "be brief"},
+                "eagerMcpServers": ["rho"],
+            }})),
+        ),
+        (
+            policy("").serving_rho_tools(),
+            Some(json!({"antigravity": {"eagerMcpServers": ["rho"]}})),
+        ),
+        (
+            policy("be brief"),
+            Some(json!({"antigravity": {"systemPrompt": {"append": "be brief"}}})),
+        ),
+        (policy(""), None),
+    ];
+    for (policy, expected) in cases {
+        assert_eq!(
+            [
+                policy.session_meta(NestedAgents::Off),
+                policy.load_meta(NestedAgents::Off),
+            ]
+            .map(|meta| meta.map(Value::Object)),
+            [expected.clone(), expected],
+        );
+    }
+}
+
+// Covers: the Antigravity policy asks the agent check about every session: it
+// refuses one opened while agy's log names the run's own agent, and reopens
+// only one that a run in the same directory saw open on its agent. Kills: a
+// hook left to its default, which allows every session. The check's own table
+// is `agent_check`'s.
+// Owner: Antigravity policy wiring.
+#[test]
+fn a_session_opens_and_reopens_only_on_the_runs_agent() {
+    let run_dir = tempfile::tempdir().unwrap();
+    let ask = |rejected: bool| {
+        let mut policy = AntigravityAcpPolicy::new(
+            None,
+            vec![AntigravityTool::ReadFile],
+            PermissionMode::Plan,
+            PathBuf::from("/work"),
+            PromptPolicy::Extend(String::new()),
+        )
+        .serving_rho_tools();
+        policy.prepare(run_dir.path()).unwrap();
+        let prepared = policy.prepared.as_ref().unwrap();
+        let name = if rejected { &prepared.agent.name } else { "" };
+        std::fs::write(prepared.check.log(), format!("session/new\n{name}")).unwrap();
+        (
+            policy.may_reopen("one").is_ok(),
+            policy.opened("one", None).is_ok(),
+            policy.may_reopen("one").is_ok(),
+        )
+    };
+    assert_eq!(
+        [ask(/*rejected*/ true), ask(/*rejected*/ false)],
+        [(false, false, false), (false, true, true)]
+    );
 }

@@ -52,7 +52,7 @@ impl<'de> Deserialize<'de> for McpConfig {
                 });
                 continue;
             }
-            match value.try_into::<McpServerConfig>() {
+            match crate::toml_text::from_value::<McpServerConfig>(value) {
                 Ok(server) => {
                     config.servers.insert(identity, server);
                 }

@@ -71,7 +71,7 @@ define_tool_capabilities! {
     ListDir => "list_dir" : "List a directory.",
     Powershell => "powershell" : "Run PowerShell commands.",
     Process => "process" : "Start, poll, and stop background processes.",
-    PullRequests => "pull_requests" : "Link and watch GitHub pull requests; rho wakes the session on changes.",
+    PullRequests => "pull_requests" : "Link and watch pull requests; rho wakes the session on changes.",
     Questionnaire => "questionnaire" : "Ask the user structured questions.",
     ReadFile => "read_file" : "Read files, documents, and images.",
     Rho => "rho" : "Inspect the running Rho harness.",
@@ -305,8 +305,9 @@ impl AgentRuntime {
 
     /// The built-in agent a daemon session on this runtime runs as, whose
     /// id is the runtime's name: `None` for rho, whose sessions run as any
-    /// agent of rho's runtime. Only these agents run a session on another
-    /// runtime; a user's agent on one runs only through the `agent` tool.
+    /// agent of rho's runtime. Of the agents written for another runtime
+    /// only these run a session; a user's runs only through the `agent`
+    /// tool. Claude Code also runs agents of rho's (`on_runtime`).
     /// The ids are reserved from every tier, so no file stands in for them.
     pub fn session_agent(self) -> Option<&'static str> {
         match self {
@@ -436,7 +437,8 @@ const REMOVED_CURSOR_RUNTIME: &str = "cursor";
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum AgentRuntimeError {
-    #[error("unknown runtime '{value}'; expected rho, claude-cli, antigravity, devin, or kiro")]
+    // Models read this too, so it leaves out Kiro while that is experimental.
+    #[error("unknown runtime '{value}'; expected rho, claude-cli, antigravity, or devin")]
     Unknown { value: String },
     #[error("runtime '{value}' was removed in rho 3.10; use claude-cli or antigravity")]
     Removed { value: String },
