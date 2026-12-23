@@ -231,9 +231,14 @@ impl Sessions {
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let id = id.clone();
         let projection = store_blocking("read child settings", move || {
-            let (local, starter) = sessions
-                .choice_record(&id, None)?
-                .context("session disappeared")?;
+            let (local, starter) = match sessions.choice_record(&id, None) {
+                Ok(found) => found.context("session disappeared")?,
+                Err(error) => {
+                    // A damaged choice must not hide the conversation.
+                    tracing::warn!(%id, %error, "could not replay child settings");
+                    (ChildChoice::Own(StartedSessions::Unreadable(None)), None)
+                }
+            };
             Ok(Projection::new(&sessions).view(local, starter.as_ref(), None))
         })
         .await?;
