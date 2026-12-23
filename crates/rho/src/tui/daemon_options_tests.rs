@@ -3,7 +3,7 @@ use rho_protocol::{ModelChoice, ModelOptions, ModelRef};
 
 use rho_providers::model::favorites::CycleDirection;
 
-use super::{model_choice, next_choice, next_pinned_model, Entry};
+use super::{model_choice, next_choice, next_pinned_model, PermissionMode};
 
 // Covers: a bare id shared by two providers must not silently select the
 // wrong provider; fully qualified choices work without any local catalog.
@@ -498,14 +498,36 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
 
 // Covers: cycling the permission mode while `config.toml` is caught cut off
 // goes from Allow edits to Auto, whose classifier the finished file names,
-// not to Bypass. One that keeps changing leaves the mode alone and says so,
-// also when this screen knows of no classifier yet.
+// not to Bypass. A file that keeps changing, or does not parse, cannot say
+// whether Auto comes next: cycling stops there with its error, and nowhere
+// else, and the picker still offers the session's modes.
 // Owner: tui daemon session options
 #[test]
-fn cycling_the_mode_during_a_save_does_not_skip_auto() {
+fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
     use rho_protocol::PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
     const SAVED: &str = "[web_search]\nmode = \"off\"\n\n[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
-    for (finishes, next) in [(true, Some(Auto)), (false, None)] {
+    let saves = |write: fn(i32) -> Option<String>| write;
+    for (on_disk, write, current, next) in [
+        (
+            "",
+            saves(|look| (look == 1).then(|| SAVED.into())),
+            AllowEdits,
+            Ok(Some(PermissionMode::Auto)),
+        ),
+        (
+            "",
+            saves(|look| Some(format!("# {look}\n"))),
+            AllowEdits,
+            Err(()),
+        ),
+        ("[behav", saves(|_| None), AllowEdits, Err(())),
+        (
+            "[behav",
+            saves(|_| None),
+            Supervised,
+            Ok(Some(PermissionMode::AllowEdits)),
+        ),
+    ] {
         let mut app = crate::tui::tests::test_app();
         app.info.runtime.internal_agents.clear();
         let path = app
@@ -516,30 +538,24 @@ fn cycling_the_mode_during_a_save_does_not_skip_auto() {
             .unwrap();
         let mut options = options_on("openai", "api-key");
         options.permission_mode = rho_protocol::PermissionModeOptions {
-            current: AllowEdits,
+            current,
             available: vec![Plan, Supervised, AllowEdits, Auto, Bypass],
         };
         app.daemon_options = Some(options);
 
-        std::fs::write(&path, "").unwrap();
-        let mut lines = 0;
+        std::fs::write(&path, on_disk).unwrap();
+        let mut look = 0;
         crate::settled_file::clock::on_pause(move |_| {
-            lines += 1;
-            if !finishes {
-                std::fs::write(&path, format!("# {lines}\n")).unwrap();
-            } else if lines == 1 {
-                std::fs::write(&path, SAVED).unwrap();
+            look += 1;
+            if let Some(text) = write(look) {
+                std::fs::write(&path, text).unwrap();
             }
         });
-        let offered = app.permission_choices();
         assert_eq!(
-            offered.and_then(|modes| next_choice(AllowEdits, &modes.available)),
+            app.next_permission_mode().map_err(|_| ()),
             next,
-            "the save finishes: {finishes}"
+            "{on_disk:?} from {current:?}"
         );
-        assert_eq!(
-            matches!(app.history.last(), Some(Entry::Error(_))),
-            !finishes
-        );
+        assert!(app.daemon_permission_picker().is_some());
     }
 }

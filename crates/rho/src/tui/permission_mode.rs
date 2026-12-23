@@ -34,7 +34,8 @@ impl App {
     /// learns only of its own pickers' picks otherwise; a file that does not
     /// load leaves it as it was.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
-        // Whoever must tell an unread file from no classifier loads it.
+        // Callers that must tell a failed read from no classifier use the
+        // load itself.
         let _ = self.load_permission_classifier_models();
         self.permission_classifier_model_configured()
     }

@@ -92,7 +92,7 @@ cycle_permission_mode = "alt+m"
 
 When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it.
 
-A program that stops for longer than that halfway through a save, such as a slow command writing to the file, can still be read too early. A Rho process that starts at that moment has not read the file before, so it waits only the quarter of a second, and can start in Bypass if the file does not yet hold your `permission_mode`.
+A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts during such a save has not read the file before, so it waits only the quarter of a second, and can start in Bypass if the file does not yet hold your `permission_mode`.
 
 ## Common settings
 
