@@ -1696,11 +1696,10 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
             )
         })
         .collect();
-    let every_mode = vec![
+    let all_but_auto = vec![
         PermissionMode::Plan,
         PermissionMode::Supervised,
         PermissionMode::AllowEdits,
-        PermissionMode::Auto,
         PermissionMode::Bypass,
     ];
 
@@ -1713,7 +1712,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 "model_list".into(),
                 None,
                 false,
-                Some(every_mode)
+                Some(all_but_auto)
             ),
             (
                 AgentRuntime::ClaudeCli,
@@ -1746,6 +1745,51 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 true,
                 Some(vec![PermissionMode::Bypass]),
             ),
+        ]
+    );
+}
+
+// Covers: the runtime list offers Auto on rho's loop only where a new
+// session can ask for it, by the config as it is now: not without a
+// permission classifier model, and once one is saved. A config that does
+// not load hides no mode, so the open's refusal says why.
+// Owner: daemon runtime list (sessions/runtime_modes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_offers_auto_only_with_a_classifier() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let classifier = r#"[internal_agents.permission-classifier]
+provider = "xai"
+model = "grok-fixture"
+auth = "xai-oauth"
+"#;
+
+    let mut offered = Vec::new();
+    for (config, tables) in [
+        ("no classifier", ""),
+        ("a classifier", classifier),
+        ("one that does not load", "[unclosed"),
+    ] {
+        sandbox.set_config("supervised", tables);
+        let listed = client
+            .request::<RuntimeList>(&RuntimeListParams::new(sandbox.client_environment()))
+            .await
+            .unwrap();
+        let rho = listed
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::Rho)
+            .unwrap();
+        let modes = rho.permission_modes.unwrap();
+        offered.push((config, modes.contains(&PermissionMode::Auto)));
+    }
+
+    assert_eq!(
+        offered,
+        [
+            ("no classifier", false),
+            ("a classifier", true),
+            ("one that does not load", true),
         ]
     );
 }
