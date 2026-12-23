@@ -751,8 +751,8 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     fs::create_dir(&home).unwrap();
     let link = home.with_file_name("link");
     std::os::unix::fs::symlink(&home, &link).unwrap();
-    let roots = [&link, &home].map(|home| session_root_in(home));
-    let session = Session::create_in_root(&roots[0], cwd.path()).unwrap();
+    let roots = [&home, &link].map(|home| session_root_in(home));
+    let session = Session::create_in_root(&roots[1], cwd.path()).unwrap();
     // The agent's tool, which does not list first, then the daemon's search.
     let found = |word: &str| {
         let tool = roots.each_ref().map(|root| {
@@ -782,47 +782,49 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
 
     for word in ["firstneedle", "secondneedle"] {
         session.append_message(&Message::user_text(word)).unwrap();
-        crate::session::index::sync_session_file(&roots[0], cwd.path(), session.path()).unwrap();
+        crate::session::index::sync_session_file(&roots[1], cwd.path(), session.path()).unwrap();
         assert_eq!(found(word), ([1, 1], [1, 1]), "{word}");
     }
 
-    // An older Rho's search left the session under the link too, and no
-    // journal entry names it any more.
-    let [linked, stored] = roots
+    let [stored, linked] = roots
         .each_ref()
-        .map(|root| root.join(session.path().strip_prefix(&roots[0]).unwrap()));
-    let [linked, stored] = [&linked, &stored].map(|path| path.to_str().unwrap());
-    let search = search_index::open(&roots[1]).unwrap();
-    for copy in [
-        "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp, omitted,
-             person_facing from files where path=?2",
-        "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
-             select 'older', anchor, role, text, omitted, at_kind, at_id, saved_at
-             from evidence join files on files.key=session where files.path in (?1,?2)
-             and files.key<>'older'",
-    ] {
-        assert!(search.execute(copy, [linked, stored]).unwrap() > 0);
+        .map(|root| root.join(session.path().strip_prefix(&roots[1]).unwrap()));
+    let [stored, linked] = [&stored, &linked].map(|path| path.to_str().unwrap());
+    let search = search_index::open(&roots[0]).unwrap();
+    // An older Rho's search left the session under the link, alone or beside
+    // the stored name, and no journal entry names it any more.
+    for alone in [false, true] {
+        for copy in [
+            "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp,
+                 omitted, person_facing from files where path=?2",
+            "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
+                 select 'older', e.anchor, e.role, e.text, e.omitted, e.at_kind, e.at_id,
+                 e.saved_at from evidence e join files f on f.key=e.session
+                 where f.path=?2 and ?1<>?2",
+        ] {
+            assert!(search.execute(copy, [linked, stored]).unwrap() > 0);
+        }
+        if alone {
+            search
+                .execute("delete from files where path=?1", [stored])
+                .unwrap();
+        }
+        assert_eq!(
+            found("secondneedle"),
+            ([1, 1], [1, 1]),
+            "left by an older rho, alone: {alone}"
+        );
     }
-    assert_eq!(
-        found("secondneedle"),
-        ([1, 1], [1, 1]),
-        "left by an older rho"
-    );
 
     // An older Rho saved it under the link, and nothing listed it since.
-    let index = crate::session::index::open_index(&roots[1]).unwrap();
-    let index = index.lock().unwrap();
-    let updated = index
-        .execute(
-            "update sessions set path=?1 where path=?2",
-            [linked, stored],
-        )
-        .unwrap();
-    assert_eq!(updated, 1);
-    index
-        .execute("delete from search_changes where path=?1", [stored])
-        .unwrap();
-    drop(index);
+    let index = crate::session::index::open_index(&roots[0]).unwrap();
+    for change in [
+        "update sessions set path=?1 where path=?2",
+        "delete from search_changes where path=?2 and ?1<>?2",
+    ] {
+        let changed = index.lock().unwrap().execute(change, [linked, stored]);
+        assert_eq!(changed.unwrap(), 1, "{change}");
+    }
     search
         .execute("delete from files where path=?1", [stored])
         .unwrap();

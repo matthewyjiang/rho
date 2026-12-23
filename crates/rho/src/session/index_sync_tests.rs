@@ -617,6 +617,33 @@ fn a_list_through_another_name_of_the_home_writes_nothing() {
     }
 }
 
+// Covers: moving a symlinked home while a process has its index open must not
+// read as every session being deleted, which would lose their titles.
+// Owner: session index reconciliation
+#[cfg(unix)]
+#[test]
+fn a_home_moved_under_an_open_index_keeps_its_titles() {
+    let base = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let [home, moved, link] = ["home", "moved", "link"].map(|name| base.path().join(name));
+    fs::create_dir(&home).unwrap();
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    write_test_session(&link, cwd.path(), "saved", 10, "prompt");
+    list_all_sessions(&link).unwrap();
+    super::set_title(&link, cwd.path(), "saved", "kept").unwrap();
+
+    fs::rename(&home, &moved).unwrap();
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&moved, &link).unwrap();
+
+    let titles = list_all_sessions(&link)
+        .unwrap()
+        .into_iter()
+        .map(|session| session.title)
+        .collect::<Vec<_>>();
+    assert_eq!(titles, [Some("kept".to_owned())]);
+}
+
 // Covers: cross-project list must index never-synced workspace dirs
 // Owner: session index
 #[test]

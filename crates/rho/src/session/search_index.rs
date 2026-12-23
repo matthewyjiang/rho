@@ -200,7 +200,8 @@ fn resolve_workspace(cwd: &Path, indexed: Option<&IndexedFile>) -> Workspace {
 /// commit, a best-effort `VACUUM` reclaims space left by deletes.
 ///
 /// Paths are indexed as the catalog's rows spell them, whichever name of the
-/// root this process was given.
+/// root this process was given. Any indexed under another is a reason to
+/// reconcile.
 pub(crate) fn refresh(
     connection: &mut Connection,
     root: &Path,
@@ -216,43 +217,38 @@ pub(crate) fn refresh(
         .optional()?;
     let changes = super::search_journal::since(root, cursor.as_ref().map_or(0, |(_, seq)| *seq))?;
     let root = spelling.stored_root();
+    let named = |table: &str| {
+        connection
+            .prepare(&format!("select path from {table}"))?
+            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
+            .collect::<rusqlite::Result<BTreeSet<_>>>()
+    };
+    let cached = named("files")?;
+    let mut paths: BTreeSet<PathBuf> = changes.paths.into_iter().collect();
+    paths.extend(named("pending")?);
+    // A path under another name of the root, which an older Rho wrote, is
+    // dropped, and may be all that names its transcript. Compared as text, as
+    // the tables hold it.
+    let root_text = root.to_string_lossy().into_owned();
+    let is_outside = |path: &PathBuf| !path.starts_with(&root_text);
     let reconcile = reconcile
+        || cached.iter().chain(&paths).any(is_outside)
         || cursor
             .as_ref()
             .is_none_or(|(identity, seq)| identity != &changes.identity || *seq > changes.through);
-    let mut paths: BTreeSet<PathBuf> = if reconcile {
-        discover(root)?
-    } else {
-        changes.paths.into_iter().collect()
-    };
-    // Include absent cached paths so out-of-band deletes are reconciled too,
-    // and always those an older Rho indexed under another name of the root,
-    // which the journal may name no more.
-    paths.extend(
-        connection
-            .prepare("select path from files")?
-            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter()
-            .filter(|path| reconcile || !path.starts_with(root)),
-    );
-    paths.extend(
-        connection
-            .prepare("select path from pending")?
-            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
-            .collect::<rusqlite::Result<Vec<_>>>()?,
-    );
-    // A transcript an older Rho saved under this process's name of the root.
-    let stored: Vec<_> = paths
-        .iter()
-        .map(|path| spelling.to_stored(path).into_owned())
-        .collect();
-    paths.extend(stored);
+    if reconcile {
+        paths.extend(discover(root)?);
+        // Include absent cached paths so out-of-band deletes are reconciled too.
+        paths.extend(cached);
+    }
+    // Those outside go last: an interrupted refresh leaves them, so the next
+    // one reconciles again.
+    let (outside, inside): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_outside);
     let mut report = Refresh {
         reconciled: reconcile,
         ..Refresh::default()
     };
-    for path in paths {
+    for path in inside.into_iter().chain(outside) {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

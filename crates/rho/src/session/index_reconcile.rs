@@ -70,6 +70,11 @@ where
     // Everything below compares with rows and writes them, so it reads the
     // transcripts under the name rows give the root.
     let session_root = spelling.stored_root();
+    if !session_root.is_dir() {
+        // The home moved since its index was opened. That is no evidence that
+        // its sessions, whose titles and marks only the rows hold, are gone.
+        return Ok(());
+    }
     let indexed_files = {
         let connection = connection
             .lock()
