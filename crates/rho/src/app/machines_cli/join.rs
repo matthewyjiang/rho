@@ -347,10 +347,10 @@ pub(super) async fn link_all(
         println!("{} has no other direct links", via.name);
         return Ok(());
     }
-    eprintln!("--all only checks {}'s direct links", via.name);
+    eprintln!("--all only checks {}'s direct links; for another machine's links, run `rho machines link <machine> --all`", via.name);
     let mut linked_any = false;
     let mut not_linked = Vec::new();
-    let mut through = None;
+    let mut current = None;
     for JoinedMachine {
         machine, outcome, ..
     } in joined.machines
@@ -359,15 +359,19 @@ pub(super) async fn link_all(
             JoinOutcome::Linked { link } => {
                 println!("linked {this} and {}", link.name);
                 linked_any = true;
-                through.get_or_insert(link.name);
             }
             JoinOutcome::Refused {
                 refusal: VouchRefusal::AlreadyLinked,
                 ..
             } => {
-                if let Some(local) = by_id(&listed.machines, &machine.id) {
+                // The other end still lists us. Our links can change
+                // during the wait, so check this end now, once.
+                let local = match &current {
+                    Some(local) => local,
+                    None => current.insert(machines(client, "check existing links").await?),
+                };
+                if let Some(local) = by_id(&local.machines, &machine.id) {
                     println!("{this} and {} were linked already", local.name);
-                    through.get_or_insert_with(|| local.name.clone());
                 } else {
                     eprintln!("could not link {}: it already lists {this}; check `rho machines` on both machines", machine.name);
                     not_linked.push(machine.name);
@@ -387,12 +391,6 @@ pub(super) async fn link_all(
                 not_linked.push(machine.name);
             }
         }
-    }
-    if let Some(name) = through {
-        eprintln!(
-            "to include {name}'s direct links, run `rho machines link {} --all`",
-            shell_words::quote(&name)
-        );
     }
     if linked_any {
         println!(

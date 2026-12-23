@@ -84,7 +84,7 @@ fn redeem_link(
         .map_err(LinkRefused::Failed)?
         .map_err(|already| {
             LinkRefused::Linked(format!(
-                "{} still lists this machine as {:?}; run `rho machines unlink {}` there, then try again",
+                "{} still lists this machine as {:?}; run `rho machines unlink {}` there, then link with a new code",
                 this.name, already.name, shell_words::quote(&already.name)
             ))
         })?;

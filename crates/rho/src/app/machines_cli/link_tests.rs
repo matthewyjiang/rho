@@ -6,7 +6,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 
-use super::{remote_command, ssh_failure};
+use super::{remote_command, ssh_failure, FIND_RHO};
 
 fn exited(code: i32, stderr: &str) -> Output {
     Output {
@@ -23,8 +23,8 @@ fn exited(code: i32, stderr: &str) -> Output {
 fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
     let cases = [
         (
-            exited(127, "bash: line 1: rho: command not found\n"),
-            "Rho isn't installed on lab; run `curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh` there, then try again",
+            exited(127, "rho not found\n"),
+            "couldn't find Rho on lab; pass --rho /path/to/rho or, if Rho isn't installed, run `curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh` there",
         ),
         (
             exited(255, "ssh: connect to host lab port 22: Connection timed out\n"),
@@ -62,9 +62,9 @@ fn the_far_shell_finds_rho_unless_given_a_path() {
     let bin = home.path().join("bin");
     fs::create_dir(&bin).unwrap();
     symlink("/bin/sh", bin.join("sh")).unwrap();
-    let run = |rho| {
+    let run = |command: &str| {
         let result = Command::new("/bin/sh")
-            .args(["-c", &remote_command(rho)])
+            .args(["-c", command])
             .env_clear()
             .env("HOME", home.path())
             .env("PATH", &bin)
@@ -75,22 +75,27 @@ fn the_far_shell_finds_rho_unless_given_a_path() {
             String::from_utf8(result.stdout).unwrap(),
         )
     };
-    assert_eq!(run(None), (Some(127), String::new()));
-    for dir in [".local/share/mise/shims", ".local/bin", "bin"] {
+    assert_eq!(run(FIND_RHO), (Some(127), String::new()));
+    for dir in [".local/share/mise/shims", ".local/bin"] {
         let path = home.path().join(dir);
         fs::create_dir_all(&path).unwrap();
         let rho = path.join("rho");
         fs::write(&rho, "#!/bin/sh\necho \"$0 $*\"\n").unwrap();
         fs::set_permissions(&rho, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(
-            run(None),
+            run(FIND_RHO),
             (Some(0), format!("{} machines link --json\n", rho.display()))
         );
     }
     symlink("/bin/echo", home.path().join("my rho")).unwrap();
     assert_eq!(
-        run(Some("~/my rho")),
+        run(&remote_command("~/my rho")),
         (Some(0), "machines link --json\n".to_owned())
     );
-    assert_eq!(run(Some("~/missing")), (Some(127), String::new()));
+    assert_eq!(
+        run(&remote_command("~/missing")),
+        (Some(127), String::new())
+    );
+    symlink("/bin/echo", bin.join("rho")).unwrap();
+    assert_eq!(run(FIND_RHO), (Some(127), String::new()));
 }

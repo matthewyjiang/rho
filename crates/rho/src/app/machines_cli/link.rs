@@ -73,7 +73,7 @@ pub(super) async fn link_string_for(
     }
     let what = format!("link {target}");
     listen(client, &what).await?;
-    eprintln!("over ssh to {target}, once");
+    eprintln!("over ssh to {target}");
     let minted = mint_over_ssh(target, rho)
         .await
         .map_err(|why| could_not_say(&what, &why))?;
@@ -130,17 +130,28 @@ fn device_string(machine: &str) -> String {
 /// `rho`: the link string rho there minted once it listened. ssh connects
 /// within [`CONNECT_TIMEOUT`], and is killed past [`SSH_TIMEOUT`].
 async fn mint_over_ssh(host: &str, rho: Option<&str>) -> Result<MeshLinkCodeResponse, String> {
-    let mut ssh = tokio::process::Command::new("ssh");
-    ssh.arg("-o")
-        .arg(format!("ConnectTimeout={}", CONNECT_TIMEOUT.as_secs()))
-        .arg("--")
-        .arg(host)
-        .arg(remote_command(rho))
-        // A password or host key prompt reads the terminal, not stdin.
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+    let ssh = |command: &str| {
+        tokio::process::Command::new("ssh")
+            .arg("-o")
+            .arg(format!("ConnectTimeout={}", CONNECT_TIMEOUT.as_secs()))
+            .arg("--")
+            .arg(host)
+            .arg(command)
+            // A password or host key prompt reads the terminal, not stdin.
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+    };
     let started = Instant::now();
-    let output = tokio::time::timeout(SSH_TIMEOUT, ssh.output())
+    let output = tokio::time::timeout(SSH_TIMEOUT, async {
+        // A native Windows ssh host may have rho but no POSIX shell.
+        let output = ssh(&remote_command(rho.unwrap_or("rho"))).await?;
+        if rho.is_none() && output.status.code() == Some(127) && output.stdout.is_empty() {
+            ssh(FIND_RHO).await
+        } else {
+            Ok(output)
+        }
+    })
         .await
         .map_err(|_| {
             tracing::warn!(%host, limit = ?SSH_TIMEOUT, waited = ?started.elapsed(), "timed out linking over ssh");
@@ -166,17 +177,17 @@ async fn mint_over_ssh(host: &str, rho: Option<&str>) -> Result<MeshLinkCodeResp
     })
 }
 
-/// Run the search under sh even if sshd starts another shell. Don't
-/// change PATH for the daemon that rho may start.
-fn remote_command(rho: Option<&str>) -> String {
-    let Some(rho) = rho else {
-        return r#"sh -c 'set -- machines link --json
-if command -v rho >/dev/null 2>&1; then exec rho "$@"; fi
+/// Don't run another copy when a program on PATH itself returned 127.
+/// Report a search miss separately from a failure running a found copy.
+const FIND_RHO: &str = r#"sh -c 'if command -v rho >/dev/null 2>&1; then exit 127; fi
 for dir in "$HOME/.local/bin" "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"; do
-  if [ -f "$dir/rho" ] && [ -x "$dir/rho" ]; then exec "$dir/rho" "$@"; fi
+  if [ -f "$dir/rho" ] && [ -x "$dir/rho" ]; then exec "$dir/rho" machines link --json; fi
 done
-exit 127'"#.to_owned();
-    };
+echo "rho not found" >&2
+exit 127'"#;
+
+/// Quote the path except for a leading `~/`, expanded on the host.
+fn remote_command(rho: &str) -> String {
     let program = match rho.strip_prefix("~/") {
         Some(under) => format!("~/{}", shell_words::quote(under)),
         None => shell_words::quote(rho).into_owned(),
@@ -199,7 +210,8 @@ fn ssh_failure(host: &str, rho: Option<&str>, output: &Output) -> String {
     match output.status.code() {
         Some(127) => match rho {
             Some(path) => format!("could not run `{path}` on {host}; check the path or omit --rho to search for Rho"),
-            None => format!("Rho isn't installed on {host}; run `curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh` there, then try again"),
+            None if said == "rho not found" => format!("couldn't find Rho on {host}; pass --rho /path/to/rho or, if Rho isn't installed, run `curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh` there"),
+            None => format!("could not start Rho on {host}; check `rho --version` there or pass --rho /path/to/rho"),
         },
         // As ssh says once its ConnectTimeout passed, connecting or in the
         // banner exchange.

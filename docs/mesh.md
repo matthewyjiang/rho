@@ -18,14 +18,14 @@ From the machine you're on, link another you can ssh to, once:
 
 ```console
 mac$ rho machines link workstation
-over ssh to workstation, once
+over ssh to workstation
 linked mac and workstation
   workstation may start sessions here, up to bypass, in any folder
   mac may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
 ```
 
-ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. Rho looks on the other machine's `PATH`, then in `~/.local/bin` and mise's shims. To skip the search, give the path there, for example `--rho /opt/rho/bin/rho`.
+ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. If the shell can't find `rho` on its `PATH`, Rho makes a second ssh call to look in `~/.local/bin` and mise's shims. To skip the search, give the path there, for example `--rho /opt/rho/bin/rho`.
 
 Without ssh between the two, print a link string on one and paste it on the other. It works once, within 10 minutes:
 
@@ -336,9 +336,8 @@ linked lab and workstation
   workstation may start sessions here, up to bypass, in any folder
   lab may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
---all only checks workstation's direct links
+--all only checks workstation's direct links; for another machine's links, run `rho machines link <machine> --all`
 linked lab and mac
-to include mac's direct links, run `rho machines link mac --all`
 each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`
 ```
 
