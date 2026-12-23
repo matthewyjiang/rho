@@ -173,8 +173,8 @@ bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 # Cargo reads profiles only from the root package. Workspace builds use the
 # copy in the repo-root Cargo.toml; this copy applies when the published crate
 # is the root (`cargo install rho-coding-agent`). Keep both tables in sync.
-# Do not add `panic = "abort"`: the TUI recovers from renderer panics with
-# `catch_unwind` (tui/markdown/math.rs, mermaid.rs).
+# Do not add `panic = "abort"`: the TUI recovers from some panics with
+# `catch_unwind` (tui/handled_panic.rs).
 [profile.release]
 opt-level = "s"
 lto = "fat"
