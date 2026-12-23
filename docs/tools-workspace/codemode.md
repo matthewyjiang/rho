@@ -177,7 +177,8 @@ These stop the script instead:
 - a call that a person, the permission mode or a hook denied, or that names a
   file outside the folders the session may use;
 - a call that ends in an error after a person declined or dismissed a question
-  it asked, such as a `questionnaire`;
+  it asked, such as a `questionnaire` (an MCP server that asked may answer with
+  a result of its own, which is a value);
 - a name that is no tool, arguments that are not a dictionary, or a tool that
   crashed;
 - cancelling the `codemode` call, or going over the nested-call limit;
@@ -187,8 +188,8 @@ In `call_tools`, the first three are an `"is_error"` result for that call, and
 its siblings' results survive.
 
 A script that stops keeps its work: the model gets what it printed, then the
-error, and every image its calls returned. Only cancelling the `codemode` call
-drops them.
+error, and every image its calls returned. A turn that is cancelled or fails
+before the model reads them drops them.
 
 ## Waiting for a process
 
