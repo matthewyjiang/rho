@@ -102,22 +102,21 @@ impl Links {
             reason,
             heard: Instant::now(),
         };
-        let (live_id, client, closed) = {
+        let (live_id, client, signals) = {
             let mut peers = self.peers();
             let Some(Conn::Live(live)) = peers.by_id.get_mut(machine).map(|peer| &mut peer.conn)
             else {
                 return;
             };
             live.away = Some(away);
-            (live.id, Arc::clone(&live.client), live.close.clone())
+            (live.id, Arc::clone(&live.link.client), live.signals.clone())
         };
         let links = self.clone();
         let machine = machine.clone();
         tokio::spawn(async move {
             tokio::select! {
                 () = links.check_gone(&machine, live_id, away, &client) => {}
-                () = closed.cancelled() => {}
-                () = links.0.stop.cancelled() => {}
+                () = signals.ended() => {}
             }
         });
     }
@@ -157,7 +156,9 @@ impl Links {
             .by_id
             .values()
             .filter_map(|peer| match &peer.conn {
-                Conn::Live(live) => Some((peer.identity.name.clone(), Arc::clone(&live.client))),
+                Conn::Live(live) => {
+                    Some((peer.identity.name.clone(), Arc::clone(&live.link.client)))
+                }
                 Conn::Down(_) => None,
             })
             .collect();

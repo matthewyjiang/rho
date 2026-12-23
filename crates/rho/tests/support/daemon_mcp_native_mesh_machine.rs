@@ -27,11 +27,11 @@ use super::{
 use crate::mcp::{
     bash, call, http_client, rotate,
     webhooks::{add_webhook, receiver},
-    McpClient, BLOCKED, DEADLINE,
+    McpClient, Sandbox, BLOCKED, DEADLINE,
 };
 
 /// The token `a`'s outside agent holds.
-const TOKEN: &str = "grok";
+pub(super) const TOKEN: &str = "grok";
 
 /// The first page of the sessions `client`'s daemon lists, every
 /// workspace's.
@@ -508,6 +508,77 @@ async fn a_watch_follows_a_linked_machines_session_until_it_cannot() {
     );
 }
 
+/// A machine's workspace, a repository whose `origin` answers only once
+/// released, so a `new` with `worktree` waits there, fetching it.
+pub(super) struct HeldWorktree {
+    pub(super) workspace: std::path::PathBuf,
+    marks: std::path::PathBuf,
+}
+
+impl HeldWorktree {
+    pub(super) fn of(sandbox: &Sandbox) -> Self {
+        let workspace = sandbox.workspace.canonicalize().unwrap();
+        let marks = sandbox.isolated.home.join("marks");
+        std::fs::create_dir_all(&marks).unwrap();
+        let origin = marks.join("origin.sh");
+        std::fs::write(
+            &origin,
+            format!(
+                "#!/bin/sh\ntouch {0}/asked\nwhile [ ! -e {0}/go ]; do sleep 0.1; done\nexec git upload-pack {1}\n",
+                marks.display(),
+                workspace.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&origin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        for args in [
+            vec!["init", "--quiet", "--initial-branch=main"],
+            vec![
+                "-c",
+                "user.name=rho",
+                "-c",
+                "user.email=rho@example.com",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message=first",
+            ],
+            vec!["config", "protocol.ext.allow", "always"],
+            vec![
+                "remote",
+                "add",
+                "origin",
+                &format!("ext::{}", origin.display()),
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&workspace)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        Self { workspace, marks }
+    }
+
+    /// Waits until a `new` waits on it, which `sandbox`'s log shows should
+    /// it not.
+    pub(super) async fn asked(&self, sandbox: &Sandbox) {
+        sandbox
+            .poll_until("a fetch of the worktree's remote", async || {
+                self.marks.join("asked").exists().then_some(())
+            })
+            .await;
+    }
+
+    /// Has its `origin` answer.
+    pub(super) fn release(&self) {
+        std::fs::write(self.marks.join("go"), "").unwrap();
+    }
+}
+
 // Covers: `b`'s link drops while it opens a session `a`'s outside agent
 // asked for, still fetching its worktree's remote: the agent is told the
 // link dropped before `b` answered, so whether it opened the session is
@@ -522,50 +593,13 @@ async fn a_link_that_drops_mid_new_says_the_session_may_be_open() {
         /*b_config*/ "",
     )
     .await;
-    let workspace = linked.b.workspace.canonicalize().unwrap();
-    // `b`'s workspace is a repository whose `origin` answers once `go`
-    // exists, so `new` with `worktree` waits there, fetching it.
-    let marks = linked.b.isolated.home.join("marks");
-    std::fs::create_dir_all(&marks).unwrap();
-    let origin = marks.join("origin.sh");
-    std::fs::write(
-        &origin,
-        format!(
-            "#!/bin/sh\ntouch {0}/asked\nwhile [ ! -e {0}/go ]; do sleep 0.1; done\nexit 1\n",
-            marks.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&origin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    for args in [
-        vec!["init", "--quiet"],
-        vec!["config", "protocol.ext.allow", "always"],
-        vec![
-            "remote",
-            "add",
-            "origin",
-            &format!("ext::{}", origin.display()),
-        ],
-    ] {
-        let status = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&workspace)
-            .args(args)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
+    let worktree = HeldWorktree::of(&linked.b);
     let bridge = linked.bridge.id().unwrap().to_string();
 
     let (asked, ()) = tokio::join!(
-        linked.ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello", "worktree": true})),
+        linked.ask(json!({"action": "new", "machine": "b", "workspace": worktree.workspace, "prompt": "hello", "worktree": true})),
         async {
-            linked
-                .a
-                .poll_until("b fetching the worktree's remote", async || {
-                    marks.join("asked").exists().then_some(())
-                })
-                .await;
+            worktree.asked(&linked.a).await;
             let killed = std::process::Command::new("kill")
                 .args(["-9", &bridge])
                 .status()
@@ -573,7 +607,7 @@ async fn a_link_that_drops_mid_new_says_the_session_may_be_open() {
             assert!(killed.success());
         }
     );
-    std::fs::write(marks.join("go"), "").unwrap();
+    worktree.release();
 
     assert_eq!(
         asked,

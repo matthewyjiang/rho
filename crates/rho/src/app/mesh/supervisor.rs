@@ -3,7 +3,7 @@
 //! (`docs/mesh.md`).
 //!
 //! [`Links`] is how the rest of the daemon reaches a linked machine:
-//! [`Links::client`] answers a [`Client`] connected to that machine's
+//! [`Links::link`] answers a [`Client`] connected to that machine's
 //! daemon as a linked machine, whichever side dialed, or why there is none
 //! now ([`LinkUnavailable`]). The far daemon holds that client's calls to
 //! what it lets this machine do, as it holds any linked machine's.
@@ -20,8 +20,9 @@
 //!   this machine's bridge, as a reverse channel ([`Links::accept_reverse`]),
 //!   on which this daemon is the client.
 //! - When both dial at once, each side keeps the connection whose dialer
-//!   has the lower daemon id and closes the other, so the two keep the same
-//!   one.
+//!   has the lower daemon id and gives the other up, so the two keep the
+//!   same one. What still runs on the one given up finishes on it
+//!   (`supervisor/connection.rs`).
 //! - A live connection is pinged every [`PING_INTERVAL`], which times the
 //!   round trip; one silent for [`PING_TIMEOUT`] is closed, and dialed
 //!   again.
@@ -66,12 +67,17 @@ use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
 use tokio::{
     sync::{watch, Notify},
-    task::AbortHandle,
+    task::{AbortHandle, JoinSet},
 };
 
-use self::away::Away;
+pub(super) use self::connection::Halves;
+pub(crate) use self::connection::PeerLink;
 pub(crate) use self::tell::{ask, TELL_TIMEOUT};
 use self::tell::{report_grants, tell, Report};
+use self::{
+    away::Away,
+    connection::{carry, outlive, Signals, Stopped},
+};
 use super::{
     dial::{self, DialFailed, Opened},
     dial_budget::DialBudget,
@@ -227,6 +233,9 @@ struct Peer {
     /// vouches, which each live connection reports to it, at once and on
     /// each change ([`report_grants`]).
     report: watch::Sender<Report>,
+    /// Ends every connection to it, a replaced one too, once it is no
+    /// longer linked.
+    forgotten: CancellationToken,
 }
 
 /// Whether a linked machine and this one are connected.
@@ -259,9 +268,7 @@ enum Down {
 struct Live {
     /// Tells this connection from the next, as each ends on its own.
     id: u64,
-    client: Arc<Client>,
-    /// Where the connection's session notifications go.
-    routes: Arc<SessionRoutes>,
+    link: PeerLink,
     opened_by: LinkOpener,
     /// The daemon that dialed: this one or the peer.
     dialer: DaemonId,
@@ -271,8 +278,7 @@ struct Live {
     /// it still answers on this connection a while later, and stays asleep
     /// once the connection ends.
     away: Option<Away>,
-    /// Ends the connection, every part of it.
-    close: CancellationToken,
+    signals: Signals,
 }
 
 /// Whether a linked machine and this one are connected, for
@@ -283,15 +289,6 @@ pub(crate) struct LinkView {
     pub(crate) opened_by: Option<LinkOpener>,
     pub(crate) last_seen: Option<u64>,
     pub(crate) path: Option<LinkPath>,
-}
-
-/// A live connection to a linked machine's daemon, as session control uses
-/// it ([`Links::link`]): its client, and the route of each session it
-/// observes there.
-#[derive(Clone)]
-pub(crate) struct PeerLink {
-    pub(crate) client: Arc<Client>,
-    pub(crate) routes: Arc<SessionRoutes>,
 }
 
 pub(super) fn unix_now() -> u64 {
@@ -387,28 +384,20 @@ impl Links {
         }
     }
 
-    /// A client connected to linked machine `machine`'s daemon, as a linked
-    /// machine, or why there is none now, including for one that said it is
-    /// going away while its connection lasts. It holds while the connection
-    /// lasts; one that ended fails each request with
-    /// [`ClientError::Closed`], and the next call here answers the
-    /// connection that replaced it, if any.
-    pub(crate) fn client(&self, machine: &DaemonId) -> Result<Arc<Client>, LinkUnavailable> {
-        self.link(machine).map(|link| link.client)
-    }
-
-    /// [`Self::client`], with the routes of its session notifications, for
-    /// observing a session there.
+    /// A connection to linked machine `machine`'s daemon, on which this one
+    /// is its client, as a linked machine, or why there is none now,
+    /// including for one that said it is going away while its connection
+    /// lasts. One that ended fails each request with
+    /// [`ClientError::Closed`]; one another replaced lasts while the answer
+    /// here is held, within a limit ([`PeerLink`]). The next call here
+    /// answers the connection up by then, if any.
     pub(crate) fn link(&self, machine: &DaemonId) -> Result<PeerLink, LinkUnavailable> {
         let peers = self.peers();
         let Some(peer) = peers.by_id.get(machine) else {
             return Err(LinkUnavailable::NotLinked(machine.clone()));
         };
         match peer.conn.usable() {
-            Ok(live) => Ok(PeerLink {
-                client: Arc::clone(&live.client),
-                routes: Arc::clone(&live.routes),
-            }),
+            Ok(live) => Ok(live.link.clone()),
             Err(Down::Connecting) if peer.dial.is_none() => Err(LinkUnavailable::NotDialed {
                 machine: peer.identity.name.clone(),
             }),
@@ -449,10 +438,10 @@ impl Links {
     /// not told, as it may not answer: it learns when it next reaches this
     /// one.
     pub(crate) async fn tell_unlinked(&self, machine: &DaemonId) -> bool {
-        let Ok(client) = self.client(machine) else {
+        let Ok(link) = self.link(machine) else {
             return false;
         };
-        tell::<MeshUnlinked>(&client, &MeshUnlinkedParams::default())
+        tell::<MeshUnlinked>(&link.client, &MeshUnlinkedParams::default())
             .await
             .is_some()
     }
@@ -494,7 +483,7 @@ impl Links {
     pub(crate) fn redial(&self) {
         for peer in self.peers().by_id.values() {
             if let Conn::Live(live) = &peer.conn {
-                live.close.cancel();
+                live.signals.close.cancel();
             }
         }
     }
@@ -691,69 +680,86 @@ impl Links {
     }
 
     /// Keeps `opened` as the connection to `id`, unless the live one stays
-    /// ([`replaces`]), and `opened` is closed.
+    /// ([`replaces`]). The one not kept lasts until neither daemon uses it
+    /// ([`outlive`]), but one its own dialer replaced, having taken it for
+    /// dead, ends at once.
     fn install(&self, id: &DaemonId, opened: Opened) {
         let Opened {
             client,
             notifications,
             opened_by,
             dialer,
-            mut parts,
+            mut halves,
             close,
         } = opened;
         let client = Arc::new(client);
         let routes = Arc::new(SessionRoutes::default());
         let live_id = self.0.next_live.fetch_add(1, Ordering::Relaxed);
-        {
+        let (link, uses) = PeerLink::new(Arc::clone(&client), Arc::clone(&routes));
+        let mut upkeep = JoinSet::new();
+        let (signals, machine) = {
             let mut peers = self.peers();
             let Some(peer) = peers.by_id.get_mut(id) else {
                 return;
             };
+            let machine = peer.identity.name.clone();
+            let signals = Signals {
+                close,
+                replaced: CancellationToken::new(),
+                forgotten: peer.forgotten.clone(),
+                stop: self.0.stop.clone(),
+            };
             if let Conn::Live(existing) = &peer.conn {
                 if !replaces(&dialer, &existing.dialer) {
-                    tracing::debug!(machine = %peer.identity.name, "closed a second connection to a linked machine, keeping the one the lower id opened");
+                    tracing::debug!(%machine, "gave up a second connection to a linked machine, keeping the one the lower id opened");
+                    drop(link);
+                    // The other daemon may have it as the link still.
+                    tokio::spawn(async move { outlive(halves, uses, &signals, &machine).await });
                     return;
                 }
-                existing.close.cancel();
+                if dialer == existing.dialer {
+                    existing.signals.close.cancel();
+                } else {
+                    existing.signals.replaced.cancel();
+                }
             }
             let now = unix_now();
-            tracing::info!(machine = %peer.identity.name, daemon = %id, ?opened_by, "linked machine online");
-            parts.spawn(report_grants(Arc::clone(&client), peer.report.subscribe()));
-            parts.spawn({
+            tracing::info!(%machine, daemon = %id, ?opened_by, "linked machine online");
+            upkeep.spawn(report_grants(Arc::clone(&client), peer.report.subscribe()));
+            upkeep.spawn({
                 let (outbox, id) = (self.0.outbox.clone(), id.clone());
                 let client = Arc::clone(&client);
                 async move { outbox.drain(id, client).await }
             });
             peer.set(Conn::Live(Live {
                 id: live_id,
-                client: Arc::clone(&client),
-                routes: Arc::clone(&routes),
+                link,
                 opened_by,
                 dialer,
                 since: now,
                 rtt_ms: None,
                 away: None,
-                close: close.clone(),
+                signals: signals.clone(),
             }));
             peer.last_seen = Some(now);
-        }
+            (signals, machine)
+        };
         self.0.read_paths.notify_one();
-        parts.spawn(routes.serve(notifications));
-        parts.spawn({
+        halves.asking.spawn(routes.serve(notifications));
+        upkeep.spawn({
             let (links, id) = (self.clone(), id.clone());
             async move { links.ping(&id, live_id, &client).await }
         });
         let links = self.clone();
         let id = id.clone();
         tokio::spawn(async move {
-            tokio::select! {
-                _ = parts.join_next() => {}
-                () = close.cancelled() => {}
-                () = links.0.stop.cancelled() => {}
+            match carry(&mut halves, upkeep, &signals).await {
+                Stopped::Ended => {
+                    drop(halves);
+                    links.ended(&id, live_id);
+                }
+                Stopped::Replaced => outlive(halves, uses, &signals, &machine).await,
             }
-            close.cancel();
-            parts.abort_all();
-            links.ended(&id, live_id);
         });
     }
 
@@ -880,6 +886,7 @@ impl Peer {
             path: None,
             up: watch::Sender::new(false),
             report: watch::Sender::new(report),
+            forgotten: CancellationToken::new(),
         }
     }
 
@@ -890,15 +897,13 @@ impl Peer {
         self.conn = conn;
     }
 
-    /// Stops dialing it and closes its connection, as it is no longer
+    /// Stops dialing it and closes its connections, as it is no longer
     /// linked.
     fn forget(&self) {
         if let Some(dialing) = &self.dialing {
             dialing.abort();
         }
-        if let Conn::Live(live) = &self.conn {
-            live.close.cancel();
-        }
+        self.forgotten.cancel();
     }
 }
 
@@ -948,6 +953,7 @@ impl Down {
 }
 
 mod away;
+mod connection;
 mod paths;
 mod tell;
 mod unavailable;
