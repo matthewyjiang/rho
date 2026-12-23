@@ -174,7 +174,8 @@ enum ChosenBy {
     /// The session that starts it, for the sessions it starts.
     Starter,
     /// Its client, in [`wire::SessionSetup::model`], whose refusal keeps
-    /// its code.
+    /// its code, except that one that could not be applied is
+    /// `SessionOpenFailed`.
     Client,
     /// Its client, in [`wire::SessionNewQuery::permission_mode`], refused
     /// as a mode the session's runtime does not take on another runtime

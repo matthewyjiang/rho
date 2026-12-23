@@ -86,6 +86,30 @@ pub(super) fn write_newer_rho(path: &Path) {
         .unwrap();
 }
 
+/// Puts the rho at `staged` in the place of the one at `exe`, which moves to
+/// `aside`, as `rho update` does on Windows while it runs.
+#[cfg(windows)]
+pub(super) fn swap_running_rho(exe: &Path, staged: &Path, aside: &Path) {
+    rename_once_free(exe, aside);
+    rename_once_free(staged, exe);
+}
+
+/// Renames an executable written or started a moment ago. Another process,
+/// such as a virus scanner, may still hold it open without sharing it, which
+/// Windows refuses the rename for.
+#[cfg(windows)]
+fn rename_once_free(from: &Path, to: &Path) {
+    const SHARING_VIOLATION: i32 = 32;
+    let started = std::time::Instant::now();
+    while let Err(error) = fs::rename(from, to) {
+        if error.raw_os_error() != Some(SHARING_VIOLATION) || started.elapsed() >= DEADLINE {
+            panic!("could not rename {}: {error}", from.display());
+        }
+        // timing-ok: retry interval while the file is held, behind the DEADLINE tripwire
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// The status the server at `address` answers a WebSocket upgrade without
 /// a token with: 401 once it serves.
 pub(super) async fn status_without_token(address: &str) -> u16 {

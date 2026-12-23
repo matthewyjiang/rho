@@ -142,10 +142,10 @@ pub(crate) fn choose(
 
 /// Methods whose answers, and notifications, may carry credentials:
 /// host details, streams and files, auth, settings sync, configuration,
-/// hooks, whose commands can hold tokens, the user's global instructions
-/// and prompt templates, whose text may, MCP servers' configuration and
-/// secrets, device pairings, and machines' link codes.
-const SEALED_PREFIXES: [&str; 13] = [
+/// hooks, whose commands can hold tokens, the user's global instructions,
+/// prompt templates and per-model prompts, whose text may, MCP servers'
+/// configuration and secrets, device pairings, and machines' link codes.
+const SEALED_PREFIXES: [&str; 14] = [
     "rho/auth/",
     "rho/config/",
     DeviceCall::PREFIX,
@@ -156,6 +156,7 @@ const SEALED_PREFIXES: [&str; 13] = [
     "rho/mcp/config/",
     "rho/mcp/secret/",
     MeshCall::PREFIX,
+    GlobalFilesCall::MODEL_PROMPTS,
     GlobalFilesCall::PROMPT_TEMPLATES,
     "rho/session/export/",
     SyncCall::PREFIX,

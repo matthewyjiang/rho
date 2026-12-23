@@ -131,9 +131,9 @@ error_codes! {
         /// was, or a hooks file since the one a `rho/hooks/file/set` or
         /// `rho/hooks/config/set` was, or an agent file since the one a
         /// `rho/agents/file/set` or `rho/agents/file/delete` was, or the
-        /// global instructions or a global prompt template since the one a
-        /// `rho/instructions/file/set`, `rho/prompt_templates/file/set` or
-        /// `rho/prompt_templates/file/delete` was, or
+        /// global instructions, a global prompt template or a per-model
+        /// prompt since the one a `rho/instructions/file/set`,
+        /// `rho/prompt_templates/file/*` or `rho/model_prompts/file/*` was, or
         /// another writer holds the file, so the daemon wrote nothing. Read
         /// them again (`rho/config/get`, `rho/config/table/get`, or the
         /// file's get), then send the change again.

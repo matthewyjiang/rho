@@ -277,6 +277,10 @@ const NEEDS_ANSWER: &[&str] = &[
     MESH_REMOVE_EVERYWHERE,
     MESH_RENAME,
     MESH_UNLINK,
+    // A per-model prompt joins the system prompt of the model's later
+    // sessions, so a model must not write one for itself.
+    MODEL_PROMPTS_FILE_DELETE,
+    MODEL_PROMPTS_FILE_SET,
     // A plugin brings MCP servers, skills and agents to later sessions, so
     // which ones are installed and enabled is a person's choice.
     PLUGINS_INSTALL,

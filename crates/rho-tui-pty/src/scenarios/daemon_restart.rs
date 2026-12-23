@@ -5,6 +5,7 @@
 use anyhow::{ensure, Result};
 
 use super::{
+    assert_helpers::wait_for_turn_completion_after,
     daemon_config::{close_config, open_category},
     daemon_resume::write_daemon_config,
     model_prompts::{APPENDED, REPLACEMENT},
@@ -186,10 +187,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("/model xai/grok-4.6")?;
         harness.wait_for_text("model switched to xai/grok-4.6", SETTLE)?;
         harness.submit_text("run on the picked model")?;
-        harness.wait_for_text("fixture response: run on the picked model", STREAM)?;
-        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        // A running turn refuses `/new`, whose palette row also says "new session".
+        let reply = "fixture response: run on the picked model";
+        harness.wait_for_text(reply, STREAM)?;
+        wait_for_turn_completion_after(&mut harness, reply)?;
         harness.submit_text("/new")?;
-        harness.wait_for_text("new session", SETTLE)?;
+        harness.wait_for_text_gone(reply, SETTLE)?;
         harness.submit_text("/context")?;
         harness.wait_for_text("System prompt", SETTLE)?;
         harness.inject_key(&Key::Esc)?;

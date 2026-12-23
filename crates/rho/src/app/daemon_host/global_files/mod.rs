@@ -1,10 +1,12 @@
-//! `rho/instructions/file/*` and `rho/prompt_templates/*`: the daemon
-//! user's global instructions, `~/.rho/AGENTS.md` (`instructions.rs`), and
-//! global prompt templates, `~/.rho/prompts/` (`templates.rs`).
+//! `rho/instructions/file/*`, `rho/prompt_templates/*` and
+//! `rho/model_prompts/*`: the daemon user's global instructions,
+//! `~/.rho/AGENTS.md` (`instructions.rs`), global prompt templates,
+//! `~/.rho/prompts/` (`templates.rs`), and per-model prompts,
+//! `~/.rho/model-prompts/` (`model_prompts.rs`).
 //!
-//! Both are found through the home, not `RHO_HOME`, as a session finds
-//! them. The sessions rho runs read the instructions as they open and the
-//! templates as they use them, and those on another runtime hear of changed
+//! All are found through the home, not `RHO_HOME`, as a session finds
+//! them. The sessions rho runs read the instructions as they open, a model's
+//! prompt also as they switch to it, and the templates as they use them, and those on another runtime hear of changed
 //! instructions at their next turn, so a write tells no session.
 //!
 //! A write holds its files' lock from the read its revision is checked
@@ -20,15 +22,18 @@ use std::{
 
 use rho_protocol::{
     ErrorCode, InstructionsFileGetResponse, InstructionsFileSetParams, InstructionsFileSetResponse,
-    PromptTemplatesFileDeleteParams, PromptTemplatesFileDeleteResponse,
-    PromptTemplatesFileSetParams, PromptTemplatesFileSetResponse, PromptTemplatesListParams,
-    PromptTemplatesListResponse, RpcError, MAX_LINE_BYTES,
+    ModelPromptsFileDeleteParams, ModelPromptsFileDeleteResponse, ModelPromptsFileSetParams,
+    ModelPromptsFileSetResponse, ModelPromptsListResponse, PromptTemplatesFileDeleteParams,
+    PromptTemplatesFileDeleteResponse, PromptTemplatesFileSetParams,
+    PromptTemplatesFileSetResponse, PromptTemplatesListParams, PromptTemplatesListResponse,
+    RpcError, MAX_LINE_BYTES,
 };
 use serde::Serialize;
 
 use super::{agents, configured, machine::blocking, sessions::Workspace, settings::ConfigStore};
 
 mod instructions;
+mod model_prompts;
 mod templates;
 
 /// The most bytes an answer's result may take: a message less what wraps
@@ -36,7 +41,8 @@ mod templates;
 /// client chose.
 const ANSWER_LIMIT: usize = MAX_LINE_BYTES - 1024;
 
-/// The daemon user's global instructions and prompt templates.
+/// The daemon user's global instructions, prompt templates and per-model
+/// prompts.
 pub(super) struct GlobalFiles {
     /// The home they are under, when there is one.
     home: Option<PathBuf>,
@@ -116,6 +122,36 @@ impl GlobalFiles {
         params: PromptTemplatesFileDeleteParams,
     ) -> Result<PromptTemplatesFileDeleteResponse, RpcError> {
         self.edit(move |_, home| templates::delete(home, params))
+            .await
+    }
+
+    pub(super) async fn list_model_prompts(
+        self: &Arc<Self>,
+    ) -> Result<ModelPromptsListResponse, RpcError> {
+        let files = Arc::clone(self);
+        blocking(move || {
+            let listed = model_prompts::list(files.home()?)?;
+            let folder = listed.directory.clone();
+            fitting(listed, || {
+                format!("the model prompts in {}", folder.display())
+            })
+        })
+        .await?
+    }
+
+    pub(super) async fn write_model_prompt(
+        self: &Arc<Self>,
+        params: ModelPromptsFileSetParams,
+    ) -> Result<ModelPromptsFileSetResponse, RpcError> {
+        self.edit(move |_, home| model_prompts::set(home, params))
+            .await
+    }
+
+    pub(super) async fn delete_model_prompt(
+        self: &Arc<Self>,
+        params: ModelPromptsFileDeleteParams,
+    ) -> Result<ModelPromptsFileDeleteResponse, RpcError> {
+        self.edit(move |_, home| model_prompts::delete(home, params))
             .await
     }
 
