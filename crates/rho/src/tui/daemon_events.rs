@@ -757,7 +757,7 @@ impl DaemonEvents {
     /// an event or the attach response says.
     fn turn(&mut self, state: JobState, turn: Option<&TurnId>) -> DaemonView {
         let resting = |rest| {
-            let end = self.ends.rested(state, turn);
+            let end = self.ends.rested(&rest, turn);
             TurnState::Resting(rest, end)
         };
         let turn = match state {

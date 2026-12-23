@@ -10,14 +10,9 @@ use crate::tui::{
     ComposerMode, Entry, PickerItem, QueuedPrompt, StreamKind, UiPicker,
 };
 
-/// A turn at rest that says no end of its own.
+/// A turn at rest whose receipt says what `rest` alone does.
 fn resting(rest: Rest) -> TurnState {
-    let end = match rest {
-        Rest::Ready => Some(TurnEnd::Worked),
-        Rest::Interrupted => Some(TurnEnd::Stopped),
-        Rest::Failed { .. } => Some(TurnEnd::Failed),
-        Rest::Unfollowed => None,
-    };
+    let end = TurnEnd::of_rest(&rest);
     TurnState::Resting(rest, end)
 }
 

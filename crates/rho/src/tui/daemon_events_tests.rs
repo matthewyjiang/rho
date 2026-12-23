@@ -451,12 +451,7 @@ fn provider_failed(message: &str) -> TurnOutcome {
 
 /// A turn at rest whose receipt says what `rest` alone does.
 fn resting(rest: Rest) -> DaemonView {
-    let end = match rest {
-        Rest::Ready => Some(TurnEnd::Worked),
-        Rest::Interrupted => Some(TurnEnd::Stopped),
-        Rest::Failed { .. } => Some(TurnEnd::Failed),
-        Rest::Unfollowed => None,
-    };
+    let end = TurnEnd::of_rest(&rest);
     rested(rest, end)
 }
 

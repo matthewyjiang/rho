@@ -62,7 +62,7 @@ Each turn closes with a dim line that says how it ended and how long it ran:
 | `Stopped after 2m 03s · step limit` | Used all its model steps before it answered |
 
 When you reopen a session, its last turn still says how it ended, without the
-time, unless it answered. Earlier turns don't.
+time or the hint, unless it answered. Earlier turns don't.
 
 A subagent's view closes with the same line, without the limits and refusals.
 

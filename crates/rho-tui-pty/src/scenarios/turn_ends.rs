@@ -59,7 +59,14 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("fixture delay")?;
         harness.wait_for_text("partial assistant before cancellation", STREAM)?;
         harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text("Stopped after ", STREAM)?;
+        // The cut-off turn's row may still show, which ends in its reason.
+        harness.wait_for_screen("the stopped turn's row", STREAM, |screen| {
+            screen
+                .rows_text()
+                .iter()
+                .any(|row| row.trim().starts_with("Stopped after ") && !row.contains('·'))
+        })?;
+        harness.wait_for_text("Type a message", SETTLE)?;
         let (session_id, _) = config::find_latest_session(&home)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "session exited with code {code}");

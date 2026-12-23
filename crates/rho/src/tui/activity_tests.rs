@@ -465,8 +465,8 @@ fn select_capped_rail_rows_prioritizes_live_then_failures() {
 }
 
 // Covers: the rail counts a retry's wait down to the retry, in whole seconds
-// that end at 1s, names no longer wait than a run makes, and no time once the wait is over or when no one said
-// how long it is.
+// that end at 1s. It names no longer wait than a run makes, and none once the
+// wait is over or when the provider named none.
 // Owner: pure unit (a countdown no PTY can hold still)
 #[test]
 fn a_retry_counts_its_wait_down() {

@@ -5,6 +5,7 @@ use std::time::Duration;
 use rho_protocol::{AnswerStop, JobState, TurnId, TurnOutcome};
 
 use super::{
+    daemon_events::Rest,
     elapsed::format_elapsed,
     types::{AssistantEntry, Entry},
     App,
@@ -44,14 +45,31 @@ impl TurnEnd {
             _ => None,
         }
     }
+
+    /// The end a turn at rest `rest` had, when the daemon told no more.
+    pub(super) fn of_rest(rest: &Rest) -> Option<Self> {
+        match rest {
+            Rest::Ready => Some(Self::Worked),
+            Rest::Interrupted => Some(Self::Stopped),
+            Rest::Failed { .. } => Some(Self::Failed),
+            Rest::Unfollowed => None,
+        }
+    }
+}
+
+/// The last end a followed session told.
+struct ToldEnd {
+    turn: TurnId,
+    end: TurnEnd,
+    /// Its receipt shows already, under the rows a replay brought back.
+    shown: bool,
 }
 
 /// How the turns of a followed session ended, so each closes with one
 /// receipt: under the rows a reset replays, or as the turn comes to rest.
 #[derive(Default)]
 pub(super) struct TurnEnds {
-    /// The last end the session told, and whether its receipt shows already.
-    last: Option<(TurnId, TurnEnd, bool)>,
+    last: Option<ToldEnd>,
 }
 
 impl TurnEnds {
@@ -65,9 +83,13 @@ impl TurnEnds {
         past: bool,
     ) -> Option<TurnEnd> {
         let end = TurnEnd::of(outcome)?;
-        let shows = past && end != TurnEnd::Worked;
-        self.last = Some((turn.clone(), end, shows));
-        shows.then_some(end)
+        let shown = past && end != TurnEnd::Worked;
+        self.last = Some(ToldEnd {
+            turn: turn.clone(),
+            end,
+            shown,
+        });
+        shown.then_some(end)
     }
 
     /// The end to show where a reset's replay ends, with the job of `turn`
@@ -75,20 +97,20 @@ impl TurnEnds {
     /// tells no outcome of.
     pub(super) fn replayed(&mut self, state: JobState, turn: Option<&TurnId>) -> Option<TurnEnd> {
         let turn = turn.filter(|_| state == JobState::Interrupted)?;
-        self.last = Some((turn.clone(), TurnEnd::Stopped, true));
+        self.last = Some(ToldEnd {
+            turn: turn.clone(),
+            end: TurnEnd::Stopped,
+            shown: true,
+        });
         Some(TurnEnd::Stopped)
     }
 
-    /// The end `turn`'s receipt says as its job rests in `state`; `None`
-    /// when it shows already.
-    pub(super) fn rested(&self, state: JobState, turn: Option<&TurnId>) -> Option<TurnEnd> {
+    /// The end `turn`'s receipt says as it rests `rest`; `None` when it
+    /// shows already.
+    pub(super) fn rested(&self, rest: &Rest, turn: Option<&TurnId>) -> Option<TurnEnd> {
         match &self.last {
-            Some((ended, end, shown)) if Some(ended) == turn => (!shown).then_some(*end),
-            _ => Some(match state {
-                JobState::Cancelled | JobState::Interrupted => TurnEnd::Stopped,
-                JobState::Failed | JobState::TimedOut => TurnEnd::Failed,
-                _ => TurnEnd::Worked,
-            }),
+            Some(told) if Some(&told.turn) == turn => (!told.shown).then_some(told.end),
+            _ => TurnEnd::of_rest(rest),
         }
     }
 }
@@ -105,6 +127,7 @@ pub(super) struct TurnReceipt {
 }
 
 impl TurnReceipt {
+    #[cfg(test)]
     pub(super) fn worked(took: Duration) -> Self {
         Self {
             end: TurnEnd::Worked,
@@ -174,27 +197,34 @@ impl App {
         let receipt = TurnReceipt {
             end,
             took,
-            up_recalls_prompt: end == TurnEnd::Failed && self.up_recalls_last_prompt(),
+            up_recalls_prompt: end == TurnEnd::Failed && self.up_recalls_turn_prompt(),
         };
         match end {
-            TurnEnd::Worked | TurnEnd::Refused | TurnEnd::TokenLimit | TurnEnd::StepLimit => {
+            TurnEnd::Worked | TurnEnd::Refused | TurnEnd::TokenLimit => {
                 self.attach_turn_receipt(receipt);
             }
-            TurnEnd::Stopped | TurnEnd::Failed => {
+            TurnEnd::Stopped | TurnEnd::Failed | TurnEnd::StepLimit => {
                 self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
             }
         }
     }
 
-    /// Whether Up in an empty composer brings back the transcript's last
-    /// prompt. It does not for one another client sent, nor while a queued
-    /// message comes first.
-    fn up_recalls_last_prompt(&self) -> bool {
+    /// Whether Up in an empty composer brings back the prompt of the turn
+    /// under way. It does not for one another client sent, one that failed
+    /// before it was saved, which the composer has back already, or while a
+    /// queued message comes first. Nor for a turn a replay brought back,
+    /// whose prompt the replay does not name.
+    fn up_recalls_turn_prompt(&self) -> bool {
+        let Some(start) = self.turn.current_turn_start() else {
+            return false;
+        };
+        // The turn's rows, and the one before, as its prompt's row may come
+        // just before the turn starts. Later ones are steers.
         let prompt = self
             .history
             .entries()
             .iter()
-            .rev()
+            .skip(start.saturating_sub(1))
             .find_map(|entry| match entry {
                 Entry::User(text) => Some(text.trim()),
                 _ => None,

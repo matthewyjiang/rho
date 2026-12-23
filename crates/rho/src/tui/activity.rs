@@ -262,8 +262,9 @@ impl ProviderRetryHint {
         Some(Self { reason })
     }
 
-    /// How long the retry waits, if the provider said: what it asked for, up
-    /// to the longest a run waits.
+    /// How long the provider asked to wait, if it did, up to the longest a
+    /// run waits. The run waits longer when its own backoff is longer, which
+    /// the daemon tells only in a notice.
     pub(super) fn wait(self) -> Option<Duration> {
         match self.reason {
             ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
