@@ -214,6 +214,26 @@ impl App {
         }
     }
 
+    /// Closes a login method picker whose choice just failed, so that setup
+    /// goes back to its provider list. Such a picker stays open while its
+    /// choice runs, and Enter cleared any earlier notice.
+    pub(super) fn close_failed_setup_choice(&mut self) {
+        let ExclusiveOccupant::Setup(SetupScreen {
+            notice:
+                Some(SetupNotice {
+                    tone: NoticeTone::Error,
+                    ..
+                }),
+            ..
+        }) = &self.exclusive
+        else {
+            return;
+        };
+        if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
+            self.input_ui.set_composer(ComposerMode::Input);
+        }
+    }
+
     /// Brings the step's picker back when a sign-in ended without opening
     /// anything: setup has no use for the plain composer, which would take
     /// no key there. Runs on every loop pass, so no way a sign-in ends has

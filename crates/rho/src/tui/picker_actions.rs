@@ -102,6 +102,7 @@ impl App {
             .execute_picker_action(action, &value, &mut commit)
             .await;
         if result.is_ok() {
+            self.close_failed_setup_choice();
             let preserve_status = matches!(turn, PickerTurn::Idle);
             self.restore_config_parent(restore_parent, preserve_status)?;
         }

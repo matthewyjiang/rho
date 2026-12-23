@@ -84,7 +84,9 @@ impl HostLogin {
             if config.providers.host(&self.name) != self.previous.as_ref() {
                 anyhow::bail!("{} changed during the login; start again", self.name);
             }
-            self.set(&mut config.providers, Some(self.proposed.clone()));
+            config
+                .providers
+                .set_host(&self.name, Some(self.proposed.clone()));
             Ok(config.providers.clone())
         })??;
         providers.activate()
@@ -95,25 +97,10 @@ impl HostLogin {
     pub(crate) fn undo(&self, repository: &ConfigRepository) -> anyhow::Result<()> {
         let providers = repository.update(|config| {
             if config.providers.host(&self.name) == Some(&self.proposed) {
-                self.set(&mut config.providers, self.previous.clone());
+                config.providers.set_host(&self.name, self.previous.clone());
             }
             config.providers.clone()
         })?;
         providers.activate()
-    }
-
-    fn set(&self, providers: &mut ProviderConfigs, endpoint: Option<ProviderEndpointConfig>) {
-        if self.name == "ollama" {
-            providers.ollama = endpoint;
-            return;
-        }
-        match endpoint {
-            Some(endpoint) => {
-                providers.custom.insert(self.name.clone(), endpoint);
-            }
-            None => {
-                providers.custom.remove(&self.name);
-            }
-        }
     }
 }

@@ -174,11 +174,21 @@ impl App {
                 let provider = &login.target.provider;
                 let refusal = error.downcast_ref::<ClientError>();
                 let reason = match refusal {
-                    Some(ClientError::Rpc { error, .. }) => error.message.clone(),
-                    _ => format!("{error:#}"),
+                    Some(ClientError::Rpc { error, .. }) => {
+                        let reason = format!("could not save the {provider} key: {}", error.message);
+                        self.undo_login_host(&login, reason)
+                    }
+                    // The daemon may still save the key, which must not go
+                    // to the address the host had before.
+                    Some(_) => format!(
+                        "could not confirm that the {provider} key was saved; sign in again: {error:#}"
+                    ),
+                    // It was never asked.
+                    None => {
+                        let reason = format!("could not save the {provider} key: {error:#}");
+                        self.undo_login_host(&login, reason)
+                    }
                 };
-                let reason = format!("could not save the {provider} key: {reason}");
-                let reason = self.undo_login_host(&login, reason);
                 if refusal.and_then(ClientError::error_code) == Some(ErrorCode::KeyRefused) {
                     self.retry_key(login, typed, reason);
                 } else {

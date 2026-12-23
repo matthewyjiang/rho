@@ -70,6 +70,11 @@ fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
     tui.inject_key(&Key::Char('2')).unwrap();
     wait_for_failure(&mut tui, "claude code login failed");
 
+    // One that fails before its method picker closes.
+    enter(&mut tui, "antigravity", "Select Google login method");
+    enter(&mut tui, "antigravity", "could not log in to antigravity");
+    tui.wait_for_text(PROVIDERS, STEP).unwrap();
+
     // A device code, which the offline provider never gives.
     enter(&mut tui, "openai", "Select OpenAI login method");
     enter(&mut tui, "OAuth", "Select Codex login flow");

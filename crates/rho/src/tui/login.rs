@@ -1,7 +1,6 @@
 use super::{
-    daemon_login::LoginModelLists,
-    setup_screen::{NoticeTone, SetupStep},
-    InlineChoice, InlineChoiceModal, InlineChoiceOption, InlineChoicePending, *,
+    daemon_login::LoginModelLists, setup_screen::NoticeTone, InlineChoice, InlineChoiceModal,
+    InlineChoiceOption, InlineChoicePending, *,
 };
 use {
     rho_providers::auth::login_dispatch::{
@@ -552,7 +551,7 @@ impl App {
     /// Finishes a login to a host that serves decision models only, and
     /// says whether `target` is one. It has no chat models to switch to,
     /// and signing in to one does not finish a first-run sign-in, so setup
-    /// offers the provider menu again.
+    /// stays on that step.
     pub(super) async fn finish_decision_host_login(&mut self, target: &LoginTarget) -> bool {
         if provider::provider_descriptor(&target.provider)
             .is_none_or(|descriptor| descriptor.serves_chat())
@@ -563,10 +562,7 @@ impl App {
             "stored credentials for {}. It serves decision models, not chat; see the decision-model screen in the permissions docs.",
             target.provider
         );
-        if let Some(step @ SetupStep::SignIn) = self.setup_step() {
-            self.note_in_setup(NoticeTone::Info, status.clone());
-            self.open_setup_step(step);
-        }
+        self.note_in_setup(NoticeTone::Info, status.clone());
         self.set_status(status);
         self.announce_held_prompt_after_login();
         self.report_resting_herdr_state().await;

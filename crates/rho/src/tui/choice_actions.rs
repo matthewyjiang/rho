@@ -39,8 +39,10 @@ impl App {
                         }
                     }
                     InlineChoicePending::ClaudeCodeLogin
-                    | InlineChoicePending::ClaudeCodeRelogin
-                    | InlineChoicePending::ClaudeCodeLogout => {
+                    | InlineChoicePending::ClaudeCodeRelogin => {
+                        self.restore_after_cancelled_login();
+                    }
+                    InlineChoicePending::ClaudeCodeLogout => {
                         self.set_status(self.busy_status_label());
                     }
                     InlineChoicePending::DeleteSession { .. }
