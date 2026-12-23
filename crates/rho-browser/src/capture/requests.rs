@@ -1,6 +1,7 @@
 //! The requests a tab's capture keeps.
 
-use super::store::{bounded, now, read, Document, Lost, Origin, TEXT_BYTES};
+use super::restart::Restarts;
+use super::store::{bounded, cut, now, read, Document, Lost, Origin, TEXT_BYTES};
 use super::Redact;
 use crate::cdp::network::{
     Headers, LoadingFailed, LoadingFinished, RequestWillBeSent, RequestWillBeSentExtraInfo,
@@ -18,10 +19,11 @@ use std::collections::{HashMap, VecDeque};
 /// after two.
 pub const NETWORK_BYTES: usize = 512 * 1024;
 
-/// How many bytes of headers wait for the request they are for, which the
-/// browser may announce after them. Headers of a request already dropped
-/// wait in vain, until newer ones push them out.
-const EARLY_BYTES: usize = NETWORK_BYTES;
+/// How many bytes of updates wait for the request they are for, which may
+/// come after them. Those of a request already dropped wait in vain, until
+/// newer ones push them out. Chosen, not measured: some hundred requests'
+/// headers, where the wait is for the next few events.
+const EARLY_BYTES: usize = NETWORK_BYTES / 4;
 
 /// A request's number in its tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -46,17 +48,27 @@ pub struct Frame {
     pub bytes: usize,
 }
 
-/// Whether capture restarted since a request began, as
-/// [`RESTART_AFTER`](super::RESTART_AFTER) says. The browser has let go of
-/// its bodies then.
+/// Why part of a request, such as its end, may have gone unseen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Restarted {
-    No,
-    /// After it had ended.
-    Since,
-    /// While it was under way, so that something about it, such as its end,
-    /// may have gone unseen.
-    Meanwhile,
+pub enum Gap {
+    /// Capture restarted while it was under way, as
+    /// [`RESTART_AFTER`](super::RESTART_AFTER) says.
+    Restart,
+    /// Events came faster than capture read them while it was under way.
+    Lag,
+    /// The page that made it was left first, or the frame or worker ended.
+    PageLeft,
+    /// It redirected, and was no longer or never kept from its beginning.
+    Beginning,
+}
+
+/// A header, as kept: redacted if long, and cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    pub name: String,
+    pub value: String,
+    /// How many bytes the value had, if it was cut to [`TEXT_BYTES`].
+    pub cut_from: Option<usize>,
 }
 
 /// One request. A redirect's hops are a request each.
@@ -72,19 +84,29 @@ pub struct Request {
     pub status: Option<u16>,
     pub status_text: String,
     pub mime_type: String,
-    pub request_headers: Vec<(String, String)>,
-    pub response_headers: Vec<(String, String)>,
+    pub request_headers: Vec<Header>,
+    pub response_headers: Vec<Header>,
     pub has_body: bool,
     pub failure: Option<Failure>,
     /// Bytes received, headers too, once it finished.
     pub size: Option<u64>,
     /// Milliseconds since the Unix epoch.
     pub started: f64,
-    /// Milliseconds it took, once it ended.
+    /// Whether its end was seen.
+    pub has_ended: bool,
+    /// Milliseconds it took, if its beginning and end were both seen.
     pub took: Option<f64>,
     /// Whether this hop redirected, so that its body is gone.
     pub redirected: bool,
-    pub restarted: Restarted,
+    /// Whether capture restarted since it began, so that the browser let go
+    /// of its bodies.
+    pub bodies_gone: bool,
+    pub gap: Option<Gap>,
+    /// Whether the browser said it would send the headers really sent and
+    /// received, and whether each came.
+    has_real_headers: bool,
+    saw_sent: bool,
+    saw_received: bool,
     pub frames: VecDeque<Frame>,
     pub frames_dropped: u64,
     frame_bytes: usize,
@@ -97,6 +119,69 @@ pub struct Request {
 }
 
 impl Request {
+    /// How long its body is, when the headers really sent say so.
+    pub fn body_length(&self) -> Option<u64> {
+        let mut headers = self.request_headers.iter();
+        let length = headers.find(|header| header.name.eq_ignore_ascii_case("content-length"))?;
+        length.value.parse().ok()
+    }
+
+    /// Whether the headers really sent, cookies among them, never came.
+    pub fn misses_sent_headers(&self) -> bool {
+        self.has_real_headers && !self.saw_sent
+    }
+
+    /// Whether the headers really received, `Set-Cookie` among them, never
+    /// came.
+    pub fn misses_received_headers(&self) -> bool {
+        self.has_real_headers && !self.saw_received
+    }
+
+    fn end(&mut self, timestamp: f64) {
+        self.has_ended = true;
+        self.took = (self.clock > 0.0).then_some((timestamp - self.clock) * 1000.0);
+    }
+
+    fn update(&mut self, update: Update) {
+        match update {
+            Update::Sent(headers) => {
+                self.saw_sent = true;
+                self.request_headers = headers;
+            }
+            Update::Received(headers) => {
+                self.saw_received = true;
+                self.response_headers = headers;
+            }
+            Update::Answered(answer) => {
+                self.status = Some(answer.status);
+                self.status_text = answer.status_text;
+                self.mime_type = answer.mime_type;
+                self.has_real_headers = answer.has_extra_info;
+                // The real ones are more, and may have come first.
+                if !self.saw_received {
+                    self.response_headers = answer.headers;
+                }
+                if let Some(kind) = answer.kind {
+                    self.kind = kind;
+                }
+                self.session = answer.session;
+            }
+            Update::Finished {
+                timestamp,
+                size,
+                session,
+            } => {
+                self.size = Some(size);
+                self.session = session;
+                self.end(timestamp);
+            }
+            Update::Failed { timestamp, failure } => {
+                self.failure = Some(failure);
+                self.end(timestamp);
+            }
+        }
+    }
+
     pub fn is_failed(&self) -> bool {
         self.failure.is_some() || self.status.is_some_and(|status| status >= 400)
     }
@@ -118,13 +203,6 @@ impl Request {
             + self.frame_bytes
     }
 
-    fn headers(&mut self, way: Way) -> &mut Kept {
-        match way {
-            Way::Sent => &mut self.request_headers,
-            Way::Received => &mut self.response_headers,
-        }
-    }
-
     fn blank(from: &Arrival) -> Self {
         Self {
             id: RequestId(0),
@@ -142,9 +220,14 @@ impl Request {
             failure: None,
             size: None,
             started: 0.0,
+            has_ended: false,
             took: None,
             redirected: false,
-            restarted: Restarted::No,
+            bodies_gone: false,
+            gap: None,
+            has_real_headers: false,
+            saw_sent: false,
+            saw_received: false,
             frames: VecDeque::new(),
             frames_dropped: 0,
             frame_bytes: 0,
@@ -189,13 +272,12 @@ impl Request {
     }
 }
 
-/// Headers as kept: redacted if long, and cut.
-type Kept = Vec<(String, String)>;
+type Kept = Vec<Header>;
 
-fn header_bytes(headers: &[(String, String)]) -> usize {
+fn header_bytes(headers: &[Header]) -> usize {
     headers
         .iter()
-        .map(|(name, value)| name.len() + value.len() + 2 * size_of::<String>())
+        .map(|header| size_of::<Header>() + header.name.len() + header.value.len())
         .sum()
 }
 
@@ -206,17 +288,88 @@ enum Way {
     Received,
 }
 
-/// Headers that came before the hop they are for.
+/// What an event says of a request that began before.
+#[derive(Debug)]
+enum Update {
+    /// The headers really sent, for the first hop without them.
+    Sent(Kept),
+    /// The headers really received, likewise.
+    Received(Kept),
+    Answered(Answer),
+    Finished {
+        timestamp: f64,
+        size: u64,
+        session: PageSession,
+    },
+    Failed {
+        timestamp: f64,
+        failure: Failure,
+    },
+}
+
+#[derive(Debug)]
+struct Answer {
+    status: u16,
+    status_text: String,
+    mime_type: String,
+    headers: Kept,
+    kind: Option<String>,
+    has_extra_info: bool,
+    session: PageSession,
+}
+
+impl Answer {
+    fn of(response: Response, kind: Option<String>, has_extra_info: bool, from: &Arrival) -> Self {
+        Self {
+            status: response.status,
+            status_text: bounded(response.status_text, TEXT_BYTES, from.redact),
+            mime_type: bounded(response.mime_type, TEXT_BYTES, from.redact),
+            headers: kept(response.headers, from.redact),
+            kind,
+            has_extra_info,
+            session: from.session.clone(),
+        }
+    }
+}
+
+impl Update {
+    /// Which of a hop's headers these are, if they are headers.
+    fn way(&self) -> Option<Way> {
+        match self {
+            Self::Sent(_) => Some(Way::Sent),
+            Self::Received(_) => Some(Way::Received),
+            Self::Answered(_) | Self::Finished { .. } | Self::Failed { .. } => None,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Sent(headers) | Self::Received(headers) => header_bytes(headers),
+            Self::Answered(answer) => {
+                answer.status_text.len()
+                    + answer.mime_type.len()
+                    + answer.kind.as_ref().map_or(0, String::len)
+                    + header_bytes(&answer.headers)
+            }
+            Self::Finished { .. } => 0,
+            Self::Failed { failure, .. } => {
+                failure.error.len() + failure.blocked.as_ref().map_or(0, String::len)
+            }
+        }
+    }
+}
+
+/// An update that came before the hop it is for: the browser sends headers
+/// first, and a worker's session may be read before its page's.
 #[derive(Debug)]
 struct Early {
     browser_id: String,
-    way: Way,
-    headers: Kept,
+    update: Update,
 }
 
 impl Early {
     fn bytes(&self) -> usize {
-        size_of::<Self>() + self.browser_id.len() + header_bytes(&self.headers)
+        size_of::<Self>() + self.browser_id.len() + self.update.bytes()
     }
 }
 
@@ -250,7 +403,9 @@ pub(super) struct Requests {
     dropped: u64,
     /// Counts changes, so one number says where a read got to.
     changes: u64,
-    restarts: u64,
+    /// How many restarts there were.
+    restarted: u64,
+    restarts: Restarts,
     hops: HashMap<String, Hops>,
     early: VecDeque<Early>,
     early_bytes: usize,
@@ -275,16 +430,45 @@ impl Requests {
         }
     }
 
+    pub(super) fn is_restart_due(&self, session: &PageSession) -> bool {
+        self.restarts.is_due(session.session_id())
+    }
+
+    /// `session` shows a new document, which `loader` loads.
+    pub(super) fn new_document(&mut self, session: &PageSession, loader: &str) {
+        self.restarts.new_document(session.session_id());
+        self.forget(session, Some(loader), Gap::PageLeft);
+    }
+
+    /// `Network` restarted in `session`.
     pub(super) fn restarted(&mut self, session: &PageSession) {
-        self.restarts += 1;
+        self.restarted += 1;
+        self.restarts.restarted(session.session_id());
+        self.gap(session, Gap::Restart);
         for request in &mut self.kept {
-            if request.session.session_id() != session.session_id() {
-                continue;
-            }
-            if request.took.is_none() {
-                request.restarted = Restarted::Meanwhile;
-            } else if request.restarted == Restarted::No {
-                request.restarted = Restarted::Since;
+            request.bodies_gone |= request.session.session_id() == session.session_id();
+        }
+    }
+
+    /// `session` ended.
+    pub(super) fn target_gone(&mut self, session: &PageSession) {
+        self.restarts.restarted(session.session_id());
+        self.gap(session, Gap::PageLeft);
+    }
+
+    /// Notes on every request under way in `session`, all its hops, that
+    /// something of it may go unseen.
+    pub(super) fn gap(&mut self, session: &PageSession, gap: Gap) {
+        self.forget(session, /*kept*/ None, gap);
+    }
+
+    /// As [`Requests::gap`], for every request but `kept`.
+    fn forget(&mut self, session: &PageSession, kept: Option<&str>, gap: Gap) {
+        let session = session.session_id();
+        for browser_id in self.restarts.forget_under_way(session, kept) {
+            let hops = self.hops.get(&browser_id).map(|hops| hops.ids.clone());
+            for id in hops.unwrap_or_default() {
+                self.change(id, |request| request.gap = Some(gap));
             }
         }
     }
@@ -306,7 +490,7 @@ impl Requests {
             documents,
             dropped: self.dropped,
             lost,
-            restarts: self.restarts,
+            restarts: self.restarted,
             next: self.changes,
         }
     }
@@ -325,35 +509,37 @@ impl Requests {
         if let Some(sent) = read::<RequestWillBeSent>(event, lost) {
             self.began(sent, from);
         } else if let Some(extra) = read::<RequestWillBeSentExtraInfo>(event, lost) {
-            self.extra(extra.request_id, Way::Sent, extra.headers, from.redact);
+            let headers = kept(extra.headers, from.redact);
+            self.update(extra.request_id, Update::Sent(headers));
         } else if let Some(extra) = read::<ResponseReceivedExtraInfo>(event, lost) {
-            self.extra(extra.request_id, Way::Received, extra.headers, from.redact);
+            let headers = kept(extra.headers, from.redact);
+            self.update(extra.request_id, Update::Received(headers));
         } else if let Some(received) = read::<ResponseReceived>(event, lost) {
-            let Some(id) = self.latest(&received.request_id) else {
-                return;
-            };
-            self.answered(id, received.response, from.redact);
-            self.change(id, |request| {
-                request.session = from.session.clone();
-                if let Some(kind) = received.kind {
-                    request.kind = kind;
-                }
-            });
+            let answer = Answer::of(
+                received.response,
+                received.kind,
+                received.has_extra_info,
+                from,
+            );
+            self.update(received.request_id, Update::Answered(answer));
         } else if let Some(finished) = read::<LoadingFinished>(event, lost) {
-            self.change_latest(&finished.request_id, |request| {
-                request.size = Some(finished.encoded_data_length.max(0.0) as u64);
-                request.took = Some((finished.timestamp - request.clock) * 1000.0);
-                request.session = from.session.clone();
-            });
+            let update = Update::Finished {
+                timestamp: finished.timestamp,
+                size: finished.encoded_data_length.max(0.0) as u64,
+                session: from.session.clone(),
+            };
+            self.update(finished.request_id, update);
         } else if let Some(failed) = read::<LoadingFailed>(event, lost) {
             let cors = failed.cors_error_status.map(|status| status.cors_error);
-            self.change_latest(&failed.request_id, |request| {
-                request.took = Some((failed.timestamp - request.clock) * 1000.0);
-                request.failure = Some(Failure {
-                    error: bounded(failed.error_text, TEXT_BYTES, from.redact),
-                    blocked: failed.blocked_reason.or(cors),
-                });
-            });
+            let failure = Failure {
+                error: bounded(failed.error_text, TEXT_BYTES, from.redact),
+                blocked: failed.blocked_reason.or(cors),
+            };
+            let update = Update::Failed {
+                timestamp: failed.timestamp,
+                failure,
+            };
+            self.update(failed.request_id, update);
         } else {
             self.socket_event(event, from, lost);
         }
@@ -377,9 +563,13 @@ impl Requests {
                 request.clock = sent.timestamp;
             });
         } else if let Some(received) = read::<WebSocketHandshakeResponseReceived>(event, lost) {
-            if let Some(id) = self.latest(&received.request_id) {
-                self.answered(id, received.response, from.redact);
-            }
+            let answer = Answer::of(
+                received.response,
+                /*kind*/ None,
+                /*has_extra_info*/ false,
+                from,
+            );
+            self.update(received.request_id, Update::Answered(answer));
         } else if let Some(WebSocketFrameSent(frame)) = read(event, lost) {
             self.frame(frame, /*sent*/ true, from.redact);
         } else if let Some(WebSocketFrameReceived(frame)) = read(event, lost) {
@@ -392,11 +582,8 @@ impl Requests {
                 });
             });
         } else if let Some(closed) = read::<WebSocketClosed>(event, lost) {
-            self.change_latest(&closed.request_id, |request| {
-                if request.clock > 0.0 {
-                    request.took = Some((closed.timestamp - request.clock) * 1000.0);
-                }
-            });
+            self.restarts.ended(&closed.request_id);
+            self.change_latest(&closed.request_id, |request| request.end(closed.timestamp));
         }
     }
 
@@ -421,14 +608,29 @@ impl Requests {
 
     fn began(&mut self, sent: RequestWillBeSent, from: &Arrival) {
         if let Some(response) = sent.redirect_response {
+            if self.latest(&sent.request_id).is_none() {
+                // Kept again, so that the headers of this hop do not land on
+                // the next one.
+                let request = Request {
+                    method: "?".to_owned(),
+                    url: bounded(response.url.clone(), TEXT_BYTES, from.redact),
+                    kind: sent.kind.clone().unwrap_or_else(|| "Other".to_owned()),
+                    started: sent.wall_time * 1000.0,
+                    gap: Some(Gap::Beginning),
+                    ..Request::blank(from)
+                };
+                self.add(sent.request_id.clone(), request);
+            }
+            let has_extra_info = sent.redirect_has_extra_info;
+            let answer = Answer::of(response, /*kind*/ None, has_extra_info, from);
             if let Some(id) = self.latest(&sent.request_id) {
-                self.answered(id, response, from.redact);
                 self.change(id, |request| {
+                    request.update(Update::Answered(answer));
                     request.redirected = true;
-                    request.took = Some((sent.timestamp - request.clock) * 1000.0);
+                    request.end(sent.timestamp);
                 });
             }
-            if !sent.redirect_has_extra_info {
+            if !has_extra_info {
                 if let Some(hops) = self.hops.get_mut(&sent.request_id) {
                     hops.sent = hops.sent.max(hops.ids.len());
                     hops.received = hops.received.max(hops.ids.len());
@@ -461,65 +663,62 @@ impl Requests {
         request.id = RequestId(self.begun);
         request.changed = self.changes;
         let hops = self.hops.entry(browser_id.clone()).or_default();
-        let hop = hops.ids.len();
         hops.ids.push(request.id);
-        for way in [Way::Sent, Way::Received] {
-            let filled = hops.filled(way);
-            if *filled != hop {
-                continue;
-            }
-            let waiting = self
-                .early
-                .iter()
-                .position(|early| early.way == way && early.browser_id == browser_id);
-            if let Some(early) = waiting.and_then(|index| self.early.remove(index)) {
-                self.early_bytes -= early.bytes();
-                *filled += 1;
-                *request.headers(way) = early.headers;
-            }
-        }
-        request.browser_id = browser_id;
+        self.restarts
+            .began(&browser_id, request.session.session_id());
+        request.browser_id = browser_id.clone();
         self.bytes += request.bytes();
         self.kept.push_back(request);
         self.make_room();
-    }
-
-    /// The headers really sent or received, for the first hop of
-    /// `browser_id` that has none yet, now or once it begins.
-    fn extra(&mut self, browser_id: String, way: Way, headers: Headers, redact: Redact) {
-        let headers = kept(headers, redact);
-        if let Some(hops) = self.hops.get_mut(&browser_id) {
-            let hop = *hops.filled(way);
-            if let Some(id) = hops.ids.get(hop).copied() {
-                *hops.filled(way) += 1;
-                self.change(id, |request| *request.headers(way) = headers);
-                return;
+        if self
+            .early
+            .iter()
+            .any(|early| early.browser_id == browser_id)
+        {
+            let (waiting, others): (VecDeque<_>, _) = std::mem::take(&mut self.early)
+                .into_iter()
+                .partition(|early| early.browser_id == browser_id);
+            self.early = others;
+            for early in waiting {
+                self.early_bytes -= early.bytes();
+                // What is for a later hop waits again.
+                self.update(early.browser_id, early.update);
             }
         }
-        let early = Early {
-            browser_id,
-            way,
-            headers,
-        };
+    }
+
+    /// Applies `update` to the hop of `browser_id` it is for, now or once
+    /// that begins.
+    fn update(&mut self, browser_id: String, update: Update) {
+        match &update {
+            Update::Answered(answer) => {
+                self.restarts
+                    .went_on(&browser_id, answer.session.session_id());
+            }
+            Update::Finished { .. } | Update::Failed { .. } => self.restarts.ended(&browser_id),
+            Update::Sent(_) | Update::Received(_) => {}
+        }
+        let hop = self.hops.get_mut(&browser_id).and_then(|hops| {
+            let Some(way) = update.way() else {
+                return hops.ids.last().copied();
+            };
+            let hop = *hops.filled(way);
+            if hop < hops.ids.len() {
+                *hops.filled(way) += 1;
+            }
+            hops.ids.get(hop).copied()
+        });
+        if let Some(id) = hop {
+            self.change(id, |request| request.update(update));
+            return;
+        }
+        let early = Early { browser_id, update };
         self.early_bytes += early.bytes();
         self.early.push_back(early);
         while self.early_bytes > EARLY_BYTES {
             let oldest = self.early.pop_front().expect("they have bytes");
             self.early_bytes -= oldest.bytes();
         }
-    }
-
-    fn answered(&mut self, id: RequestId, response: Response, redact: Redact) {
-        let headers = kept(response.headers, redact);
-        self.change(id, |request| {
-            request.status = Some(response.status);
-            request.status_text = bounded(response.status_text, TEXT_BYTES, redact);
-            request.mime_type = bounded(response.mime_type, TEXT_BYTES, redact);
-            // The extra info has all of them, and may have come first.
-            if request.response_headers.is_empty() {
-                request.response_headers = headers;
-            }
-        });
     }
 
     fn latest(&self, browser_id: &str) -> Option<RequestId> {
@@ -569,8 +768,13 @@ fn kept(headers: Headers, redact: Redact) -> Kept {
                 serde_json::Value::String(value) => value,
                 other => other.to_string(),
             };
-            let name = bounded(name, TEXT_BYTES, redact);
-            (name, bounded(value, TEXT_BYTES, redact))
+            let whole = value.len();
+            Header {
+                name: bounded(name, TEXT_BYTES, redact),
+                value: cut(value, TEXT_BYTES, redact),
+                // Noted apart, as the value is redacted again by its name.
+                cut_from: (whole > TEXT_BYTES).then_some(whole),
+            }
         })
         .collect()
 }

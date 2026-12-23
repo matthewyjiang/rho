@@ -99,7 +99,13 @@ fn each_hop_of_a_redirect_gets_its_own_headers() {
                 hop.response_headers,
             )
         });
-        let header = |value: &str| vec![("hop".to_owned(), value.to_owned())];
+        let header = |value: &str| {
+            vec![Header {
+                name: "hop".to_owned(),
+                value: value.to_owned(),
+                cut_from: None,
+            }]
+        };
         assert_eq!(
             hops,
             [
@@ -156,4 +162,93 @@ fn what_a_tab_keeps_is_bounded_and_the_rest_is_counted() {
     assert_eq!(requests.hops.len(), requests.kept.len());
     let counted: usize = requests.kept.iter().map(Request::bytes).sum();
     assert_eq!(requests.bytes, counted);
+}
+
+#[derive(Debug, PartialEq)]
+struct Seen {
+    status: Option<u16>,
+    has_ended: bool,
+    gap: Option<Gap>,
+}
+
+fn seen(fed: &Fed, id: u64) -> Seen {
+    let request = fed.store.request(RequestId(id)).unwrap();
+    Seen {
+        status: request.status,
+        has_ended: request.has_ended,
+        gap: request.gap,
+    }
+}
+
+// Covers: a request shown as waiting, or as having got what it did not,
+// after its end was missed: as capture restarted or lagged, or the page left.
+// Owner: capture store
+#[test]
+fn an_unseen_end_is_not_guessed() {
+    let unseen = |gap| Seen {
+        status: None,
+        has_ended: false,
+        gap: Some(gap),
+    };
+    let begun = || {
+        let mut fed = Fed::new();
+        let (method, params) = sent("1", "/one", None);
+        fed.feed(&Origin::Page, method, params);
+        fed
+    };
+
+    let mut fed = begun();
+    let session = fed.session.clone();
+    let before = fed.store.network(0).next;
+    fed.store.requests.restarted(&session);
+    assert_eq!(seen(&fed, 1), unseen(Gap::Restart));
+    // A reader that asks only for what is new hears of it.
+    assert_eq!(fed.store.network(before).requests.len(), 1);
+    let finished = json!({ "requestId": "1", "timestamp": 2.0, "encodedDataLength": 1.0 });
+    fed.feed(&Origin::Page, "Network.loadingFinished", finished);
+    let ended = Seen {
+        has_ended: true,
+        ..unseen(Gap::Restart)
+    };
+    assert_eq!(seen(&fed, 1), ended);
+
+    let mut fed = begun();
+    let session = fed.session.clone();
+    fed.store.lagged(&session);
+    assert_eq!(seen(&fed, 1), unseen(Gap::Lag));
+
+    // The request that loads the new document goes on.
+    let mut fed = begun();
+    let (method, mut params) = sent("2", "/next", None);
+    params["loaderId"] = json!("2");
+    fed.feed(&Origin::Page, method, params);
+    let frame = json!({ "frame": { "id": "tab", "loaderId": "2", "url": "/next" } });
+    fed.feed(&Origin::Page, "Page.frameNavigated", frame);
+    assert_eq!(seen(&fed, 1), unseen(Gap::PageLeft));
+    assert_eq!(fed.store.request(RequestId(2)).unwrap().gap, None);
+}
+
+// Covers: a redirect's headers shown on the request it led to, when rho no
+// longer kept the one that redirected.
+// Owner: capture store
+#[test]
+fn a_redirect_without_its_beginning_keeps_its_headers() {
+    let mut fed = Fed::new();
+    let events = [
+        extra(RECEIVED, "1", "first"),
+        sent("1", "/two", Some(302)),
+        extra(RECEIVED, "1", "second"),
+    ];
+    for (method, params) in events {
+        fed.feed(&Origin::Page, method, params);
+    }
+    let hops = [1, 2].map(|id| {
+        let hop = fed.store.request(RequestId(id)).unwrap();
+        (hop.status, hop.gap, hop.response_headers[0].value.clone())
+    });
+    let expected = [
+        (Some(302), Some(Gap::Beginning), "first".to_owned()),
+        (None, None, "second".to_owned()),
+    ];
+    assert_eq!(hops, expected);
 }

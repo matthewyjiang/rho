@@ -5,7 +5,7 @@
 //! there is, and what is let go of is counted.
 
 use super::console::{Console, Entries, Report};
-use super::requests::{Arrival, Network, Request, RequestId, Requests};
+use super::requests::{Arrival, Gap, Network, Request, RequestId, Requests};
 use super::Redact;
 use crate::cdp::log::{EntryAdded, MessageAdded};
 use crate::cdp::page::FrameNavigated;
@@ -69,6 +69,9 @@ pub struct Lost {
     pub lagged: u64,
     /// How many events were not as the protocol describes them.
     pub unreadable: u64,
+    /// Whether the browser refused to turn `Network` back on after a restart,
+    /// so that newer requests of a page, frame or worker are missing.
+    pub network_stopped: bool,
 }
 
 #[derive(Debug)]
@@ -77,6 +80,7 @@ pub(super) struct Store {
     /// The current one is last.
     documents: Vec<Document>,
     entries: Entries,
+    /// What the tab requested, which also counts towards restarts.
     pub(super) requests: Requests,
     lost: Lost,
 }
@@ -100,17 +104,14 @@ impl Store {
         self.redact
     }
 
-    pub(super) fn lost(&self) -> Lost {
-        self.lost
-    }
-
-    pub(super) fn lagged(&mut self) {
+    /// Events of `session` were lost.
+    pub(super) fn lagged(&mut self, session: &PageSession) {
         self.lost.lagged += 1;
+        self.requests.gap(session, Gap::Lag);
     }
 
-    /// `Network` restarted in `session`.
-    pub(super) fn restarted(&mut self, session: &PageSession) {
-        self.requests.restarted(session);
+    pub(super) fn network_stopped(&mut self) {
+        self.lost.network_stopped = true;
     }
 
     /// Takes in `event` from `session`, whose page script's reports start
@@ -143,6 +144,10 @@ impl Store {
         } else if let Some(FrameNavigated { frame }) = read(event, unreadable) {
             // The next report is about another document.
             *last = None;
+            // A target's id is its root frame's.
+            if frame.id.as_str() == session.target_id().as_str() {
+                self.requests.new_document(session, &frame.loader_id);
+            }
             if *origin == Origin::Page && frame.parent_id.is_none() {
                 self.navigated(frame.url, &frame.loader_id);
             }
@@ -205,17 +210,26 @@ pub(super) fn read<E: EventKind>(event: &Event, unreadable: &mut u64) -> Option<
     }
 }
 
-/// `text`, redacted and cut if it is longer than `limit` bytes.
+/// `text`, redacted and cut if it is longer than `limit` bytes, which it
+/// then says.
 pub(super) fn bounded(text: String, limit: usize, redact: Redact) -> String {
+    let whole = text.len();
+    let mut text = cut(text, limit, redact);
+    if whole > limit {
+        text.push_str(&format!(
+            " [cut: {whole} bytes, over the {limit} rho keeps of one]"
+        ));
+    }
+    text
+}
+
+/// As [`bounded`], for a caller that notes the cut itself.
+pub(super) fn cut(text: String, limit: usize, redact: Redact) -> String {
     if text.len() <= limit {
         return text;
     }
-    let whole = text.len();
     let mut text = redacted_for(&text, limit, redact).text;
     text.truncate(whole_words(&text, limit));
-    text.push_str(&format!(
-        " [cut: {whole} bytes, over the {limit} rho keeps of one]"
-    ));
     text
 }
 

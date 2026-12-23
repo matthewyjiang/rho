@@ -2,7 +2,7 @@ use crate::capture::Capture;
 use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
 use crate::{CdpError, CloseReason};
 use serde_json::{json, Value};
-use shared::{Reply, Shared};
+use shared::{Answer, Reply, Shared};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
@@ -54,6 +54,29 @@ pub struct Event {
     pub method: String,
     pub params: Value,
     session: Option<SessionId>,
+}
+
+/// The answer to a [`PageSession::call_among_events`], in its place among the
+/// target's events. rho makes it, not the browser.
+pub(crate) struct Answered;
+
+impl Answered {
+    const METHOD: &'static str = "rho.answered";
+
+    fn event(scope: &Scope) -> Event {
+        Event {
+            method: Self::METHOD.to_owned(),
+            params: Value::Null,
+            session: match scope {
+                Scope::Browser => None,
+                Scope::Session(session) => Some(session.clone()),
+            },
+        }
+    }
+
+    pub(crate) fn is(event: &Event) -> bool {
+        event.method == Self::METHOD
+    }
 }
 
 impl Event {
@@ -135,12 +158,14 @@ impl Connection {
 
     /// Sends a browser-level command and decodes its result.
     pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
-        self.call_in(&Scope::Browser, command).await
+        self.call_in(&Scope::Browser, command, Answer::ToCaller)
+            .await
     }
 
     /// Sends a browser-level command outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
-        self.request(&Scope::Browser, method, params).await
+        self.request(&Scope::Browser, method, params, Answer::ToCaller)
+            .await
     }
 
     /// Why the connection closed, such as the browser exiting, or `None`
@@ -204,19 +229,26 @@ impl Connection {
         &self,
         scope: &Scope,
         command: &C,
+        answer: Answer,
     ) -> Result<C::Response, CdpError> {
         let params = serde_json::to_value(command).map_err(|error| CdpError::Encode {
             method: C::METHOD.to_owned(),
             detail: error.to_string(),
         })?;
-        let result = self.request(scope, C::METHOD, params).await?;
+        let result = self.request(scope, C::METHOD, params, answer).await?;
         serde_json::from_value(result).map_err(|error| CdpError::Decode {
             method: C::METHOD.to_owned(),
             detail: error.to_string(),
         })
     }
 
-    async fn request(&self, scope: &Scope, method: &str, params: Value) -> Result<Value, CdpError> {
+    async fn request(
+        &self,
+        scope: &Scope,
+        method: &str,
+        params: Value,
+        answer: Answer,
+    ) -> Result<Value, CdpError> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Scope::Session(session) = scope {
@@ -228,7 +260,7 @@ impl Connection {
         };
         let mut frame = message.to_string().into_bytes();
         frame.push(0);
-        let reply = match self.inner.shared.register(id, scope) {
+        let reply = match self.inner.shared.register(id, scope, answer) {
             Ok(receiver) => {
                 // Forgets the call if this future is dropped before the reply.
                 let _forget = Forget {
@@ -309,14 +341,39 @@ impl PageSession {
     /// Sends a command to this target and decodes its result.
     pub async fn call<C: Command>(&self, command: &C) -> Result<C::Response, CdpError> {
         self.connection
-            .call_in(&Scope::Session(self.session_id.clone()), command)
+            .call_in(
+                &Scope::Session(self.session_id.clone()),
+                command,
+                Answer::ToCaller,
+            )
+            .await
+    }
+
+    /// As [`PageSession::call`]; this target's events also get an
+    /// [`Answered`] when the answer comes, so that a subscriber knows which
+    /// of them came before it.
+    pub(crate) async fn call_among_events<C: Command>(
+        &self,
+        command: &C,
+    ) -> Result<C::Response, CdpError> {
+        self.connection
+            .call_in(
+                &Scope::Session(self.session_id.clone()),
+                command,
+                Answer::AmongEvents,
+            )
             .await
     }
 
     /// Sends a command to this target outside the typed subset in [`cdp`].
     pub async fn call_raw(&self, method: &str, params: Value) -> Result<Value, CdpError> {
         self.connection
-            .request(&Scope::Session(self.session_id.clone()), method, params)
+            .request(
+                &Scope::Session(self.session_id.clone()),
+                method,
+                params,
+                Answer::ToCaller,
+            )
             .await
     }
 

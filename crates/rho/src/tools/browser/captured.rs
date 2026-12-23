@@ -6,9 +6,9 @@ use super::redact;
 use super::tabs::{answer, execution, OpenTab};
 use super::text::{self, one_line};
 use rho_browser::capture::{
-    redacted_for, whole_words, Console, Document, Entry, Frame, Level, Lost, Network, Origin,
-    Place, Request, RequestId, Restarted, Source, Stacks, TabCapture, CONSOLE_BYTES, NETWORK_BYTES,
-    REPLAY_LIMIT, RESTART_AFTER, RESTART_AT_LATEST, SOCKET_BYTES, TEXT_BYTES,
+    redacted_for, whole_words, Console, Document, Entry, Frame, Gap, Header, Level, Lost, Network,
+    Origin, Place, Request, RequestId, Source, Stacks, TabCapture, BODY_BYTES, CONSOLE_BYTES,
+    NETWORK_BYTES, REPLAY_LIMIT, RESTART_AFTER, RESTART_AT_LATEST, SOCKET_BYTES, TEXT_BYTES,
 };
 use rho_sdk::tool::ToolError;
 
@@ -179,6 +179,9 @@ fn list(items: impl Iterator<Item = Item>, listed: &Listed, limit: usize) -> Str
             rho_browser::EVENT_BUFFER
         ));
     }
+    if listed.lost.network_stopped {
+        text.push_str("[The browser did not turn network capture back on after a restart, so newer requests are missing. Open a new tab to see them.]\n");
+    }
     if listed.lost.unreadable > 0 {
         text.push_str(&format!(
             "[{} of the browser's events were not in a form rho reads, so {what} may be missing.]\n",
@@ -234,7 +237,10 @@ fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> Stri
         documents: &console.documents,
         dropped: console.dropped,
         kept: CONSOLE_BYTES,
-        lost: console.lost,
+        lost: Lost {
+            network_stopped: false,
+            ..console.lost
+        },
         restarts: 0,
         next: console.next,
     };
@@ -441,21 +447,35 @@ fn outcome(request: &Request) -> String {
             .map_or_else(String::new, |why| format!(" ({})", shown(why, 100)));
         format!("failed: {}{blocked}", shown(&failure.error, 200))
     });
-    let outcome = match (status, failure) {
-        (Some(status), Some(failure)) => format!("{status}, {failure}"),
-        (Some(only), None) | (None, Some(only)) => only,
-        (None, None) => "pending".to_owned(),
+    let seen = match (status, failure) {
+        (Some(status), Some(failure)) => return format!("{status}, {failure}"),
+        (None, Some(failure)) => return failure,
+        (Some(status), None) if request.has_ended => return status,
+        (None, None) if request.has_ended => return "ended, no response seen".to_owned(),
+        (Some(status), None) => format!("{status}, "),
+        (None, None) => String::new(),
     };
-    if request.took.is_none() && request.restarted == Restarted::Meanwhile {
-        format!("{outcome}, no end seen (capture restarted meanwhile)")
-    } else {
-        outcome
+    let state = match request.gap {
+        Some(gap) => format!("no end seen ({})", why_unseen(gap)),
+        None if request.status.is_none() => "pending".to_owned(),
+        None if request.kind == "WebSocket" => "open".to_owned(),
+        None => "still arriving".to_owned(),
+    };
+    format!("{seen}{state}")
+}
+
+fn why_unseen(gap: Gap) -> &'static str {
+    match gap {
+        Gap::Restart => "capture restarted meanwhile",
+        Gap::Lag => "events came faster than rho read them",
+        Gap::PageLeft => "its page, frame or worker went away",
+        Gap::Beginning => "its beginning was not seen",
     }
 }
 
 /// When capture restarts, for a reply that shows what that lost.
 fn why_restarted() -> String {
-    format!("the browser keeps memory for every request, so rho restarts capture after {RESTART_AFTER} requests in a tab, or after {RESTART_AT_LATEST} if one is always under way")
+    format!("the browser keeps memory for every request, so rho restarts capture after {RESTART_AFTER} requests of one page, frame or worker, or after {RESTART_AT_LATEST} if one is always under way")
 }
 
 /// Everything about `request`: its headers and bodies, or its messages.
@@ -473,47 +493,41 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
             .map_or_else(String::new, |took| format!(", took {took:.0} ms")),
         origin(&request.origin),
     );
-    if request.restarted == Restarted::Meanwhile {
-        text.push_str("[Capture restarted while this request was under way. What happened at that very moment may be missing: headers, a message or its end. After a redirect, headers may stand on the hop before theirs.]\n");
+    if let Some(gap) = request.gap {
+        text.push_str(&format!(
+            "[Something of this request may be missing, such as headers, a message or its end: {}. After a redirect, headers may stand on the hop before theirs.]\n",
+            why_unseen(gap)
+        ));
     }
     headers(&mut text, "Request headers", &request.request_headers);
-    let is_socket = request.kind == "WebSocket";
-    if request.has_body {
-        let body = answer(capture.request_body(request)).await;
-        let body = body.map(|body| (body.post_data, body.base64_encoded));
-        // Leaves the response at least half of what is left.
-        let room = limit.saturating_sub(text.len()) / 2;
-        push_body(&mut text, "Request body", body, "", request.restarted, room);
+    if request.misses_sent_headers() {
+        text.push_str("[These are what the page asked for. Those really sent, cookies among them, were not seen.]\n");
+    }
+    match request.body_length() {
+        _ if !request.has_body => {}
+        Some(length) if length > BODY_BYTES => text.push_str(&format!(
+            "Request body: {length} bytes, not shown: over the {BODY_BYTES} rho reads of one.\n"
+        )),
+        _ => {
+            let body = answer(capture.request_body(request)).await;
+            let body = body.map(|body| (body.post_data, body.base64_encoded));
+            // Leaves the response at least half of what is left.
+            let room = limit.saturating_sub(text.len()) / 2;
+            let is_gone = is_body_gone(capture, request);
+            push_body(&mut text, "Request body", body, "", is_gone, room);
+        }
     }
     headers(&mut text, "Response headers", &request.response_headers);
+    if request.misses_received_headers() {
+        text.push_str("[Those really received, Set-Cookie among them, were not seen.]\n");
+    }
     let room = limit.saturating_sub(text.len());
-    if is_socket {
+    if request.kind == "WebSocket" {
         messages(&mut text, request, room);
     } else if request.redirected {
         text.push_str("Response body: the browser does not keep a redirect's.\n");
     } else if request.status.is_some() {
-        let body = answer(capture.response_body(request)).await;
-        let body = body.map(|body| (body.body, body.base64_encoded));
-        let has_ended = request.took.is_some();
-        let is_gone = body.is_err() && request.restarted != Restarted::No;
-        if has_ended || is_gone || body.as_ref().is_ok_and(|(body, _)| !body.is_empty()) {
-            push_body(
-                &mut text,
-                "Response body",
-                body,
-                &request.mime_type,
-                request.restarted,
-                room,
-            );
-            if !has_ended && !is_gone {
-                text.push_str("[The response had not ended, as far as rho saw.]\n");
-            }
-        } else {
-            text.push_str("Response body: still arriving; read the request again.\n");
-            if capture.lost().lagged > 0 {
-                text.push_str("[Or it ended and rho missed that: events were lost in this tab. If this does not change, load the page again.]\n");
-            }
-        }
+        response_body(&mut text, capture, request, room).await;
     }
     text::fit(
         text.trim_end().to_owned(),
@@ -522,18 +536,59 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
     )
 }
 
-fn headers(text: &mut String, title: &str, headers: &[(String, String)]) {
+async fn response_body(text: &mut String, capture: &TabCapture, request: &Request, room: usize) {
+    let body = answer(capture.response_body(request)).await;
+    let body = body.map(|body| (body.body, body.base64_encoded));
+    let is_gone = is_body_gone(capture, request);
+    let is_partial = matches!(&body, Ok((body, _)) if !request.has_ended && !body.is_empty());
+    if request.has_ended || is_partial || (is_gone && body.is_err()) {
+        push_body(
+            text,
+            "Response body",
+            body,
+            &request.mime_type,
+            is_gone,
+            room,
+        );
+        if is_partial {
+            text.push_str("[The response had not ended, as far as rho saw.]\n");
+        }
+    } else if let Some(gap) = request.gap {
+        text.push_str(&format!(
+            "Response body: the browser does not have it, and its end was not seen: {}. If this does not change, load the page again.\n",
+            why_unseen(gap)
+        ));
+    } else {
+        text.push_str("Response body: still arriving; read the request again.\n");
+    }
+}
+
+/// Whether capture restarted since `request` began, maybe while the browser
+/// was asked for a body.
+fn is_body_gone(capture: &TabCapture, request: &Request) -> bool {
+    request.bodies_gone
+        || capture
+            .request(request.id)
+            .is_some_and(|request| request.bodies_gone)
+}
+
+fn headers(text: &mut String, title: &str, headers: &[Header]) {
     if headers.is_empty() {
         text.push_str(&format!("{title}: none seen.\n"));
         return;
     }
     text.push_str(&format!("{title}:\n"));
-    for (name, value) in headers {
-        for value in redact::header(name, value).lines() {
+    for header in headers {
+        for value in redact::header(&header.name, &header.value).lines() {
             text.push_str(&format!(
                 "  {}: {}\n",
-                one_line(name, LISTED_URL),
+                one_line(&header.name, LISTED_URL),
                 one_line(value, 2 * TEXT_BYTES)
+            ));
+        }
+        if let Some(whole) = header.cut_from {
+            text.push_str(&format!(
+                "  [cut: {whole} bytes, over the {TEXT_BYTES} rho keeps of one]\n"
             ));
         }
     }
@@ -546,7 +601,7 @@ fn push_body(
     title: &str,
     body: Result<(String, bool), String>,
     mime_type: &str,
-    restarted: Restarted,
+    is_gone: bool,
     room: usize,
 ) {
     let body = match body {
@@ -563,7 +618,7 @@ fn push_body(
             ));
             return;
         }
-        Err(_) if restarted != Restarted::No => {
+        Err(_) if is_gone => {
             text.push_str(&format!(
                 "{title}: gone, as capture restarted after this request began: {}. Load the page again and read the request sooner.\n",
                 why_restarted()

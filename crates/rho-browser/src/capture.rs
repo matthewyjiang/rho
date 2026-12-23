@@ -20,20 +20,19 @@ use crate::cdp::page::{
 use crate::cdp::runtime::{self, ExceptionThrown, RunIfWaitingForDebugger};
 use crate::cdp::target::{AttachedToTarget, SetAutoAttach};
 use crate::cdp::{SessionId, TargetId};
+use crate::connection::Answered;
 use crate::{CdpError, Connection, Event, PageSession, StreamEnd};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 
 use console::Report;
 pub use console::{Console, Entry, Level, Place, Source, CONSOLE_BYTES};
 pub use requests::{
-    Failure, Frame, Network, Request, RequestId, Restarted, NETWORK_BYTES, SOCKET_BYTES,
+    Failure, Frame, Gap, Header, Network, Request, RequestId, NETWORK_BYTES, SOCKET_BYTES,
 };
-use restart::Restarts;
 pub use restart::{RESTART_AFTER, RESTART_AT_LATEST};
 use store::Store;
 pub use store::{redacted_for, whole_words, Document, Lost, Origin, Redacted, TEXT_BYTES};
@@ -48,7 +47,7 @@ mod store;
 /// After 2,000 answers of 2 KB, which fill it, a tab's renderer held 8 MB more
 /// than with no buffer (chrome-headless-shell 158, one run).
 const BODIES_BYTES: u64 = 4 * 1024 * 1024;
-const BODY_BYTES: u64 = 1024 * 1024;
+pub const BODY_BYTES: u64 = 1024 * 1024;
 
 /// How many messages and exceptions the browser keeps of a document for
 /// [`TabCapture::stacks`]: it replayed the last 1,000 of 5,000
@@ -69,6 +68,8 @@ pub type Redact = fn(&str) -> String;
 #[derive(Clone)]
 pub struct Capture {
     tabs: Arc<watch::Sender<HashMap<TargetId, TabCapture>>>,
+    /// The tab each live session belongs to, for its frames and workers.
+    sessions: Arc<Mutex<HashMap<SessionId, TabCapture>>>,
     /// The tabs whose dialogs a [`Tab`](crate::tab::Tab) answers.
     answered: Arc<Mutex<HashSet<TargetId>>>,
 }
@@ -93,6 +94,7 @@ impl Capture {
     async fn start(connection: &Connection, redact: Redact) -> Result<Self, CdpError> {
         let capture = Self {
             tabs: Arc::new(watch::Sender::new(HashMap::new())),
+            sessions: Arc::default(),
             answered: Arc::default(),
         };
         let paused = connection.paused_targets();
@@ -130,6 +132,10 @@ impl Capture {
         self.answered.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, TabCapture>> {
+        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Answers the dialog open in `session`'s tab, which has no
     /// [`Tab`](crate::tab::Tab) yet, as a popup's may: with `Page` on, a
     /// dialog holds up the page, and its opener, until it is answered.
@@ -151,8 +157,6 @@ impl Capture {
         mut paused: UnboundedReceiver<Event>,
         redact: Redact,
     ) {
-        // The capture each session belongs to, for its frames and workers.
-        let mut sessions: HashMap<SessionId, TabCapture> = HashMap::new();
         while let Some(event) = paused.recv().await {
             let Some(Ok(attached)) = event.parse::<AttachedToTarget>() else {
                 tracing::warn!("could not read which target the browser paused");
@@ -163,14 +167,15 @@ impl Capture {
                 }
                 continue;
             };
-            sessions.retain(|_, tab| !tab.is_closed());
             let session = connection.session(&attached.target_info.target_id, &attached.session_id);
-            let parent = event.session().and_then(|parent| sessions.get(parent));
+            let parent = event
+                .session()
+                .and_then(|parent| self.sessions().get(parent).cloned());
             let (tab, origin) = match parent {
-                Some(tab) => (tab.clone(), Origin::of(&attached.target_info, redact)),
+                Some(tab) => (tab, Origin::of(&attached.target_info, redact)),
                 None => (TabCapture::new(redact), Origin::Page),
             };
-            sessions.insert(attached.session_id, tab.clone());
+            self.sessions().insert(attached.session_id, tab.clone());
             tokio::spawn(self.clone().listen(session, tab, origin));
         }
     }
@@ -208,7 +213,7 @@ impl Capture {
             origin: origin.clone(),
             marker,
             last_report: None,
-            restarts: Restarts::default(),
+            restart: Restart::None,
         };
         let mut restarting = JoinSet::new();
         loop {
@@ -222,23 +227,21 @@ impl Capture {
                     Err(StreamEnd::Closed) => break,
                 },
                 Some(restarted) = restarting.join_next() => {
-                    // What came before the answer is queued by now.
-                    while let Ok(Some(event)) = events.queued() {
-                        listener.take(&event);
-                    }
-                    listener.restarted(restarted.unwrap_or(Ok(())));
+                    listener.restart_ended(restarted);
                 }
             }
-            if restarting.is_empty() && listener.restarts.is_due() {
+            if restarting.is_empty() && listener.wants_restart() {
+                listener.restart = Restart::Sent;
                 restarting.spawn(restart_network(session.clone()));
             }
         }
+        self.sessions().remove(session.session_id());
         let mut held = tab.lock();
         held.sessions
             .retain(|open| open.session_id() != session.session_id());
+        held.store.requests.target_gone(&session);
+        drop(held);
         if origin == Origin::Page {
-            drop(held);
-            tab.closed.store(true, Ordering::Release);
             self.answered().remove(&target);
             self.tabs.send_modify(|tabs| {
                 tabs.remove(&target);
@@ -254,11 +257,30 @@ const NETWORK: network::Enable = network::Enable {
 };
 
 /// Turns `Network` off and on again. Both commands go out at once, to leave
-/// as little as can be between them.
+/// as little as can be between them. The session's events get the answer in
+/// its place, which tells the requests before the restart from those after.
 async fn restart_network(session: PageSession) -> Result<(), CdpError> {
-    let (disabled, enabled) =
-        tokio::join!(session.call(&network::Disable {}), session.call(&NETWORK));
-    disabled.and(enabled).map(drop)
+    let (_, enabled) = tokio::join!(
+        session.call(&network::Disable {}),
+        session.call_among_events(&NETWORK),
+    );
+    match enabled {
+        // Tried once more, as nothing else would turn it on.
+        Err(CdpError::Protocol { .. }) => session.call(&NETWORK).await.map(drop),
+        other => other.map(drop),
+    }
+}
+
+/// Where a session's restart is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    None,
+    /// Its answer is to come among the events.
+    Sent,
+    /// Its answer came, and is still among the events not read.
+    Answered,
+    /// Events were lost since it was sent, maybe the answer too.
+    SentThenLagged,
 }
 
 /// Stores what one session of a tab says.
@@ -269,7 +291,7 @@ struct Listener {
     origin: Origin,
     marker: String,
     last_report: Option<Report>,
-    restarts: Restarts,
+    restart: Restart,
 }
 
 impl Listener {
@@ -279,7 +301,10 @@ impl Listener {
             self.capture.answer_dialog(&self.session, accept);
             return;
         }
-        self.restarts.event(event);
+        if Answered::is(event) {
+            self.restarted();
+            return;
+        }
         self.tab.lock().store.event(
             event,
             &self.session,
@@ -290,18 +315,44 @@ impl Listener {
     }
 
     fn lagged(&mut self) {
-        self.restarts.lagged();
-        self.tab.lock().store.lagged();
+        match self.restart {
+            Restart::None | Restart::SentThenLagged => {}
+            Restart::Sent => self.restart = Restart::SentThenLagged,
+            // Every event before the lag was read, so the answer was lost.
+            Restart::Answered => self.restarted(),
+        }
+        self.tab.lock().store.lagged(&self.session);
         // A dialog may be among what was lost.
         self.capture.answer_dialog(&self.session, /*accept*/ false);
     }
 
-    fn restarted(&mut self, result: Result<(), CdpError>) {
-        self.restarts.restarted();
-        if let Err(error) = result {
-            tracing::warn!(%error, "could not restart a tab's network capture");
+    fn wants_restart(&self) -> bool {
+        let store = &self.tab.lock().store;
+        self.restart == Restart::None && store.requests.is_restart_due(&self.session)
+    }
+
+    /// Every event from here on came after the restart.
+    fn restarted(&mut self) {
+        if self.restart != Restart::None {
+            self.restart = Restart::None;
+            self.tab.lock().store.requests.restarted(&self.session);
         }
-        self.tab.lock().store.restarted(&self.session);
+    }
+
+    fn restart_ended(&mut self, result: Result<Result<(), CdpError>, JoinError>) {
+        match self.restart {
+            Restart::None | Restart::Answered => {}
+            Restart::Sent => self.restart = Restart::Answered,
+            Restart::SentThenLagged => self.restarted(),
+        }
+        let error = match result {
+            // Without its session there is nothing to turn on.
+            Ok(Ok(()) | Err(CdpError::Detached { .. } | CdpError::Closed { .. })) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(error) => error.to_string(),
+        };
+        tracing::warn!(%error, "could not turn a tab's network capture back on");
+        self.tab.lock().store.network_stopped();
     }
 }
 
@@ -317,9 +368,6 @@ fn marker() -> String {
 #[derive(Clone, Debug)]
 pub struct TabCapture {
     held: Arc<Mutex<Held>>,
-    /// Apart from `held`, so that taking on a new target never waits for a
-    /// tab that is storing much.
-    closed: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -336,16 +384,11 @@ impl TabCapture {
                 store: Store::new(redact),
                 sessions: Vec::new(),
             })),
-            closed: Arc::default(),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire)
     }
 
     /// What the tab logged after `after`, a number an earlier read gave.
@@ -356,11 +399,6 @@ impl TabCapture {
     /// The tab's requests that began, or changed, after `after`.
     pub fn network(&self, after: u64) -> Network {
         self.lock().store.network(after)
-    }
-
-    /// What never reached the store.
-    pub fn lost(&self) -> Lost {
-        self.lock().store.lost()
     }
 
     /// One request, if it is still kept.
@@ -474,8 +512,12 @@ impl Stacks {
                 return;
             }
             let details = &mut exception.exception_details;
-            let value = details.exception.as_mut();
-            let description = value.and_then(|value| value.description.as_mut());
+            let mut thrown = details.exception.as_mut();
+            if let Some(thrown) = &mut thrown {
+                // A string that was thrown, of any length. Its message has it.
+                thrown.value = None;
+            }
+            let description = thrown.and_then(|value| value.description.as_mut());
             let texts = [Some(&mut details.text), details.url.as_mut(), description];
             for text in texts.into_iter().flatten() {
                 *text = store::bounded(std::mem::take(text), TEXT_BYTES, redact);

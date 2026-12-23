@@ -306,7 +306,7 @@ async fn a_request_that_spans_a_restart_says_so_and_still_ends() {
     // The last to end before it: the page's newer requests push out the oldest.
     let ended = requests
         .iter()
-        .rfind(|request| request.restarted == Restarted::Since);
+        .rfind(|request| request.has_ended && request.bodies_gone);
     let query = NetworkQuery::One(ended.unwrap().id);
     let read = network(open, capture, &query, LIMIT).await.unwrap().text;
     assert!(read.contains("Response body: gone"), "{read}");
@@ -315,7 +315,7 @@ async fn a_request_that_spans_a_restart_says_so_and_still_ends() {
         .find(|request| request.url.ends_with("/late"));
     let late = NetworkQuery::One(late.unwrap().id);
     let read = network(open, capture, &late, LIMIT).await.unwrap().text;
-    assert!(read.contains("pending, no end seen"), "{read}");
+    assert!(read.contains("no end seen (capture restarted"), "{read}");
 
     open.evaluate("fetch('/release').then(() => 0)")
         .await

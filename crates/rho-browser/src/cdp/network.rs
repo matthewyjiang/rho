@@ -143,6 +143,9 @@ impl EventKind for RequestWillBeSentExtraInfo {
 pub struct ResponseReceived {
     pub request_id: String,
     pub response: Response,
+    /// Whether the extra-info events were, or will be, sent.
+    #[serde(default)]
+    pub has_extra_info: bool,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
 }

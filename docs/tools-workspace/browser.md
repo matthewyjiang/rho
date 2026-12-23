@@ -115,10 +115,11 @@ entries were dropped, what was cut, and by which limit.
 
 While rho records requests, the browser keeps some memory for each one. So that
 a page left open does not grow without limit, rho restarts the recording after
-2,000 requests in a tab, once none is under way, and after 4,000 in any case.
+2,000 requests of one page, once none is under way, and after 4,000 in any case.
+A cross-site frame or a worker counts on its own.
 The page does not notice. Bodies from before a restart are gone, and a request
-made at that very moment may be missing; the reply says so. A request that was
-under way shows `no end seen` until rho sees it end.
+made at that very moment may be missing; the reply says so. A request whose end
+rho may have missed, for this or another reason, shows `no end seen` and why.
 
 ### Hidden credentials
 

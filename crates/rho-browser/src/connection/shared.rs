@@ -3,7 +3,7 @@
 //! closed.
 
 use super::events::{self, EventStream, Subscriber};
-use super::{Event, Scope};
+use super::{Answered, Event, Scope};
 use crate::cdp::target::{AttachedToTarget, DetachedFromTarget};
 use crate::cdp::{EventKind, SessionId};
 use crate::CloseReason;
@@ -25,9 +25,19 @@ pub(super) enum Reply {
     Detached,
 }
 
+/// Where the answer to a call goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Answer {
+    ToCaller,
+    /// Also to the scope's subscribers, as an [`Answered`] event, in its
+    /// place among the others.
+    AmongEvents,
+}
+
 /// A call waiting for its response, and the scope it was sent to.
 struct Pending {
     scope: Scope,
+    answer: Answer,
     reply: oneshot::Sender<Reply>,
 }
 
@@ -99,6 +109,7 @@ impl Shared {
         &self,
         id: u64,
         scope: &Scope,
+        answer: Answer,
     ) -> Result<oneshot::Receiver<Reply>, Reply> {
         let mut state = self.lock();
         if let Some(reason) = &state.closed {
@@ -109,7 +120,14 @@ impl Shared {
         }
         let (reply, receiver) = oneshot::channel();
         let scope = scope.clone();
-        state.pending.insert(id, Pending { scope, reply });
+        state.pending.insert(
+            id,
+            Pending {
+                scope,
+                answer,
+                reply,
+            },
+        );
         Ok(receiver)
     }
 
@@ -217,6 +235,12 @@ impl Shared {
             Incoming::Response { id, reply } => {
                 // A caller that stopped waiting dropped its receiver.
                 if let Some(pending) = state.pending.remove(&id) {
+                    if pending.answer == Answer::AmongEvents {
+                        let event = Arc::new(Answered::event(&pending.scope));
+                        if let Some(route) = state.routes.get_mut(&pending.scope) {
+                            route.retain(|subscriber| subscriber.deliver(&event));
+                        }
+                    }
                     let _ = pending.reply.send(reply);
                 }
             }
