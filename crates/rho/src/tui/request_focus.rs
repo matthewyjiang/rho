@@ -83,8 +83,9 @@ enum Interrupted {
 pub(in crate::tui) struct RequestFocus {
     /// The request while the message box has the keyboard.
     beside: Option<ComposerMode>,
-    /// The person has been to the message box, which then stays on screen
-    /// though empty, so the request's choices never move under the pointer.
+    /// The message box has had the keyboard since the request opened. It then
+    /// stays on screen though empty, so the request's choices never move
+    /// under the pointer.
     left: bool,
     interrupted: Interrupted,
     hold: KeyHold,
@@ -134,7 +135,7 @@ impl InputUi {
         };
         *self.request_focus_mut() = RequestFocus {
             beside,
-            left: false,
+            left: beside_draft,
             interrupted,
             hold: KeyHold::UntilDrawn,
         };

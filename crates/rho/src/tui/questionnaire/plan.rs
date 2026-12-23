@@ -1,4 +1,5 @@
-//! The plan a plan approval shows above its choices, as markdown. It scrolls by itself, so the choices stay on screen under it.
+//! The plan a plan approval shows above its choices, as markdown. It scrolls
+//! by itself, so the choices stay on screen under it.
 
 use std::cell::RefCell;
 

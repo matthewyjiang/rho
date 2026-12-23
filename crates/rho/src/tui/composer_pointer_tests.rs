@@ -225,39 +225,46 @@ async fn open_approval(
     decision
 }
 
-// Covers: after Esc, the first press of a double click on Deny must not move
-// Allow once under the pointer for the second.
+/// The screen row of `Deny` in the approval above the message box.
+fn deny_row(app: &mut crate::tui::App) -> u16 {
+    let ctx = app.frame_context(Rect::new(0, 0, 80, 24));
+    let request = ctx.request.as_ref().expect("the request has its own rows");
+    let hit = request
+        .choice_hits
+        .iter()
+        .find(|hit| hit.target == ComposerChoice::Approval(ApprovalChoice::Deny))
+        .expect("deny is painted");
+    ctx.layout.request.y + (hit.lines.start - ctx.layout.request_start) as u16
+}
+
+// Covers: once the message box had the keyboard, after Esc or for a draft that
+// is gone since, the first press of a double click on Deny must not move Allow
+// once under the pointer for the second.
 // Owner: composer pointer hit mapping across a focus change
 #[tokio::test]
 async fn a_click_back_to_a_request_moves_none_of_its_choices() {
-    let mut app = test_app();
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    let _decision = open_approval(&mut app).await;
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    app.go_to_message();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    let deny = |app: &mut crate::tui::App| {
-        let ctx = app.frame_context(Rect::new(0, 0, 80, 24));
-        let request = ctx.request.as_ref().expect("the request has its own rows");
-        let hit = request
-            .choice_hits
-            .iter()
-            .find(|hit| hit.target == ComposerChoice::Approval(ApprovalChoice::Deny))
-            .expect("deny is painted");
-        ctx.layout.request.y + (hit.lines.start - ctx.layout.request_start) as u16
-    };
+    for draft in ["", "a draft"] {
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        app.input_ui.set_text(draft.into());
+        let _decision = open_approval(&mut app).await;
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        app.go_to_message();
+        app.input_ui.set_text(String::new());
+        terminal.draw(|frame| app.draw(frame)).unwrap();
 
-    let row = deny(&mut app);
-    app.handle_mouse_event(
-        MouseEventKind::Down(MouseButton::Left),
-        /*column*/ 4,
-        row,
-        &mut terminal,
-    )
-    .unwrap();
+        let row = deny_row(&mut app);
+        app.handle_mouse_event(
+            MouseEventKind::Down(MouseButton::Left),
+            /*column*/ 4,
+            row,
+            &mut terminal,
+        )
+        .unwrap();
 
-    assert!(matches!(app.input_ui.composer(), ComposerMode::Approval(_)));
-    assert_eq!(deny(&mut app), row);
+        assert!(matches!(app.input_ui.composer(), ComposerMode::Approval(_)));
+        assert_eq!(deny_row(&mut app), row, "opened beside {draft:?}");
+    }
 }
 
 // Covers: a click that races a newly opened approval (before its first paint)
