@@ -201,8 +201,8 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
                 summary.push_str(" · more available");
             }
             card.push_fact(meta(summary));
-            let text = strip_escapes(&window.text);
-            card.body = body(text.lines().map(str::to_owned).collect());
+            // Kept whole: the transcript names the commands the session ran.
+            card.body = body(window.text.lines().map(str::to_owned).collect());
             card
         }
         Action::Wait => {
