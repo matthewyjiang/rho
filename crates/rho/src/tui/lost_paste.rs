@@ -8,8 +8,8 @@
 //!
 //! [`LostPaste`] recognizes that opening by the keys and by how fast they
 //! follow each other, and turns what comes after into one [`Event::Paste`].
-//! crossterm drops the closing `ESC [201~` without an event, so only a pause
-//! ends the paste. Escape sequences inside it are already decoded or dropped,
+//! crossterm drops the closing `ESC [201~` without an event, so a pause has to
+//! end the paste. Escape sequences inside it are already decoded or dropped,
 //! and cannot be restored. A crossterm that keeps the second `ESC` makes this
 //! file unnecessary (rho #2698).
 
@@ -20,6 +20,9 @@ use tokio::time::Instant;
 
 /// What remains of a paste's opening once its `ESC` is lost.
 const OPENING: &[u8] = b"[200~";
+
+/// The paste's end. crossterm drops it unless a read ended after its `ESC`.
+const CLOSING: &str = "\x1b[201~";
 
 /// Longest wait between the keys of the opening. They come from one read, so
 /// only crossterm's hand-over between threads separates them: 7 ms at most
@@ -32,8 +35,8 @@ const OPENING_GAP: Duration = Duration::from_millis(100);
 /// after which the rest would be typed: a lost packet makes Linux wait at
 /// least 200 ms before it resends (`TCP_RTO_MIN`), plus the way there. The
 /// paste shows only after the pause, so nobody answers it with Enter earlier.
-/// Enter pressed blindly within the pause becomes a newline of the paste,
-/// which is the safe mistake.
+/// A key pressed blindly within the pause joins the paste, so Enter becomes a
+/// newline, which is the safe mistake.
 const PASTE_GAP: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
@@ -75,13 +78,15 @@ impl LostPaste {
     /// Takes the next event from the terminal.
     pub(super) fn push(&mut self, event: Event) {
         // The terminal reports these whenever they happen, also in the middle
-        // of a paste. They say nothing about it and type nothing.
-        if matches!(
-            event,
-            Event::Resize(..) | Event::FocusGained | Event::FocusLost
-        ) {
-            self.ready.push_back(event);
-            return;
+        // of a paste. They neither belong to it nor keep it open.
+        match event {
+            Event::Resize(..) | Event::FocusGained | Event::FocusLost => {
+                self.ready.push_back(event);
+                return;
+            }
+            // May also be decoded from the pasted text, which must not click.
+            Event::Mouse(_) if matches!(self.state, State::Pasting(_)) => return,
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) => {}
         }
         self.waiting_since = None;
         match &mut self.state {
@@ -92,9 +97,13 @@ impl LostPaste {
                 }
             }
             State::Pasting(text) => match event {
-                Event::Key(key) => push_key_text(text, key),
-                // Decoded from the pasted text, so it is no click.
-                Event::Mouse(_) => {}
+                Event::Key(key) => {
+                    push_key_text(text, key);
+                    if text.ends_with(CLOSING) {
+                        text.truncate(text.len() - CLOSING.len());
+                        self.pause();
+                    }
+                }
                 // A whole paste of its own: the lost one ended before it.
                 event => {
                     self.pause();
@@ -111,7 +120,7 @@ impl LostPaste {
         }
     }
 
-    /// Nothing followed in time: releases what was held back.
+    /// Nothing more belongs together: releases what was held back.
     pub(super) fn pause(&mut self) {
         self.waiting_since = None;
         match std::mem::take(&mut self.state) {

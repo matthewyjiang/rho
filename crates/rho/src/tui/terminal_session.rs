@@ -108,7 +108,7 @@ impl TerminalSession {
 
     fn stop_events(&mut self) {
         if let Some(events) = self.events.take() {
-            self.read_ahead.extend(events.into_unread());
+            self.read_ahead = events.into_read_ahead();
         }
     }
 

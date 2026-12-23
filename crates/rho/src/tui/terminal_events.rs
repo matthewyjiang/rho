@@ -65,17 +65,8 @@ impl TerminalEvents {
         }
     }
 
-    /// Stops reading and returns the input it holds but has not handed out.
-    pub(super) fn into_unread(self) -> VecDeque<io::Result<Event>> {
-        #[cfg(not(windows))]
-        {
-            let mut lost_paste = self.lost_paste;
-            lost_paste.pause();
-            std::iter::from_fn(|| lost_paste.pop().map(Ok))
-                .chain(self.read_ahead)
-                .collect()
-        }
-        #[cfg(windows)]
+    /// Stops reading and returns what is left of the input it began with.
+    pub(super) fn into_read_ahead(self) -> VecDeque<io::Result<Event>> {
         self.read_ahead
     }
 

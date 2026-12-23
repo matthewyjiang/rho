@@ -3,6 +3,15 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
+fn mouse_move() -> Event {
+    Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Moved,
+        column: 1,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
 /// What the terminal reports, or `Pause` for nothing until the deadline.
 enum Input {
     Event(Event),
@@ -55,12 +64,6 @@ fn run(input: impl Iterator<Item = Input>) -> Vec<Event> {
 // Owner: terminal input decoding; the PTY scenario covers the raw bytes.
 #[test]
 fn keys_after_a_lost_opening_become_one_paste() {
-    let click = Event::Mouse(MouseEvent {
-        kind: MouseEventKind::Moved,
-        column: 1,
-        row: 1,
-        modifiers: KeyModifiers::NONE,
-    });
     let pasted = esc()
         .chain(keys("[200~a"))
         .chain(events([
@@ -74,7 +77,7 @@ fn keys_after_a_lost_opening_become_one_paste() {
             key(KeyCode::Char(' '), KeyModifiers::CONTROL),
             key(KeyCode::Char('7'), KeyModifiers::CONTROL),
             plain(KeyCode::Up),
-            click,
+            mouse_move(),
             Event::Resize(80, 24),
             plain(KeyCode::Char('é')),
         ]))
@@ -92,11 +95,12 @@ fn keys_after_a_lost_opening_become_one_paste() {
     );
 }
 
-// Covers: typed text that resembles the opening is not taken for a paste, and
-// no key held back while comparing is lost or reordered.
+// Covers: typed text that resembles the opening is not taken for a paste, no
+// key held back while comparing is lost or reordered, and input after the end
+// of a lost paste is not part of it.
 // Owner: terminal input decoding
 #[test]
-fn other_input_passes_unchanged() {
+fn input_around_a_lost_paste_passes_unchanged() {
     let esc_then = |text: &str| [vec![plain(KeyCode::Esc)], typed_out(text)].concat();
     let cases: Vec<(&str, Vec<Input>, Vec<Event>)> = vec![
         (
@@ -134,6 +138,19 @@ fn other_input_passes_unchanged() {
             vec![plain(KeyCode::Esc), Event::Paste("a\rb".into())],
         ),
         (
+            "closing split from its ESC ends the paste",
+            esc()
+                .chain(keys("[200~a"))
+                .chain(esc())
+                .chain(keys("[201~y"))
+                .collect(),
+            vec![
+                plain(KeyCode::Esc),
+                Event::Paste("a".into()),
+                plain(KeyCode::Char('y')),
+            ],
+        ),
+        (
             "ordinary paste after a lost one",
             esc()
                 .chain(keys("[200~a"))
@@ -151,8 +168,9 @@ fn other_input_passes_unchanged() {
     }
 }
 
-// Covers: a busy app does not cut a paste in two. Only time spent listening
-// counts as a pause, and it runs on when another task interrupts the wait.
+// Covers: a busy app does not cut a paste in two, and a moving mouse does not
+// keep it open. Only time spent listening counts as a pause, and it runs on
+// when another task or an event outside the paste interrupts the wait.
 // Owner: terminal input decoding
 #[test]
 fn a_pause_is_counted_from_when_someone_listens() {
@@ -166,6 +184,8 @@ fn a_pause_is_counted_from_when_someone_listens() {
     let deadline = lost.deadline(listening);
 
     assert_eq!(deadline, Some(listening + PASTE_GAP));
+    assert_eq!(lost.deadline(listening + PASTE_GAP / 2), deadline);
+    lost.push(mouse_move());
     assert_eq!(lost.deadline(listening + PASTE_GAP / 2), deadline);
     lost.push(plain(KeyCode::Char('a')));
     let later = listening + PASTE_GAP / 2;
