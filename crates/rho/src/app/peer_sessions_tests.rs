@@ -10,8 +10,10 @@ use rho_protocol::{
 use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt};
 use crate::{
     app::{
-        boundary_results::BoundaryResults, boundary_sources::Reserved, mesh::addressed::here,
-        starter_report::ReportKind,
+        boundary_results::BoundaryResults,
+        boundary_sources::Reserved,
+        mesh::addressed::here,
+        starter_report::{Report, ReportKind},
     },
     display_transcript::{DisplayRow, DisplayTranscript},
 };
@@ -549,5 +551,72 @@ fn a_turn_hears_from_the_sessions_whose_notices_it_was_offered_or_delivered() {
             (expected, false),
             "{name}"
         );
+    }
+}
+
+// Covers: every report of a session waits beside the others and its later
+// news, in order, when a turn that took some puts them back too, and one
+// told again, as by a starter's load that races the turn's end, waits once.
+// A miss drops a report that a newer notice of its session arrived after,
+// or tells one twice.
+// Owner: started-session notices.
+#[test]
+fn a_report_waits_beside_its_sessions_later_news() {
+    #[derive(Clone, Copy, Debug)]
+    enum Told {
+        /// Tells the report that says this.
+        Report(&'static str),
+        /// Tells a plain end of a later turn, which answered this.
+        End(&'static str),
+        Take,
+        Restore,
+    }
+    use Told::{End, Report as Reports, Restore, Take};
+    let cases: [(&[Told], &[&str]); 5] = [
+        (&[Reports("one"), Reports("two")], &["one", "two"]),
+        (&[Reports("one"), Reports("one")], &["one"]),
+        (&[End("ended"), Reports("one")], &["one"]),
+        (
+            &[Reports("one"), Take, Reports("two"), Restore],
+            &["one", "two"],
+        ),
+        (
+            &[Reports("one"), Take, Reports("one"), End("ended"), Restore],
+            &["one", "ended"],
+        ),
+    ];
+    for (steps, expected) in cases {
+        let inbox = PeerInbox::default();
+        let made = ["one", "two"].map(|text| {
+            Report::new(
+                ReportKind::NeedsDecision,
+                text.to_owned(),
+                AnswerStop::EndTurn,
+            )
+        });
+        let mut taken = PeerBatch::default();
+        for step in steps {
+            let receipt = Receipt::new(|| {});
+            match step {
+                Reports(text) => {
+                    let report = made.iter().find(|report| report.text == *text).unwrap();
+                    inbox.tell_report(here("a"), /*name*/ None, report.clone(), receipt);
+                }
+                End(answer) => {
+                    let end = PeerTurnEnd::Answered {
+                        answer: (*answer).to_owned(),
+                        stop: AnswerStop::EndTurn,
+                        report: None,
+                    };
+                    inbox.tell_ended(here("a"), /*name*/ None, end, receipt);
+                }
+                Take => taken = inbox.take(),
+                Restore => inbox.restore(&taken),
+            }
+        }
+
+        let batch = inbox.take();
+        let waiting: Vec<_> = batch.notices.iter().filter_map(PeerNotice::text).collect();
+        assert_eq!(waiting, expected, "{steps:?}");
     }
 }

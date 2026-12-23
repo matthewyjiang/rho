@@ -30,7 +30,7 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        mesh::addressed::{here, Addressed},
+        mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
         pull_requests::ScriptedForge,
         session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
@@ -1000,7 +1000,7 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
             .unwrap();
         let starter = Addressed::Here(record.subject.session().unwrap().clone());
         sessions.jobs.owe_starter(&child_job, &turn_id, &starter);
-        let notice = StarterNotice::Owed { report: None };
+        let notice = StarterNotice::Owed;
         sessions
             .jobs
             .end_turn(
@@ -1028,183 +1028,200 @@ async fn a_reopening_prompt_starts_its_turn_before_the_daemons_delivery() {
     }
 }
 
-/// What [`super::PeerWake::ended`] told, comparably.
-#[derive(Debug, PartialEq, Eq)]
-enum Told {
-    Now(PeerTurnEnd),
-    Later(Option<ReportKind>),
-    Nothing,
+/// A report as the starter reads it: its kind, text, and why the model
+/// stopped there.
+type Said = (ReportKind, &'static str, wire::AnswerStop);
+
+/// What happens in a turn of a session, ahead of its end.
+#[derive(Clone, Copy)]
+enum Does {
+    Marks(ReportKind),
+    /// The model ends on this message; the turn may go on.
+    Replies(&'static str),
 }
 
-/// One turn of a session: what it marked, then how it ended.
-struct Turn {
-    mark: Option<ReportKind>,
-    end: TurnEnd,
-    outcome: Option<wire::TurnOutcome>,
-}
-
-fn answered_turn(mark: Option<ReportKind>, stop: wire::AnswerStop) -> Turn {
-    Turn {
-        mark,
-        end: TurnEnd::Completed,
-        outcome: Some(wire::TurnOutcome::Answered {
-            text: "merged both".into(),
-            stop,
-        }),
-    }
-}
-
-fn ended_as(end: TurnEnd, mark: Option<ReportKind>) -> Turn {
-    Turn {
-        mark,
-        end,
-        outcome: None,
-    }
+/// How a turn's answer ends.
+fn answers(text: &str, stop: wire::AnswerStop) -> (TurnEnd, Option<wire::TurnOutcome>) {
+    let text = text.to_owned();
+    let answered = wire::TurnOutcome::Answered { text, stop };
+    (TurnEnd::Completed, Some(answered))
 }
 
 // Covers: what each turn tells the session that started its session, and
 // what it does to the word the session owes it on its job. A turn of a
-// session that reports to its starter tells the report it marked when it
-// answered, cut off or not, which delivers what it owes, and nothing when
-// it answered without one, which leaves it owing with that answer for the
-// safety net, unless it reported since it was last prompted, a mark on a
-// turn that did not answer delivering no report; any other end tells as it
-// is, marked or not, and stops what it owes. A session that does not
-// report tells every end and owes no word. A miss wakes the starter for
-// progress, never for a failure, warns it of a session that already
-// reported, or loses the safety net across a restart.
+// session that reports to its starter tells each report it made, in order,
+// with the message the model wrote as that report, though the turn went on
+// and ended with another, or failed; a report delivers what the session
+// owes. An answer without one tells nothing, and leaves it owing with that
+// answer for the safety net, unless it reported since it was last prompted.
+// A report marked but never written tells nothing. Any end but an answer
+// tells as it is, and stops what it owes. A session that does not report
+// tells every end and owes no word. A miss tells the starter a later
+// message as the report, wakes it for progress, never for a failure, or
+// warns it of a session that already reported.
 // Owner: daemon wake for started sessions (the reporting-turn rule).
 #[test]
-fn a_turn_tells_its_starter_its_report_or_any_end_but_a_silent_answer() {
+fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
     use wire::AnswerStop::{EndTurn, MaxTokens};
+    use Does::{Marks, Replies};
     use ReportKind::{Blocked, Done, NeedsDecision};
-    let reported = |kind, stop| {
-        Told::Now(PeerTurnEnd::Answered {
-            answer: "merged both".into(),
-            stop,
-            report: Some(kind),
+    let failed = || (TurnEnd::Failed("provider down".into()), None);
+    let failure = || {
+        Some(PeerTurnEnd::Failed {
+            error: "provider down".into(),
         })
     };
-    let failed = || TurnEnd::Failed("provider down".into());
-    let reports = true;
-    // The session reports, its turns, what the last told, and what it did
-    // to the word the session owes.
-    let cases = vec![
+    let ended = |end| (end, None);
+    let unreported = || WordChange::Answered {
+        answer: "merged".into(),
+    };
+    // Whether the session reports, and owes its starter word; what its turn
+    // does and how it ends; then the reports and the end it tells, and what
+    // it does to the word.
+    type Case = (
+        &'static str,
+        (bool, bool),
+        &'static [Does],
+        (TurnEnd, Option<wire::TurnOutcome>),
+        (&'static [Said], Option<PeerTurnEnd>, WordChange),
+    );
+    let (owes, owes_nothing, no_reports) = ((true, true), (true, false), (false, false));
+    let cases: Vec<Case> = vec![
         (
-            reports,
-            vec![answered_turn(Some(Done), EndTurn)],
-            reported(Done, EndTurn),
-            WordChange::Reported,
+            "a report",
+            owes,
+            &[Marks(Done)],
+            answers("merged", EndTurn),
+            (&[(Done, "merged", EndTurn)], None, WordChange::Reported),
         ),
         (
-            reports,
-            vec![answered_turn(Some(NeedsDecision), EndTurn)],
-            reported(NeedsDecision, EndTurn),
-            WordChange::Reported,
+            "a report cut off, its text taken before the run said so",
+            owes,
+            &[Marks(Blocked), Replies("no acc")],
+            answers("no acc", MaxTokens),
+            (
+                &[(Blocked, "no acc", MaxTokens)],
+                None,
+                WordChange::Reported,
+            ),
         ),
         (
-            reports,
-            vec![answered_turn(Some(Blocked), MaxTokens)],
-            reported(Blocked, MaxTokens),
-            WordChange::Reported,
+            "a report, then the turn went on",
+            owes,
+            &[Marks(NeedsDecision), Replies("which?")],
+            answers("merged", EndTurn),
+            (
+                &[(NeedsDecision, "which?", EndTurn)],
+                None,
+                WordChange::Reported,
+            ),
         ),
         (
-            reports,
-            vec![answered_turn(None, EndTurn)],
-            Told::Nothing,
-            WordChange::Answered {
-                answer: "merged both".into(),
-            },
+            "two reports in one turn",
+            owes,
+            &[Marks(NeedsDecision), Replies("which?"), Marks(Done)],
+            answers("merged", EndTurn),
+            (
+                &[
+                    (NeedsDecision, "which?", EndTurn),
+                    (Done, "merged", EndTurn),
+                ],
+                None,
+                WordChange::Reported,
+            ),
         ),
         (
-            reports,
-            vec![
-                answered_turn(Some(Done), EndTurn),
-                answered_turn(None, EndTurn),
-            ],
-            Told::Nothing,
-            WordChange::Keep,
+            "a report, then a failure",
+            owes,
+            &[Marks(Done), Replies("merged")],
+            failed(),
+            (
+                &[(Done, "merged", EndTurn)],
+                failure(),
+                WordChange::Reported,
+            ),
         ),
         (
-            reports,
-            vec![ended_as(failed(), None)],
-            Told::Now(PeerTurnEnd::Failed {
-                error: "provider down".into(),
-            }),
-            WordChange::Told,
+            "a report never written",
+            owes,
+            &[Marks(Done), Replies(" ")],
+            ended(TurnEnd::Cancelled),
+            (&[], Some(PeerTurnEnd::Cancelled), WordChange::Told),
         ),
         (
-            reports,
-            vec![ended_as(TurnEnd::Cancelled, Some(Done))],
-            Told::Now(PeerTurnEnd::Cancelled),
-            WordChange::Told,
+            "an answer without one",
+            owes,
+            &[Replies("merging")],
+            answers("merged", EndTurn),
+            (&[], None, unreported()),
         ),
         (
-            reports,
-            vec![
-                ended_as(TurnEnd::Cancelled, Some(Done)),
-                answered_turn(None, EndTurn),
-            ],
-            Told::Nothing,
-            WordChange::Answered {
-                answer: "merged both".into(),
-            },
+            "an answer after it reported",
+            owes_nothing,
+            &[],
+            answers("merged", EndTurn),
+            (&[], None, WordChange::Keep),
         ),
         (
-            reports,
-            vec![ended_as(TurnEnd::Interrupted, None)],
-            Told::Now(PeerTurnEnd::Interrupted),
-            WordChange::Told,
+            "a failure",
+            owes,
+            &[],
+            failed(),
+            (&[], failure(), WordChange::Told),
         ),
         (
-            !reports,
-            vec![answered_turn(None, EndTurn)],
-            Told::Now(PeerTurnEnd::Answered {
-                answer: "merged both".into(),
-                stop: EndTurn,
-                report: None,
-            }),
-            WordChange::Keep,
+            "a daemon's end",
+            owes,
+            &[],
+            ended(TurnEnd::Interrupted),
+            (&[], Some(PeerTurnEnd::Interrupted), WordChange::Told),
+        ),
+        (
+            "a session that does not report",
+            no_reports,
+            &[],
+            answers("merged", EndTurn),
+            (
+                &[],
+                Some(PeerTurnEnd::Answered {
+                    answer: "merged".into(),
+                    stop: EndTurn,
+                    report: None,
+                }),
+                WordChange::Keep,
+            ),
         ),
     ];
 
-    for (reporting, turns, told, change) in cases {
-        let name = format!("{told:?}");
+    for (name, (reporting, owing), does, (end, outcome), expected) in cases {
         let starter_id = Addressed::Here(rho_sdk::SessionId::new());
         let report = reporting.then(|| StarterReport::to(starter_id.clone()));
         let wake = super::PeerWake::new(&rho_sdk::SessionId::new(), None, report.clone());
-        let starter = PeerInbox::default();
-        // Its starter's prompt owes the word; each turn starting resets it
-        // to working until a report delivers it (see `jobs`).
-        let mut word = reporting.then(|| OwedWord {
+        let word = owing.then(|| OwedWord {
             starter: starter_id.clone(),
             word: Word::Working,
         });
-        let mut last = None;
-        for turn in turns {
-            // Every turn of a reporting session owes its starter.
-            *wake.owed() = Some(super::Owed {
-                notice: starter.expect(here("child")),
-                starter: starter_id.clone(),
-                session: std::sync::Weak::new(),
-            });
-            if let (Some(report), Some(kind)) = (&report, turn.mark) {
-                report.mark(kind);
+        // Left by a turn that ended without its text, which no later turn's
+        // answer is.
+        if let Some(report) = &report {
+            report.mark(Blocked);
+            wake.ended(&TurnEnd::Cancelled, None, word.as_ref());
+        }
+        for does in does {
+            match (&report, does) {
+                (Some(report), Marks(kind)) => report.mark(*kind),
+                (Some(report), Replies(text)) => report.replied(text),
+                (None, _) => {}
             }
-            let (told, changed) = wake.ended(&turn.end, turn.outcome.as_ref(), word.as_ref());
-            if changed == WordChange::Reported {
-                word = None;
-            }
-            last = Some((
-                match told {
-                    super::TurnTells::Tell(_, end) => Told::Now(end),
-                    super::TurnTells::Untold { report } => Told::Later(report),
-                    super::TurnTells::Silent => Told::Nothing,
-                },
-                changed,
-            ));
         }
 
-        assert_eq!(last, Some((told, change)), "{name}");
+        let told = wake.ended(&end, outcome.as_ref(), word.as_ref());
+
+        let said: Vec<_> = told
+            .reports
+            .iter()
+            .map(|report| (report.kind, report.text.as_str(), report.stop))
+            .collect();
+        assert_eq!((&said[..], told.end, told.word), expected, "{name}");
     }
 }

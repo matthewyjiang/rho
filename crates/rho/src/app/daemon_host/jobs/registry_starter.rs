@@ -1,7 +1,8 @@
 //! What a session job's turns owe the session that started them: whether
-//! a turn owes its starter the notice of its end, what it reported, what a
-//! session that reports to its starter owes it between turns, and the ends
-//! and stops no starter took yet (see `sessions/peer_wake.rs`).
+//! a turn owes its starter the notice of its end, what a session that
+//! reports to its starter owes it between turns, and the ends and stops no
+//! starter took yet (see `sessions/peer_wake.rs`). The reports it made are
+//! kept beside them (see `registry_reports.rs`).
 //!
 //! Notices live in the starter's memory until its turn takes them, so the
 //! record keeps what was told until the notice is delivered
@@ -12,9 +13,9 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop};
+use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
 
-use super::{persist, JobRegistry};
+use super::{persist, reports, JobRegistry};
 use crate::app::daemon_host::jobs::{
     JobId, JobRecord, JobState, JobStore, JobSubject, TurnEnd, TurnRecord,
 };
@@ -92,6 +93,8 @@ pub(in crate::app::daemon_host) enum Delivered {
     },
     /// The notice that the session stopped without a report.
     Stopped { starter: Addressed },
+    /// The notice of the report it names.
+    Report(ReportId),
 }
 
 /// A session that stopped without a report, its starter to be told (see
@@ -328,6 +331,7 @@ impl JobRegistry {
                 }
                 stopped
             }
+            Delivered::Report(id) => reports::delivered(record, id),
         };
         if changed {
             persist(&self.store, record);
@@ -472,13 +476,12 @@ fn remote_ends(id: &JobId, record: &JobRecord) -> Vec<(rho_protocol::SessionAddr
 /// started it, as [`JobRegistry::end_turn`] records with the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum StarterNotice {
-    /// Nothing: the turn tells nothing of itself.
+    /// Nothing: the turn tells nothing of itself but the reports it made,
+    /// which are kept apart (see `registry_reports.rs`).
     Nothing,
-    /// The notice of its end, if the turn owes one, with what it reported,
-    /// kept until the notice is delivered.
-    Owed {
-        report: Option<crate::app::starter_report::ReportKind>,
-    },
+    /// The notice of its end, if the turn owes one, kept until the notice
+    /// is delivered.
+    Owed,
 }
 
 impl StarterNotice {
@@ -486,7 +489,7 @@ impl StarterNotice {
     pub(super) fn record(self, turn: &mut TurnRecord) {
         match self {
             Self::Nothing => turn.starter = None,
-            Self::Owed { report } => turn.report = report,
+            Self::Owed => {}
         }
     }
 }
@@ -602,7 +605,8 @@ pub(in crate::app::daemon_host) struct UntoldEnd {
     pub(in crate::app::daemon_host) title: Option<String>,
     pub(in crate::app::daemon_host) end: TurnEnd,
     pub(in crate::app::daemon_host) outcome: Option<rho_protocol::TurnOutcome>,
-    /// What the turn reported, for a session that reports to its starter.
+    /// What the turn's answer reported, in a record a rho before 3.32 wrote
+    /// (see [`TurnRecord::report`]).
     pub(in crate::app::daemon_host) report: Option<crate::app::starter_report::ReportKind>,
     /// What the open question its session asked without waiting asks, if
     /// one still waits, for a starter, which holds it. A turn a daemon's end

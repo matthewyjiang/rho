@@ -81,7 +81,10 @@ enum Mode {
     /// `$NOTIFIED_SESSION` stands for the first session a session
     /// notification input names, and `$NOTIFIED_REQUEST` for the first
     /// input request it names, a number, so a step can act on a session it
-    /// could not know when the script was written.
+    /// could not know when the script was written. A step's
+    /// `{"hold_reply": path}` is no call: the step's reply, once its calls
+    /// ran, makes the file `path.held`, then waits for a file at `path`, so
+    /// a test can act while the model writes.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background
@@ -204,6 +207,7 @@ impl AutomationFixtureProvider {
                         (_, Some(steps)) => match steps.get(inputs.len() - 1) {
                             Some(serde_json::Value::Array(calls)) if !calls.is_empty() => {
                                 let mut calls = calls.clone();
+                                calls.retain(|call| held_reply(call).is_none());
                                 calls.iter_mut().for_each(|call| fill_notified(call, text));
                                 completed_tool_calls(calls)
                             }
@@ -212,7 +216,16 @@ impl AutomationFixtureProvider {
                         (Err(_), None) => completed(fixed_response()),
                     }
                 }
-                Mode::ToolCall => completed(last_tool_result(&request)?),
+                Mode::ToolCall => {
+                    let inputs: Vec<&str> =
+                        request.messages.iter().filter_map(input_text).collect();
+                    let step = script(&inputs)
+                        .and_then(|steps| steps.get(inputs.len() - 1)?.as_array().cloned());
+                    if let Some(path) = step.iter().flatten().find_map(held_reply) {
+                        hold_until(path).await?;
+                    }
+                    completed(last_tool_result(&request)?)
+                }
                 Mode::ProcessThenDelay | Mode::ProcessThenReply if turn == 0 => {
                     completed_tool_call(
                         "fixture-process",
@@ -340,6 +353,27 @@ fn script(inputs: &[&str]) -> Option<Vec<serde_json::Value>> {
         serde_json::Value::Array(steps) => Some(steps.clone()),
         _ => panic!("a tool-call fixture script must be an array of steps"),
     }
+}
+
+/// The file a script step's reply waits for, if `entry` of the step says so
+/// (see [`Mode::ToolCall`]).
+fn held_reply(entry: &serde_json::Value) -> Option<&str> {
+    entry.get("hold_reply")?.as_str()
+}
+
+/// Makes the file `path.held`, then waits for a file at `path`.
+async fn hold_until(path: &str) -> Result<(), ProviderError> {
+    std::fs::write(format!("{path}.held"), "").map_err(|error| {
+        ProviderError::new(
+            ProviderErrorKind::Other,
+            format!("could not hold a fixture reply at {path}: {error}"),
+            Retryability::Permanent,
+        )
+    })?;
+    while !std::path::Path::new(path).exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
 }
 
 /// Replaces the placeholders of [`Mode::ToolCall`]'s scripts in `value`

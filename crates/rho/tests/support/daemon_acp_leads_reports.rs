@@ -6,9 +6,10 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttach, SessionNewQueried},
+    methods::{SessionAttach, SessionNewQueried, SessionSteer},
     AgentRuntime, Ask, Client, InputAnswer, InputAsker, JobState, PermissionMode, PromptedBy,
     SessionAttachParams, SessionChange, SessionEvent, SessionId, SessionNewParams, SessionNewQuery,
+    SessionSteerParams,
 };
 use serde_json::{json, Value};
 
@@ -169,6 +170,68 @@ async fn a_claude_workers_report_wakes_its_claude_lead_once() {
             true,
             (JobState::Completed, Some(PromptedBy::Agent)),
             2,
+        ),
+        "{}",
+        stage.log()
+    );
+}
+
+// Covers: a steer that reaches a worker on Claude Code once it wrote its
+// report is taken in the same turn, after the report, and the lead reads
+// the report, not what the worker said of the steer. A miss tells the lead
+// that answer as the report.
+// Owner: daemon wake for started sessions, on an external runtime (what a
+// report says).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steer_does_not_replace_a_claude_workers_report() {
+    let stage = Stage::new();
+    let client = stage.sandbox.start_daemon("tool-call").await;
+    let folder = stage.folder("worker-work");
+    let lead = stage.open_lead(&client).await;
+    let supervised = SessionChange::StartedSessionPermissionMode {
+        mode: Some(PermissionMode::Supervised),
+    };
+    configure(&client, &lead, supervised).await.unwrap();
+    stage.script(1, vec![start("pr-worker", &folder), end()]);
+    prompt(&client, &lead, "Run the goal.", &stage.environment).await;
+    let started = stage.started(&client, &lead, &stage.sandbox.workspace);
+    let worker = started.await.remove(0);
+    let bash = json!({"toolCallId": "toolu_bash", "title": "touch go", "kind": "execute",
+        "rawInput": {"command": "touch go"}});
+    // Holds the turn open past the report until the person approves.
+    let approve = json!({"step": "permission", "title": "touch go", "call": bash});
+    let prompts = vec![
+        vec![report_done(), say("the change is ready"), approve, end()],
+        vec![say("noted the steer"), end()],
+    ];
+    stage.script_prompts_in(&folder, 1, prompts);
+    let (mut follower, _) = Follower::attach(&stage.sandbox, &worker, Vec::new(), None).await;
+    let approval = next_input(&mut follower).await;
+    let steer = SessionSteerParams {
+        session: worker.clone(),
+        text: "Mind the docs.".to_owned(),
+    };
+    client.request::<SessionSteer>(&steer).await.unwrap();
+    stage.script(2, vec![end()]);
+    answer(&client, &worker, &approval, InputAnswer::AllowOnce).await;
+
+    let heard = stage.prompt_of(&stage.sandbox.workspace, 2).await;
+    settled_job(&stage.sandbox, &client, &worker).await;
+    let journal = stage.file_in(&folder, 1, "jsonl");
+    let prompted = journaled(&journal, "session/prompt", Part::Param("prompt")).len();
+
+    assert_eq!(
+        (
+            told(&heard),
+            heard.contains("the change is ready"),
+            heard.contains("noted the steer"),
+            (prompted, stage.turns(&folder)),
+        ),
+        (
+            vec![(worker.to_string(), REPORTED.to_owned())],
+            true,
+            false,
+            (2, 1),
         ),
         "{}",
         stage.log()

@@ -180,7 +180,8 @@ impl SessionRuntime {
             stored.as_ref(),
             self.storage.persistence(),
             &mut self.held_notices,
-        )?;
+        )?
+        .ends_on(self.build.host.starter_report.clone());
         let displays = delegation.offered_displays();
         // Children outlive a cancelled, failed, or step-limited prompt, as they
         // do across TUI turns: T3 Code cancels the open prompt to send each

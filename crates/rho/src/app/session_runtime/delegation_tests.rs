@@ -15,6 +15,7 @@ use crate::{
         mesh::addressed::{here, Addressed},
         peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
+        starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
     subagent::{RunState, RunStatus},
@@ -568,6 +569,56 @@ async fn a_started_sessions_notice_is_heard_once_offered() {
     let _ = fixture.run.outcome().await;
 
     assert!(heard, "the offered notice's session was not heard from");
+}
+
+// Covers: a turn that wrote its session's report to its starter ends on it,
+// though a result arrived meanwhile, which waits for the session's next
+// turn; a turn that wrote none goes on with the result. A miss keeps the
+// starter waiting while its session works on the news.
+// Owner: session runtime delegation (natural completion).
+#[tokio::test]
+async fn a_turn_ends_on_the_report_it_wrote() {
+    let mut seen = Vec::new();
+    for reports in [false, true] {
+        let mut fixture = Fixture::build(
+            Child::Absent,
+            BackgroundWait::HostTurns,
+            ProcessManager::new(ProcessLimits::default()),
+            WorkflowRunTracker::new(),
+            /*pull_requests*/ None,
+        )
+        .await;
+        let report = StarterReport::to(here("starter"));
+        fixture.host = fixture.host.ends_on(Some(report.clone()));
+        let request = fixture.final_boundary().await;
+        if reports {
+            report.mark(ReportKind::NeedsDecision);
+            report.replied("initial answer");
+        }
+        let peers = fixture.peers.clone();
+        peers.expect_for_tests("started").tell_ended(
+            /*title*/ None,
+            PeerTurnEnd::Cancelled,
+            Receipt::new(|| {}),
+        );
+        let (host, run) = (&mut fixture.host, &mut fixture.run);
+        tokio::join!(host.respond(request), async {
+            // The run takes the answer to its boundary as it is polled.
+            run.next_event().await;
+        });
+        let (answer, applied) = fixture.finish_run().await;
+        seen.push((reports, answer, !applied.is_empty(), peers.has_notices()));
+    }
+
+    // (reported, the turn's answer, whether the turn took the news, whether
+    // the news still waits)
+    assert_eq!(
+        seen,
+        vec![
+            (false, "result incorporated".to_owned(), true, false),
+            (true, "initial answer".to_owned(), false, true),
+        ]
+    );
 }
 
 // Covers: started sessions' notices a boundary reserved and then put back

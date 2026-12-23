@@ -330,7 +330,7 @@ enum Said {
 }
 
 impl Said {
-    /// What a turn that ended as `close` says, having marked `report`,
+    /// What a turn that ended as `close` says, `report` the last it made,
     /// told the session's starter, at `at` (unix seconds).
     fn of(close: &TurnClose<'_>, report: Option<ReportKind>, at: u64) -> Self {
         if !close.began {
@@ -384,7 +384,7 @@ pub(super) fn turn_ended(
         .and_then(PullRequestInbox::take_merge_told);
     let said = marked
         .report
-        .map(|report| Said::of(close, report.marked(), unix_ms() / 1000));
+        .map(|report| Said::of(close, report.last(), unix_ms() / 1000));
     let over = match said {
         Some(_) => WorkOver::Reported,
         None => WorkOver::Merged,
