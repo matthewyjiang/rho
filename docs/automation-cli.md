@@ -274,7 +274,10 @@ that starts from the remote fetches its default branch, and so does a `git
 fetch` of your own. A squash merge whose base changed nearby lines first
 needs git 2.38 or later to detect. Files git ignores, such as `.env` or
 `node_modules`, go with the worktree, and Rho doesn't look inside folders git
-ignores: a repository in one goes too. If you reopen a daemon session later,
+ignores: a repository in one goes too. So do commits that only the worktree's
+reflog names, such as ones you amended. A worktree on no branch goes once its
+changes are merged, and nothing keeps its own commits after a squash or rebase
+merge. If you reopen a daemon session later,
 the daemon restores its worktree on the branch. A worktree no session owns
 doesn't come back.
 

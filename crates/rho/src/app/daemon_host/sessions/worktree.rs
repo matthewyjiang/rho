@@ -439,8 +439,7 @@ impl Sessions {
                 false => Some(surveyed),
             };
             let Some(report) = report else { continue };
-            // Also one some of whose files could not be deleted.
-            if again && !report.worktree.path.exists() {
+            if again && report.verdict.removes() {
                 removed.push(report.worktree.path.clone());
             }
             reports.push(report);
@@ -628,10 +627,10 @@ impl Sessions {
             %commit,
             "removed a merged worktree"
         );
-        match self.delete_or_sweep_later(deleted).await {
-            Ok(()) => WorktreeVerdict::Merged { base },
-            Err(left) => failed(format!("it is removed, but {left}")),
-        }
+        // Removed even when some of its files are left, which is logged: every
+        // other verdict says that the worktree is kept.
+        let _ = self.delete_or_sweep_later(deleted).await;
+        WorktreeVerdict::Merged { base }
     }
 
     /// What `check` finds, `None` once the daemon stops. The stop waits for a
