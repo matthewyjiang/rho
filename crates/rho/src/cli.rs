@@ -581,9 +581,9 @@ pub enum WorktreesCommand {
     /// remote's default branch, by a merge, rebase, or squash. Nothing uses it
     /// when no process works in it and its session, if it has one, is neither
     /// loaded nor running. One that holds another git repository, or has a
-    /// rebase, merge, or bisect under way, stays. The daemon does the same soon after it starts
-    /// and once a day, for worktrees unused for a day. Starts the daemon
-    /// when none is running.
+    /// rebase, merge, or bisect under way, stays. The daemon does the same
+    /// soon after it starts and once a day, for worktrees unused for a day.
+    /// Starts the daemon when none is running.
     Prune {
         /// List what would be removed, and why, without removing anything.
         #[arg(long)]

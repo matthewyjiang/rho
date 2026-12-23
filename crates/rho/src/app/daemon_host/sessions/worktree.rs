@@ -371,7 +371,9 @@ impl Sessions {
                 prune: Prune::Daily,
                 measure: false,
             };
-            self.prune_worktrees(pass).await;
+            if self.prune_worktrees(pass).await.is_err() {
+                return;
+            }
             self.sweep_deleted_worktrees().await;
             wait = WORKTREE_PRUNE_INTERVAL;
         }
@@ -384,11 +386,12 @@ impl Sessions {
     /// It surveys them all first, as many at once as [`Self`] has
     /// `worktrees.checks`, removing nothing. Those the survey would remove it
     /// then takes one at a time, each checked again from the start and
-    /// removed right after: what the survey found never removes one.
+    /// removed right after: what the survey found never removes one. A daemon
+    /// that stops during the survey removes none, and refuses the request.
     pub(in crate::app::daemon_host) async fn prune_worktrees(
         &self,
         pass: Pass,
-    ) -> Vec<WorktreeReport> {
+    ) -> Result<Vec<WorktreeReport>, RpcError> {
         let surveyed = join_all(self.worktree_targets().await.into_iter().map(
             |target| async move {
                 let checking = self.worktrees.checks.acquire().await;
@@ -405,6 +408,8 @@ impl Sessions {
             },
         ))
         .await;
+        // It may lack some.
+        self.refuse_when_stopping()?;
         let mut reports = Vec::with_capacity(surveyed.len());
         let mut removed: Vec<PathBuf> = Vec::new();
         for (target, surveyed) in surveyed.into_iter().flatten() {
@@ -422,12 +427,20 @@ impl Sessions {
                 true => {
                     // The stop waits for it, as for a delete.
                     let _unloading = self.unloading.read().await;
-                    self.check_target(&target, pass.prune, Act::Remove).await
+                    let checked = self.check_target(&target, pass.prune, Act::Remove).await;
+                    match self.stopping.is_cancelled() {
+                        true => checked.or(Some(WorktreeReport {
+                            verdict: failed(STOPPING),
+                            ..surveyed
+                        })),
+                        false => checked,
+                    }
                 }
                 false => Some(surveyed),
             };
             let Some(report) = report else { continue };
-            if again && report.verdict.removes() {
+            // Also one some of whose files could not be deleted.
+            if again && !report.worktree.path.exists() {
                 removed.push(report.worktree.path.clone());
             }
             reports.push(report);
@@ -442,7 +455,7 @@ impl Sessions {
             kept = reports.len() - removes,
             "pruned worktrees"
         );
-        reports
+        Ok(reports)
     }
 
     /// Every worktree a pass checks: the sessions', in the order of their
@@ -483,7 +496,7 @@ impl Sessions {
         match target {
             Target::Session { job, session } => {
                 let reopening = self.reopening.lock(session);
-                let _reopening = self.unless_stopping(reopening).await.ok()?;
+                let _reopening = self.unless_stopping(reopening).await?;
                 // Read under the lock: the session may have run since.
                 let record = self.jobs.get(job)?;
                 if !prune.checks(record.updated_at, unix_now()) {
@@ -493,7 +506,7 @@ impl Sessions {
             }
             Target::Unowned(unowned) => {
                 let checking = self.worktrees.unowned.lock(&unowned.worktree.path);
-                let _checking = self.unless_stopping(checking).await.ok()?;
+                let _checking = self.unless_stopping(checking).await?;
                 let report = self.prune_unowned(unowned, act).await?;
                 // The daemon's own pass skips what was used lately unreported.
                 match (&report.verdict, prune) {
@@ -576,9 +589,8 @@ impl Sessions {
         act: Act,
     ) -> WorktreeVerdict {
         let path = &worktree.path;
-        let checked = match self.unless_stopping(self.check_folder(path, job)).await {
-            Ok(checked) => checked,
-            Err(stopping) => return stopping,
+        let Some(checked) = self.unless_stopping(self.check_folder(path, job)).await else {
+            return failed(STOPPING);
         };
         let removable = self.unless_stopping(self.removable(worktree, job, &checked));
         let Removable {
@@ -586,7 +598,7 @@ impl Sessions {
             commit,
             folder,
             seen,
-        } = match removable.await.flatten() {
+        } = match removable.await.unwrap_or_else(|| Err(failed(STOPPING))) {
             Ok(removable) => removable,
             Err(kept) => return kept,
         };
@@ -616,21 +628,19 @@ impl Sessions {
             %commit,
             "removed a merged worktree"
         );
-        self.sweep_deleted(deleted).await;
-        WorktreeVerdict::Merged { base }
+        match self.delete_or_sweep_later(deleted).await {
+            Ok(()) => WorktreeVerdict::Merged { base },
+            Err(left) => failed(format!("it is removed, but {left}")),
+        }
     }
 
-    /// What `check` finds, or once the daemon stops, a verdict that keeps the
-    /// worktree. The stop waits for a prune, which has changed nothing while
-    /// it checks.
-    async fn unless_stopping<T>(
-        &self,
-        check: impl Future<Output = T>,
-    ) -> Result<T, WorktreeVerdict> {
+    /// What `check` finds, `None` once the daemon stops. The stop waits for a
+    /// prune, which has changed nothing while it checks.
+    async fn unless_stopping<T>(&self, check: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;
-            () = self.stopping.cancelled() => Err(failed("the daemon is stopping")),
-            found = check => Ok(found),
+            () = self.stopping.cancelled() => None,
+            found = check => Some(found),
         }
     }
 
@@ -718,6 +728,9 @@ pub(super) struct Removable<'a> {
     /// says.
     seen: &'a str,
 }
+
+/// Why a prune keeps the worktrees it did not get to.
+const STOPPING: &str = "the daemon is stopping";
 
 fn failed(error: impl ToString) -> WorktreeVerdict {
     WorktreeVerdict::Failed {

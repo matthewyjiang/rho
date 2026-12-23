@@ -239,20 +239,9 @@ impl Sessions {
         };
         drop(held);
         drop(unloading);
-        match self.delete_files(&deleted).await {
+        match self.delete_or_sweep_later(deleted).await {
             Ok(()) => WorktreeDeleteOutcome::Deleted,
-            // The daemon that starts next goes on.
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                WorktreeDeleteOutcome::Deleted
-            }
-            Err(error) => {
-                let error = format!(
-                    "it is deleted, but some of its files are left in {}: {error}",
-                    deleted.display()
-                );
-                self.sweep_later(deleted);
-                failed(error)
-            }
+            Err(left) => failed(format!("it is deleted, but {left}")),
         }
     }
 
@@ -440,18 +429,27 @@ impl Sessions {
     pub(super) async fn sweep_deleted_worktrees(&self) {
         let left_over = std::mem::take(&mut *self.left_over());
         for at in left_over {
-            self.sweep_deleted(at).await;
+            // Logged there, and tried again the next time.
+            let _ = self.delete_or_sweep_later(at).await;
         }
     }
 
-    /// Deletes the files of the deleted folder at `at`, or leaves them for
-    /// later when it can't.
-    pub(super) async fn sweep_deleted(&self, at: PathBuf) {
+    /// Deletes the files of the deleted folder at `at`. When some can't be,
+    /// it leaves them for [`Self::sweep_deleted_worktrees`] and says where
+    /// they are.
+    pub(super) async fn delete_or_sweep_later(&self, at: PathBuf) -> Result<(), String> {
         match self.delete_files(&at).await {
-            Ok(()) => tracing::info!(path = %at.display(), "deleted a deleted worktree's files"),
+            Ok(()) => {
+                tracing::info!(path = %at.display(), "deleted a deleted worktree's files");
+                Ok(())
+            }
+            // The daemon that starts next goes on.
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
             Err(error) => {
                 tracing::warn!(path = %at.display(), %error, "could not delete a deleted worktree's files");
+                let left = format!("some of its files are left in {}: {error}", at.display());
                 self.sweep_later(at);
+                Err(left)
             }
         }
     }

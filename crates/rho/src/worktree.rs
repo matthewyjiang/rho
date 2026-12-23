@@ -566,7 +566,7 @@ pub(crate) enum Checkout {
     Detached,
 }
 
-/// Adds `worktree` back where it was after [`remove`] removed it with
+/// Adds `worktree` back where it was after cleanup or a delete removed it with
 /// `commit` checked out, as `checkout` says, and makes `cwd`, the session's
 /// directory in it, when git does not track it. When git no longer has
 /// `commit`, as once a squash-merged branch is deleted and git collects

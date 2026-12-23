@@ -75,9 +75,10 @@ impl<K: Clone + Eq + Hash> Drop for KeyGuard<'_, K> {
         // The map's and this guard's are the only clones unless a request
         // waits on the lock, and clones are taken only under the map's lock,
         // held here. Removing a lock someone waits on would let the next
-        // request in beside that waiter. Requests never give up: the
-        // transport runs every request to its end. The sweeper aborted at
-        // the daemon's exit can leave one entry, which nothing reads then.
+        // request in beside that waiter. Requests give up only
+        // once the daemon stops: the transport runs every request to its end.
+        // One that does, or the sweeper aborted at the daemon's exit, can
+        // leave one entry, which nothing reads then.
         if Arc::strong_count(OwnedMutexGuard::mutex(&self.held)) == 2 {
             map.remove(&self.key);
         }

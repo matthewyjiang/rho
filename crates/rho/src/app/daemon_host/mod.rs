@@ -864,7 +864,7 @@ impl Service for DaemonHost {
             measure: measure && dry_run,
         };
         Ok(WorktreePruneResponse {
-            worktrees: self.sessions.prune_worktrees(pass).await,
+            worktrees: self.sessions.prune_worktrees(pass).await?,
         })
     }
 

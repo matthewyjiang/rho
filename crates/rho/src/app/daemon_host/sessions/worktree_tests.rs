@@ -241,7 +241,8 @@ async fn a_prune_removes_a_worktree_and_the_merged_one_added_from_it() {
             prune: Prune::Now,
             measure: false,
         })
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(
         outcomes(reports),
@@ -381,7 +382,7 @@ async fn a_prune_keeps_work_git_status_hides() {
                 prune,
                 measure: false,
             };
-            let reports = sessions.prune_worktrees(pass).await;
+            let reports = sessions.prune_worktrees(pass).await.unwrap();
             let after = [&owned, &unowned].map(|path| match path.exists() {
                 true if files(path) == before[usize::from(path == &unowned)] => "whole",
                 true => "changed",
@@ -455,7 +456,7 @@ async fn work_done_once_a_prune_checked_a_worktree_keeps_it() {
             prune: Prune::Now,
             measure: false,
         };
-        let reports = sessions.prune_worktrees(pass).await;
+        let reports = sessions.prune_worktrees(pass).await.unwrap();
 
         let edited = edited.lock().unwrap().take();
         found.push((
@@ -470,26 +471,37 @@ async fn work_done_once_a_prune_checked_a_worktree_keeps_it() {
     assert_eq!(found, wanted);
 }
 
-// Covers: a daemon asked to stop while a prune still checks a worktree keeps
-// it, rather than having the stop wait for the check.
+// Covers: a daemon asked to stop while a prune checks a worktree it is about
+// to remove keeps it and those after it, each still reported, rather than
+// having the stop wait for the checks.
 // Owner: daemon worktree cleanup (stopping).
 #[tokio::test]
-async fn a_stop_during_the_check_keeps_the_worktree() {
+async fn a_stop_during_a_prune_keeps_the_worktrees_left() {
     let home = TempDir::new().unwrap();
     let (repository, sessions) = repository_and_sessions(&home);
-    let path = session_worktree(&sessions, &repository, 1).await;
+    let paths = [
+        session_worktree(&sessions, &repository, 1).await,
+        session_worktree(&sessions, &repository, 2).await,
+    ];
     let stopping = sessions.stopping.clone();
+    // The survey checks each once first.
+    let checks = Mutex::new(0);
     *sessions.worktrees.at_delete_step.lock().unwrap() = Some(Box::new(move |step| {
         if step == Step::Identified {
-            stopping.cancel();
+            let mut checks = checks.lock().unwrap();
+            *checks += 1;
+            if *checks == 3 {
+                stopping.cancel();
+            }
         }
     }));
-    let targets = sessions.worktree_targets().await;
 
-    let report = sessions
-        .check_target(&targets[0], Prune::Now, Act::Remove)
-        .await;
+    let pass = Pass {
+        prune: Prune::Now,
+        measure: false,
+    };
+    let reports = sessions.prune_worktrees(pass).await.unwrap();
 
-    assert_eq!(kinds(&Vec::from_iter(report)), ["failed"]);
-    assert!(path.exists());
+    assert_eq!(kinds(&reports), ["failed", "failed"]);
+    assert!(paths.iter().all(|path| path.exists()));
 }
