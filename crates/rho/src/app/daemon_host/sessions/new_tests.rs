@@ -146,11 +146,14 @@ async fn admission_rechecks_the_mode_before_registering_a_follower() {
 
     let refused = Err(Some(wire::ErrorCode::SessionOpenFailed));
     let supervised = r#"{"permission_mode":"supervised"}"#;
-    for (record, cap, expected) in [
-        (supervised, None, refused),
-        ("{}", None, refused),
-        ("unreadable", None, refused),
-        (supervised, Some(ModeCap(Supervised)), Ok(())),
+    let explicit = Some(crate::permission::PermissionMode::Bypass);
+    for (record, asked, cap, expected) in [
+        (supervised, None, None, refused),
+        ("{}", None, None, refused),
+        ("unreadable", None, None, refused),
+        (supervised, None, Some(ModeCap(Supervised)), Ok(())),
+        (supervised, explicit, None, Ok(())),
+        ("unreadable", explicit, None, refused),
     ] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let sessions = new_sessions(&home);
@@ -164,7 +167,12 @@ async fn admission_rechecks_the_mode_before_registering_a_follower() {
         )
         .await;
         job.grant.scope.max_mode = cap;
-        opened.config.permission_mode = Supervised;
+        opened.config.permission_mode = crate::permission::PermissionMode::Bypass;
+        if asked.is_some() {
+            opened.local_starter = Some(super::super::choices::LocalStarter::Explicit(
+                lead.id.clone(),
+            ));
+        }
         let choice = wire::StartedSessionDefaults {
             permission_mode: Some(wire::PermissionMode::Bypass),
             ..Default::default()
@@ -175,9 +183,16 @@ async fn admission_rechecks_the_mode_before_registering_a_follower() {
             &opened.config,
             Some((&lead.id, choice)),
             NewModel::Chosen,
-            /*asked*/ None,
+            asked,
         )
         .await
+        .unwrap();
+        std::fs::write(
+            home.path().join("config.toml"),
+            r#"[behavior]
+permission_mode = "supervised"
+"#,
+        )
         .unwrap();
         lead.engine
             .try_lock()

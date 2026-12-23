@@ -119,13 +119,13 @@ impl Resolved {
     fn admit_mode(
         &self,
         opened: &wire::PermissionModeOptions,
-        configured: PermissionMode,
+        configured: anyhow::Result<PermissionMode>,
         cap: Option<ModeCap>,
     ) -> anyhow::Result<()> {
         let current = match &self.readable()?.permission_mode {
             Some(StartedMode::Known(mode)) => *mode,
             Some(StartedMode::Unknown(_)) => unreachable!("checked by readable"),
-            None => configured,
+            None => configured?,
         };
         // Predict exactly the mode hold_to_cap will allow, including a
         // runtime that offers only a stricter mode below the grant's cap.
@@ -252,8 +252,18 @@ impl Sessions {
         cap: Option<ModeCap>,
     ) -> Result<(), RpcError> {
         let local = Arc::clone(&session.choice);
-        let mode = session.feed.options().permission_mode;
-        let configured = session.config().permission_mode;
+        let inherited = if matches!(local.starter, Some(LocalStarter::New(_))) {
+            // Clearing a choice can expose a config edited during checkout.
+            let configured = self
+                .settings
+                .config_to_open()
+                .await
+                .map(|config| config.permission_mode)
+                .map_err(anyhow::Error::from);
+            Some((session.feed.options().permission_mode, configured))
+        } else {
+            None
+        };
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let projection = store_blocking("read child settings", move || {
             let mut projection = Projection::new(&sessions);
@@ -264,8 +274,10 @@ impl Sessions {
                 let parent = projection.parent(id)?.with_context(|| {
                     format!("starter {id} disappeared while opening the session")
                 })?;
-                if matches!(local.starter, Some(LocalStarter::New(_))) {
+                if let Some((mode, configured)) = inherited {
                     parent.admit_mode(&mode, configured, cap)?;
+                } else {
+                    parent.readable()?;
                 }
             }
             Ok(projection.loaded(&local))
