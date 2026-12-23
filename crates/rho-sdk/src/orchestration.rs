@@ -394,6 +394,9 @@ async fn execute_turn_loop(
                         if let CompactionLimit::BeforePendingCalls(end) = limit {
                             pending_compacted_end = Some(end);
                         }
+                        // As after an automatic compaction. Results go behind
+                        // the compacted prefix, so its end still holds.
+                        control.pending_outputs.drain_finished(&mut history);
                         core.advance_context(&history, &tool_specs);
                         continue;
                     }

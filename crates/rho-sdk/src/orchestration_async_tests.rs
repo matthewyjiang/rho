@@ -461,65 +461,96 @@ impl crate::Compactor for RefusedOnceCompactor {
 }
 
 // Covers: a job that finishes and a steer that arrives while the run waits to
-// retry its compaction are taken at once, and both reach the request that
-// follows the compaction.
+// retry its compaction are taken at once. The result reaches the request that
+// follows the compaction. So does the steer, unless that request is one the
+// step already started, as after an overflow: then it reaches the next.
 // Owner: sdk orchestration
 #[tokio::test(start_paused = true)]
 async fn a_compaction_retry_wait_keeps_the_job_and_the_steer_that_arrive() {
-    let gate = Arc::new(Notify::new());
-    let provider = ScriptedProvider::new(
-        identity(),
-        [async_call_turn("call-a", "slow"), text_turn("done")],
-    );
-    let session = Rho::builder()
-        .provider(provider.clone())
-        .compactor(RefusedOnceCompactor::default())
-        // The first request holds three messages, the second four.
-        .compaction_policy(crate::CompactionPolicy::after_messages(
-            NonZeroUsize::new(4).unwrap(),
-        ))
-        .tool(GatedAsyncTool {
-            name: "slow",
-            gate: Arc::clone(&gate),
-            exclusive: false,
-        })
-        .build()
-        .unwrap()
-        .session(SessionOptions::new().history(vec![
-            Message::user_text("old"),
-            Message::assistant_text("old answer"),
-        ]))
-        .await
-        .unwrap();
-    let mut run = session.start(UserInput::text("start")).await.unwrap();
+    let overflow = ScriptedTurn::failed(crate::ProviderError::new(
+        crate::ProviderErrorKind::ContextOverflow,
+        "too large",
+        crate::Retryability::Permanent,
+    ));
+    let cases = [
+        // The first request holds three messages, the second would hold four.
+        (
+            "automatic",
+            4,
+            vec![async_call_turn("call-a", "slow"), text_turn("done")],
+            /*compacted*/ 1,
+            /*steered*/ 1,
+        ),
+        (
+            "overflow recovery",
+            usize::MAX,
+            vec![
+                async_call_turn("call-a", "slow"),
+                overflow,
+                text_turn("done"),
+                text_turn("steered"),
+            ],
+            /*compacted*/ 2,
+            /*steered*/ 3,
+        ),
+    ];
+    for (case, compact_at, turns, compacted, steered) in cases {
+        let gate = Arc::new(Notify::new());
+        let provider = ScriptedProvider::new(identity(), turns);
+        let session = Rho::builder()
+            .provider(provider.clone())
+            .compactor(RefusedOnceCompactor::default())
+            .compaction_policy(crate::CompactionPolicy::after_messages(
+                NonZeroUsize::new(compact_at).unwrap(),
+            ))
+            .tool(GatedAsyncTool {
+                name: "slow",
+                gate: Arc::clone(&gate),
+                exclusive: false,
+            })
+            .build()
+            .unwrap()
+            .session(SessionOptions::new().history(vec![
+                Message::user_text("old ".repeat(100)),
+                Message::assistant_text("old answer"),
+            ]))
+            .await
+            .unwrap();
+        let mut run = session.start(UserInput::text("start")).await.unwrap();
 
-    while !matches!(
-        next_event(&mut run).await,
-        RunEvent::ProviderRetryScheduled { .. }
-    ) {}
-    let waiting_since = tokio::time::Instant::now();
-    run.steer(UserInput::text("nudge")).await.unwrap();
-    gate.notify_one();
-    let event = next_event(&mut run).await;
-    assert!(
-        matches!(&event, RunEvent::ToolFinished { call_id, .. } if call_id.as_str() == "call-a"),
-        "{event:?}"
-    );
-    assert_eq!(waiting_since.elapsed(), Duration::ZERO);
+        while !matches!(
+            next_event(&mut run).await,
+            RunEvent::ProviderRetryScheduled { .. }
+        ) {}
+        let waiting_since = tokio::time::Instant::now();
+        run.steer(UserInput::text("nudge")).await.unwrap();
+        gate.notify_one();
+        let event = next_event(&mut run).await;
+        assert!(
+            matches!(&event, RunEvent::ToolFinished { call_id, .. } if call_id.as_str() == "call-a"),
+            "{case}: {event:?}"
+        );
+        assert_eq!(waiting_since.elapsed(), Duration::ZERO, "{case}");
 
-    tokio::time::timeout(Duration::from_secs(600), run.outcome())
-        .await
-        .expect("run timed out")
-        .unwrap();
-    let requests = provider.recorded_requests();
-    assert_eq!(requests.len(), 2);
-    let sent = &requests[1].messages;
-    assert_eq!(sent.first(), Some(&Message::user_text("summary")));
-    assert_eq!(
-        tool_results_in(sent),
-        [ToolResult::succeeded("call-a", "slow done")]
-    );
-    assert_eq!(sent.last(), Some(&Message::user_text("nudge")));
+        tokio::time::timeout(Duration::from_secs(600), run.outcome())
+            .await
+            .expect("run timed out")
+            .unwrap();
+        let requests = provider.recorded_requests();
+        assert_eq!(requests.len(), steered + 1, "{case}");
+        let sent = &requests[compacted].messages;
+        assert_eq!(sent.first(), Some(&Message::user_text("summary")), "{case}");
+        assert_eq!(
+            tool_results_in(sent),
+            [ToolResult::succeeded("call-a", "slow done")],
+            "{case}"
+        );
+        assert_eq!(
+            requests[steered].messages.last(),
+            Some(&Message::user_text("nudge")),
+            "{case}"
+        );
+    }
 }
 
 // Covers: finished async results enter history in completion order, both before
