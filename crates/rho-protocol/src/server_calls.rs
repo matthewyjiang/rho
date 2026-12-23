@@ -17,6 +17,7 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
+    server_skills::SkillsCall,
     server_sync::SyncCall,
     ErrorCode, RpcError,
 };
@@ -153,6 +154,7 @@ pub(crate) enum ServiceCall {
     SetConfigTable(ConfigTableSetParams),
     RefreshModels(ModelRefreshParams),
     GlobalFiles(GlobalFilesCall),
+    Skills(SkillsCall),
     Sync(SyncCall),
     Browser(BrowserCall),
     Mesh(MeshCall),
@@ -182,6 +184,9 @@ impl ServiceCall {
         match method {
             method if GlobalFilesCall::handles(method) => {
                 GlobalFilesCall::decode(method, params).map(Self::GlobalFiles)
+            }
+            method if method.starts_with(SkillsCall::PREFIX) => {
+                SkillsCall::decode(method, params).map(Self::Skills)
             }
             method if method.starts_with(SyncCall::PREFIX) => {
                 SyncCall::decode(method, params).map(Self::Sync)
@@ -474,6 +479,7 @@ impl ServiceCall {
             // Tells the change in the job list, not the session's events.
             | Self::SeeSession(_)
             | Self::GlobalFiles(_)
+            | Self::Skills(_)
             | Self::Sync(_) => None,
         }
     }
@@ -592,6 +598,7 @@ impl ServiceCall {
             | Self::SetConfigTable(_)
             | Self::RefreshModels(_)
             | Self::GlobalFiles(_)
+            | Self::Skills(_)
             | Self::Sync(_)
             | Self::Mesh(_) => Schedule::OwnTask,
             Self::Host(call) if call.in_place() => Schedule::InPlace,
@@ -890,6 +897,7 @@ impl ServiceCall {
                 answer::<ModelRefresh, _>(|| service.refresh_models(params))
             }
             Self::GlobalFiles(call) => call.run(service),
+            Self::Skills(call) => call.run(service),
             Self::Sync(call) => call.run(service),
             Self::Mesh(call) => boxed(|| call.run(service.host().mesh(), caller.clone())),
             Self::Browser(call) => boxed(|| call.run(service, caller.connection)),

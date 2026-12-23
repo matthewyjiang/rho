@@ -7,13 +7,19 @@
 
 use std::{
     fs, io,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
-use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
+use rho_protocol::{ConfigRevision, ErrorCode, RpcError, MAX_LINE_BYTES};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::config_writer;
+
+/// The most bytes an answer's result may take: a message less what wraps
+/// the result, the JSON-RPC envelope, about 40 bytes, and the request id a
+/// client chose.
+pub(super) const ANSWER_LIMIT: usize = MAX_LINE_BYTES - 1024;
 
 /// The revision of an absent file, which no hex digest equals, so it differs
 /// from an empty file's.
@@ -33,10 +39,7 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>, RpcError> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(RpcError::new(
-            ErrorCode::InternalError,
-            format!("could not read {}: {error}", path.display()),
-        )),
+        Err(error) => Err(unreadable(path, &error)),
     }
 }
 
@@ -60,6 +63,16 @@ pub(super) fn name(path: &Path) -> String {
         .into_owned()
 }
 
+/// `path` for showing, what isn't Unicode in it replaced: JSON holds no such
+/// path, and one must not cost the client the whole answer.
+pub(super) fn shown(path: &Path) -> PathBuf {
+    let path = crate::paths::without_verbatim_prefix(path.to_owned());
+    match path.to_str() {
+        Some(_) => path,
+        None => path.to_string_lossy().into_owned().into(),
+    }
+}
+
 /// Whether `file`, which a client sent, can name only an entry directly in
 /// the folder it is joined to.
 pub(super) fn is_plain_name(file: &str) -> bool {
@@ -72,6 +85,41 @@ pub(super) fn is_plain_name(file: &str) -> bool {
     );
     // On Windows, `a.md:b.md` is another stream of `a.md`.
     plain && !(cfg!(windows) && file.contains(':'))
+}
+
+/// The file or folder at `path` was not read.
+pub(super) fn unreadable(path: &Path, error: &io::Error) -> RpcError {
+    RpcError::new(
+        ErrorCode::InternalError,
+        format!("could not read {}: {error}", path.display()),
+    )
+}
+
+/// The client's params cannot be done, for the reason `message` gives people.
+pub(super) fn invalid(message: String) -> RpcError {
+    RpcError::new(ErrorCode::InvalidParams, message)
+}
+
+/// `answer`, unless it is over [`ANSWER_LIMIT`]: a longer message would end
+/// the connection. `what` names what it holds.
+pub(super) fn fitting<T: Serialize>(
+    answer: T,
+    what: impl FnOnce() -> String,
+) -> Result<T, RpcError> {
+    let size = serde_json::to_vec(&answer)
+        .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?
+        .len();
+    if size > ANSWER_LIMIT {
+        return Err(RpcError::new(
+            ErrorCode::InternalError,
+            format!(
+                "{} take {size} bytes in an answer, over the {ANSWER_LIMIT}-byte limit \
+                 (ANSWER_LIMIT); make them smaller on the daemon's machine",
+                what()
+            ),
+        ));
+    }
+    Ok(answer)
 }
 
 /// `bytes`, the file at `path`, as text. Only a hand edit fixes other bytes.

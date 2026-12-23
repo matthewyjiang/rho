@@ -8,13 +8,13 @@
 use std::{fs, io, path::Path};
 
 use rho_protocol::{
-    ErrorCode, PromptTemplate, PromptTemplateOverride, PromptTemplateSource, PromptTemplateStatus,
+    PromptTemplate, PromptTemplateOverride, PromptTemplateSource, PromptTemplateStatus,
     PromptTemplatesFileDeleteParams, PromptTemplatesFileDeleteResponse,
     PromptTemplatesFileSetParams, PromptTemplatesFileSetResponse, PromptTemplatesListResponse,
     RpcError,
 };
 
-use super::super::text_file;
+use super::super::text_file::{self, invalid, unreadable};
 use crate::{
     config_writer::{
         self,
@@ -187,10 +187,6 @@ impl FileName {
     }
 }
 
-fn invalid(message: String) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, message)
-}
-
 /// Takes the folder's lock, beside it.
 fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
     acquire_edit_lock(folder).map_err(|error| text_file::not_locked(folder, &error))
@@ -240,13 +236,6 @@ fn entry_names(folder: &Path) -> Result<Vec<String>, RpcError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         names => names.map_err(|error| unreadable(folder, &error)),
     }
-}
-
-fn unreadable(folder: &Path, error: &io::Error) -> RpcError {
-    RpcError::new(
-        ErrorCode::InternalError,
-        format!("could not read {}: {error}", folder.display()),
-    )
 }
 
 /// Renames the template file at `from` to `to` when they differ, a link and

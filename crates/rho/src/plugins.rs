@@ -58,7 +58,7 @@ mod contain_tests;
 
 use std::path::{Path, PathBuf};
 
-use crate::skills::{Skill, SkillSource};
+use crate::skills::{Candidate, Origin, Skill, SkillSource, Unusable, SKILL_FILE};
 use crate::tools::mcp::config::{InvalidMcpServer, McpConfig, McpServerConfig};
 
 pub(crate) use crate::workspace::{ProjectTrust, ProjectTrusts, TRUST_PROJECT_PLUGINS_ENV};
@@ -178,7 +178,8 @@ pub(crate) struct PluginLoadSummary {
 }
 
 pub(crate) struct PluginDiscovery {
-    pub(crate) skills: Vec<Skill>,
+    /// Active plugins' skills, those rho cannot use included.
+    pub(crate) skills: Vec<Candidate>,
     pub(crate) mcp: McpConfig,
     /// Active plugins' agent files by catalog tier.
     pub(crate) agents: PluginAgentTiers,
@@ -217,7 +218,7 @@ pub(crate) fn skills_by_precedence(
     cwd: &Path,
     home: Option<&Path>,
     trust: ProjectTrusts,
-) -> Vec<Skill> {
+) -> Vec<Candidate> {
     discover_components(
         cwd,
         home,
@@ -474,7 +475,7 @@ fn load_candidate(
     // Always inventory components so list/inspect stay useful while disabled
     // or untrusted. Only Loaded packages contribute skills, MCP servers, and agents.
     let skills = if components.loads_skills() {
-        discover_plugin_skills(&manifest.name, &root, &mut problems)
+        discover_plugin_skills(&manifest.name, scope, &root, &mut problems)
     } else {
         Vec::new()
     };
@@ -495,8 +496,14 @@ fn load_candidate(
         .map(PluginAgentFiles::file_names)
         .unwrap_or_default();
 
+    let skill_names: Vec<String> = skills
+        .iter()
+        .filter(|skill| skill.read.is_ok())
+        .map(|skill| skill.name.clone())
+        .collect();
+
     if components == ComponentSelection::All
-        && skills.is_empty()
+        && skill_names.is_empty()
         && mcp_servers.is_empty()
         && invalid_mcp_servers.is_empty()
         && agent_files.is_empty()
@@ -504,12 +511,11 @@ fn load_candidate(
         problems.push("plugin has no usable components".to_string());
     }
 
-    let skill_names = skills.iter().map(|skill| skill.name.clone()).collect();
     let mcp_server_names = mcp_servers
         .iter()
         .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
-    let skill_count = skills.len();
+    let skill_count = skill_names.len();
     let mcp_server_count = mcp_servers.len();
     let agent_file_count = agent_files.len();
 
@@ -552,9 +558,10 @@ fn load_candidate(
 
 fn discover_plugin_skills(
     plugin_name: &str,
+    scope: PluginScope,
     root: &Path,
     problems: &mut Vec<String>,
-) -> Vec<Skill> {
+) -> Vec<Candidate> {
     let mut skills = Vec::new();
     let skills_location = root.join("skills");
     if !skills_location.exists() {
@@ -594,34 +601,43 @@ fn discover_plugin_skills(
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| child.display().to_string());
-        let skill_md = child.join("SKILL.md");
-        if !skill_md.is_file() {
+        if !child.join(SKILL_FILE).is_file() {
             continue;
         }
-        let skill_md = match contain::contained_path(root, &skill_md) {
-            Ok(path) => path,
-            Err(error) => {
-                problems.push(format!("skipping skill `{skill_name}`: {error}"));
-                continue;
-            }
-        };
-        let contents = match std::fs::read_to_string(&skill_md) {
-            Ok(contents) => contents,
-            Err(error) => {
-                problems.push(format!(
-                    "skipping skill `{skill_name}`: cannot read SKILL.md: {error}"
-                ));
-                continue;
-            }
-        };
-        let source = SkillSource::plugin(skill_md.clone(), plugin_name.to_string());
-        match crate::skills::parse_skill(&contents, source, Some(&skill_md)) {
-            Ok(skill) => skills.push(skill),
-            Err(error) => problems.push(format!("skipping skill `{skill_name}`: {error}")),
+        let read = read_plugin_skill(plugin_name, root, &child);
+        if let Err(unusable) = &read {
+            problems.push(format!(
+                "skipping skill `{skill_name}`: {}",
+                unusable.message()
+            ));
         }
+        skills.push(Candidate {
+            name: match &read {
+                Ok(skill) => skill.name.clone(),
+                Err(_) => skill_name.clone(),
+            },
+            origin: Origin::Plugin {
+                plugin: plugin_name.to_string(),
+                scope,
+                directory: skill_name,
+            },
+            dir: Some(child),
+            read,
+        });
     }
 
     skills
+}
+
+/// The skill in the folder `dir` of the plugin at `root`.
+fn read_plugin_skill(plugin_name: &str, root: &Path, dir: &Path) -> Result<Skill, Unusable> {
+    let skill_md =
+        contain::contained_path(root, &dir.join(SKILL_FILE)).map_err(Unusable::Escapes)?;
+    let contents = std::fs::read_to_string(&skill_md)
+        .map_err(|error| Unusable::Invalid(format!("cannot read SKILL.md: {error}")))?;
+    let source = SkillSource::plugin(skill_md.clone(), plugin_name.to_string());
+    crate::skills::parse_skill(&contents, source, Some(&skill_md))
+        .map_err(|error| Unusable::Invalid(error.to_string()))
 }
 
 fn load_mcp_component(

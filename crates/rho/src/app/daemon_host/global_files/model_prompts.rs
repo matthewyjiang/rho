@@ -14,7 +14,7 @@ use rho_protocol::{
 };
 use serde::Deserialize;
 
-use super::super::text_file;
+use super::super::text_file::{self, invalid, shown};
 use crate::{
     config_writer::{edit_lock::EditFileLock, link_destination},
     frontmatter,
@@ -87,16 +87,6 @@ fn mode(yaml: &str) -> Option<WireMode> {
 
 fn source(bytes: Option<&[u8]>) -> Option<&str> {
     std::str::from_utf8(bytes?).ok()
-}
-
-/// `path` for showing. JSON holds no name that isn't Unicode, and one such
-/// file must not cost the client the list; no write can name it.
-fn shown(path: &Path) -> PathBuf {
-    let path = crate::paths::without_verbatim_prefix(path.to_owned());
-    match path.to_str() {
-        Some(_) => path,
-        None => path.to_string_lossy().into_owned().into(),
-    }
 }
 
 /// Answers `rho/model_prompts/file/set`.
@@ -276,10 +266,6 @@ fn read(home: &Path) -> Result<ModelPromptCatalog, RpcError> {
 
 fn lock(folder: &Path) -> Result<EditFileLock, RpcError> {
     lock_catalog(folder).map_err(|error| text_file::not_locked(folder, &error))
-}
-
-fn invalid(message: String) -> RpcError {
-    RpcError::new(ErrorCode::InvalidParams, message)
 }
 
 fn internal(error: anyhow::Error) -> RpcError {

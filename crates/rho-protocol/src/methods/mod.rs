@@ -143,6 +143,10 @@
 //! | [`PROMPT_TEMPLATES_LIST`] | [`PromptTemplatesListParams`] | [`PromptTemplatesListResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_SET`] | [`PromptTemplatesFileSetParams`] | [`PromptTemplatesFileSetResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_DELETE`] | [`PromptTemplatesFileDeleteParams`] | [`PromptTemplatesFileDeleteResponse`] |
+//! | [`SKILLS_LIST`] | [`SkillsListParams`] | [`SkillsListResponse`] |
+//! | [`SKILLS_FILE_GET`] | [`SkillsFileGetParams`] | [`SkillsFileGetResponse`] |
+//! | [`SKILLS_FILE_SET`] | [`SkillsFileSetParams`] | [`SkillsFileSetResponse`] |
+//! | [`SKILLS_DELETE`] | [`SkillsDeleteParams`] | [`SkillsDeleteResponse`] |
 //! | [`AGENTS_LIST`] | [`AgentsListParams`] | [`AgentsListResponse`] |
 //! | [`AGENTS_MODEL_SET`] | [`AgentsModelSetParams`] | [`AgentsModelSetResponse`] |
 //! | [`AGENTS_FILE_GET`] | [`AgentsFileGetParams`] | [`AgentsFileGetResponse`] |
@@ -276,6 +280,7 @@ mod session_control;
 mod session_hooks;
 mod setup;
 mod shell;
+mod skills;
 mod store;
 mod surface;
 mod sync;
@@ -357,6 +362,7 @@ pub use session_control::*;
 pub use session_hooks::*;
 pub use setup::*;
 pub use shell::*;
+pub use skills::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
@@ -846,6 +852,10 @@ protocol! {
         PromptTemplatesList = PROMPT_TEMPLATES_LIST: PromptTemplatesListParams => PromptTemplatesListResponse,
         PromptTemplatesFileSet = PROMPT_TEMPLATES_FILE_SET: PromptTemplatesFileSetParams => PromptTemplatesFileSetResponse,
         PromptTemplatesFileDelete = PROMPT_TEMPLATES_FILE_DELETE: PromptTemplatesFileDeleteParams => PromptTemplatesFileDeleteResponse,
+        SkillsList = SKILLS_LIST: SkillsListParams => SkillsListResponse,
+        SkillsFileGet = SKILLS_FILE_GET: SkillsFileGetParams => SkillsFileGetResponse,
+        SkillsFileSet = SKILLS_FILE_SET: SkillsFileSetParams => SkillsFileSetResponse,
+        SkillsDelete = SKILLS_DELETE: SkillsDeleteParams => SkillsDeleteResponse,
         AgentsList = AGENTS_LIST: AgentsListParams => AgentsListResponse,
         AgentsModelSet = AGENTS_MODEL_SET: AgentsModelSetParams => AgentsModelSetResponse,
         AgentsFileGet = AGENTS_FILE_GET: AgentsFileGetParams => AgentsFileGetResponse,

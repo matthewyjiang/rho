@@ -50,7 +50,7 @@ use rho_protocol::{
         AUTH_LOGIN, AUTH_LOGOUT, HELLO, HOOKS_LIST, MCP_LIST, MCP_LOGIN, MCP_PROBE, MODEL_LIST,
         MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
         RUNTIME_LIST, RUNTIME_LOGIN, RUNTIME_SIGN_IN_STATUS, SESSION_ATTACH, SESSION_CONTROL_ACT,
-        SESSION_FORK, SESSION_NEW, SESSION_PROMPT,
+        SESSION_FORK, SESSION_NEW, SESSION_PROMPT, SKILLS_FILE_GET, SKILLS_LIST,
     },
     DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
@@ -121,7 +121,7 @@ pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
-const ENVIRONMENT_METHODS: [&str; 30] = [
+const ENVIRONMENT_METHODS: [&str; 32] = [
     SESSION_NEW,
     SESSION_FORK,
     SESSION_PROMPT,
@@ -151,6 +151,8 @@ const ENVIRONMENT_METHODS: [&str; 30] = [
     AGENTS_FILE_GET,
     AGENTS_FILE_SET,
     AGENTS_FILE_DELETE,
+    SKILLS_LIST,
+    SKILLS_FILE_GET,
     // The daemon refuses it from the bridge (`LocalOnly`); listed so the
     // list stays the schema's.
     SESSION_CONTROL_ACT,
