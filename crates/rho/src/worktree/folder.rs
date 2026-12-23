@@ -466,15 +466,16 @@ impl Linked {
         Status::parse(&printed)
     }
 
-    /// A copy of the index that hides no edit from `git status`: files
-    /// marked `assume-unchanged`, or `skip-worktree` though they are on
-    /// disk, are marked neither there, and nothing is recorded of them but
-    /// what is staged, so that git reads each. What it had recorded of their
-    /// size and times proves nothing: git leaves it as it is while they are
-    /// marked, also when an edit too soon after it to show there needs a new
-    /// look. `None` when the index hides none. A `skip-worktree` file that is
-    /// not on disk is one a sparse checkout left out, so nothing of it is
-    /// lost.
+    /// A copy of the index that hides no edit from `git status`; `None` when
+    /// the index hides none. Files marked `assume-unchanged`, or
+    /// `skip-worktree` though they are on disk, are marked neither there. A
+    /// `skip-worktree` file that is not on disk is one a sparse checkout left
+    /// out, so nothing of it is lost.
+    ///
+    /// The copy has no size or times of those files, so that git compares
+    /// their content. The index's own can't be trusted: git doesn't refresh
+    /// them while a file is marked, so an edit that keeps the size, made in the
+    /// second they were recorded, never shows in them.
     async fn reveal_hidden_edits(
         &self,
         dir: &Path,
