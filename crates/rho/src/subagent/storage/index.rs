@@ -11,7 +11,9 @@ use rusqlite::{
     params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
 
-use crate::sqlite_support::{is_lock_contention, BUSY_TIMEOUT};
+use crate::sqlite_support::{
+    is_lock_contention, set_private_file_permissions, set_sidecar_permissions, BUSY_TIMEOUT,
+};
 
 use super::super::create_private_file;
 use super::paths::prepare_private_directory;
@@ -141,22 +143,8 @@ fn prepare_index_file(path: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn set_index_permissions(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        use std::path::PathBuf;
-        for candidate in [
-            path.to_path_buf(),
-            PathBuf::from(format!("{}-wal", path.display())),
-            PathBuf::from(format!("{}-shm", path.display())),
-        ] {
-            if candidate.exists() {
-                std::fs::set_permissions(candidate, std::fs::Permissions::from_mode(0o600))?;
-            }
-        }
-    }
-    let _ = path;
-    Ok(())
+    set_private_file_permissions(path)?;
+    set_sidecar_permissions(path)
 }
 
 pub(super) fn unix_timestamp_secs() -> i64 {
