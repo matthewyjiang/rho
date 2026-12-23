@@ -270,10 +270,14 @@ impl App {
 
     /// Takes the keyboard off the surface it is on, if any.
     pub(in crate::tui) fn leave_surface(&mut self) {
-        if self.surfaces.has_keyboard() {
-            self.surfaces.focus = SurfaceFocus::Idle;
-            self.sync_surfaces();
+        let Some((surface, index)) = self.surfaces.focus.place() else {
+            return;
+        };
+        if let Some(stop) = self.surfaces.store.stop(surface, index) {
+            self.surfaces.store.touch(surface, stop);
         }
+        self.surfaces.focus = SurfaceFocus::Idle;
+        self.sync_surfaces();
     }
 
     /// Pastes `text` into the field being edited, keeping what typing
@@ -305,6 +309,9 @@ impl App {
                 _ => !ch.is_control() && kind.accepts(ch),
             })
             .collect();
+        if text.is_empty() {
+            return true;
+        }
         editor.insert_text(&text);
         self.write_edited_field();
         self.sync_surfaces();
@@ -339,20 +346,17 @@ impl App {
             return false;
         };
         let surface = surface.to_owned();
-        let Some(Focusable { target, control }) =
-            self.surfaces.store.tree(&surface).and_then(|mut tree| {
-                (index < tree.focusables.len()).then(|| tree.focusables.remove(index))
-            })
-        else {
+        let Some(stop) = self.surfaces.store.stop(&surface, index) else {
             self.surfaces.focus = SurfaceFocus::LOST;
             self.sync_surfaces();
             return true;
         };
         let handled = if matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }) {
-            self.edit_field(key, &control)
+            self.edit_field(key, &stop.control)
         } else {
             match NavKey::of(key) {
                 Some(nav) => {
+                    let Focusable { target, control } = stop.clone();
                     self.navigate(nav, &surface, index, &target, control).await;
                     true
                 }
@@ -362,6 +366,9 @@ impl App {
         if handled {
             if !self.surfaces.has_keyboard() {
                 self.scroll_history_to_bottom();
+            }
+            if self.surfaces.focus.place() != Some((surface.as_str(), index)) {
+                self.surfaces.store.touch(&surface, stop);
             }
             self.input_ui.clear_paste_burst();
             self.ctrl_c_streak = 0;
@@ -421,6 +428,7 @@ impl App {
         match outcome {
             None => return false,
             Some(EditKey::Edited) => self.write_edited_field(),
+            Some(EditKey::Moved) => {}
             Some(EditKey::Done) => {
                 self.surfaces.focus = SurfaceFocus::Navigating {
                     surface: std::mem::take(surface),
@@ -452,17 +460,13 @@ impl App {
         else {
             return;
         };
-        let Some(Control::Field { binding, kind }) = self
-            .surfaces
-            .store
-            .tree(surface)
-            .and_then(|mut tree| {
-                (*index < tree.focusables.len()).then(|| tree.focusables.remove(*index))
-            })
-            .map(|focusable| focusable.control)
-        else {
+        let Some(stop) = self.surfaces.store.stop(surface, *index) else {
             return;
         };
+        let Control::Field { binding, kind } = stop.control.clone() else {
+            return;
+        };
+        self.surfaces.store.touch(surface, stop);
         *invalid = kind.problem(&editor.value);
         if invalid.is_none() {
             let value = Value::String(editor.value.clone());

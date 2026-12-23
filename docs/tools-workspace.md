@@ -166,7 +166,7 @@ The terminal UI centers a surface in the transcript under the card of the `ui` c
 
 The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated.
 
-A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control the keyboard is on has its label in bold and underlined, and a button is filled.
+A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
 
 | Key | Action |
 | --- | --- |
@@ -177,7 +177,7 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 | `Enter` / `Esc` while editing | Stop editing the field. `Tab` and `Shift+Tab` stop and move on |
 | `Esc` | Return the keyboard to the composer. During a turn, a second `Esc` aborts the turn as usual |
 
-Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control, and a button whose own check fails is disabled. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
+Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
@@ -187,21 +187,21 @@ The terminal draws these components:
 
 | Component | Drawn as |
 | --- | --- |
-| `Text` | Markdown, as assistant text is. A heading (`h1` to `h5`) is bold in the accent color, and a caption is dimmed |
-| `Row`, `Column`, `List` | Layout. A row puts its children side by side when they fit, in equal columns when those are at least 12 columns wide, and stacks them otherwise. A column leaves a blank line between its children, except between lines of text, between checkboxes, and beside a divider |
-| `Card` | A rounded border. A card at the root is the surface's own frame. A line of bold text that opens a card is its title, drawn as a heading |
+| `Text` | Markdown, as in an assistant reply. Headings are bold. Captions use quieter text |
+| `Row`, `Column`, `List` | Rows and horizontal lists put children side by side and stack them if they get too narrow. A row uses `justify` for spacing and `align` for vertical alignment. Children with `weight` share the remaining width. Columns and vertical lists use `align` horizontally and leave a blank line between groups |
+| `Card` | A card at the root uses the surface frame. Cards inside the surface have a dim border, with no further border around cards nested inside them. A line of bold text that opens a card is its title |
 | `Button` | `[ Label ]`, and `[[Label]]` in the accent color for a primary button. A borderless button is its label underlined. Only the button the keyboard is on is filled |
 | `CheckBox` | `■ label` when checked, `□ label` when not |
-| `TextField` | Its label, then the value on a muted wash at most 48 columns wide, with `▌` at its left edge while the keyboard is on it. A placeholder is dimmed and italic. Long text wraps, and an obscured value shows as bullets |
+| `TextField` | A bold label above the value. The field uses the available width, up to 72 columns in the surface frame. Long text wraps at words. A placeholder is italic and an obscured value shows as bullets |
 | `DateTimeInput` | A field that takes ISO 8601 text, such as `2026-01-31` or `2026-01-31T09:30`, and keeps anything else out of the data model |
-| `ChoicePicker` | One line for each option, `●` or `○` for one choice and `■` or `□` for several, or a row of `( chip )`s with each selected one filled as `(✓ chip)`. The `filterable` option is ignored |
-| `Slider` | `━━━━●──── 3` |
-| `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
-| `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
+| `ChoicePicker` | `●` or `○` for a single choice and `■` or `□` for multiple choices. Options appear one per line or as chips that wrap to the next line. The `filterable` option is ignored |
+| `Slider` | The label and current value above a track with both limits, such as `1 ━━━●──── 10` |
+| `Tabs` | A heavy rule marks the active tab, even when the tab bar wraps. The tab's content follows |
+| `Modal` | `▸ label` when closed, `▾ label` with the content indented below it when open |
 | `Collapsible` | Enter or Space on `▸ title` expands the content below it. Tab visits its actions, then its content if open. The actions of all items in a column form one block at the right edge, equally wide on every row whatever stands between the items, and the actions of an item share it equally. They fill the width below the titles where the block would leave the titles too little room, and an item whose actions need more room than the block may take has them below its title |
-| `Icon` | One glyph for each icon name, `◆` for a name without one |
-| `Divider` | A rule |
-| `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |
+| `Icon` | A terminal glyph, or `◆` for a name without one |
+| `Divider` | A horizontal rule, or a vertical rule between items in a row |
+| `Image`, `Video`, `AudioPlayer` | The kind of media and its description, then the full URL on a separate line |
 
 A surface is not operated with the mouse. A field edits as one run of text: the arrow keys move the caret along it, and `Up` and `Down` leave the field.
 

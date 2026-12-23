@@ -1,10 +1,25 @@
-//! Compose surface rows and keep the focused control's range in the same coordinates.
-
-use super::{framed, side_by_side, wrapped, Block, Failure, Painter, Theme, MIN_FRAMED};
+//! Pack nodes into a known number of cells. A leaf reserves a gutter for
+//! focus; rows and columns share their children's gutters instead of adding one.
+//! Every block keeps the focused control's rows in its own coordinates.
+use super::{clip_line, Block, Node, Painter, TextRole, Theme, GUTTER};
+use crate::tui::{
+    render::spans_display_width,
+    surface::tree::{Align, Justify, RowItem},
+};
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+
+/// The narrowest frame: two rails, three columns of breathing room per side
+/// and two cells of text.
+pub(super) const MIN_FRAMED: usize = 10;
+/// Cells a surface keeps free at its right for the gutter at its left.
+pub(super) const MARGIN: usize = GUTTER;
+// A text column needs room for a short word; a framed option also needs a
+// button and its padding. Three options fit the 72-cell form, not a 60-col TTY.
+const MIN_COLUMN: usize = 12;
+const MIN_CARD: usize = 22;
 
 impl Block {
     pub(super) fn plain(lines: Vec<Line<'static>>) -> Self {
@@ -20,46 +35,54 @@ impl Block {
     }
 
     /// Adds what failed checks say, in view with the control above them.
-    pub(super) fn push_failures(&mut self, failures: &[Failure], width: usize) {
+    pub(super) fn append_checks(&mut self, checks: Vec<Line<'static>>) {
         let above = self.lines.len();
-        for failure in failures {
-            let style = if failure.blocks {
-                Theme::error()
-            } else {
-                Theme::warning()
-            };
-            self.lines
-                .extend(wrapped(&format!("! {}", failure.message), width, style));
-        }
+        self.lines.extend(checks);
         if let Some(focus) = self.focus.as_mut().filter(|focus| focus.end == above) {
             focus.end = self.lines.len();
         }
     }
 
     pub(super) fn indented(mut self, indent: usize) -> Self {
-        for line in &mut self.lines {
-            line.spans.insert(0, Span::raw(" ".repeat(indent)));
+        if indent > 0 {
+            for line in &mut self.lines {
+                line.spans.insert(0, Span::raw(" ".repeat(indent)));
+            }
         }
         self
     }
 
-    pub(super) fn framed(mut self, width: usize, border: Style) -> Self {
+    /// Its lines in a rounded border `width` columns wide, or as they are
+    /// where no border fits. `left` is the left rail and what follows it.
+    pub(super) fn framed(mut self, width: usize, border: Style, left: &'static str) -> Self {
         if width >= MIN_FRAMED {
             self.focus = self.focus.map(|range| range.start + 1..range.end + 1);
-            self.lines = framed(self.lines, width, border);
+            self.lines = framed(self.lines, width, border, left);
         }
         self
     }
 
-    pub(super) fn beside(columns: Vec<(usize, Self)>) -> Self {
-        let focus = columns.iter().find_map(|(_, block)| block.focus.clone());
-        let lines = side_by_side(
-            columns
-                .into_iter()
-                .map(|(width, block)| (width, block.lines))
-                .collect(),
-        );
-        Self { lines, focus }
+    /// Blocks side by side, each at the column it is given.
+    pub(super) fn beside(cells: Vec<(usize, Self)>, align: Align) -> Self {
+        let height = cells.iter().map(|(_, block)| block.lines.len()).max();
+        let mut joined = Self {
+            lines: vec![Line::default(); height.unwrap_or(0)],
+            focus: None,
+        };
+        for (x, block) in cells {
+            let top = offset(joined.lines.len() - block.lines.len(), align);
+            if let Some(range) = block.focus {
+                joined.focus = Some(top + range.start..top + range.end);
+            }
+            for (line, row) in joined.lines.iter_mut().skip(top).zip(block.lines) {
+                let pad = x.saturating_sub(spans_display_width(&line.spans));
+                if pad > 0 {
+                    line.spans.push(Span::raw(" ".repeat(pad)));
+                }
+                line.spans.extend(row.spans);
+            }
+        }
+        joined
     }
 }
 
@@ -69,5 +92,331 @@ impl Painter<'_> {
             focus: self.is_focused(focus).then_some(0..lines.len()),
             lines,
         }
+    }
+
+    pub(super) fn group(&self, child: &Node, outer: usize) -> Block {
+        if self.inside_card || outer < MIN_FRAMED {
+            return self.card(child, outer);
+        }
+        let painter = Painter {
+            inside_card: true,
+            margin: 0,
+            ..*self
+        };
+        painter
+            .card(child, outer - 3)
+            .framed(outer, Theme::dim(), "│")
+    }
+
+    /// A card's content. A column that opens with a line of bold text has
+    /// that line as its title.
+    pub(super) fn card(&self, content: &Node, width: usize) -> Block {
+        match content {
+            Node::Column { children, align } => self.column(children, width, *align, Titled::Yes),
+            content => self.block(content, width),
+        }
+    }
+
+    /// Children stacked, with a blank line between any two that do not
+    /// belong together.
+    pub(super) fn column(
+        &self,
+        children: &[Node],
+        width: usize,
+        align: Align,
+        titled: Titled,
+    ) -> Block {
+        let mut column = Block::default();
+        let mut above: Option<&Node> = None;
+        let (list, needs) = self.list(children, width);
+        for (index, (child, needed)) in children.iter().zip(needs).enumerate() {
+            let block = match child {
+                Node::Text {
+                    text,
+                    role: TextRole::Body,
+                } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
+                    let title = self.text(text, TextRole::Heading, self.inset(width));
+                    Block::plain(self.lead(title, None, 0))
+                }
+                Node::Collapsible { .. } => self.collapsible(child, needed, &list),
+                child => self.block(child, width),
+            };
+            if block.lines.is_empty() {
+                continue;
+            }
+            if above.is_some_and(|above| !sits_tight(above, child)) {
+                column.lines.push(Line::default());
+            }
+            let indent = match align {
+                Align::Start | Align::Stretch => 0,
+                Align::Center | Align::End => {
+                    // A list fills the column, however narrow its items are.
+                    let filled = block_width(&block.lines).max(self.natural(child, width));
+                    offset(width.saturating_sub(filled), align)
+                }
+            };
+            column.append(block.indented(indent));
+            above = Some(child);
+        }
+        column
+    }
+
+    // Measure leaves, not whole subtrees. Laying out a nested row at full
+    // width and again at its share would double work at every level.
+    fn natural(&self, node: &Node, width: usize) -> usize {
+        match node {
+            Node::Column { children, .. } => children
+                .iter()
+                .map(|child| self.natural(child, width))
+                .max()
+                .unwrap_or(0),
+            // It shares out all the width it gets.
+            Node::Row { items, justify, .. }
+                if *justify == Justify::Stretch
+                    || items.iter().any(|item| item.weight.is_some()) =>
+            {
+                width
+            }
+            Node::Row { items, .. } => items
+                .iter()
+                .map(|item| self.natural(&item.node, width))
+                .sum::<usize>()
+                .saturating_add(self.seam(items) * items.len().saturating_sub(1))
+                .min(width),
+            Node::Card(_)
+            | Node::Tabs { .. }
+            | Node::Modal {
+                content: Some(_), ..
+            }
+            | Node::Collapsible { .. }
+            | Node::Field { .. }
+            | Node::Divider => width,
+            Node::VerticalRule => self.gutter() + 1,
+            Node::Text { .. }
+            | Node::Icon(_)
+            | Node::Media { .. }
+            | Node::Modal { content: None, .. }
+            | Node::Button { .. }
+            | Node::CheckBox { .. }
+            | Node::Choices { .. }
+            | Node::Slider { .. }
+            | Node::Placeholder(_) => block_width(&self.block(node, width).lines).min(width),
+        }
+    }
+
+    pub(super) fn row(
+        &self,
+        items: &[RowItem],
+        width: usize,
+        justify: Justify,
+        align: Align,
+    ) -> Block {
+        let seam = self.seam(items);
+        let space = width.saturating_sub(seam * items.len().saturating_sub(1));
+        let natural = items
+            .iter()
+            .map(|item| self.natural(&item.node, width))
+            .collect::<Vec<_>>();
+        let Some(sizes) = shares(items, natural, space, justify) else {
+            let mut stacked = Block::default();
+            let mut above: Option<&Node> = None;
+            for item in items {
+                let block = self.block(&item.node, width);
+                if block.lines.is_empty() {
+                    continue;
+                }
+                if above.is_some_and(|above| !is_rule(above) && !is_rule(&item.node)) {
+                    stacked.lines.push(Line::default());
+                }
+                stacked.append(block);
+                above = Some(&item.node);
+            }
+            return stacked;
+        };
+        let extra = space.saturating_sub(sizes.iter().sum());
+        let count = items.len();
+        // Another item, not the margin, is at the right of a cell.
+        let cell = Painter { margin: 0, ..*self };
+        let mut x = 0;
+        let mut cells = Vec::with_capacity(count);
+        for (i, (item, size)) in items.iter().zip(sizes).enumerate() {
+            let shift = match justify {
+                Justify::End => extra,
+                Justify::Center => extra / 2,
+                Justify::Around => extra * (2 * i + 1) / (2 * count),
+                Justify::Between if count > 1 => extra * i / (count - 1),
+                Justify::Evenly => extra * (i + 1) / (count + 1),
+                Justify::Start | Justify::Stretch | Justify::Between => 0,
+            };
+            cells.push((x + shift, cell.block(&item.node, size.max(1))));
+            x += size + seam;
+        }
+        let height = cells.iter().map(|(_, block)| block.lines.len()).max();
+        for ((_, block), item) in cells.iter_mut().zip(items) {
+            if matches!(item.node, Node::VerticalRule) {
+                let rule = Line::from(Span::styled("│", Theme::dim()));
+                block.lines = self.lead(vec![rule; height.unwrap_or(1)], None, 0);
+            }
+        }
+        Block::beside(cells, align)
+    }
+
+    /// The columns between two items of a row, besides the item's own gutter.
+    /// They make up for a nested card's narrower gutter, so items stand as far
+    /// apart there as outside, and set buttons and cards one column further.
+    fn seam(&self, items: &[RowItem]) -> usize {
+        let boxes = items
+            .iter()
+            .all(|item| matches!(item.node, Node::Button { .. } | Node::Card(_)));
+        GUTTER - self.gutter() + usize::from(boxes)
+    }
+}
+
+/// The width of each child, or `None` where they have to stack. Unweighted
+/// children keep their natural widths beside weighted ones if that leaves
+/// those enough room, and share the width with them otherwise.
+fn shares(
+    items: &[RowItem],
+    natural: Vec<usize>,
+    space: usize,
+    justify: Justify,
+) -> Option<Vec<usize>> {
+    let weighted = items.iter().any(|item| item.weight.is_some());
+    let cards = items.iter().all(|item| matches!(item.node, Node::Card(_)));
+    let stretched = weighted || cards || justify == Justify::Stretch;
+    if !stretched && natural.iter().sum::<usize>() <= space {
+        return Some(natural);
+    }
+    let beside = weighted.then(|| divide(items, &natural, space, /*unweighted*/ 0.));
+    beside
+        .flatten()
+        .or_else(|| divide(items, &natural, space, /*unweighted*/ 1.))
+}
+
+/// Divides `space` by weight, where a child without one counts `unweighted`.
+/// A child of weight 0 keeps its natural width, as icons and rules always do.
+fn divide(
+    items: &[RowItem],
+    natural: &[usize],
+    space: usize,
+    unweighted: f64,
+) -> Option<Vec<usize>> {
+    let weight = |item: &RowItem| match item.node {
+        Node::Icon(_) | Node::VerticalRule => item.weight.unwrap_or(0.),
+        _ => item.weight.unwrap_or(unweighted),
+    };
+    let mut sizes = natural.to_vec();
+    let kept = items
+        .iter()
+        .zip(natural)
+        .filter(|(item, _)| weight(item) == 0.);
+    let mut available = space.checked_sub(kept.map(|(_, size)| size).sum())?;
+    let mut remaining: f64 = items.iter().map(weight).sum();
+    for (item, size) in items.iter().zip(&mut sizes) {
+        let weight = weight(item);
+        if weight == 0. {
+            continue;
+        }
+        let minimum = if matches!(item.node, Node::Card(_)) {
+            MIN_CARD
+        } else {
+            MIN_COLUMN.min(*size)
+        };
+        *size = ((weight / remaining * available as f64).round() as usize).min(available);
+        if *size < minimum {
+            return None;
+        }
+        remaining -= weight;
+        available -= *size;
+    }
+    Some(sizes)
+}
+
+/// Whether a column's first child is the title of the card it fills.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Titled {
+    Yes,
+    No,
+}
+
+/// Whether `text` is one line of markdown, all of it bold.
+fn is_bold_line(text: &str) -> bool {
+    let text = text.trim();
+    text.strip_prefix("**")
+        .and_then(|rest| rest.strip_suffix("**"))
+        .is_some_and(|inner| !inner.is_empty() && !inner.contains("**") && !inner.contains('\n'))
+}
+
+fn is_rule(node: &Node) -> bool {
+    matches!(node, Node::Divider | Node::VerticalRule)
+}
+
+/// Whether `below` follows `above` in a column with no blank line between:
+/// a divider and its neighbors, lines of text, a run of checkboxes, and
+/// Collapsibles.
+fn sits_tight(above: &Node, below: &Node) -> bool {
+    let prose = |node: &Node| {
+        matches!(
+            node,
+            Node::Text { .. } | Node::Icon(_) | Node::Media { .. } | Node::Placeholder(_)
+        )
+    };
+    let checkbox = |node: &Node| matches!(node, Node::CheckBox { .. });
+    is_rule(above)
+        || is_rule(below)
+        || (prose(above) && prose(below))
+        || (checkbox(above) && checkbox(below))
+        || matches!(
+            (above, below),
+            (Node::Collapsible { .. }, Node::Collapsible { .. })
+        )
+}
+
+/// The width a surface's frame leaves between its rails, with a cell of air
+/// beside each.
+pub(super) const fn frame_inner(width: usize) -> usize {
+    if width < MIN_FRAMED {
+        width
+    } else {
+        width - 4
+    }
+}
+
+fn framed(
+    content: Vec<Line<'static>>,
+    width: usize,
+    border: Style,
+    left: &'static str,
+) -> Vec<Line<'static>> {
+    let right = " │";
+    let inner = width - left.chars().count() - right.chars().count();
+    let rule = "─".repeat(width - 2);
+    let mut lines = Vec::with_capacity(content.len() + 2);
+    lines.push(Line::from(Span::styled(format!("╭{rule}╮"), border)));
+    for line in content {
+        let mut line = clip_line(line, inner);
+        let pad = inner.saturating_sub(spans_display_width(&line.spans));
+        line.spans.insert(0, Span::styled(left, border));
+        line.spans.push(Span::raw(" ".repeat(pad)));
+        line.spans.push(Span::styled(right, border));
+        lines.push(line);
+    }
+    lines.push(Line::from(Span::styled(format!("╰{rule}╯"), border)));
+    lines
+}
+
+pub(super) fn block_width(lines: &[Line<'static>]) -> usize {
+    lines
+        .iter()
+        .map(|line| spans_display_width(&line.spans))
+        .max()
+        .unwrap_or(0)
+}
+
+fn offset(space: usize, align: Align) -> usize {
+    match align {
+        Align::Center => space / 2,
+        Align::End => space,
+        Align::Start | Align::Stretch => 0,
     }
 }

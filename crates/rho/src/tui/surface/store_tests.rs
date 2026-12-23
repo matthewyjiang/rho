@@ -97,3 +97,66 @@ option = Collapsible("Run?", Text("Ready"), actions=[Button(Text("Go"), action=E
         Control::Button(Button::Ready { .. })
     ));
 }
+
+// Covers: a field the user has not been in must not open with an error: not
+// a new one in a template row, one that came back, or one a replay emptied.
+// Owner: surface store reconciliation, independent of keyboard navigation.
+#[test]
+fn touched_fields_are_forgotten_with_what_they_belonged_to() {
+    use super::tree::Node;
+    use rho_a2ui::{Catalog, Express};
+
+    let notation =
+        Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
+    let messages = |code: &str| notation.compile(code, "s").unwrap();
+    let update = |code: &str| messages(&format!("surface(\"s\", update=true)\n{code}"));
+    let start = messages(
+        r#"$/people = [{name: ""}]
+root = Column([more, title, List(_template($/people, person))])
+more = Collapsible("More", Text("Details"))
+title = TextField("Title", $/title)
+person = TextField("Name", $name)"#,
+    );
+    // Whether the title and the person's name count as touched.
+    let touched = |store: &SurfaceStore| {
+        let mut found = Vec::new();
+        let mut pending = vec![store.tree("s").unwrap().root];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Column { children, .. } => pending.extend(children.into_iter().rev()),
+                Node::Field { label, touched, .. } => found.push((label, touched)),
+                _ => {}
+            }
+        }
+        found
+    };
+    let expect = |title, name| vec![("Title".to_owned(), title), ("Name".to_owned(), name)];
+    let visited = || {
+        let mut store = SurfaceStore::default();
+        store.apply(&call("start"), "s", &start);
+        for index in 1..=2 {
+            let stop = store.stop("s", index).unwrap();
+            store.touch("s", stop);
+        }
+        assert_eq!(touched(&store), expect(true, true));
+        store
+    };
+
+    let mut other_row = visited();
+    let list = r#"$/people = [{name: "", id: "bob"}]"#;
+    other_row.apply(&call("next"), "s", &update(list));
+    assert_eq!(touched(&other_row), expect(true, false), "another row");
+
+    let mut came_back = visited();
+    let without = "root = Column([more, List(_template($/people, person))])";
+    let with = "root = Column([more, title, List(_template($/people, person))])";
+    came_back.apply(&call("gone"), "s", &update(without));
+    came_back.apply(&call("back"), "s", &update(with));
+    assert_eq!(touched(&came_back), expect(false, true), "gone and back");
+
+    let mut replayed = visited();
+    replayed.begin_replay();
+    replayed.apply(&call("start"), "s", &start);
+    replayed.finish_replay();
+    assert_eq!(touched(&replayed), expect(false, false), "replayed");
+}

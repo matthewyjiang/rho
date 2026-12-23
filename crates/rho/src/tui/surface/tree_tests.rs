@@ -5,8 +5,8 @@ use serde_json::json;
 use super::*;
 use crate::tui::surface::store::SurfaceStore;
 
-/// What the keyboard reaches on the surface these `components` make.
-fn controls(components: serde_json::Value) -> Vec<(String, Control)> {
+/// The surface these `components` make.
+fn tree(components: serde_json::Value) -> SurfaceTree {
     let mut store = SurfaceStore::default();
     let call = ToolCallId::from_string("call").unwrap();
     let messages = [
@@ -20,9 +20,12 @@ fn controls(components: serde_json::Value) -> Vec<(String, Control)> {
         }}),
     ];
     assert!(store.apply(&call, "s", &messages));
-    store
-        .tree("s")
-        .expect("the surface has a root")
+    store.tree("s").expect("the surface has a root")
+}
+
+/// What the keyboard reaches on the surface these `components` make.
+fn controls(components: serde_json::Value) -> Vec<(String, Control)> {
+    tree(components)
         .focusables
         .into_iter()
         .map(|focusable| (focusable.target.component, focusable.control))
@@ -79,4 +82,35 @@ fn keyboard_reaches_bound_controls_in_drawing_order() {
             ),
         ]
     );
+}
+
+// Covers: only the required check of an empty field is a quiet hint. A check
+// that passes, or another that fails with the same words, must not make the
+// field show the wrong one as an error.
+// Owner: pure model
+#[test]
+fn required_check_is_known_among_mixed_checks() {
+    let check = |function: &str, args: serde_json::Value| {
+        json!({
+            "condition": {"@call": function, "args": args},
+            "message": "Enter an email",
+        })
+    };
+    let value = json!({"@path": "/email"});
+    let built = tree(json!([
+        {"id": "root", "component": "TextField", "label": "Email", "value": value, "checks": [
+            check("email", json!({"value": value})),
+            check("length", json!({"value": value, "max": 80})),
+            check("required", json!({"value": value})),
+        ]},
+    ]));
+    let Node::Field { failures, .. } = built.root else {
+        panic!("a text field draws as a field");
+    };
+    let failure = |required| Failure {
+        required,
+        message: "Enter an email".to_owned(),
+        blocks: true,
+    };
+    assert_eq!(failures, [failure(None), failure(Some(pointer("/email")))]);
 }

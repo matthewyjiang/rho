@@ -6,7 +6,7 @@
 //! types and never look a property up by name. A component or property
 //! this module does not know draws as a placeholder.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rho_a2ui::{
     resolve_path, Action, ChildRef, Expr, MessageProcessor, Pointer, Property, Resolved,
@@ -25,6 +25,8 @@ const MAX_DEPTH: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceTree {
     pub(super) root: Node,
+    /// A button can repeat a field's required check. Show the same failure once, beside the field.
+    pub(super) field_checks: HashSet<Failure>,
     /// The controls the keyboard reaches, in the order they are drawn.
     /// A [`Node`] names its control by its index here.
     pub(super) focusables: Vec<Focusable>,
@@ -123,9 +125,29 @@ pub(super) enum TextRole {
     Caption,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Justify {
+    Start,
+    Center,
+    End,
+    Between,
+    Around,
+    Evenly,
+    Stretch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
 /// A check that failed, as the surface shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Failure {
+    pub(super) required: Option<Pointer>,
     pub(super) message: String,
     pub(super) blocks: bool,
 }
@@ -136,6 +158,13 @@ pub(super) struct ChoiceOption {
     pub(super) selected: bool,
     /// Its control, when the picker's value is bound.
     pub(super) focus: Option<usize>,
+}
+
+/// A row gives its remaining width to children with a positive weight.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct RowItem {
+    pub(super) node: Node,
+    pub(super) weight: Option<f64>,
 }
 
 /// Something to draw. `focus` is the control's index in
@@ -154,8 +183,16 @@ pub(super) enum Node {
         url: String,
     },
     Divider,
-    Row(Vec<Node>),
-    Column(Vec<Node>),
+    VerticalRule,
+    Row {
+        items: Vec<RowItem>,
+        justify: Justify,
+        align: Align,
+    },
+    Column {
+        children: Vec<Node>,
+        align: Align,
+    },
     Card(Box<Node>),
     Tabs {
         focus: usize,
@@ -189,6 +226,7 @@ pub(super) enum Node {
         failures: Vec<Failure>,
     },
     Field {
+        touched: bool,
         focus: Option<usize>,
         label: String,
         value: String,
@@ -229,8 +267,9 @@ impl Node {
             | Self::Icon(_)
             | Self::Media { .. }
             | Self::Divider
-            | Self::Row(_)
-            | Self::Column(_)
+            | Self::VerticalRule
+            | Self::Row { .. }
+            | Self::Column { .. }
             | Self::Card(_)
             | Self::Tabs { .. }
             | Self::Modal { .. }
@@ -247,6 +286,9 @@ pub(super) struct LocalState {
     pub(super) sections: HashMap<Target, bool>,
     /// The button whose answer the session accepted, by group.
     pub(super) answers: HashMap<Target, Target>,
+    /// The fields the user edited or left, with the data each was bound to:
+    /// a field bound elsewhere starts untouched.
+    pub(super) touched: HashMap<Target, Pointer>,
 }
 
 /// Reads `surface` out of `processor`, or `None` when it has no such
@@ -262,6 +304,7 @@ pub(super) fn build(
         local,
         section: None,
         parent: None,
+        field_checks: HashSet::new(),
         focusables: Vec::new(),
         nodes: 0,
     };
@@ -273,6 +316,7 @@ pub(super) fn build(
     let root = builder.node(&root, 0);
     Some(SurfaceTree {
         root,
+        field_checks: builder.field_checks,
         focusables: builder.focusables,
     })
 }
@@ -283,6 +327,7 @@ struct Builder<'a> {
     local: &'a LocalState,
     section: Option<Target>,
     parent: Option<Target>,
+    field_checks: HashSet<Failure>,
     focusables: Vec<Focusable>,
     nodes: usize,
 }
@@ -330,22 +375,32 @@ impl<'a> Properties<'a> {
 
 impl Builder<'_> {
     fn node(&mut self, child: &ChildRef, depth: usize) -> Node {
+        self.item(child, depth).node
+    }
+
+    fn item(&mut self, child: &ChildRef, depth: usize) -> RowItem {
         if self.nodes == MAX_NODES || depth == MAX_DEPTH {
-            return Node::Placeholder("more".to_owned());
+            return RowItem {
+                node: Node::Placeholder("more".to_owned()),
+                weight: None,
+            };
         }
         self.nodes += 1;
         let Some(resolved) = self
             .processor
             .resolve(self.surface, &child.id, &child.scope)
         else {
-            return Node::Placeholder(child.id.clone());
+            return RowItem {
+                node: Node::Placeholder(child.id.clone()),
+                weight: None,
+            };
         };
         let target = Target {
             component: child.id.clone(),
             scope: child.scope.clone(),
         };
         let properties = Properties(&resolved.properties);
-        let failures = failures(&resolved);
+        let failures = self.failures(&target, &resolved);
         let parent = self.parent.replace(target.clone());
         let node = match resolved.kind.as_str() {
             "Text" => Node::Text {
@@ -360,15 +415,40 @@ impl Builder<'_> {
             "Image" => media(MediaKind::Image, &properties),
             "Video" => media(MediaKind::Video, &properties),
             "AudioPlayer" => media(MediaKind::Audio, &properties),
+            "Divider" if properties.literal("axis") == Some("vertical") => Node::VerticalRule,
             "Divider" => Node::Divider,
-            "Row" => Node::Row(self.nodes_of(properties.children("children"), depth)),
-            "Column" => Node::Column(self.nodes_of(properties.children("children"), depth)),
-            "List" => {
-                let items = self.nodes_of(properties.children("children"), depth);
-                if properties.literal("direction") == Some("horizontal") {
-                    Node::Row(items)
+            "Row" | "Column" | "List" => {
+                let children = properties.children("children");
+                let justify = match properties.literal("justify") {
+                    Some("center") => Justify::Center,
+                    Some("end") => Justify::End,
+                    Some("spaceAround") => Justify::Around,
+                    Some("spaceBetween") => Justify::Between,
+                    Some("spaceEvenly") => Justify::Evenly,
+                    Some("stretch") => Justify::Stretch,
+                    _ => Justify::Start,
+                };
+                let align = match properties.literal("align") {
+                    Some("center") => Align::Center,
+                    Some("end") => Align::End,
+                    Some("start") => Align::Start,
+                    _ => Align::Stretch,
+                };
+                if resolved.kind == "Row" || properties.literal("direction") == Some("horizontal") {
+                    let items = children
+                        .iter()
+                        .map(|child| self.item(child, depth + 1))
+                        .collect();
+                    Node::Row {
+                        items,
+                        justify,
+                        align,
+                    }
                 } else {
-                    Node::Column(items)
+                    Node::Column {
+                        children: self.nodes_of(children, depth),
+                        align,
+                    }
                 }
             }
             "Card" => match properties.child("child") {
@@ -503,7 +583,10 @@ impl Builder<'_> {
             _ => Node::Placeholder(resolved.kind),
         };
         self.parent = parent;
-        node
+        RowItem {
+            node,
+            weight: properties.number("weight").filter(|w| *w > 0.0),
+        }
     }
 
     fn nodes_of(&mut self, children: &[ChildRef], depth: usize) -> Vec<Node> {
@@ -554,10 +637,19 @@ impl Builder<'_> {
         kind: FieldKind,
         failures: Vec<Failure>,
     ) -> Node {
+        let binding = self.binding(&target, "value");
+        let touched = binding.is_some() && self.local.touched.get(&target) == binding.as_ref();
+        let mut failures = failures;
+        for failure in &mut failures {
+            if failure.required != binding {
+                failure.required = None;
+            }
+        }
+        self.field_checks
+            .extend(failures.iter().filter(|f| f.required.is_some()).cloned());
         Node::Field {
-            focus: self
-                .binding(&target, "value")
-                .map(|binding| self.focusable(target, Control::Field { binding, kind })),
+            touched,
+            focus: binding.map(|binding| self.focusable(target, Control::Field { binding, kind })),
             label: properties.text("label"),
             value: properties.text("value"),
             placeholder: properties.text("placeholder"),
@@ -694,20 +786,68 @@ fn media(kind: MediaKind, properties: &Properties<'_>) -> Node {
     }
 }
 
-fn failures(resolved: &ResolvedComponent) -> Vec<Failure> {
-    resolved
-        .checks
-        .iter()
-        .flat_map(|checks| checks.failures())
-        .map(|failure| Failure {
-            message: failure
-                .message
-                .clone()
-                .or_else(|| failure.code.clone())
-                .unwrap_or_else(|| "invalid".to_owned()),
-            blocks: failure.severity == Severity::Error,
-        })
-        .collect()
+impl Builder<'_> {
+    fn failures(&self, target: &Target, resolved: &ResolvedComponent) -> Vec<Failure> {
+        let Some(checks) = &resolved.checks else {
+            return Vec::new();
+        };
+        let failures = checks.failures();
+        if failures.is_empty() {
+            return Vec::new();
+        }
+        let rules = self
+            .processor
+            .surface(self.surface)
+            .and_then(|surface| surface.component(&target.component))
+            .map(|component| component.checks())
+            .unwrap_or_default();
+        // A failure doesn't name its rule, but failures come in rule order, so
+        // the rules that don't pass line up with them. Should the two ever
+        // disagree, no message counts as a required field's.
+        let mut required: Vec<_> = rules
+            .iter()
+            .filter(|rule| !self.passes(&rule.condition, target))
+            .map(|rule| required_binding(&rule.condition, target))
+            .collect();
+        if required.len() != failures.len() {
+            required = vec![None; failures.len()];
+        }
+        failures
+            .iter()
+            .zip(required)
+            .map(|(failure, required)| Failure {
+                required,
+                message: failure
+                    .message
+                    .clone()
+                    .or_else(|| failure.code.clone())
+                    .unwrap_or_else(|| "invalid".to_owned()),
+                blocks: failure.severity == Severity::Error,
+            })
+            .collect()
+    }
+
+    /// Whether a check on `condition` passes, read as the processor reads it.
+    fn passes(&self, condition: &Expr, target: &Target) -> bool {
+        self.processor
+            .evaluate(self.surface, condition, &target.scope)
+            .and_then(Result::ok)
+            .and_then(|value| Resolved::Value(value).boolean())
+            .unwrap_or(false)
+    }
+}
+
+fn required_binding(condition: &Expr, target: &Target) -> Option<Pointer> {
+    let Expr::Call(call) = condition else {
+        return None;
+    };
+    if call.name != "required" {
+        return None;
+    }
+    let Expr::Path(path) = call.args.get("value")? else {
+        return None;
+    };
+    Pointer::parse(&resolve_path(path, Some(target.scope.path()))).ok()
 }
 
 fn blocked(failures: &[Failure]) -> bool {

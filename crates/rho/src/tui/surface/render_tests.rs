@@ -3,7 +3,24 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::tui::surface::tree::{Focusable, SurfaceTree, Target};
+use crate::tui::surface::tree::{Align, Failure, Focusable, Justify, RowItem, SurfaceTree, Target};
+
+fn row(nodes: Vec<Node>) -> Node {
+    Node::Row {
+        items: nodes
+            .into_iter()
+            .map(|node| RowItem { node, weight: None })
+            .collect(),
+        justify: Justify::Start,
+        align: Align::Stretch,
+    }
+}
+fn column(children: Vec<Node>) -> Node {
+    Node::Column {
+        children,
+        align: Align::Stretch,
+    }
+}
 
 fn text(text: &str) -> Node {
     Node::Text {
@@ -14,6 +31,7 @@ fn text(text: &str) -> Node {
 
 fn field(label: &str, value: &str) -> Node {
     Node::Field {
+        touched: false,
         focus: None,
         label: label.to_owned(),
         value: value.to_owned(),
@@ -35,7 +53,11 @@ fn checkbox(label: &str) -> Node {
 fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
         stands_for: Box::default(),
-        tree: Arc::new(SurfaceTree { root, focusables }),
+        tree: Arc::new(SurfaceTree {
+            root,
+            field_checks: Default::default(),
+            focusables,
+        }),
         keyboard: Keyboard::Away { reachable: false },
     };
     surface_lines(&view, width)
@@ -50,11 +72,7 @@ fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
 }
 
 /// What a surface draws inside its frame, given `width` columns there.
-fn drawn(root: Node, width: usize) -> Vec<String> {
-    drawn_with(root, Vec::new(), width)
-}
-
-fn drawn_with(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
+fn framed(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let rows = rows(root, focusables, width + 4);
     rows[1..rows.len() - 1]
         .iter()
@@ -65,12 +83,20 @@ fn drawn_with(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<Strin
         .collect()
 }
 
+/// What a surface draws, given `width` columns between its gutter and margin.
+fn drawn(root: Node, width: usize) -> Vec<String> {
+    let rows = framed(root, Vec::new(), width + GUTTER + layout::MARGIN);
+    rows.iter()
+        .map(|row| row.strip_prefix("  ").unwrap_or(row).to_owned())
+        .collect()
+}
+
 // Covers: a row must not overflow a narrow terminal, where it stacks its
 // children, nor waste a wide one, where they sit side by side.
 // Owner: pure layout
 #[test]
 fn row_lays_children_out_by_the_width_it_has() {
-    let row = || Node::Row(vec![text("alpha beta gamma"), text("delta epsilon zeta")]);
+    let row = || row(vec![text("alpha beta gamma"), text("delta epsilon zeta")]);
     let cases: [(&str, usize, &[&str]); 3] = [
         (
             "natural widths fit",
@@ -85,11 +111,83 @@ fn row_lays_children_out_by_the_width_it_has() {
         (
             "too narrow for columns",
             20,
-            &["alpha beta gamma", "delta epsilon zeta"],
+            &["alpha beta gamma", "", "delta epsilon zeta"],
         ),
     ];
     for (name, width, expected) in cases {
         assert_eq!(drawn(row(), width), expected, "{name}");
+    }
+}
+
+// Covers: an agent's weights and spacing must place a row's children, and a
+// child whose share is small but enough for it must not stack the row.
+// Owner: pure layout
+#[test]
+fn row_shares_out_its_width_as_the_agent_asked() {
+    let weighted = |cells: Vec<(Node, f64)>| Node::Row {
+        items: cells
+            .into_iter()
+            .map(|(node, weight)| RowItem {
+                node,
+                weight: Some(weight),
+            })
+            .collect(),
+        justify: Justify::Start,
+        align: Align::Stretch,
+    };
+    let spaced = |justify| Node::Row {
+        items: ["Ada", "Bob"]
+            .map(|name| RowItem {
+                node: text(name),
+                weight: None,
+            })
+            .into(),
+        justify,
+        align: Align::Stretch,
+    };
+    let prices = weighted(vec![(text("2 items"), 1.0), (text("$20"), 1.0)]);
+    let cases = [
+        (
+            "a share smaller than a column",
+            weighted(vec![(text("Qty"), 1.0), (text("Name"), 6.0)]),
+            "Qty   Name",
+        ),
+        (
+            "a weighted row in a row",
+            row(vec![text("Order"), prices]),
+            "Order               2 items   $20",
+        ),
+        (
+            "a field that would leave its weighted neighbour no room",
+            Node::Row {
+                items: vec![
+                    RowItem {
+                        node: field("", "Ada"),
+                        weight: None,
+                    },
+                    RowItem {
+                        node: text("Owner"),
+                        weight: Some(1.0),
+                    },
+                ],
+                justify: Justify::Start,
+                align: Align::Stretch,
+            },
+            "[Ada             ]  Owner",
+        ),
+        (
+            "end",
+            spaced(Justify::End),
+            "                              Ada  Bob",
+        ),
+        (
+            "apart",
+            spaced(Justify::Between),
+            "Ada                                Bob",
+        ),
+    ];
+    for (name, row, expected) in cases {
+        assert_eq!(drawn(row, 38), [expected], "{name}");
     }
 }
 
@@ -98,7 +196,7 @@ fn row_lays_children_out_by_the_width_it_has() {
 // Owner: pure layout
 #[test]
 fn column_sets_groups_apart_and_keeps_each_together() {
-    let form = Node::Column(vec![
+    let form = column(vec![
         text("Signup"),
         text("Two steps."),
         field("Name", "Ada"),
@@ -114,7 +212,7 @@ fn column_sets_groups_apart_and_keeps_each_together() {
             "Two steps.",
             "",
             "Name",
-            " Ada",
+            "[Ada       ]",
             "",
             "□ Email me",
             "□ Text me",
@@ -130,7 +228,7 @@ fn column_sets_groups_apart_and_keeps_each_together() {
 #[test]
 fn surface_stays_within_its_width() {
     let surface = || {
-        Node::Card(Box::new(Node::Column(vec![
+        Node::Card(Box::new(column(vec![
             text("**A title longer than a narrow terminal**"),
             field("Name", "a value longer than a narrow terminal"),
             checkbox("Email me updates"),
@@ -159,6 +257,7 @@ fn surface_stays_within_its_width() {
                         label: "Read\tthem".to_owned(),
                         variant: ButtonVariant::Default,
                         failures: vec![Failure {
+                            required: None,
                             message: "Open them first".to_owned(),
                             blocks: true,
                         }],
@@ -167,7 +266,7 @@ fn surface_stays_within_its_width() {
                 ],
                 content: Some(Box::new(field("Name", "Ada"))),
             },
-            Node::Row(vec![
+            row(vec![
                 Node::Button {
                     focus: 1,
                     label: "Cancel".to_owned(),
@@ -216,7 +315,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
         content: None,
     };
     let list = |width| {
-        let root = Node::Column(vec![
+        let root = column(vec![
             item(
                 "Token store?",
                 Some("help"),
@@ -247,7 +346,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
             text("**Later**"),
             item("Ship?", None, vec![button("Go"), button("Wait")]),
             // Another column has its own list.
-            Node::Column(vec![item("Apart?", None, vec![button("Go")])]),
+            column(vec![item("Apart?", None, vec![button("Go")])]),
         ]);
         let controls = [Control::Modal, Control::Button(Button::Sent)];
         let focusables = controls.map(|control| Focusable {
@@ -257,7 +356,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
             },
             control,
         });
-        drawn_with(root, focusables.to_vec(), width)
+        framed(root, focusables.to_vec(), width)
     };
     let cases: [(&str, usize, &[&str]); 2] = [
         (
@@ -267,13 +366,13 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "▸ ? Token store?                               [[File    ]]  [ Keyring ]",
                 "▸   Rollout?                                   [ 5%  ]  [ 25% ]  [ All ]",
                 "▸ ? Changelog?                                 ✓ Yes         [ No      ]",
-                "▸ ℹ Notes                                        3 left      [ Open    ]",
+                "▸ i Notes                                        3 left      [ Open    ]",
                 "▸   Release                                    [ View                  ]",
                 "▸   Access?",
                 "    [ Only invited people           ]  [ All                           ]",
                 "▸   Nothing to decide",
                 "",
-                "Later",
+                "  Later",
                 "",
                 "▸   Ship?                                      [ Go       ]  [ Wait    ]",
                 "",
@@ -290,7 +389,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "    [ 5%      ]  [ 25%     ]  [ All    ]",
                 "▸ ? Changelog?",
                 "    ✓ Yes              [ No            ]",
-                "▸ ℹ Notes",
+                "▸ i Notes",
                 "      3 left           [ Open          ]",
                 "▸   Release",
                 "    [ View                             ]",
@@ -299,7 +398,7 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
                 "    [ All                              ]",
                 "▸   Nothing to decide",
                 "",
-                "Later",
+                "  Later",
                 "",
                 "▸   Ship?",
                 "    [ Go            ]  [ Wait          ]",
@@ -311,4 +410,80 @@ fn collapsibles_of_a_column_share_one_block_of_actions() {
     for (name, width, expected) in cases {
         assert_eq!(list(width), expected, "{name}");
     }
+}
+
+// Covers: a column that places its children at its end must leave a list at the
+// left, or the list moves sideways whenever an item opens.
+// Owner: pure layout
+#[test]
+fn aligned_column_leaves_a_list_in_place() {
+    let item = || Node::Collapsible {
+        focus: 0,
+        title: "Billing".to_owned(),
+        icon: None,
+        actions: Vec::new(),
+        content: None,
+    };
+    for (name, list) in [("direct", item()), ("nested", column(vec![item()]))] {
+        let root = Node::Column {
+            children: vec![text("FAQ"), list],
+            align: Align::End,
+        };
+        assert_eq!(
+            framed(root, Vec::new(), 20),
+            ["               FAQ", "", "▸ Billing"],
+            "{name}"
+        );
+    }
+}
+
+// Covers: wrapping a note cannot lose a word or move the editing caret to a different character.
+// Owner: pure layout
+#[test]
+fn wrapped_field_preserves_the_caret() {
+    for (text, width, cursor, expected) in [
+        ("safe to deploy", 10, 8, vec!["safe to ", "|deploy"]),
+        ("test", 4, 4, vec!["test", "| "]),
+        ("abcd efgh", 4, 5, vec!["abcd", " |efg", "h"]),
+        ("a\n界b", 3, 3, vec!["a", "界|b"]),
+        ("abcdef", 3, 4, vec!["abc", "d|ef"]),
+    ] {
+        let rows = field::field_rows(text, Some(cursor), FieldKind::Long, width, Style::default());
+        let visible: Vec<String> = rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|span| {
+                        if span.style.add_modifier.contains(Modifier::REVERSED) {
+                            format!("|{}", span.content)
+                        } else {
+                            span.content.into_owned()
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(visible, expected, "{text}");
+    }
+}
+
+// Covers: a modal inside a card has just one gutter cell. A second cell of
+// indentation must not push the last character through the right border.
+// Owner: pure layout
+#[test]
+fn nested_modal_preserves_a_full_width_url() {
+    let url = "https://example.org/map";
+    let child = Node::Media {
+        kind: MediaKind::Image,
+        description: String::new(),
+        url: url.into(),
+    };
+    let modal = Node::Modal {
+        focus: 0,
+        label: "Details".into(),
+        content: Some(Box::new(child)),
+    };
+    let surface = column(vec![Node::Card(Box::new(modal))]);
+    let lines = rows(surface, Vec::new(), url.len() + 11);
+    assert!(lines.iter().any(|line| line.contains(url)), "{lines:?}");
 }

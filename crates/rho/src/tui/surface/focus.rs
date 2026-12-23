@@ -150,8 +150,10 @@ impl NavKey {
 /// What a key asks of the field being edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditKey {
-    /// A change to the text or the caret, already applied.
+    /// A change to the text, already applied.
     Edited,
+    /// A key that leaves the text as it is: the caret moved at most.
+    Moved,
     /// Stop editing and stay on the field.
     Done,
     /// Stop editing and move to the next or previous control.
@@ -171,6 +173,7 @@ impl EditKey {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let before = editor.value.clone();
         match key.code {
             KeyCode::BackTab => return Some(Self::DoneThen(NavKey::Previous)),
             _ if !plain => return None,
@@ -187,6 +190,10 @@ impl EditKey {
             KeyCode::End => editor.move_cursor_end(),
             _ => return None,
         }
-        Some(Self::Edited)
+        Some(if editor.value == before {
+            Self::Moved
+        } else {
+            Self::Edited
+        })
     }
 }

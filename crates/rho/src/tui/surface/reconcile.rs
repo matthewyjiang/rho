@@ -63,6 +63,7 @@ impl LocalState {
         };
         self.sections.retain(|target, _| kept(target));
         self.selections.retain(|target, _| kept(target));
+        self.touched.retain(|target, _| kept(target));
         self.answers
             .retain(|group, answer| kept(group) && kept(answer));
     }
@@ -126,6 +127,9 @@ impl Snapshot {
         }
         local
             .selections
+            .retain(|target, _| self.nodes.contains_key(target));
+        local
+            .touched
             .retain(|target, _| self.nodes.contains_key(target));
         local.sections.retain(|target, _| {
             self.nodes
