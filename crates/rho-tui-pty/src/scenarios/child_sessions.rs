@@ -64,6 +64,18 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         follower.wait_for_text("Overridden", SETTLE)?;
         follower.assert_screen_contains("Remove override")?;
         lead.inject_key(&Key::Down)?;
+        // No classifier is configured. A refusal leaves the old value in place
+        // and must not leave the page looking like a write is still pending.
+        lead.inject_key(&Key::Enter)?;
+        lead.wait_for_text("Child sessions · Permission mode", SETTLE)?;
+        lead.type_into_field("Auto")?;
+        lead.inject_key(&Key::Enter)?;
+        lead.wait_for_text("could not change child settings", SETTLE)?;
+        lead.assert_screen_lacks("Saving…")?;
+        lead.inject_key(&Key::Up)?;
+        lead.wait_for_text_gone("could not change child settings", SETTLE)?;
+        lead.inject_key(&Key::Down)?;
+        row(&mut lead, "Permission mode", "Default")?;
         pick(&mut lead, "Permission mode", "Supervised")?;
         follower.inject_key(&Key::Down)?;
         follower.inject_key(&Key::Down)?;
@@ -77,6 +89,13 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         follower.assert_screen_contains("Bypass ·")?;
         follower.assert_screen_contains("gpt-5.5")?;
 
+        // The offline catalog has one model. Make the config fallback different
+        // from that pick before the next worker starts.
+        let config = std::fs::read_to_string(&home.config_path)?;
+        std::fs::write(
+            &home.config_path,
+            config.replace("gpt-5.5", "gpt-6.3-astra"),
+        )?;
         // Keep the lead's turn gated until the new session has actually run.
         let id = start_child(&mut follower, "worker")?;
         let mut worker = spawn(&plan.with_arg("--resume").with_arg(&id))?;

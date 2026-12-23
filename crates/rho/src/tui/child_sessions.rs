@@ -151,7 +151,6 @@ impl App {
                     } else {
                         self.insert_entry(&Entry::Error(message));
                     }
-                    return;
                 }
             }
         }

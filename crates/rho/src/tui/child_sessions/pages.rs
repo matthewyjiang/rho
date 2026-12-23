@@ -68,6 +68,10 @@ fn level_label(level: Option<ReasoningLevel>) -> &'static str {
 
 fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerItem> {
     let current = saved.runtime.filter(|r| *r != AgentRuntime::Rho);
+    let ids = saved
+        .model
+        .as_ref()
+        .map(|m| crate::app::ModelIds::new(&m.provider, &m.model));
     catalog
         .options()
         .into_iter()
@@ -75,7 +79,11 @@ fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerIt
             let runtime = option.runtime;
             let section = (runtime.is_some() || option.model.is_some())
                 .then(|| catalog.runtime_label(runtime.unwrap_or(AgentRuntime::Rho)));
-            let selected = current == runtime && saved.model == option.model;
+            let selected = current == runtime
+                && match (runtime, &ids, &option.model) {
+                    (None, Some(ids), Some(model)) => ids.is(&model.provider, &model.model),
+                    _ => saved.model == option.model,
+                };
             let search_terms = option
                 .model
                 .iter()
@@ -83,7 +91,12 @@ fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerIt
                 .collect();
             let edit = Edit::Model {
                 runtime,
-                model: option.model,
+                // Enter on a floating alias keeps the alias, not today's listed id.
+                model: if selected {
+                    saved.model.clone()
+                } else {
+                    option.model
+                },
             };
             PickerItem {
                 section,
@@ -115,10 +128,16 @@ impl App {
             )
         });
         let default_model = match default {
-            Some(SettingValue::Model(ModelSelection::Rho { provider, model })) => Some(ModelRef {
-                provider: provider.clone(),
-                model: model.clone(),
-            }),
+            Some(SettingValue::Model(ModelSelection::Rho { provider, model })) => self
+                .info
+                .runtime
+                .model_aliases
+                .resolve(model)
+                .ok()
+                .map(|resolved| ModelRef {
+                    provider: resolved.provider.unwrap_or_else(|| provider.clone()),
+                    model: resolved.model,
+                }),
             _ => None,
         };
         let catalog = Catalog {
