@@ -49,11 +49,14 @@ fn each_piece_of_work_has_one_row() {
         process("server", Running, None),
         process("just-ended", Completed, Some(3)),
         process("both", Completed, Some(0)),
+        // As one a signal ended.
+        process("crashed", Completed, None),
         subagent("again", Some("child"), Running),
     ]);
     background.ended = Some(vec![
         EndedBackgroundWork::new(process("lost", Lost, None), 1, None),
         EndedBackgroundWork::new(subagent("again", None, Completed), 1, Some(900)),
+        EndedBackgroundWork::new(subagent("done", None, Completed), 1, Some(910)),
         EndedBackgroundWork::new(subagent("failed", None, Failed), 1, Some(920)),
         EndedBackgroundWork::new(process("stopped", Cancelled, None), 1, Some(940)),
         EndedBackgroundWork::new(process("both", Completed, Some(0)), 1, Some(990)),
@@ -64,10 +67,12 @@ fn each_piece_of_work_has_one_row() {
         [
             row("server", WorkState::Running, None),
             row("again", WorkState::Running, None),
-            row("just-ended", WorkState::Exited(3), None),
+            row("just-ended", WorkState::Exited(Some(3)), None),
+            row("crashed", WorkState::Exited(None), None),
             row("both", WorkState::Done, Some(10)),
             row("stopped", WorkState::Stopped, Some(60)),
             row("failed", WorkState::Failed, Some(80)),
+            row("done", WorkState::Done, Some(90)),
             row("lost", WorkState::Lost, None),
         ]
     );

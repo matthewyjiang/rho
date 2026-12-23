@@ -107,6 +107,7 @@ impl App {
                 if let Some(area) = terminal_area(terminal) {
                     reveal_panel_cursor(panel.body_mut(), area);
                 }
+                self.act_on_background_view(terminal);
                 return true;
             }
             PanelKeyOutcome::Unhandled => {}

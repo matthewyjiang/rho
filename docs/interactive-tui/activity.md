@@ -28,13 +28,13 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 
 ## Background work
 
-`Alt+J` or `/background` lists the processes, subagents, and workflow runs of the open session: what runs first, then what ended, newest first, with how it ended (`done`, `exit 3`, `failed`, `stopped`, or `ended` when Rho didn't see how). It works during a turn, and also when nothing runs any more. Change the key with [`open_background`](/configuration/full-example).
+`Alt+J` or `/background` lists the processes, subagents, and workflow runs of the open session: what runs first, then what ended, newest first, with how it ended (`done`, `exit 3`, `exited` without a code, as after a crash, `failed`, `stopped`, or `ended` when Rho didn't see how). It works during a turn, and also when nothing runs any more. Change the key with [`open_background`](/configuration/full-example). If your `[keybindings]` already use `Alt+J` for something else, that keeps the key.
 
 - `Enter` opens the selected one: a process's output, a subagent's [read-only view](#watch-a-subagent), or a workflow run. A workflow run opens only between turns.
 - `s` asks whether to stop the selected one; `Enter` stops it.
 - `Esc` or `Alt+J` closes the list.
 
-A process's output replaces the session until you press `Esc`, and follows new lines while you are at the end. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll, and `c` copies all of it. Rho keeps a process's output while its session stays loaded; after that the view says `output no longer kept`.
+A process's output replaces the session until you press `Esc`, and follows new lines while you are at the end. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll, and `c` copies all of it. Rho can drop a process's output 30 minutes after it ended, sooner once the session has run more than 64 processes, and when the daemon stops; the view then says `output no longer kept`.
 
 Background work goes on after you quit, so Rho prints what is left, such as `1 process still running`. Reopen the session to stop it.
 

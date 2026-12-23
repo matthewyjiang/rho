@@ -147,10 +147,10 @@ fn responding_parent() -> (ActivityPhase, Option<PendingRetry>) {
     (ActivityPhase::Responding, None)
 }
 
-/// `working` agents beside `process_count` jobs.
 /// The key that lists the background work.
-const HINT: &str = "Alt+J";
+const HINT: Option<&str> = Some("Alt+J");
 
+/// `working` agents beside `process_count` processes.
 fn counts(working: usize, process_count: usize) -> BackgroundCounts {
     BackgroundCounts {
         agents: AgentCounts {

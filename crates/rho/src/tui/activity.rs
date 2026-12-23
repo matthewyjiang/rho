@@ -548,14 +548,15 @@ fn background_wide(counts: BackgroundCounts) -> String {
 /// turn runs, whose clock `elapsed` is: a queued turn does not run, and
 /// background work started at times of its own, which its rows show.
 ///
-/// Narrow widths drop `hint`, the key that lists the background work, then
+/// Narrow widths drop `hint`, the key that lists the background work and
+/// `None` when it has none, then
 /// the timer before degrading the status text, matching stacked rails that
 /// keep elapsed as a trailing column.
 fn activity_label(
     available: usize,
     status: ActivityStatus,
     elapsed: Option<Duration>,
-    hint: &str,
+    hint: Option<&str>,
 ) -> String {
     let first_frame = LoadingSpinner::FRAMES[0];
     let labels = activity_status_labels(status);
@@ -572,7 +573,7 @@ fn activity_label(
         ));
     }
     candidates.extend(labels);
-    if status.counts_background() {
+    if let Some(hint) = hint.filter(|_| status.counts_background()) {
         candidates.insert(0, format!("{} · {hint}", candidates[0]));
     }
     candidates
@@ -635,7 +636,7 @@ impl LoadingSpinner {
         now: Instant,
         available: usize,
         status: ActivityStatus,
-        background_hint: &str,
+        background_hint: Option<&str>,
     ) -> Line<'static> {
         let label = activity_label(available, status, self.elapsed_at(now), background_hint);
         let Some(rest) = label.strip_prefix(Self::FRAMES[0]) else {

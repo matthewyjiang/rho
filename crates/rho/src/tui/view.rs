@@ -365,7 +365,7 @@ impl App {
                             .expect("activity rail implies leftover spinner width"),
                         self.activity_status()
                             .expect("activity layout requires active status"),
-                        &self.info.runtime.keybindings.open_background.hint(),
+                        self.background_hint().as_deref(),
                     ),
                 )
                 .style(Theme::activity_rail()),
@@ -607,7 +607,7 @@ impl App {
                         .expect("activity rail implies leftover spinner width"),
                     self.activity_status()
                         .expect("activity layout requires active status"),
-                    &self.info.runtime.keybindings.open_background.hint(),
+                    self.background_hint().as_deref(),
                 );
         }
         if let Some(button) = layout.jump_to_bottom {

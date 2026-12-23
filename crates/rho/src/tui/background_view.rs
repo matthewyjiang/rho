@@ -19,17 +19,14 @@ use super::{
     agent_rail::SubagentAttachTarget,
     daemon_background::{WorkId, WorkKind, WorkRow, WorkState},
     display_width,
-    overlay_panel::{PanelBody, PanelKeyOutcome, PanelState},
+    overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
     process_panel::command_identity,
+    process_peek::Listed,
     render::truncate_one_line,
-    App, ComposerMode, PanelOverlay, Theme,
+    App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
-use crate::{
-    keybindings::KeyBinding,
-    subagent::format_elapsed_secs,
-    tools::process::{LiveProcessSummary, State},
-};
+use crate::{keybindings::KeyBinding, subagent::format_elapsed_secs};
 
 /// What the last key asked of the app, which the view cannot do itself.
 #[derive(Debug)]
@@ -39,10 +36,19 @@ enum Action {
     Stop(WorkId),
 }
 
+/// What the latest rows changed of an open list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Same,
+    Changed,
+    /// The selection is on another line, which may be out of view.
+    SelectionMoved,
+}
+
 #[derive(Debug)]
 pub(super) struct BackgroundView {
-    /// The key that opened the list closes it too.
-    toggle: KeyBinding,
+    /// The key that opens the list closes it too.
+    toggle: Option<KeyBinding>,
     rows: Vec<WorkRow>,
     /// What ended is still on its way.
     loading: bool,
@@ -56,7 +62,7 @@ pub(super) struct BackgroundView {
 }
 
 impl BackgroundView {
-    fn new(toggle: KeyBinding) -> Self {
+    fn new(toggle: Option<KeyBinding>) -> Self {
         Self {
             toggle,
             rows: Vec::new(),
@@ -69,8 +75,13 @@ impl BackgroundView {
         }
     }
 
-    /// Takes the latest rows, keeping the selection on its work.
-    fn show(&mut self, rows: Vec<WorkRow>, loading: bool) {
+    /// Takes the latest rows, keeping the selection on its work. Returns
+    /// what that changed.
+    fn show(&mut self, rows: Vec<WorkRow>, loading: bool) -> Shown {
+        if self.rows == rows && self.loading == loading {
+            return Shown::Same;
+        }
+        let selected_before = self.selected_index();
         self.rows = rows;
         self.loading = loading;
         if self.selected_row().is_none() {
@@ -83,6 +94,11 @@ impl BackgroundView {
                 .iter()
                 .any(|row| row.id == asked.id && row.state.is_running())
         });
+        if self.selected_index() == selected_before {
+            Shown::Changed
+        } else {
+            Shown::SelectionMoved
+        }
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -201,7 +217,11 @@ impl PanelBody for BackgroundView {
 
     fn handle_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
         self.notice = None;
-        if self.toggle.matches(key) {
+        if self
+            .toggle
+            .as_ref()
+            .is_some_and(|toggle| toggle.matches(key))
+        {
             self.action = Some(Action::Close);
             PanelKeyOutcome::Handled
         } else if self.confirming.is_some() {
@@ -226,7 +246,8 @@ fn state_label(state: WorkState) -> (Cow<'static, str>, Style) {
         ),
         WorkState::Stopping => ("stopping".into(), Theme::dim()),
         WorkState::Done => ("done".into(), Theme::dim()),
-        WorkState::Exited(code) => (format!("exit {code}").into(), Theme::error()),
+        WorkState::Exited(Some(code)) => (format!("exit {code}").into(), Theme::error()),
+        WorkState::Exited(None) => ("exited".into(), Theme::error()),
         WorkState::Failed => ("failed".into(), Theme::error()),
         WorkState::Stopped => ("stopped".into(), Theme::dim()),
         WorkState::Lost => ("ended".into(), Theme::dim()),
@@ -272,28 +293,6 @@ impl WorkRow {
             WorkKind::Workflow => None,
         }
     }
-
-    /// The process as its output view shows it until the daemon's first
-    /// answer.
-    fn process_summary(&self) -> LiveProcessSummary {
-        let (state, exit_code) = match self.state {
-            WorkState::Running | WorkState::NeedsInput | WorkState::Stopping => {
-                (State::Running, None)
-            }
-            WorkState::Done => (State::Exited, Some(0)),
-            WorkState::Exited(code) => (State::Exited, Some(code)),
-            WorkState::Stopped => (State::Terminated, None),
-            WorkState::Failed | WorkState::Lost => (State::Exited, None),
-        };
-        LiveProcessSummary {
-            process_id: self.id.id.clone(),
-            command: self.title.clone(),
-            state,
-            elapsed_seconds: self.ran.unwrap_or_default(),
-            quiet_seconds: None,
-            exit_code,
-        }
-    }
 }
 
 impl App {
@@ -305,7 +304,7 @@ impl App {
                 BackgroundView::new(toggle),
             ))));
         self.read_ended_background();
-        self.refresh_background_view();
+        self.update_background_view();
         self.set_status_quiet("background");
         Ok(())
     }
@@ -318,16 +317,39 @@ impl App {
     }
 
     /// Brings an open `/background` up to date with the daemon's lists and
-    /// the rails' clocks.
-    pub(super) fn refresh_background_view(&mut self) {
-        if self.background_view_mut().is_none() {
-            return;
+    /// the rails' clocks, its selection in view. Returns whether it changed.
+    pub(super) fn refresh_background_view(&mut self, terminal: &DefaultTerminal) -> bool {
+        let shown = self.update_background_view();
+        if shown == Shown::SelectionMoved {
+            if let (Some(view), Some(area)) = (self.background_view_mut(), terminal_area(terminal))
+            {
+                reveal_panel_cursor(view, area);
+            }
+        }
+        shown != Shown::Same
+    }
+
+    fn update_background_view(&mut self) -> Shown {
+        if !self.background_view_open() {
+            return Shown::Same;
         }
         let rows = self.background_rows();
         let loading = self.daemon_rail.background.ended_unread();
-        if let Some(view) = self.background_view_mut() {
-            view.show(rows, loading);
-        }
+        self.background_view_mut()
+            .map_or(Shown::Same, |view| view.show(rows, loading))
+    }
+
+    pub(super) fn background_view_open(&self) -> bool {
+        matches!(
+            self.input_ui.composer(),
+            ComposerMode::Panel(PanelOverlay::Background(_))
+        )
+    }
+
+    /// The key that opens `/background`, as a hint names it.
+    pub(super) fn background_hint(&self) -> Option<String> {
+        let key = self.info.runtime.keybindings.open_background.as_ref()?;
+        Some(key.hint())
     }
 
     /// Says `notice` in an open `/background`, until its next key.
@@ -338,7 +360,7 @@ impl App {
     }
 
     /// Does what the last key in `/background` asked for.
-    pub(super) fn act_on_background_view(&mut self) {
+    pub(super) fn act_on_background_view(&mut self, terminal: &DefaultTerminal) {
         let Some(action) = self
             .background_view_mut()
             .and_then(|view| view.action.take())
@@ -350,7 +372,7 @@ impl App {
             Action::Open(row) => self.open_background_work(&row),
             Action::Stop(id) => {
                 self.stop_background(id);
-                self.refresh_background_view();
+                self.refresh_background_view(terminal);
             }
         }
     }
@@ -358,8 +380,16 @@ impl App {
     fn open_background_work(&mut self, row: &WorkRow) {
         match row.id.kind {
             WorkKind::Process => {
-                let on_rail = self.process_panel.process(&row.id.id).cloned();
-                self.open_peek_view(&on_rail.unwrap_or_else(|| row.process_summary()));
+                let (label, style) = state_label(row.state);
+                self.open_listed_process(
+                    row.id.id.clone(),
+                    row.title.clone(),
+                    Listed {
+                        label,
+                        style,
+                        ran: row.ran,
+                    },
+                );
             }
             WorkKind::Agent => {
                 let target = SubagentAttachTarget {

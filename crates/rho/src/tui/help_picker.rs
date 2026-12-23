@@ -24,7 +24,6 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
     let jump = keybindings.jump_to_bottom.chrome_label();
     let toggle_tools = keybindings.toggle_tool_output.chrome_label();
     let cycle_streaming = keybindings.cycle_streaming_mode.chrome_label();
-    let background = keybindings.open_background.chrome_label();
     let newline = keybindings.insert_newline.chrome_label();
     let queue_prompt = keybindings.queue_prompt.chrome_label();
     let paste_image = keybindings.paste_image.chrome_label();
@@ -151,11 +150,6 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Cycle live → paragraph → off → live text display for this TUI, including during a turn; set the saved default in /config → Display → Output streaming. Switching reveals held text. Only assistant and reasoning text display changes, not generation or tools.",
         ),
         entry(
-            background,
-            "Background",
-            "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
-        ),
-        entry(
             edit_pending,
             "Edit queued",
             "Pull the most recent queued or steering prompt back into the composer for editing.",
@@ -208,6 +202,13 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Esc",
             "Vim normal mode",
             "Leave insert mode. Normal mode moves with h j k l, w b e, 0 ^ $, f t, gg G; edits with x, d c y plus a motion or iw/aw, dd cc yy, p P, r; and returns to insert with i a I A o O. u undoes. Enter still sends, and Esc again cancels or aborts as usual.",
+        ));
+    }
+    if let Some(background) = &keybindings.open_background {
+        items.push(entry(
+            background.chrome_label(),
+            "Background",
+            "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
         ));
     }
     if let Some(cycle_permission) = &keybindings.cycle_permission_mode {

@@ -30,8 +30,10 @@ fn wait_for_running_process(harness: &mut PtyHarness) -> Result<()> {
         screen
             .rows_text()
             .iter()
-            // The rail's rows say "running" too, but after the command.
-            .any(|row| row.trim_start_matches([' ', '→']).starts_with("running"))
+            // A list row starts, inside the panel's border, with its state;
+            // the rail's rows say "running" after the command.
+            .flat_map(|row| row.split('│').skip(1))
+            .any(|cell| cell.trim_start_matches([' ', '→']).starts_with("running"))
     })
 }
 

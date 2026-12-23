@@ -437,8 +437,8 @@ impl DaemonRequests {
                             let error = match answer {
                                 Some((_, Ok(_))) => return,
                                 Some((_, Err(ClientError::Rpc { error, .. }))) => error.message,
-                                Some((_, Err(error))) => error.to_string(),
-                                None => LOST.to_owned(),
+                                Some((_, Err(error))) => format!("could not stop: {error}"),
+                                None => format!("could not stop: {LOST}"),
                             };
                             let _ =
                                 views.send(DaemonView::Background(BackgroundUpdate::NotStopped {

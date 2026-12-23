@@ -1,7 +1,7 @@
 //! In-place read-only view of a background process's output, opened from
 //! its activity-rail row or from `/background`.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
@@ -23,13 +23,13 @@ use super::{
 };
 use crate::{
     subagent,
-    tools::process::{Chunk, HostProcessView, LiveProcessSummary, Snapshot, Stream},
+    tools::process::{Chunk, HostProcessView, LiveProcessSummary, Snapshot, State, Stream},
 };
 
 const FOOTER_HINT: &str = "↑↓ scroll · c copy · Esc back";
 const EVICTED_NOTICE: &str = "earlier output evicted";
-/// Shown when the daemon keeps no output of the process, as for one that ran
-/// before the daemon last started.
+/// Shown when the daemon keeps no output of the process: one that ran before
+/// the daemon last started, or that ended a while ago.
 const NO_OUTPUT_KEPT: &str = "output no longer kept";
 const STDERR_TAG: &str = "stderr ";
 
@@ -59,12 +59,24 @@ enum Reading {
     Gone,
 }
 
+/// How a process is, or ended, as `/background` lists it. The view shows it
+/// while no answer of the daemon says more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Listed {
+    pub(super) label: Cow<'static, str>,
+    pub(super) style: Style,
+    /// Seconds it ran; `None` when unknown.
+    pub(super) ran: Option<u64>,
+}
+
 /// The peeked process runs in the daemon, which is asked for its output
 /// from [`ProcessPeekView::daemon_cursor`] on; each answer goes to
 /// [`ProcessPeekView::extend`].
 pub(super) struct ProcessPeekView {
     process_id: String,
     view: HostProcessView,
+    /// Stands in for the status in `view`, when that is not known.
+    listed: Option<Listed>,
     /// Set until a refresh has shown the last answer.
     fresh: bool,
     reading: Reading,
@@ -100,6 +112,7 @@ impl ProcessPeekView {
         Self {
             process_id: view.snapshot.process_id.clone(),
             view,
+            listed: None,
             fresh: false,
             reading: Reading::Following,
             scroll: HistoryScrollChrome::default(),
@@ -108,6 +121,21 @@ impl ProcessPeekView {
             history_area: Rect::default(),
             content_len: 0,
         }
+    }
+
+    /// A view of a process the rail may no longer have.
+    fn of_listed(process_id: String, command: String, listed: Listed) -> Self {
+        let mut view = Self::of_daemon(&LiveProcessSummary {
+            process_id,
+            command,
+            // Only `listed` is shown, until an answer replaces both.
+            state: State::Exited,
+            elapsed_seconds: 0,
+            quiet_seconds: None,
+            exit_code: None,
+        });
+        view.listed = Some(listed);
+        view
     }
 
     /// The process this view shows and the cursor its output is read from
@@ -121,9 +149,19 @@ impl ProcessPeekView {
         self.reading == Reading::Following
     }
 
-    /// Takes the daemon's answer that it knows no such process.
+    /// Takes the daemon's answer that it knows no such process. What was
+    /// read of its output stays.
     pub(super) fn output_gone(&mut self) {
         self.reading = Reading::Gone;
+        if self.view.snapshot.state.is_live() {
+            // It ended out of the daemon's sight.
+            self.view.snapshot.state = State::Exited;
+            self.listed = Some(Listed {
+                label: "ended".into(),
+                style: Theme::dim(),
+                ran: Some(self.view.elapsed_seconds),
+            });
+        }
         self.fresh = true;
     }
 
@@ -141,6 +179,7 @@ impl ProcessPeekView {
         // As a read from the start reports it.
         next.snapshot.truncated = next.snapshot.first_cursor > 0;
         self.view = next;
+        self.listed = None;
         self.fresh = true;
     }
 
@@ -263,20 +302,20 @@ impl ProcessPeekView {
         ])
         .split(area);
         let width = area.width as usize;
-        let header = peek_header_lines(&self.view, width);
+        let header = peek_header_lines(&self.view, self.listed.as_ref(), width);
         frame.render_widget(Paragraph::new(header), chunks[0]);
 
-        let body = match self.reading {
-            Reading::Gone => vec![Line::styled(
+        let mut body = peek_output_lines(
+            &self.view.snapshot.chunks,
+            self.view.snapshot.truncated,
+            width,
+        );
+        if self.reading == Reading::Gone {
+            body.push(Line::styled(
                 truncate_one_line(NO_OUTPUT_KEPT, width),
                 Theme::dim(),
-            )],
-            Reading::Following | Reading::Complete => peek_output_lines(
-                &self.view.snapshot.chunks,
-                self.view.snapshot.truncated,
-                width,
-            ),
-        };
+            ));
+        }
         self.history_area = chunks[1];
         self.viewport_height = chunks[1].height as usize;
         self.content_len = body.len();
@@ -319,19 +358,28 @@ impl App {
 
     pub(super) fn activate_process_row(&mut self, target: &ProcessPeekTarget) {
         // The row may have left since the press.
-        if let Some(process) = self.process_panel.process(&target.process_id).cloned() {
-            self.open_peek_view(&process);
+        if let Some(process) = self.process_panel.process(&target.process_id) {
+            let view = ProcessPeekView::of_daemon(process);
+            self.open_peek_view(view);
         }
     }
 
-    /// Shows the output of `process`, as last heard of, over the session.
-    pub(super) fn open_peek_view(&mut self, process: &LiveProcessSummary) {
+    /// Shows the output of a process `/background` lists over the session.
+    pub(super) fn open_listed_process(&mut self, id: String, command: String, listed: Listed) {
+        let view = match self.process_panel.process(&id) {
+            Some(process) => ProcessPeekView::of_daemon(process),
+            None => ProcessPeekView::of_listed(id, command, listed),
+        };
+        self.open_peek_view(view);
+    }
+
+    fn open_peek_view(&mut self, view: ProcessPeekView) {
         // Its output is read with the rail's next refresh: now.
         self.daemon_rail.processes.owe();
+        let command = process_panel::command_identity(&view.view.snapshot.command).to_owned();
         self.exclusive = ExclusiveOccupant::Peek {
-            view: Box::new(ProcessPeekView::of_daemon(process)),
+            view: Box::new(view),
         };
-        let command = process_panel::command_identity(&process.command);
         self.notify_status(format!("peeking {command}"));
     }
 
@@ -365,23 +413,33 @@ impl App {
     }
 }
 
-fn peek_header_lines(view: &HostProcessView, width: usize) -> Vec<Line<'static>> {
+fn peek_header_lines(
+    view: &HostProcessView,
+    listed: Option<&Listed>,
+    width: usize,
+) -> Vec<Line<'static>> {
     let command = process_panel::command_identity(&view.snapshot.command);
-    let (status, status_style) = process_panel::process_activity_for(
-        view.snapshot.state,
-        view.quiet_seconds,
-        view.snapshot.exit_code,
-    );
-    let mut meta = vec![
-        Span::styled(status, status_style),
-        Span::styled(
-            format!(" · {}", subagent::format_elapsed_secs(view.elapsed_seconds)),
+    let (status, ran) = match listed {
+        Some(listed) => (Span::styled(listed.label.clone(), listed.style), listed.ran),
+        None => {
+            let (status, style) = process_panel::process_activity_for(
+                view.snapshot.state,
+                view.quiet_seconds,
+                view.snapshot.exit_code,
+            );
+            (Span::styled(status, style), Some(view.elapsed_seconds))
+        }
+    };
+    let mut meta = vec![status];
+    if let Some(ran) = ran {
+        meta.push(Span::styled(
+            format!(" · {}", subagent::format_elapsed_secs(ran)),
             Theme::dim(),
-        ),
-    ];
+        ));
+    }
     if let Some(quiet) = view
         .quiet_seconds
-        .filter(|quiet| *quiet < process_panel::QUIET_LABEL_AFTER)
+        .filter(|quiet| listed.is_none() && *quiet < process_panel::QUIET_LABEL_AFTER)
     {
         meta.push(Span::styled(
             format!(" · quiet {}", subagent::format_elapsed_secs(quiet)),

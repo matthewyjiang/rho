@@ -92,8 +92,7 @@ impl App {
             match undo_direction(&self.info.runtime.keybindings, key) {
                 Some(UndoDirection::Undo) => self.undo_input(),
                 Some(UndoDirection::Redo) => self.redo_input(),
-                // Last, so a binding the user gave this key keeps it.
-                None if self.info.runtime.keybindings.open_background.matches(key) => {
+                None if self.info.runtime.keybindings.open_background_matches(key) => {
                     self.execute_background_command()?;
                 }
                 None => return Ok(false),
@@ -168,8 +167,7 @@ impl App {
             match undo_direction(&self.info.runtime.keybindings, key) {
                 Some(UndoDirection::Undo) => self.undo_input(),
                 Some(UndoDirection::Redo) => self.redo_input(),
-                // Last, so a binding the user gave this key keeps it.
-                None if self.info.runtime.keybindings.open_background.matches(key) => {
+                None if self.info.runtime.keybindings.open_background_matches(key) => {
                     self.execute_background_command()?;
                 }
                 None => return Ok(false),

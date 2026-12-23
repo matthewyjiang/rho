@@ -115,7 +115,6 @@ impl App {
         }
         if self.handle_panel_overlay_key(key, terminal) {
             self.attach_from_jobs_view(AttachPhase::DuringTurn).await;
-            self.act_on_background_view();
             return Ok(());
         }
         if self.handle_side_chat_key(key, terminal) {

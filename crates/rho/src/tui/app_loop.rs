@@ -134,7 +134,7 @@ impl App {
             needs_redraw |= self.poll_background(terminal, first_frame).await?;
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
-            needs_redraw |= self.update_activity_panels()?;
+            needs_redraw |= self.update_activity_panels(terminal)?;
             needs_redraw |= self.read_jobs_unfollowed(terminal);
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
@@ -182,6 +182,8 @@ impl App {
             } else if self.daemon_rail.shows_runs()
                 // Lists every session's jobs, which change with no turn here.
                 || self.jobs_view_open()
+                // Its times pass with nothing running.
+                || self.background_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -657,14 +659,17 @@ impl App {
         self.clamp_history_scroll_for_terminal(terminal)
     }
 
-    pub(super) fn update_activity_panels(&mut self) -> anyhow::Result<bool> {
+    pub(super) fn update_activity_panels(
+        &mut self,
+        terminal: &DefaultTerminal,
+    ) -> anyhow::Result<bool> {
         // Tick the occupant first so a journal read error cannot leave the
         // panels half-applied.
         let mut changed = self.refresh_exclusive_screen()?;
         // The daemon's jobs and processes feed the rails as they arrive
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
-        self.refresh_background_view();
+        changed |= self.refresh_background_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();
         changed |= self.apply_finished_ui_tasks();

@@ -12,7 +12,7 @@ use rho_protocol::{
     SessionBackgroundEndedResponse,
 };
 
-use super::{agent_rail::RailState, App};
+use super::{agent_rail::RailState, App, DefaultTerminal};
 use crate::subagent;
 
 /// What the daemon said about the session's background work.
@@ -22,7 +22,7 @@ pub(super) enum BackgroundUpdate {
     Work(Vec<BackgroundWork>),
     /// What ended, or why it could not be read.
     Ended(Result<SessionBackgroundEndedResponse, String>),
-    /// The daemon refused to stop `item`.
+    /// The stop asked for `item` failed, and `error` says so in full.
     NotStopped { item: BackgroundItem, error: String },
 }
 
@@ -78,8 +78,9 @@ pub(super) enum WorkState {
     /// Asked to stop, and not ended yet.
     Stopping,
     Done,
-    /// A process that exited by itself with a code other than 0.
-    Exited(i32),
+    /// A process that exited by itself with a code other than 0, or with
+    /// none, as one a signal ended does.
+    Exited(Option<i32>),
     Failed,
     Stopped,
     /// It ended out of the daemon's sight, so how is unknown.
@@ -89,9 +90,14 @@ pub(super) enum WorkState {
 impl WorkState {
     fn of(work: &BackgroundWork) -> Self {
         match (work.status, work.exit_code) {
+            (BackgroundStatus::Completed, None)
+                if matches!(work.item, BackgroundItem::Process { .. }) =>
+            {
+                Self::Exited(None)
+            }
             (BackgroundStatus::Completed, None | Some(0)) => Self::Done,
             (BackgroundStatus::Completed | BackgroundStatus::Failed, Some(code)) => {
-                Self::Exited(code)
+                Self::Exited(Some(code))
             }
             (BackgroundStatus::Failed, None) => Self::Failed,
             (BackgroundStatus::Cancelled, _) => Self::Stopped,
@@ -240,7 +246,11 @@ impl SessionBackground {
 }
 
 impl App {
-    pub(super) fn show_background_update(&mut self, update: BackgroundUpdate) {
+    pub(super) fn show_background_update(
+        &mut self,
+        update: BackgroundUpdate,
+        terminal: &DefaultTerminal,
+    ) {
         let background = &mut self.daemon_rail.background;
         match update {
             BackgroundUpdate::Work(work) => {
@@ -259,15 +269,14 @@ impl App {
                 if let Some(id) = WorkId::of(&item) {
                     background.stopping.remove(&id);
                 }
-                let notice = format!("could not stop: {error}");
                 if self.background_view_mut().is_some() {
-                    self.say_in_background_view(notice);
+                    self.say_in_background_view(error);
                 } else {
-                    self.notify_status(notice);
+                    self.notify_status(error);
                 }
             }
         }
-        self.refresh_background_view();
+        self.refresh_background_view(terminal);
     }
 
     /// Asks for what ended; the answer arrives as
