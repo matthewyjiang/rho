@@ -615,7 +615,7 @@ async fn open_runtime(
             let (Some(opener), Some(services)) = (opener, services) else {
                 anyhow::bail!("an agent's session is read from its journal, not opened");
             };
-            if let Some(refused) = rho_only.refusal() {
+            if let Some(refused) = rho_only.refusal(external.runtime()) {
                 anyhow::bail!("{refused}");
             }
             // Rho's tools the agent is served, from what the session's
@@ -634,6 +634,7 @@ async fn open_runtime(
                 subagent_pool: subagent_pool.clone(),
                 services,
                 available: available_tools,
+                added_dirs,
                 questions,
                 surfaces,
                 idle: acp_background::idle_delivery(background_wait),

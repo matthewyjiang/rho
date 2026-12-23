@@ -49,6 +49,9 @@ pub(crate) struct V2Script {
     /// Advertise `session.prompt.image`.
     #[serde(default)]
     pub(crate) image_prompts: bool,
+    /// Advertise `session.additionalDirectories`.
+    #[serde(default)]
+    pub(crate) added_dirs: bool,
     /// Each prompt plays the next turn, after acknowledging the prompt. A
     /// prompt while a turn plays steers it instead ([`V2Step::AwaitSteer`]).
     pub(crate) turns: Vec<Vec<V2Step>>,
@@ -171,6 +174,7 @@ pub(super) async fn run(
     let mode_after_set = script.mode_after_set;
     let mcp_over_acp = script.mcp_over_acp;
     let image_prompts = script.image_prompts;
+    let added_dirs = script.added_dirs;
     let steering = Arc::new(Steering {
         refuse: script.refuse_steers,
         hold: script.hold_steers,
@@ -196,6 +200,9 @@ pub(super) async fn run(
             async move |request: v2::InitializeRequest, responder, _cx| {
                 record_request(&initialize_record, "initialize", &request);
                 let session = v2::SessionCapabilities::new()
+                    .additional_directories(
+                        added_dirs.then(v2::SessionAdditionalDirectoriesCapabilities::new),
+                    )
                     .mcp(
                         mcp_over_acp
                             .then(|| v2::McpCapabilities::new().acp(v2::McpAcpCapabilities::new())),

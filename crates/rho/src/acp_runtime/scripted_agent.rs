@@ -10,10 +10,10 @@ use agent_client_protocol::{
         InitializeRequest, InitializeResponse, LoadSessionRequest, McpCapabilities,
         NewSessionRequest, NewSessionResponse, PermissionOption, PromptCapabilities, PromptRequest,
         PromptResponse, RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
-        SessionCapabilities, SessionConfigOption, SessionMode, SessionModeState,
-        SessionNotification, SessionResumeCapabilities, SessionUpdate,
-        SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-        SetSessionModeResponse, StopReason, ToolCallUpdate,
+        SessionAdditionalDirectoriesCapabilities, SessionCapabilities, SessionConfigOption,
+        SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
+        SetSessionModeRequest, SetSessionModeResponse, StopReason, ToolCallUpdate,
     },
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
@@ -95,6 +95,10 @@ pub(crate) struct Script {
     /// `session/prompt`, as `claude-agent-acp` and `agy` do.
     #[serde(default)]
     pub(crate) image_prompts: bool,
+    /// Advertise `sessionCapabilities.additionalDirectories`, as
+    /// claude-agent-acp does.
+    #[serde(default)]
+    pub(crate) added_dirs: bool,
     /// `mcp/message` envelopes sent, in order, before `session/new` is
     /// answered, as claude-agent-acp discovers and lists a server while it
     /// sets the session up; `"$server"` as in [`Step::Mcp`].
@@ -349,6 +353,7 @@ impl ScriptedAgent {
         let advertise_steering = script.steering;
         let mcp_over_acp = script.mcp_over_acp;
         let image_prompts = script.image_prompts;
+        let added_dirs = script.added_dirs;
         let new_stdio_script = script.stdio_mcp;
         let resume_stdio_script = new_stdio_script.clone();
         let stdio: SharedStdio = Arc::default();
@@ -385,9 +390,13 @@ impl ScriptedAgent {
                                     AgentCapabilities::new()
                                         .load_session(loads)
                                         .session_capabilities(
-                                            SessionCapabilities::new().resume(
-                                                resumes.then(SessionResumeCapabilities::new),
-                                            ),
+                                            SessionCapabilities::new()
+                                                .resume(
+                                                    resumes.then(SessionResumeCapabilities::new),
+                                                )
+                                                .additional_directories(added_dirs.then(
+                                                    SessionAdditionalDirectoriesCapabilities::new,
+                                                )),
                                         )
                                         .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp))
                                         .prompt_capabilities(

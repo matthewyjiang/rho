@@ -20,6 +20,10 @@ pub(crate) struct CliSessionOverrides {
     /// The run then sends its prompt alone: the session already has the
     /// agent's instructions.
     pub(crate) resume: Option<String>,
+    /// Directories beside the run's own the agent works in, sent each time
+    /// its session opens or reopens: a daemon session's added ones. An agent
+    /// that does not take them fails the run. Taken by an ACP run only.
+    pub(crate) added_dirs: Vec<std::path::PathBuf>,
     /// Where the run's attach journal starts, for a run whose launcher
     /// wrote its starting status: after an earlier turn's, for a later turn.
     pub(crate) journal: crate::run_artifacts::JournalStart,

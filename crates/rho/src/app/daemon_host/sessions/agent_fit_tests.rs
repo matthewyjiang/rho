@@ -1,13 +1,14 @@
 use pretty_assertions::assert_eq;
 
 use super::{Refused, RhoOnly};
-use crate::{app::session_runtime::LeftOut, session::SessionPersistence};
+use crate::{agent::AgentRuntime, app::session_runtime::LeftOut, session::SessionPersistence};
 
 // Covers: an agent of another runtime is refused a session that holds what
-// only Rho's loop takes, naming it, and runs one that holds none of it.
+// its runtime does not take, naming it, and runs one that holds none of it.
+// Claude Code takes added directories, and nothing else of these.
 // Owner: daemon sessions on another runtime.
 #[test]
-fn an_agent_is_refused_what_only_rhos_loop_takes() {
+fn an_agent_is_refused_what_its_runtime_does_not_take() {
     let none = RhoOnly {
         left_out: LeftOut::default(),
         added_dirs: false,
@@ -62,6 +63,16 @@ fn an_agent_is_refused_what_only_rhos_loop_takes() {
         ),
     ];
     for (name, held, expected) in cases {
-        assert_eq!(held.refusal(), expected, "{name}");
+        let on_claude = expected.filter(|refused| *refused != Refused::AddedDirs);
+        assert_eq!(
+            [
+                AgentRuntime::ClaudeCli,
+                AgentRuntime::Antigravity,
+                AgentRuntime::Devin,
+            ]
+            .map(|runtime| held.refusal(runtime)),
+            [on_claude, expected, expected],
+            "{name}"
+        );
     }
 }

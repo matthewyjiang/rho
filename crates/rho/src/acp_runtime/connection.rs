@@ -7,6 +7,7 @@ use super::{
     agent_tools::Served,
     driver::{render, DriverOutcome},
     handshake,
+    policy::AcpAgentPolicy,
 };
 use crate::cli_runtime::{
     agent_event::{render::EventRenderer, AgentEvent},
@@ -17,6 +18,7 @@ use crate::cli_runtime::{
 };
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2, Error, ErrorCode};
 use rho_tools::cancellation::RunCancellation;
+use std::{path::PathBuf, sync::Mutex};
 
 /// The tools the run serves its agent, declared over the connection when
 /// the agent takes them there (`takes_over_connection`, the capability
@@ -40,6 +42,29 @@ pub(super) fn serve<'s>(
             None
         }
     }
+}
+
+/// The directories the agent's session opens with beside its own, `dirs`,
+/// as the agent names paths. An agent that does not take them (`taken`, the
+/// capability `capability` names) fails the run, which would otherwise work
+/// without directories its session has.
+pub(super) fn added_dirs<P: AcpAgentPolicy>(
+    dirs: &[PathBuf],
+    taken: bool,
+    capability: &str,
+    policy: &Mutex<P>,
+) -> Result<Vec<PathBuf>, Error> {
+    if !dirs.is_empty() && !taken {
+        let program = policy.lock().expect("ACP policy").label().program;
+        return Err(handshake::refusal(format!(
+            "the session has added directories, which the installed version of {program}'s ACP adapter does not take (it does not advertise {capability}): update the adapter, then prompt the session again"
+        )));
+    }
+    Ok(dirs
+        .iter()
+        .cloned()
+        .map(crate::paths::without_verbatim_prefix)
+        .collect())
 }
 
 /// The run's error for a request to reopen the session, `method`, that the
