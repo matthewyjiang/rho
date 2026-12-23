@@ -21,6 +21,7 @@ use super::{
     picker::picker_overlay_frame,
     render::{pad_display_line, padded_content_width, truncate_one_line},
     render_copy_notice,
+    request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
     session_header_lines, styled_line, tool_card_hover,
     view_composer::ComposerFrame,
@@ -78,9 +79,9 @@ struct DrawSurface<'a> {
     width: usize,
     now: Instant,
     layout: &'a super::screen_layout::ScreenLayout,
-    /// Composer cursor computed once for this frame; layout and cursor paint
-    /// must agree without re-wrapping the composer text.
-    composer_cursor: Position,
+    /// Computed once for this frame: layout and cursor paint must agree
+    /// without re-wrapping the text.
+    caret: TextCaret,
 }
 
 fn draw_terminal_too_small(frame: &mut Frame<'_>, area: Rect) {
@@ -166,7 +167,7 @@ impl App {
             width: ctx.width,
             now,
             layout: &ctx.layout,
-            composer_cursor: ctx.composer.cursor,
+            caret: self.text_caret(&ctx),
         };
         self.draw_history(
             frame,
@@ -179,8 +180,12 @@ impl App {
             &ctx.live_history,
         );
         self.draw_panels(frame, surface);
+        if let Some(request) = ctx.request {
+            self.draw_request_band(frame, surface.layout, &ctx.palette, request);
+        }
         self.draw_composer(frame, surface, ctx.composer, ctx.palette);
         self.draw_cursor(frame, surface);
+        self.input_ui.mark_request_drawn(now);
         if let Some(selection) = self.screen_selection {
             highlight_selection(frame.buffer_mut(), area, 0, selection, &[]);
         }
@@ -503,11 +508,7 @@ impl App {
 
     fn draw_cursor(&mut self, frame: &mut Frame<'_>, surface: DrawSurface<'_>) {
         let DrawSurface {
-            area,
-            width,
-            layout,
-            now,
-            composer_cursor: full_cursor,
+            area, now, caret, ..
         } = surface;
         // Outer None: no overlay, fall through to the composer caret.
         // Inner None: the active surface has no text field; hide the caret.
@@ -555,23 +556,7 @@ impl App {
             None => {}
         }
 
-        // A zero-high composer owns no row; do not park the cursor on foreign chrome.
-        if layout.composer.height == 0 {
-            return;
-        }
-
-        let max_cursor_x = width.max(1).saturating_sub(1) as u16;
-        let cursor_y = full_cursor
-            .y
-            .saturating_sub(layout.composer_start as u16)
-            .min(layout.composer.height.saturating_sub(1));
-        frame.set_cursor_position(Position {
-            x: layout
-                .composer
-                .x
-                .saturating_add(full_cursor.x.min(max_cursor_x)),
-            y: layout.composer.y.saturating_add(cursor_y),
-        });
+        caret.place(frame);
     }
 
     #[cfg(test)]
@@ -609,7 +594,7 @@ impl App {
             history_count,
             &ctx.live_history.lines,
         );
-        let command_lines = ctx.palette.lines;
+        let palette = ctx.palette;
         let composer = ctx.composer;
         lines.resize(layout.history.height as usize, Line::default());
         if let Some(activity_rail) = layout.activity_rail {
@@ -630,11 +615,25 @@ impl App {
         for band in StackedBand::ORDER {
             lines.extend(self.stacked_band_lines(band, width, &layout));
         }
+        if let Some(request) = ctx.request.filter(|_| layout.request.height > 0) {
+            if layout.request_divider.height > 0 {
+                lines.push(self.request_divider_line(width, &palette));
+            }
+            let height = layout.request.height as usize;
+            lines.extend(
+                request
+                    .lines
+                    .into_iter()
+                    .skip(layout.request_start)
+                    .take(height),
+            );
+        }
         if layout.top_divider.height > 0 {
             lines.push(self.divider_line(width, ComposerDividerSlot::Top));
         }
         lines.extend(
-            command_lines
+            palette
+                .lines
                 .into_iter()
                 .take(layout.commands.height as usize),
         );
