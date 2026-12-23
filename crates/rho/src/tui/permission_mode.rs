@@ -32,12 +32,17 @@ impl App {
     /// an editor), as the session reads them for a mode change, and says
     /// whether a classifier model is set. This screen's copy of the config
     /// learns only of its own pickers' picks otherwise; a file that does not
-    /// load leaves it as it was.
+    /// load leaves it as it was. Reads the file as it is now, without waiting
+    /// for a save under way, which would hold up drawing: a cut-off file can
+    /// only name no classifier, and Auto then falls back to Supervised.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
         let Ok(path) = self.info.services.config_repository.configured_path() else {
             return self.permission_classifier_model_configured();
         };
-        if let Ok((saved, warnings)) = crate::config::Config::load_with_warnings(&path) {
+        if let Ok((saved, warnings)) = std::fs::read_to_string(&path)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| crate::config::Config::parse_settings_with_warnings(&text))
+        {
             for warning in warnings {
                 tracing::warn!(path = %path.display(), "{}", warning.message());
             }

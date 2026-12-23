@@ -90,6 +90,8 @@ cycle_permission_mode = "alt+m"
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
 
+When another program has just changed `config.toml`, Rho waits a moment, normally a quarter of a second, until the file stops changing, so it never runs on a half-saved file. If the file is still changing after about two seconds, new sessions and `rho run` stop with an error that names it. When the edit removed `permission_mode`, which leaves new sessions in Bypass, the file must stay unchanged for two seconds first.
+
 ## Common settings
 
 | Goal | Where |

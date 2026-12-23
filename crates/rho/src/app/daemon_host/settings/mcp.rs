@@ -126,8 +126,7 @@ impl AppliedMcpEdit<'_> {
     pub(in crate::app::daemon_host) fn undo(&mut self) -> Result<(), RpcError> {
         let open = &mut self.open;
         open.edit.write_original()?;
-        open.file.seen = None;
-        open.store.refresh_agent(&mut open.file.seen);
+        open.store.reread_agent(&mut open.file.seen);
         Ok(())
     }
 }

@@ -21,13 +21,13 @@ pub(crate) struct ConfigDocument {
 }
 
 impl ConfigDocument {
-    /// Reads `path`. A missing file is an empty document; reading never
-    /// creates one.
+    /// Reads `path`, waiting out a save under way ([`crate::settled_file`]).
+    /// A missing file is an empty document; reading never creates one.
     pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text)
+        match crate::settled_file::read(path) {
+            Ok(Some(text)) => Self::parse(&text)
                 .with_context(|| format!("failed to parse config file {}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(None) => Ok(Self::default()),
             Err(error) => {
                 Err(error).with_context(|| format!("failed to read config file {}", path.display()))
             }
@@ -107,8 +107,11 @@ impl ConfigDocument {
 
     /// Replaces `path` atomically with this document.
     pub(crate) fn write(&self, path: &Path) -> anyhow::Result<()> {
-        crate::config_writer::write_bytes_atomically(path, self.doc.to_string().as_bytes())
-            .with_context(|| format!("failed to write config file {}", path.display()))
+        let text = self.text();
+        crate::config_writer::write_bytes_atomically(path, text.as_bytes())
+            .with_context(|| format!("failed to write config file {}", path.display()))?;
+        crate::settled_file::wrote(path, &text);
+        Ok(())
     }
 
     /// The item at `key`, if the file sets it.

@@ -55,7 +55,10 @@ pub(crate) fn upgrade_2x(
         &[(WebSearchCredential, String)],
     ) -> anyhow::Result<Vec<WebSearchCredential>>,
 ) -> anyhow::Result<Option<Upgraded>> {
-    let Some(original) = read(config_path)? else {
+    // A half-written file is not upgraded, which would save it cut off.
+    let Some(original) = crate::settled_file::read(config_path)
+        .with_context(|| format!("failed to read {}", config_path.display()))?
+    else {
         return Ok(None);
     };
     // Loading reports a file that does not parse.
