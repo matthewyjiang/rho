@@ -576,14 +576,14 @@ pub enum WorktreesCommand {
     /// and say why each other one stays.
     ///
     /// A worktree is removed when nothing uses it, it has no uncommitted or
-    /// untracked changes, and its branch is merged into the current HEAD of
-    /// the checkout it was added from or the remote's default branch, by a
-    /// merge, rebase, or squash. Nothing uses a session's worktree when the
-    /// session is neither loaded nor running; nothing uses one no session
-    /// owns, as `rho run --worktree` and `git worktree add` make, when no
-    /// process works in it. The daemon does the same soon after it starts
-    /// and once a day, for worktrees unused for a day. Starts the daemon
-    /// when none is running.
+    /// untracked changes, ones `git status` hides included, and its branch is
+    /// merged into the current HEAD of the checkout it was added from or the
+    /// remote's default branch, by a merge, rebase, or squash. Nothing uses it
+    /// when no process works in it and its session, if it has one, is neither
+    /// loaded nor running. One that holds another git repository, or has a
+    /// rebase, merge, or bisect under way, stays. The daemon does the same
+    /// soon after it starts and once a day, for worktrees unused for a day.
+    /// Starts the daemon when none is running.
     Prune {
         /// List what would be removed, and why, without removing anything.
         #[arg(long)]

@@ -1,6 +1,7 @@
 //! Sessions loaded into a [`Sessions`] as session tests use them.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
@@ -423,4 +424,27 @@ pub(super) fn prompts_shown(session: &LoadedSession) -> usize {
         .iter()
         .filter(|event| matches!(event, wire::SessionEvent::UserMessage { .. }))
         .count()
+}
+
+/// Every file under `dir` by its path there, with what it holds, or where
+/// a symlink leads; `.git` folders of repositories inside it too.
+pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![dir.to_owned()];
+    while let Some(at) = pending.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            let inside = entry.path().strip_prefix(dir).unwrap().to_owned();
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_symlink() {
+                let target = std::fs::read_link(entry.path()).unwrap();
+                files.insert(inside, target.into_os_string().into_encoded_bytes());
+            } else {
+                files.insert(inside, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    files
 }

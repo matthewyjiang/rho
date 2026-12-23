@@ -245,7 +245,8 @@ pub(super) struct Sessions {
     /// is cancelled.
     stop_told: std::sync::OnceLock<rho_protocol::DetachReason>,
     /// Read-held from each idle unload decision through its teardown, and
-    /// through each delete; the stop write-locks it to wait for them.
+    /// through each delete or prune of a worktree; the stop write-locks it
+    /// to wait for them.
     unloading: tokio::sync::RwLock<()>,
     /// The daemon's Rho home, whose saved sessions [`marks`] marks.
     rho_home: PathBuf,

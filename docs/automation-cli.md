@@ -247,27 +247,41 @@ and no `origin` to start from, `--worktree` fails with exit code `2`.
 The daemon removes a worktree under `~/.rho/worktrees/`, and keeps its
 branch, when all of these are true:
 
-- Nothing uses it. For a daemon session's worktree, the session isn't open
-  or running, and for the daemon's own pass hasn't been for a day. For any
-  other worktree there, such as one from a `rho run --worktree` without
-  `--detach` or one an agent made with `git worktree add`: no process has its
-  working directory inside it now, no daemon job in it changed within a day,
-  and its checkout hasn't moved (a commit, checkout, or reset) within a day.
+- Nothing uses it. No process has its working directory inside it now. For a
+  daemon session's worktree, the session isn't open or running, and for the
+  daemon's own pass hasn't been for a day. For any other worktree there, such
+  as one from a `rho run --worktree` without `--detach` or one an agent made
+  with `git worktree add`: no daemon job in it changed within a day, and its
+  checkout hasn't moved (a commit, checkout, or reset) within a day.
   Reading files or running commands there without moving the checkout
   doesn't count as use once the process exits.
 - `git worktree lock` hasn't locked it.
-- The worktree has no uncommitted or untracked changes.
+- The worktree has no uncommitted or untracked changes, those `git status`
+  doesn't show included: edits to files marked `assume-unchanged` or
+  `skip-worktree`, and files in the folder of a submodule that isn't checked
+  out.
+- It holds no submodule or other git repository, no rebase, `git am`, merge,
+  cherry-pick, revert or bisect is under way in it, and Rho can read all of it.
 - The current `HEAD` of the checkout you started from, or `origin`'s default
   branch as last fetched, has the branch's changes. Regular, squash, and
   rebase merges all count, also once later commits edit the same lines.
+
+Right before it removes the worktree, once nothing can reach the folder by its
+path, Rho checks again that nothing uses it and that nothing in it changed.
 
 Rho checks only local git and fetches nothing for cleanup. The next worktree
 that starts from the remote fetches its default branch, and so does a `git
 fetch` of your own. A squash merge whose base changed nearby lines first
 needs git 2.38 or later to detect. Files git ignores, such as `.env` or
-`node_modules`, go with the worktree. If you reopen a daemon session later,
-the daemon restores its worktree on the branch. A worktree no session owns
-doesn't come back.
+`node_modules`, go with the worktree, and Rho doesn't look inside folders git
+ignores: a repository in one goes too. So do commits that only the worktree's
+reflog names, such as ones you amended. A worktree on no branch goes once its
+changes are merged, and nothing keeps its own commits after a squash or rebase
+merge. If the repository has a git clean filter, such as one that strips the
+output from notebooks, what it left out of your commits goes too.
+
+If you reopen a daemon session later, the daemon restores its worktree on the
+branch. A worktree no session owns doesn't come back.
 
 On Windows, Rho can't see which processes work in a worktree, so it keeps
 those no session owns. To keep any worktree,

@@ -1,11 +1,13 @@
 //! What a folder of the worktree directory is, and what deleting it loses.
 //!
-//! The counts are what a person agrees to lose, so whatever git would not
-//! show is either counted (edits hidden with `assume-unchanged` or
-//! `skip-worktree`) or keeps the folder ([`Unfit`]): commits of another
-//! repository inside it, or anything unreadable. The exceptions are what is
-//! inside a folder git ignores, which goes unread, and commits only the
-//! worktree's reflog still names, as amending leaves behind.
+//! The counts are what a person agrees to lose, and what cleanup, which asks
+//! nobody, takes to be all there is, so whatever git would not show is either
+//! counted (edits hidden with `assume-unchanged` or `skip-worktree`) or keeps
+//! the folder ([`Unfit`]): commits of another repository inside it, or
+//! anything unreadable. The exceptions are what is inside a folder git
+//! ignores, which goes unread, commits only the worktree's reflog still names,
+//! as amending leaves behind, and what a clean filter of the repository's
+//! leaves out of a commit, such as a notebook's output.
 //!
 //! Git is told where the repository is rather than finding it from the
 //! folder, so a folder set aside reads as it did in its place, and git
@@ -26,7 +28,7 @@ use tokio::io::AsyncWriteExt as _;
 use super::{answered, canonical, command, mounts, repository, succeeded, WorktreeError};
 
 /// What a folder of the worktree directory is.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Folder {
     /// A git worktree, and what it had checked out when last read: by
     /// [`identify`], then by each [`survey`].
@@ -37,10 +39,10 @@ pub(crate) enum Folder {
 }
 
 /// A git worktree, by what its repository keeps of it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Linked {
     /// The directory in the repository that holds its `HEAD` and index.
-    admin: PathBuf,
+    pub(super) admin: PathBuf,
     /// The Git directory all the repository's worktrees share.
     pub(crate) common: PathBuf,
 }
@@ -89,6 +91,20 @@ pub(crate) struct Survey {
     /// Stands for everything [`Self::loss`] counts: a digest of what is
     /// checked out, and of each lost file's name, size and times.
     pub(crate) seen: String,
+}
+
+impl Survey {
+    /// Whether the folder holds anything no commit does.
+    pub(crate) fn has_changes(&self) -> bool {
+        !matches!(
+            self.loss,
+            WorktreeLoss::Worktree {
+                changed: 0,
+                untracked: 0,
+                ..
+            }
+        )
+    }
 }
 
 /// What the folder at `dir`, canonical and in its place, is.
@@ -227,27 +243,49 @@ impl Linked {
         super::moved_at(&self.admin)
     }
 
+    /// What it has checked out, the commit and the branch in one reading.
     pub(crate) async fn head(&self) -> Result<Head, WorktreeError> {
-        let read = ["symbolic-ref", "--quiet", "HEAD"];
-        let branch = answered(&self.admin, "symbolic-ref", in_git_dir(&self.admin, read)).await?;
-        let verify = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+        // The commit, then the whole name of its branch, or `HEAD` for none.
+        let read = [
+            // Else git names no branch when another ref is called `HEAD` too.
+            "-c",
+            "core.warnAmbiguousRefs=false",
+            "rev-parse",
+            "HEAD^{commit}",
+            "--symbolic-full-name",
+            "HEAD",
+        ];
+        let read = in_git_dir(&self.admin, read);
         let failed = |detail: &str| WorktreeError::Git {
             action: "rev-parse".to_owned(),
             repository: self.admin.clone(),
             detail: detail.to_owned(),
         };
-        let commit = answered(&self.admin, "rev-parse", in_git_dir(&self.admin, verify))
-            .await?
-            .ok_or_else(|| failed("it has no commit checked out"))?;
-        match branch.as_deref() {
-            None => Ok(Head::Detached { commit }),
-            Some(branch) => match branch.strip_prefix("refs/heads/") {
-                Some(name) => Ok(Head::Branch {
-                    name: name.to_owned(),
-                    commit,
-                }),
-                None => Err(failed("its HEAD names no branch")),
-            },
+        let read = match succeeded(&self.admin, "rev-parse", read).await {
+            Ok(read) => read,
+            Err(error) => {
+                // Git's own words for a branch without a commit are of
+                // arguments and revisions.
+                let verify = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+                let verify = in_git_dir(&self.admin, verify);
+                return Err(match answered(&self.admin, "rev-parse", verify).await {
+                    Ok(None) => failed("it has no commit checked out"),
+                    Ok(Some(_)) | Err(_) => error,
+                });
+            }
+        };
+        match read.split_once('\n') {
+            Some((commit, "HEAD")) => Ok(Head::Detached {
+                commit: commit.to_owned(),
+            }),
+            named => named
+                .and_then(|(commit, branch)| {
+                    Some(Head::Branch {
+                        name: branch.strip_prefix("refs/heads/")?.to_owned(),
+                        commit: commit.to_owned(),
+                    })
+                })
+                .ok_or_else(|| failed("its HEAD names no branch")),
         }
     }
 

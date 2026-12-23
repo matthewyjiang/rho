@@ -2,10 +2,12 @@
 //! (`rho/worktree/list` and `rho/worktree/delete`). Unlike cleanup (see
 //! [`super::worktree`]) it deletes what nobody merged, so nothing goes that
 //! the person was not shown: the list gives each folder a `seen`, and a
-//! folder goes only while it still reads the same.
+//! folder goes only while it still reads the same. Cleanup removes a worktree
+//! by the same steps, with the `seen` of its own check, which found nothing
+//! to lose.
 //!
-//! A delete holds what cleanup holds, the session's reopen lock, or for a
-//! folder no session owns a lock of its own, and then:
+//! Both hold the session's reopen lock, or for a folder no session owns a
+//! lock of its own, and then:
 //!
 //! 1. checks every refusal and `seen`;
 //! 2. renames the folder aside ([`Aside::Checking`]), where nothing reaches
@@ -31,18 +33,18 @@ use futures_util::future::join_all;
 use rho_protocol::{
     ErrorCode, RpcError, SessionWorktree, WorktreeContents, WorktreeDeleteOutcome,
     WorktreeDeleteResult, WorktreeDeletion, WorktreeFolder, WorktreeHead, WorktreeRefusal,
-    WorktreeToDelete,
+    WorktreeToDelete, WorktreeVerdict,
 };
 
 use super::{
     keyed_locks::KeyGuard,
     reopen::ReopenGuard,
-    worktree::{used_at, Act},
+    worktree::{used_at, worktree_stale, Removable},
     Sessions,
 };
 use crate::{
     app::daemon_host::{
-        jobs::{JobRecord, JobSubject, RemovedWorktree},
+        jobs::{unix_now, JobRecord, JobSubject, RemovedWorktree},
         wire::session_to_wire,
     },
     worktree::{
@@ -69,12 +71,21 @@ impl Held<'_> {
 }
 
 /// What a check found a folder to be.
-struct Checked {
+pub(super) struct Checked {
     /// `None` when rho couldn't tell.
-    folder: Option<Folder>,
+    pub(super) folder: Option<Folder>,
     /// What cleanup reads of a worktree no session owns.
     unowned: Option<Unowned>,
-    deletion: Result<Survey, WorktreeRefusal>,
+    pub(super) deletion: Result<Survey, WorktreeRefusal>,
+}
+
+/// Why a folder was not taken from its place. It is there still, unless
+/// [`Self::Failed`] says where it waits.
+pub(super) enum NotTaken {
+    Refused(WorktreeRefusal),
+    /// It no longer reads as it was `seen`, but as this.
+    Changed(Survey),
+    Failed(String),
 }
 
 /// Where a delete is, for a test to change something or stop it there.
@@ -209,7 +220,7 @@ impl Sessions {
                 }
             }
         };
-        let mut found = match checked {
+        let found = match checked {
             Checked {
                 folder: Some(found),
                 deletion: Ok(survey),
@@ -217,62 +228,64 @@ impl Sessions {
             } if survey.seen == asked.seen => found,
             checked => return changed(checked).await,
         };
-        self.reached(Step::Checked);
-
-        let aside = Aside::checking(&root, &asked.name);
-        if let Err(error) = std::fs::rename(&path, &aside) {
-            return match is_held_open(&error) {
-                true => refused(WorktreeRefusal::Occupied),
-                false => failed(format!("could not set it aside: {error}")),
-            };
-        }
-        self.reached(Step::SetAside);
-        let put_back =
-            |from: &Path| put_back(from, &path).map_err(|error| failed(error.to_string()));
-        match self.check_contents(&path, &aside, &mut found).await {
-            Ok(survey) if survey.seen == asked.seen => {}
-            other => {
-                if let Err(failed) = put_back(&aside) {
-                    return failed;
-                }
-                return match other {
-                    Err(why) => refused(why),
-                    Ok(_) => changed(self.check_folder(&path, held.job()).await).await,
-                };
+        let taken = self.take_folder(&path, &found, &asked.seen, held.job());
+        let deleted = match taken.await {
+            Ok(deleted) => deleted,
+            Err(NotTaken::Refused(why)) => return refused(why),
+            Err(NotTaken::Changed(_)) => {
+                return changed(self.check_folder(&path, held.job()).await).await;
             }
+            Err(NotTaken::Failed(error)) => return failed(error),
+        };
+        drop(held);
+        drop(unloading);
+        match self.delete_or_sweep_later(deleted).await {
+            Ok(()) => WorktreeDeleteOutcome::Deleted,
+            Err(left) => failed(format!("it is deleted, but {left}")),
         }
-        let deleted = Aside::deleted(&root, &asked.name);
-        if let Err(error) = std::fs::rename(&aside, &deleted) {
-            return match put_back(&aside) {
-                Err(failed) => failed,
-                Ok(()) if is_held_open(&error) => refused(WorktreeRefusal::Occupied),
-                Ok(()) => failed(format!("could not set it aside: {error}")),
-            };
+    }
+
+    /// Steps 2 to 5: takes the folder at `path`, checked to be `found`, from
+    /// its place if it still reads as `seen`, records that it is gone, and
+    /// has git forget it. The caller holds it, and deletes the files where
+    /// this says they are.
+    pub(super) async fn take_folder(
+        &self,
+        path: &Path,
+        found: &Folder,
+        seen: &str,
+        job: Option<&JobRecord>,
+    ) -> Result<PathBuf, NotTaken> {
+        self.reached(Step::Checked);
+        let (root, name) = self.place_of(path).map_err(NotTaken::Failed)?;
+        let not_renamed = |error: io::Error| match is_held_open(&error) {
+            true => NotTaken::Refused(WorktreeRefusal::Occupied),
+            false => NotTaken::Failed(format!("could not set it aside: {error}")),
+        };
+        let aside = Aside::checking(&root, name);
+        std::fs::rename(path, &aside).map_err(not_renamed)?;
+        self.reached(Step::SetAside);
+        let mut again = found.clone();
+        let checked = match self.check_contents(path, &aside, &mut again).await {
+            Ok(survey) if survey.seen == seen => Ok(()),
+            Ok(survey) => Err(NotTaken::Changed(survey)),
+            Err(why) => Err(NotTaken::Refused(why)),
+        };
+        let deleted = Aside::deleted(&root, name);
+        let taken = checked.and_then(|()| std::fs::rename(&aside, &deleted).map_err(not_renamed));
+        if let Err(not_taken) = taken {
+            return Err(match put_back(&aside, path) {
+                Ok(()) => not_taken,
+                Err(error) => NotTaken::Failed(error.to_string()),
+            });
         }
         self.reached(Step::Deleted);
         // It may have been a checkout for a read, recorded as removed.
-        let before = held.job().and_then(JobRecord::removed_worktree);
-        let forgotten = self.forget_folder(&path, &deleted, &found, held.job(), before);
-        if let Err(error) = forgotten.await {
-            return failed(error);
-        }
-        drop(held);
-        drop(unloading);
-        match self.delete_files(&deleted).await {
-            Ok(()) => WorktreeDeleteOutcome::Deleted,
-            // The daemon that starts next goes on.
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                WorktreeDeleteOutcome::Deleted
-            }
-            Err(error) => {
-                let error = format!(
-                    "it is deleted, but some of its files are left in {}: {error}",
-                    deleted.display()
-                );
-                self.sweep_later(deleted);
-                failed(error)
-            }
-        }
+        let before = job.and_then(JobRecord::removed_worktree);
+        self.forget_folder(path, &deleted, found, job, before)
+            .await
+            .map_err(NotTaken::Failed)?;
+        Ok(deleted)
     }
 
     /// Steps 4 and 5: records that the folder deleted from `path`, now at
@@ -416,14 +429,27 @@ impl Sessions {
     pub(super) async fn sweep_deleted_worktrees(&self) {
         let left_over = std::mem::take(&mut *self.left_over());
         for at in left_over {
-            match self.delete_files(&at).await {
-                Ok(()) => {
-                    tracing::info!(path = %at.display(), "deleted a deleted worktree's files")
-                }
-                Err(error) => {
-                    tracing::warn!(path = %at.display(), %error, "could not delete a deleted worktree's files");
-                    self.sweep_later(at);
-                }
+            // Logged there, and tried again the next time.
+            let _ = self.delete_or_sweep_later(at).await;
+        }
+    }
+
+    /// Deletes the files of the deleted folder at `at`. When some can't be,
+    /// it leaves them for [`Self::sweep_deleted_worktrees`] and says where
+    /// they are.
+    pub(super) async fn delete_or_sweep_later(&self, at: PathBuf) -> Result<(), String> {
+        match self.delete_files(&at).await {
+            Ok(()) => {
+                tracing::info!(path = %at.display(), "deleted a deleted worktree's files");
+                Ok(())
+            }
+            // The daemon that starts next goes on.
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
+            Err(error) => {
+                tracing::warn!(path = %at.display(), %error, "could not delete a deleted worktree's files");
+                let left = format!("some of its files are left in {}: {error}", at.display());
+                self.sweep_later(at);
+                Err(left)
             }
         }
     }
@@ -436,6 +462,19 @@ impl Sessions {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// The worktree directory and the name `path` has in it. A folder
+    /// elsewhere can't be taken: only there does a later daemon look for one
+    /// set aside.
+    pub(super) fn place_of<'a>(&self, path: &'a Path) -> Result<(PathBuf, &'a str), String> {
+        let root = self.worktree_root().map_err(|error| error.to_string())?;
+        root.filter(|root| path.parent() == Some(root))
+            .zip(path.file_name().and_then(|name| name.to_str()))
+            .ok_or_else(|| {
+                let root = self.worktrees.root.display();
+                format!("it is not a folder rho can name in {root}")
+            })
     }
 
     /// The job of the session the worktree at `path` was added for.
@@ -473,7 +512,7 @@ impl Sessions {
 
     /// Checks the folder at `path`, which the caller holds and `job`'s
     /// session, if any, owns.
-    async fn check_folder(&self, path: &Path, job: Option<&JobRecord>) -> Checked {
+    pub(super) async fn check_folder(&self, path: &Path, job: Option<&JobRecord>) -> Checked {
         let unknown = |why| Checked {
             folder: None,
             unowned: None,
@@ -559,33 +598,40 @@ impl Sessions {
         job: Option<&JobRecord>,
         checked: Checked,
     ) -> Option<WorktreeFolder> {
-        let deletion = match checked.deletion {
-            Ok(Survey { loss, seen }) => WorktreeDeletion::Allowed { loss, seen },
-            Err(why) => WorktreeDeletion::Refused { why },
-        };
+        // Gone since.
+        if !path.exists() {
+            return None;
+        }
         let moved_at = match &checked.folder {
             Some(Folder::Worktree(linked, _)) => linked.moved_at(),
             Some(Folder::Leftover) | None => None,
         };
-        let contents = match checked.folder {
-            None => WorktreeContents::Unknown,
-            Some(Folder::Leftover) => WorktreeContents::Leftover,
-            Some(Folder::Worktree(_, head)) => {
-                let report = match (job, &checked.unowned) {
-                    (Some(job), _) => self.prune_worktree(job, Act::Report).await,
-                    (None, Some(unowned)) => self.prune_unowned(unowned, Act::Report).await,
-                    (None, None) => None,
-                }?;
-                WorktreeContents::Worktree {
-                    origin: report.worktree.origin,
-                    head: match head {
-                        Head::Branch { name, .. } => WorktreeHead::Branch { name },
-                        Head::Detached { commit } => WorktreeHead::Detached { commit },
-                    },
-                    verdict: report.verdict,
-                    stale: report.stale,
-                }
-            }
+        let worktree = match (job, &checked.unowned) {
+            (Some(job), _) => job.worktree.as_ref(),
+            (None, Some(unowned)) => Some(&unowned.worktree),
+            (None, None) => None,
+        };
+        let contents = match (&checked.folder, worktree) {
+            (Some(Folder::Leftover), _) => WorktreeContents::Leftover,
+            (Some(Folder::Worktree(_, head)), Some(worktree)) => WorktreeContents::Worktree {
+                origin: worktree.origin.clone(),
+                head: match head.clone() {
+                    Head::Branch { name, .. } => WorktreeHead::Branch { name },
+                    Head::Detached { commit } => WorktreeHead::Detached { commit },
+                },
+                verdict: match self.removable(worktree, job, &checked).await {
+                    Ok(Removable { base, .. }) => WorktreeVerdict::Merged { base },
+                    Err(kept) => kept,
+                },
+                stale: job.is_some_and(|job| {
+                    worktree_stale(job, &self.worktrees_in_use(&self.jobs.list()), unix_now())
+                }),
+            },
+            (Some(Folder::Worktree(..)), None) | (None, _) => WorktreeContents::Unknown,
+        };
+        let deletion = match checked.deletion {
+            Ok(Survey { loss, seen }) => WorktreeDeletion::Allowed { loss, seen },
+            Err(why) => WorktreeDeletion::Refused { why },
         };
         let mut folder = WorktreeFolder::new(name, path.to_owned(), contents, deletion);
         folder.session = job.and_then(|job| match &job.subject {

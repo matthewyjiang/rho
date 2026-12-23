@@ -162,7 +162,8 @@ fn reason(verdict: &WorktreeVerdict, detached: bool, stale: bool, owned: bool) -
         WorktreeVerdict::Locked => "locked with `git worktree lock`".to_owned(),
         WorktreeVerdict::Dirty => "uncommitted or untracked changes".to_owned(),
         WorktreeVerdict::Unmerged { base } => format!("not merged into {base}"),
-        WorktreeVerdict::Failed { error } => error.clone(),
+        // It may name files, and quote what git printed on several lines.
+        WorktreeVerdict::Failed { error } => delete::shown(error),
         // `WorktreeVerdict` is non-exhaustive: a newer daemon's.
         _ => "the daemon gave a reason this rho does not know".to_owned(),
     };

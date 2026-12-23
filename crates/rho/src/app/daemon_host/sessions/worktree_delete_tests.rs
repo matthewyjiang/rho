@@ -16,7 +16,7 @@ use crate::{
         daemon_host::{
             jobs::{JobId, JobRegistry, JobStore, TurnRecord},
             sessions::{
-                test_sessions::{load_in, Load, TEST_BUDGET},
+                test_sessions::{files, load_in, Load, TEST_BUDGET},
                 worktree::{Restore, Restored},
             },
         },
@@ -167,29 +167,6 @@ fn loss(changed: u64, untracked: u64, commits: u64) -> WorktreeLoss {
         untracked,
         commits,
     }
-}
-
-/// Every file under `dir` by its path there, with what it holds, or where
-/// a symlink leads; `.git` folders of repositories inside it too.
-fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut files = BTreeMap::new();
-    let mut pending = vec![dir.to_owned()];
-    while let Some(at) = pending.pop() {
-        for entry in std::fs::read_dir(&at).unwrap() {
-            let entry = entry.unwrap();
-            let kind = entry.file_type().unwrap();
-            let inside = entry.path().strip_prefix(dir).unwrap().to_owned();
-            if kind.is_dir() {
-                pending.push(entry.path());
-            } else if kind.is_symlink() {
-                let target = std::fs::read_link(entry.path()).unwrap();
-                files.insert(inside, target.into_os_string().into_encoded_bytes());
-            } else {
-                files.insert(inside, std::fs::read(entry.path()).unwrap());
-            }
-        }
-    }
-    files
 }
 
 /// The files of `worktree` whose content its commit does not have, or that
