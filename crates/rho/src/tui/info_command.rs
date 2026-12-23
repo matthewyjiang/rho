@@ -24,15 +24,19 @@ use crate::presentation::number::grouped as format_number;
 enum BillingInfo {
     Metered,
     Subscription,
+    /// Kiro's: it reports no dollars, so any in its session were spent
+    /// elsewhere, as by a subagent on a metered API.
+    KiroCredits,
 }
 
 impl BillingInfo {
     fn from_provider_auth(provider: &str, auth: &str) -> Self {
-        if provider == "openai-codex"
+        if AgentRuntime::of_model_provider(provider) == AgentRuntime::Kiro {
+            Self::KiroCredits
+        } else if provider == "openai-codex"
             || auth == "codex"
             || auth == "xai-oauth"
             || auth == "meta-muse"
-            || provider == AgentRuntime::Kiro.as_str()
         {
             Self::Subscription
         } else {
@@ -44,6 +48,7 @@ impl BillingInfo {
         match self {
             Self::Metered => "metered API",
             Self::Subscription => "subscription",
+            Self::KiroCredits => "Kiro credits",
         }
     }
 }
@@ -473,10 +478,9 @@ fn cost_field_rows(
 }
 
 fn cost_equivalent_suffix(billing: BillingInfo) -> &'static str {
-    if billing == BillingInfo::Subscription {
-        " API equivalent"
-    } else {
-        ""
+    match billing {
+        BillingInfo::Subscription => " API equivalent",
+        BillingInfo::Metered | BillingInfo::KiroCredits => "",
     }
 }
 

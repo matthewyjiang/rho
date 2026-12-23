@@ -80,11 +80,9 @@ pub(crate) struct KiroFence {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum KiroFenceError {
-    #[error("kiro runs only in Plan, Supervised, or Bypass, not {0}")]
+    #[error("Rho cannot hold kiro to {0}")]
     ModeUnsupported(PermissionMode),
-    #[error(
-        "kiro runs in Supervised only in a session you open yourself; use Plan or Bypass here"
-    )]
+    #[error("kiro runs in Supervised only in a session a person opens; use Plan or Bypass here")]
     NobodyToAsk,
 }
 

@@ -98,7 +98,7 @@ pub(super) fn bind_kiro_runtime(
         AgentRuntime::Kiro,
         config.model.as_deref(),
         invocation,
-        "claude-sonnet-4.5",
+        "claude-opus-5.6",
     )?;
     match invocation.role {
         // A daemon session's open checks the mode it runs in, which may be
