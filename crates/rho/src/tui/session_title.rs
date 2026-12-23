@@ -13,4 +13,12 @@ impl App {
     pub(super) fn session_title(&self) -> Option<String> {
         self.daemon_title.clone()
     }
+
+    /// What names the session outside this terminal: its title, or before it
+    /// has one, the folder it works in.
+    pub(super) fn session_name(&self) -> String {
+        self.session_title()
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| crate::paths::dir_name(&self.info.runtime.cwd))
+    }
 }

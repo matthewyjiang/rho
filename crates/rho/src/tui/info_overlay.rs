@@ -5,7 +5,7 @@
 //! transcript block. `c` copies the whole report; a drag copies the selection
 //! (shared panel pointer, see `panel_pointer`).
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::text::Line;
 
@@ -38,8 +38,8 @@ impl PanelBody for InfoOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {

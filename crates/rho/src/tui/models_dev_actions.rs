@@ -47,7 +47,7 @@ impl App {
         };
         self.model_lists_refreshed();
         self.set_status(if response.lists.is_empty() {
-            "no refreshable providers are configured. open Config > Log in to provider to add one."
+            "no providers to refresh; run /login to add one"
         } else if catalog_failed {
             "models.dev catalog refresh failed"
         } else {

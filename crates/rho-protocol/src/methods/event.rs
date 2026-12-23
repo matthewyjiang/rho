@@ -63,9 +63,8 @@ string_id! {
     /// call's turn saved included: across the daemon unloading and
     /// reloading the session, restarting, and an attach resuming after an
     /// entry. A ref to an item it does not keep, such as a `diff`'s whole
-    /// files or an image of a call that failed, which only live events
-    /// show, stays good while the session's stream still buffers the event
-    /// that carried it.
+    /// files, which only live events show, stays good while the session's
+    /// stream still buffers the event that carried it.
     ToolOutputRef
 }
 

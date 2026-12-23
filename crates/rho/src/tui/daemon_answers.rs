@@ -143,7 +143,8 @@ impl App {
             return;
         };
         shown.times_out = false;
-        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.request_or_composer_mut()
+        {
             questionnaire.pause_timeout();
         }
     }
@@ -191,7 +192,8 @@ impl App {
         if !shown.is_some_and(|shown| shown.id == id && shown.times_out) {
             return;
         }
-        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+        if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.request_or_composer_mut()
+        {
             questionnaire.start_countdown(remaining_until(deadline_ms), Instant::now());
         }
     }
@@ -335,16 +337,14 @@ impl App {
 
     /// Opens the oldest waiting request's prompt while none is open. One
     /// the TUI cannot show says so, and is left to other clients. With no
-    /// turn running, a subagent's question waits for a plain, empty
-    /// composer, and shows once the loop finds
-    /// one: it must not replace a draft or an open picker.
+    /// turn running, a subagent's question waits for the message box, and
+    /// shows once the loop finds it: it must not replace an open picker.
     async fn show_next_daemon_input(&mut self) {
         // Even a turn started elsewhere must not redirect management-key input.
         if matches!(self.input_ui.composer(), ComposerMode::ProxyMonitor(_)) {
             return;
         }
-        let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input)
-            && !self.input_ui.has_pending_draft();
+        let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input);
         if !self.daemon_turn_runs() && !composer_free {
             return;
         }
@@ -430,7 +430,7 @@ impl App {
         .await
         .map_err(|error| error.to_string())?;
         if let (Some(timeout), ComposerMode::Questionnaire(questionnaire)) =
-            (timeout, self.input_ui.composer_mut())
+            (timeout, self.input_ui.request_or_composer_mut())
         {
             match timeout.running_deadline_ms() {
                 Some(deadline_ms) => questionnaire

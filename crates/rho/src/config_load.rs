@@ -169,7 +169,7 @@ pub(super) fn file_only_tables() -> Vec<rho_protocol::FileOnlyTable> {
 
 pub(super) fn emit_warnings(path_display: &str, warnings: &[ConfigWarning]) {
     for warning in warnings {
-        eprintln!("warning: {path_display}: {}", warning.message());
+        crate::stdio::warn(&format!("{path_display}: {}", warning.message()));
     }
 }
 

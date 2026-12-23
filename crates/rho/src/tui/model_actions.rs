@@ -106,7 +106,7 @@ impl App {
             Ok(saved) => saved,
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "could not save pinned models: {err}"
+                    "could not save pinned models: {err:#}"
                 )));
                 self.set_status("config save failed");
                 return Ok(());
@@ -204,7 +204,7 @@ impl App {
             }
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "{subject} now uses {label} for this session, but saving config failed: {err}"
+                    "{subject} now uses {label} for this session, but saving config failed: {err:#}"
                 )));
                 self.set_status("config save failed");
             }

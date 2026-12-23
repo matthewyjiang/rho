@@ -28,51 +28,75 @@ assert_eq() {
   fi
 }
 
-# GitHub's REST API returns compact JSON, so each fixture must remain one line.
-for fixture in "$fixtures"/*.json; do
-  lines="$(wc -l < "$fixture" | tr -d ' ')"
-  assert_eq 1 "$lines" "$fixture should contain compact single-line JSON"
+# Lookup rows: what the website's Latest names ("none": no answer), which release
+# has its files there, what the API answers, the pinned version, and the tag to
+# install ("fails" when there is none).
+redirect_target() {
+  [ "$latest" != none ] && printf 'https://github.com/%s/releases/tag/%s' "$REPO" "$latest"
+}
+file_exists() {
+  case "$1" in *"/$with_files/$archive" | *"/$with_files/$checksum") ;; *) return 1 ;; esac
+}
+github_api() {
+  case "$api" in list) cat "$fixtures/releases.json" ;; *) return 1 ;; esac
+}
+v() { printf 'rho-coding-agent-v%s' "$1"; }
+for row in \
+  "$(v 1.5.0) $(v 1.5.0) down latest $(v 1.5.0)" \
+  "rho-protocol-v9.0.0 - list latest $(v 1.4.1)" \
+  "$(v 1.5.0) - list latest $(v 1.4.1)" \
+  "none - list latest $(v 1.4.1)" \
+  "rho-protocol-v9.0.0 - down latest fails" \
+  "none - down 1.5.0 $(v 1.5.0)" \
+  "none - down v1.5.0 $(v 1.5.0)"; do
+  # shellcheck disable=SC2086 # split the row into fields
+  set -- $row
+  latest="$1" with_files="$2" api="$3" VERSION="$4"
+  actual="$(release_tag "$archive")" || actual=fails
+  assert_eq "$5" "$actual" "release for $row"
 done
 
-if ! release_has_assets "$archive" "$checksum" < "$fixtures/release-complete.json"; then
-  echo "error: failed to find both assets in a compact release response" >&2
-  exit 1
-fi
-
-fixture_mode=complete
-github_api() {
-  case "$1:$fixture_mode" in
-    */releases/latest:complete)
-      cat "$fixtures/release-complete.json"
-      ;;
-    */releases/latest:fallback)
-      cat "$fixtures/release-missing-assets.json"
-      ;;
-    *'/releases?per_page=100':fallback)
-      cat "$fixtures/releases.json"
-      ;;
-    */releases/tags/*:pinned)
-      cat "$fixtures/release-complete.json"
-      ;;
-    *)
-      echo "error: unexpected test API request: $1 ($fixture_mode)" >&2
-      return 1
-      ;;
+# Failure rows: the answer's status, x-ratelimit-remaining, x-ratelimit-reset and
+# retry-after ("-" leaves one out), and the start of what the installer says. Only
+# an answer that says it is the limit is called one: a proxy answers 403 too.
+headers_file="$(mktemp)"
+for row in \
+  "403 0 1798060441 - after 02:45 (UTC+05:30)" \
+  "429 0 - - in an hour" \
+  "403 - - 60 after" \
+  "403 0 - 60 after" \
+  "429 - - Wed,23:00 in an hour" \
+  "200 - - - could not be read" \
+  "403 - - - 403" \
+  "502 - - - 502"; do
+  # shellcheck disable=SC2086 # split the row into fields
+  set -- $row
+  {
+    printf 'HTTP/2 %s \r\n' "$1"
+    [ "$2" = - ] || printf 'X-RateLimit-Remaining: %s\r\n' "$2"
+    [ "$3" = - ] || printf 'x-ratelimit-reset: %s\r\n' "$3"
+    [ "$4" = - ] || printf 'retry-after: %s\r\n' "$4"
+  } >"$headers_file"
+  shift 4
+  said="$(export TZ=IST-5:30; lookup_failure "$headers_file" "cut off")"
+  case "$said" in
+    *"Try again $*"* | *"GitHub answered $*."* | *"$* (cut off)"*) ;;
+    *) echo "error: failure for $row: $said" >&2; exit 1 ;;
   esac
-}
+done
 
-VERSION=latest
-actual="$(release_tag "$archive")"
-assert_eq rho-coding-agent-v1.5.0 "$actual" "latest release selection"
-
-fixture_mode=fallback
-actual="$(release_tag "$archive")"
-assert_eq rho-coding-agent-v1.4.1 "$actual" "fallback release selection"
-
-fixture_mode=pinned
-VERSION=1.5.0
-actual="$(release_tag "$archive")"
-assert_eq rho-coding-agent-v1.5.0 "$actual" "pinned release selection"
+# Covers: the cause is what went wrong, not the advice curl and wget end with.
+for cause in \
+  "curl: (60) SSL certificate problem: self-signed certificate" \
+  "ERROR: cannot verify github.com's certificate, issued by 'CN=proxy':" \
+  "wget: bad address 'github.com'"; do
+  case "$cause" in wget*) advice="" ;; *) advice="To connect insecurely, turn verification off." ;; esac
+  printf '%s\n%s\n' "$cause" "$advice" >"$headers_file"
+  expected="${cause#curl: (60) }"
+  expected="${expected#ERROR: }"
+  assert_eq "${expected%:}" "$(transfer_error "$headers_file")" "cause in $cause"
+done
+rm -f "$headers_file"
 
 # Platform rows: uname -s, uname -m, sysctl.proc_translated, expected target.
 # "none" means the sysctl is absent; "unsupported" means platform exits 1.
@@ -130,5 +154,10 @@ for row in \
   esac
   rm -f "$credential_command_log"
 done
+
+# Linux CI has PowerShell too. On Windows a test of the rho crate runs these.
+if command -v pwsh >/dev/null 2>&1; then
+  pwsh -NoProfile -File "$repo_root/scripts/install_tests.ps1"
+fi
 
 printf '%s\n' "install parser tests passed"

@@ -96,6 +96,41 @@ fn bad_client_settings_are_rejected() {
     assert!(TuiSettings::load(dir.path()).is_err());
 }
 
+// Covers: saving a theme changes only the `theme` of `tui.toml`, comments
+// and chords kept, creates a missing file, and leaves one that is not TOML
+// as it was.
+// Owner: TUI settings
+#[test]
+fn a_saved_theme_keeps_the_rest_of_the_file() {
+    let chords = "# mine\n[keybindings]\nsearch_transcript = \"ctrl+f\" # keep\n";
+    for (before, saved, after) in [
+        (None, true, "theme = \"nord\"\n".to_owned()),
+        (
+            Some("theme = \"dracula\" # dark\n".to_owned()),
+            true,
+            "theme = \"nord\" # dark\n".to_owned(),
+        ),
+        (
+            Some(chords.to_owned()),
+            true,
+            format!("theme = \"nord\"\n{chords}"),
+        ),
+        (
+            Some("theme = \n".to_owned()),
+            false,
+            "theme = \n".to_owned(),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(before) = &before {
+            write(dir.path(), "tui.toml", before);
+        }
+        let result = super::save_theme(dir.path(), "nord").is_ok();
+        let text = std::fs::read_to_string(dir.path().join("tui.toml")).unwrap();
+        assert_eq!((result, text), (saved, after), "{before:?}");
+    }
+}
+
 // Covers: a declared range or choice list that rejects the setting's own
 // default would fail the TUI's startup once the default is written.
 // Owner: TUI settings

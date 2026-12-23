@@ -63,28 +63,29 @@ fn enter_advances_questions_and_submits_only_on_the_last() {
     );
 }
 
+// Covers: answering or cancelling a form leaves what the message box holds.
+// Owner: interactive TUI; `!` shell mode, which the PTY scenario's draft lacks.
 #[test]
-fn resolving_questionnaire_clears_preexisting_shell_mode() {
-    for submit in [true, false] {
+fn resolving_a_questionnaire_keeps_the_draft_and_its_shell_mode() {
+    for key in [KeyCode::Enter, KeyCode::Esc] {
         let (reply_tx, _reply_rx) = tokio::sync::oneshot::channel();
         let mut app = test_app();
         app.input_ui
             .set_shell_mode(Some(InlineShellMode::ExcludeFromContext));
+        app.input_ui.set_text("git log".into());
         app.input_ui
             .set_composer(ComposerMode::Questionnaire(QuestionnaireComposer::new(
                 host_request(vec![choice_question("choice")]),
                 QuestionnaireResponseChannel::new(reply_tx),
             )));
 
-        let key = if submit {
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
-        } else {
-            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
-        };
-        app.handle_questionnaire_key(key).unwrap();
+        app.handle_questionnaire_key(KeyEvent::new(key, KeyModifiers::NONE))
+            .unwrap();
 
-        assert_eq!(app.input_ui.shell_mode(), None);
-        assert!(app.input_ui.text().is_empty());
+        assert_eq!(
+            (app.input_ui.shell_mode(), app.input_ui.text()),
+            (Some(InlineShellMode::ExcludeFromContext), "git log")
+        );
         assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
     }
 }

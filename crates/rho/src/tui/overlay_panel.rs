@@ -5,6 +5,8 @@
 //! implements. Feature policy (what the body means, extra keys, close
 //! cleanup) stays with each panel; `panel_overlay.rs` drives the shared path.
 
+use std::borrow::Cow;
+
 use ratatui::{
     layout::{Position, Rect},
     text::{Line, Span},
@@ -246,7 +248,8 @@ pub(super) trait PanelBody {
     fn state(&self) -> &PanelState;
     fn state_mut(&mut self) -> &mut PanelState;
     fn title(&self) -> &str;
-    fn footer(&self) -> &str;
+    /// The key hints, at most `width` columns if they are not to be cut off.
+    fn footer(&self, width: usize) -> Cow<'_, str>;
     /// Every body row at `width`, which already reserves the scrollbar column.
     fn body_lines(&self, width: usize, now: std::time::Instant) -> Vec<Line<'static>>;
     /// Plain text for the copy key; `None` when there is nothing to copy.
@@ -291,7 +294,8 @@ pub(super) fn panel_frame(
     let width = overlay_panel_body_width(area);
     render_overlay_panel(
         panel.title(),
-        panel.footer(),
+        // The footer row starts one column in.
+        &panel.footer(overlay_panel_inner_width(area).saturating_sub(1)),
         panel.body_lines(width, now),
         panel.pinned_lines(width),
         panel.state().scroll.offset(),
