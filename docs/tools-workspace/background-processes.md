@@ -9,8 +9,8 @@ Rho instance. Start it, poll retained output with a cursor, and stop it when
 done. Use this for long-running servers, watchers, and other work that should
 outlive a single foreground `bash` or `powershell` call.
 
-Rho owns these processes only while that instance is alive. Shutdown cleans
-them up. Records do not survive a restart. The interactive TUI shows live
+The [daemon](/daemon) owns these processes, so they run on after you quit the
+terminal UI. Its shutdown cleans them up, and records do not survive a restart. The interactive TUI shows live
 processes in the activity rail as command, freshness (`running`, or `quiet …`
 after 60s of silence), and elapsed time. It does not show the short process
 id. A finished job keeps its exit verdict until its result reaches the
