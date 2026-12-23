@@ -4,6 +4,7 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use rho_protocol::RetryReason;
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason};
 
 use super::{
@@ -232,8 +233,57 @@ pub(super) struct ProviderRetryHint {
 }
 
 impl ProviderRetryHint {
-    /// Leaves out the provider's `retry_after`: the run may wait far longer
-    /// than it, or less, and a notice says how long a long wait is.
+    /// The hint for a retry for `reason`, which reads as the SDK reason it
+    /// came from. `None` when the provider only sends a failed request
+    /// again, which shows without a hint.
+    pub(super) fn of(reason: RetryReason, retry_after_ms: Option<u64>) -> Option<Self> {
+        let retry_after = retry_after_ms.map(Duration::from_millis);
+        let reason = match reason {
+            RetryReason::RateLimit => ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::RateLimit,
+                retry_after,
+            },
+            RetryReason::ProviderError => ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::Other,
+                retry_after,
+            },
+            RetryReason::InvalidResponse => ProviderStreamResetReason::InvalidResponse,
+            RetryReason::ContextOverflow => ProviderStreamResetReason::ContextOverflow,
+            RetryReason::RequestFailed => return None,
+            // `Unknown`, or a reason a newer daemon sends: it retries, for a
+            // reason this TUI cannot say.
+            _ => return None,
+        };
+        Some(Self { reason })
+    }
+
+    /// How long the retry waits, if the hint says.
+    pub(super) fn wait(self) -> Option<Duration> {
+        match self.reason {
+            ProviderStreamResetReason::RetryableFailure { retry_after, .. } => retry_after,
+            _ => None,
+        }
+    }
+
+    /// The activity rail's text with `left` of the wait to go, in whole
+    /// seconds rounded up so the count ends at `1s`.
+    fn countdown_label(self, left: Duration) -> String {
+        let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+        let retrying = format!(
+            "retrying in {}",
+            crate::subagent::format_elapsed_secs(seconds)
+        );
+        match self.reason {
+            ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::RateLimit,
+                ..
+            } => format!("rate limited · {retrying}"),
+            _ => retrying,
+        }
+    }
+
+    /// The status line's text, which stands still, so it leaves out how
+    /// long the wait is.
     pub(super) fn status_label(self) -> String {
         match self.reason {
             ProviderStreamResetReason::RetryableFailure {
@@ -336,11 +386,29 @@ impl BackgroundCounts {
     }
 }
 
+/// The retry a turn waits for, as of one paint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingRetry {
+    pub(super) hint: ProviderRetryHint,
+    /// How much of the wait is left; `None` once it is over, or when no one
+    /// said how long it is.
+    pub(super) left: Option<Duration>,
+}
+
+impl PendingRetry {
+    fn label(self) -> String {
+        match self.left {
+            Some(left) => self.hint.countdown_label(left),
+            None => self.hint.status_label(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ActivityStatus {
     Parent {
         phase: ActivityPhase,
-        retry: Option<ProviderRetryHint>,
+        retry: Option<PendingRetry>,
         background: BackgroundCounts,
     },
     Background(BackgroundCounts),
@@ -352,7 +420,7 @@ pub(super) enum ActivityStatus {
 
 impl ActivityStatus {
     pub(super) fn from_parent_and_background(
-        parent: Option<(ActivityPhase, Option<ProviderRetryHint>)>,
+        parent: Option<(ActivityPhase, Option<PendingRetry>)>,
         background: BackgroundCounts,
         rail_occupied: bool,
     ) -> Option<Self> {
@@ -369,10 +437,10 @@ impl ActivityStatus {
     }
 }
 
-fn phase_label(phase: ActivityPhase, retry: Option<ProviderRetryHint>) -> String {
+fn phase_label(phase: ActivityPhase, retry: Option<PendingRetry>) -> String {
     if matches!(phase, ActivityPhase::RetryingProvider) {
         if let Some(retry) = retry {
-            return retry.status_label();
+            return retry.label();
         }
     }
     phase.label().to_string()

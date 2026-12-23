@@ -3,6 +3,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::tui::app_state::TurnUi;
 
 // Covers: rail rows keep identity · activity  elapsed when they fit, use the
 // pane width instead of a 52-col clamp, drop activity before chopping
@@ -142,7 +143,7 @@ fn jump_to_bottom_text_degrades_by_width() {
     }
 }
 
-fn responding_parent() -> (ActivityPhase, Option<ProviderRetryHint>) {
+fn responding_parent() -> (ActivityPhase, Option<PendingRetry>) {
     (ActivityPhase::Responding, None)
 }
 
@@ -461,4 +462,57 @@ fn select_capped_rail_rows_prioritizes_live_then_failures() {
     let (indices, hidden) = select_capped_rail_rows(&finished, 8, |row| row.live, |row| row.fail);
     assert_eq!(indices, [1]);
     assert_eq!(hidden, Some(2));
+}
+
+// Covers: the rail counts a retry's wait down to the retry, in whole seconds
+// that end at 1s, and names no time once the wait is over or when no one said
+// how long it is.
+// Owner: pure unit (a countdown no PTY can hold still)
+#[test]
+fn a_retry_counts_its_wait_down() {
+    let now = Instant::now();
+    let after = |millis| now + Duration::from_millis(millis);
+    let wait = Some(Duration::from_secs(72));
+    let cases = [
+        (
+            ProviderErrorKind::RateLimit,
+            wait,
+            now,
+            "rate limited · retrying in 1m 12s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(60_500),
+            "retrying in 12s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(71_900),
+            "retrying in 1s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(72_000),
+            "retrying provider response",
+        ),
+        (
+            ProviderErrorKind::RateLimit,
+            None,
+            now,
+            "rate limited · retrying",
+        ),
+    ];
+    for (kind, retry_after, at, expected) in cases {
+        let mut turn = TurnUi::default();
+        turn.set_activity_phase(ActivityPhase::RetryingProvider);
+        let reason = ProviderStreamResetReason::RetryableFailure { kind, retry_after };
+        turn.set_provider_retry(ProviderRetryHint { reason }, now);
+        assert_eq!(
+            phase_label(turn.activity_phase(), turn.provider_retry_at(at)),
+            expected
+        );
+    }
 }

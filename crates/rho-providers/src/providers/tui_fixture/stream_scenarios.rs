@@ -6,7 +6,7 @@ use std::{
 };
 
 use rho_sdk::{
-    model::{ContentBlock, ModelEvent, ModelRequest, ModelResponse, ToolCall},
+    model::{ContentBlock, ModelEvent, ModelRequest, ModelResponse, ModelStopReason, ToolCall},
     provider::ProviderEventSender,
     ProviderError, ProviderErrorKind, Retryability,
 };
@@ -219,6 +219,12 @@ pub(super) async fn intercept(
         }
         "fixture scroll checkpoint" => Some(stream_scroll_checkpoint(request, events).await),
         "fixture stream failure" => Some(stream_failure(request, events).await),
+        "fixture token limit" => {
+            Some(stopped_early("reply cut at the limit", ModelStopReason::MaxTokens, events).await)
+        }
+        "fixture refusal" => {
+            Some(stopped_early("reply that declines", ModelStopReason::Refusal, events).await)
+        }
         "fixture web search" => Some(stream_web_search(events).await),
         "fixture provider diagnostic" => Some(Err(ProviderError::new(
             ProviderErrorKind::Other,
@@ -665,6 +671,17 @@ async fn stream_failure(
         "deterministic forced stream termination",
         Retryability::Permanent,
     ))
+}
+
+/// Replies `reply`, which the provider ended early for `reason`.
+async fn stopped_early(
+    reply: &str,
+    reason: ModelStopReason,
+    events: &ProviderEventSender,
+) -> Result<ModelResponse, ProviderError> {
+    events.send(ModelEvent::OutputDelta(reply.into())).await?;
+    events.send(ModelEvent::Stopped(reason)).await?;
+    completed(reply)
 }
 
 async fn stream_web_search(events: &ProviderEventSender) -> Result<ModelResponse, ProviderError> {
