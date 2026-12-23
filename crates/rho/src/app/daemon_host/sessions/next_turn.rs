@@ -44,9 +44,10 @@ impl LoadedSession {
     /// The config the turn about to start on `runtime` reads: the session's,
     /// with the next-turn settings of `global`, the global config as it is
     /// now, applied to `runtime` when they changed since the session's last
-    /// turn. `None`, when none was read, leaves the session as it is. Tells the session's clients what the model was told, and what
-    /// could not be applied, which leaves the session as it was until a
-    /// later turn applies it.
+    /// turn. `None`, when none was read, leaves the session as it is. Tells
+    /// the session's clients what the model was told, and what could not be
+    /// applied, which leaves the session as it was until a later turn applies
+    /// it.
     pub(super) async fn config_for_turn(
         &self,
         runtime: &mut SessionRuntime,
