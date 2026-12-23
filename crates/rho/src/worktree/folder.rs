@@ -351,16 +351,17 @@ impl Linked {
     /// the worktree, not only one known to hold some.
     async fn refuse_unfinished(&self) -> Result<(), Unfit> {
         // Each there only while its operation is under way.
-        const FILES: [(&str, &str); 6] = [
+        const FILES: [(&str, &str); 5] = [
             ("rebase-merge", "rebase"),
             ("rebase-apply", "rebase or `git am`"),
             ("MERGE_HEAD", "merge"),
-            ("MERGE_AUTOSTASH", "merge"),
             ("BISECT_START", "bisect"),
             ("sequencer", "cherry-pick or revert"),
         ];
         // Refs, which a repository may keep elsewhere than in files.
-        const REFS: [(&str, &str); 2] = [
+        const REFS: [(&str, &str); 3] = [
+            // All a squash merge that stopped on a conflict leaves.
+            ("MERGE_AUTOSTASH", "merge"),
             ("CHERRY_PICK_HEAD", "cherry-pick"),
             ("REVERT_HEAD", "revert"),
         ];
