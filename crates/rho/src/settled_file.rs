@@ -120,10 +120,7 @@ impl<'a> Reading<'a> {
             return Ok(true);
         }
         if self.waited >= self.quiet + PATIENCE {
-            return Err(io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                "it is still being saved; try again",
-            ));
+            return Err(still_saving());
         }
         Ok(false)
     }
@@ -146,6 +143,22 @@ impl<'a> Reading<'a> {
         remember(self.path, self.look.text.clone());
         text(self.look.text)
     }
+}
+
+/// The error of a file that is still changing when the wait ends.
+pub(crate) fn still_saving() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::ResourceBusy,
+        "it is still being saved; try again",
+    )
+}
+
+/// Whether `error`, of loading a settings file, is [`still_saving`].
+pub(crate) fn is_still_saving(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .any(|error| error.kind() == io::ErrorKind::ResourceBusy)
 }
 
 /// Replaces the settings file `path` with `text` at once, so no reader sees

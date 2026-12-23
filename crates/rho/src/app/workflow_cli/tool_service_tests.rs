@@ -5,10 +5,11 @@ use rho_sdk::{tool::ToolErrorKind, CapabilityKind, CapabilityOperation, PathScop
 #[cfg(any(unix, windows))]
 use sha2::Digest as _;
 
-use crate::workflow::{PlanId, RunId};
+use crate::workflow::{ContentHash, PlanId, RunId, VerifiedPath};
 
 use super::{
-    agent_catalog_roots_for, model_workflow_tool_error, AppWorkflowToolService, WorkflowToolRequest,
+    agent_catalog_roots_for, capabilities::config_to_freeze, model_workflow_tool_error,
+    AppWorkflowToolService, WorkflowToolRequest,
 };
 
 fn service() -> AppWorkflowToolService {
@@ -555,4 +556,41 @@ fn interpreter_freeze_uses_the_authorized_open_file() {
             hex::encode(sha2::Sha256::digest(b"authorized interpreter"))
         )
     );
+}
+
+// Covers: a plan made while `config.toml` is being saved freezes the finished
+// file's settings, not a cut-off file's defaults, and none while it keeps
+// changing.
+// Owner: workflow tool config read.
+#[tokio::test]
+async fn a_plan_made_during_a_save_takes_the_finished_config() {
+    const SAVED: &str =
+        "[web_search]\nmode = \"off\"\n\n[behavior]\npermission_mode = \"supervised\"\n";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().canonicalize().unwrap().join("config.toml");
+    let freeze = async || {
+        let opened = VerifiedPath::open(&path, ContentHash::Skip).unwrap();
+        config_to_freeze(&path, Some(opened)).await
+    };
+    std::fs::write(&path, "[web_search]\nmode = \"off\"\n").unwrap();
+    let (saving, mut finished) = (path.clone(), false);
+    crate::settled_file::clock::on_pause(move |_| {
+        if !std::mem::replace(&mut finished, true) {
+            std::fs::write(&saving, SAVED).unwrap();
+        }
+    });
+    let config = freeze().await.unwrap();
+    assert_eq!(
+        config.permission_mode,
+        crate::permission::PermissionMode::Supervised
+    );
+
+    std::fs::write(&path, "").unwrap();
+    let (saving, mut lines) = (path.clone(), 0);
+    crate::settled_file::clock::on_pause(move |_| {
+        lines += 1;
+        std::fs::write(&saving, format!("# {lines}\n")).unwrap();
+    });
+    let refused = freeze().await;
+    assert!(crate::settled_file::is_still_saving(&refused.unwrap_err()));
 }
