@@ -10,7 +10,7 @@ use crate::{
 
 use super::{
     context_overlay::meter_agrees_with_context, fixture_release::release_compact_fixture,
-    DEFAULT_SIZE, STARTUP, STREAM,
+    DEFAULT_SIZE, STARTUP, STREAM, TURN_IDLE,
 };
 
 pub(super) const COMPACT_COMPLETES: Scenario = Scenario::new(
@@ -119,6 +119,8 @@ const COMPACT_COMPLETES_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("meter_after_compact"),
+    // The card completes before the turn ends, which refuses `/context`.
+    TURN_IDLE,
     Step::Custom(meter_agrees_with_context),
     Step::Phase("next_turn"),
     Step::SubmitText(AFTER_COMPACT),

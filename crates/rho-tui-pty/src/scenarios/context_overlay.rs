@@ -149,31 +149,29 @@ fn assert_context_dismissed(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
-/// Opens `/context`, waits until the statusline's meter agrees with it, and
-/// closes it: the same token count, with a percent only when `/context`
-/// knows the model's window.
+/// Opens `/context`, waits until the statusline's meter shows the same token
+/// count and share of the window, and closes it.
 pub(super) fn meter_agrees_with_context(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("/context")?;
     harness.wait_for_screen("the meter to agree with /context", SETTLE, |screen| {
         let rows = screen.rows_text();
-        let Some(summary) = rows
+        let report = rows
             .iter()
-            .find_map(|row| Some(row.split_once('≈')?.1.to_owned()))
-        else {
-            return false;
-        };
-        let mut meter = rows
+            .find_map(|row| Some(token_fill(row.split_once('≈')?.1)));
+        let meter = rows
             .iter()
-            .rev()
-            .find(|row| !row.trim().is_empty())
-            .into_iter()
-            .flat_map(|row| row.split_whitespace());
-        let shows_percent = |field: Option<&str>| field.is_some_and(|field| field.starts_with('('));
-        meter.next() == summary.split_whitespace().next()
-            && shows_percent(meter.next()) == summary.contains(" / ")
+            .rfind(|row| !row.trim().is_empty())
+            .map(|row| token_fill(row));
+        report.is_some() && report == meter
     })?;
     harness.inject_key(&Key::Esc)?;
     harness.wait_for_text_gone("Tool schemas", SETTLE)
+}
+
+/// The token count `text` starts with, and the first percent in it.
+fn token_fill(text: &str) -> (Option<&str>, Option<&str>) {
+    let mut words = text.split_whitespace();
+    (words.next(), words.find(|word| word.ends_with("%)")))
 }
 
 /// Drop overlay borders and the scrollbar so a row compares as plain text.

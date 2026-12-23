@@ -55,6 +55,21 @@ async fn switch_to(
     setup: bool,
     config: &Config,
 ) -> Result<Applied, RpcError> {
+    let applied = hand_off_and_install(session, runtime, switch, setup, config).await;
+    // Even after a failure: a switch whose settings could not be saved
+    // still moved the session to the model.
+    report_context(session, runtime).await;
+    applied
+}
+
+/// Hands the conversation off if `switch` needs it, then installs it.
+async fn hand_off_and_install(
+    session: &LoadedSession,
+    runtime: &mut SessionRuntime,
+    switch: ModelSwitch,
+    setup: bool,
+    config: &Config,
+) -> Result<Applied, RpcError> {
     // Refused while a compaction is not saved, which a daemon session
     // recovers from as a refused prompt does.
     let planned = runtime
@@ -71,16 +86,14 @@ async fn switch_to(
             ),
         })?;
     let Some(planned) = planned else {
-        let applied = install(runtime, switch, setup)?;
-        report_context(session, runtime).await;
-        return Ok(applied);
+        return install(runtime, switch, setup);
     };
     let handoff = planned.handoff().clone();
     let current = runtime.current_model();
     super::super::handoff::run_change(session, runtime, planned, config).await?;
     // The provider and prompt were built before the summary, so only the
     // session refusing them, or saving the settings, is left to fail here.
-    let applied = install(runtime, switch, setup).map_err(|mut error| {
+    install(runtime, switch, setup).map_err(|mut error| {
         // Only saving the settings fails once the session left `from`, and
         // that error already says the model changed.
         let now = runtime.current_model();
@@ -102,19 +115,21 @@ async fn switch_to(
             );
         }
         error
-    })?;
-    report_context(session, runtime).await;
-    Ok(applied)
+    })
 }
 
-/// Tells `session`'s clients how full the context of the model it switched
-/// to is: that model has its own window and may have its own system prompt.
+/// Tells `session`'s clients how full the context is for the model it runs
+/// on now, which has its own window and may have its own system prompt. A
+/// session that has reported no usage yet still reports none.
 async fn report_context(session: &LoadedSession, runtime: &SessionRuntime) {
-    let usage = session.live().model_switched(
+    if session.feed.live().usage.is_none() {
+        return;
+    }
+    let usage = session.live().context_usage(
         runtime.configured_context_window(),
         runtime.context_estimate(),
     );
-    let usage = cost::priced(usage.into_iter().collect(), &session.id).await;
+    let usage = cost::priced(vec![usage], &session.id).await;
     session.feed.publish(usage);
 }
 

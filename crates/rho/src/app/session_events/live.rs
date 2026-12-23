@@ -373,23 +373,16 @@ impl LiveEvents {
     }
 
     /// The usage event for `estimate`, the session's context between
-    /// turns, with no cost yet.
-    pub(crate) fn context_usage(&mut self, estimate: ContextEstimate) -> WireEvent {
-        self.usage(estimate)
-    }
-
-    /// Reports usage against `configured_window` from now on, the window of
-    /// the model the session switched to. The usage event for `estimate`,
-    /// the context as that model gets it, when clients were told a fill
-    /// before; a session with nothing said yet still reports none.
-    pub(crate) fn model_switched(
+    /// turns, with no cost yet. Usage reports against `configured_window`
+    /// from now on, the window of the model the session runs on, which a
+    /// switch or a move in the session's tree may have changed.
+    pub(crate) fn context_usage(
         &mut self,
         configured_window: Option<u64>,
         estimate: ContextEstimate,
-    ) -> Option<WireEvent> {
+    ) -> WireEvent {
         self.configured_window = configured_window;
-        self.window = configured_window;
-        self.used_tokens.map(|_| self.usage(estimate))
+        self.usage(estimate)
     }
 
     /// The wire events for `event`, in order, each with what goes beside

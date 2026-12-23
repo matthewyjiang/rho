@@ -8,6 +8,7 @@ use super::{
     pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP, STREAM,
 };
 use crate::{
+    env::IsolatedHome,
     keys::Key,
     pty::PtySize,
     scenario::{Scenario, Step},
@@ -145,7 +146,19 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     ],
     /*smoke*/ false,
 )
-.with_env(OPENAI_AND_XAI_KEY_ENV);
+.with_env(OPENAI_AND_XAI_KEY_ENV)
+.with_setup(give_the_models_their_own_windows);
+
+/// Windows apart enough that a meter against the wrong one shows another
+/// percent.
+fn give_the_models_their_own_windows(home: &IsolatedHome) -> Result<()> {
+    std::fs::write(
+        home.home.join(".rho/models.toml"),
+        "[models.\"openai/gpt-5.5\"]\nusable_context_window = 400000\n\
+         [models.\"xai/grok-4.6\"]\nusable_context_window = 100000\n",
+    )?;
+    Ok(())
+}
 
 /// `/handoff`'s turn is its card: the command's row and its reply, which
 /// says again what the card shows, do not show.
