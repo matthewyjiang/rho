@@ -57,14 +57,15 @@ fn dialed() -> Connection {
 
 // Covers: a connection whose other daemon stopped asking on it, as one of an
 // older rho does at once when it switches, stays the link until the new
-// connection replaces it, but not for good if none does.
+// connection replaces it, and says so at once, but not for good if none
+// does.
 // Owner: mesh::supervisor connection lifetime.
 #[tokio::test(start_paused = true)]
 async fn a_connection_stays_the_link_until_replaced_once_the_other_daemon_switched() {
     let just_in_time = SWITCH_GRACE - Duration::from_millis(1);
     let cases = [
         (Some(just_in_time), (Stopped::Replaced, just_in_time)),
-        (None, (Stopped::Ended, SWITCH_GRACE)),
+        (None, (Stopped::GivenUp, SWITCH_GRACE)),
     ];
     for (replaced_after, expected) in cases {
         let Connection {
@@ -85,10 +86,14 @@ async fn a_connection_stays_the_link_until_replaced_once_the_other_daemon_switch
             });
         }
         let began = Instant::now();
-        let stopped = carry(&mut halves, upkeep, &signals).await;
+        let mut given_up = None;
+        let stopped = carry(&mut halves, upkeep, &signals, || {
+            given_up = Some(began.elapsed());
+        })
+        .await;
         assert_eq!(
-            (stopped, began.elapsed()),
-            expected,
+            ((stopped, began.elapsed()), given_up),
+            (expected, Some(Duration::ZERO)),
             "replaced after {replaced_after:?}"
         );
     }

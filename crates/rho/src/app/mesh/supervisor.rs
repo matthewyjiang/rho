@@ -21,8 +21,8 @@
 //!   on which this daemon is the client.
 //! - When both dial at once, each side keeps the connection whose dialer
 //!   has the lower daemon id and gives the other up, so the two keep the
-//!   same one. What still runs on the one given up finishes on it
-//!   (`supervisor/connection.rs`).
+//!   same one. What still runs on the one given up finishes on it, and one
+//!   the other side gave up gives way to any (`supervisor/connection.rs`).
 //! - A live connection is pinged every [`PING_INTERVAL`], which times the
 //!   round trip; one silent for [`PING_TIMEOUT`] is closed, and dialed
 //!   again.
@@ -130,8 +130,8 @@ const PING_TIMEOUT: Duration = Duration::from_secs(60);
 /// wait over at [`MIN_BACKOFF`].
 //
 // One ping interval: a connection the far side refuses, as when it keeps
-// one the lower id opened that this side took for dead, closes within a
-// round trip, and would otherwise be dialed again every MIN_BACKOFF.
+// one the lower id opened that this side took for dead, is given up within
+// a round trip, and would otherwise be dialed again every MIN_BACKOFF.
 const MIN_HELD: Duration = PING_INTERVAL;
 
 /// Reads the links from the store they are kept in, with whether this
@@ -227,7 +227,8 @@ struct Peer {
     last_seen: Option<u64>,
     /// How its connection last crossed the network, if the overlay said.
     path: Option<LinkPath>,
-    /// Whether a connection is live, which a dial loop waits on.
+    /// Whether the two keep a connection neither gave up; a dial loop dials
+    /// while they keep none.
     up: watch::Sender<bool>,
     /// What this machine lets it do here, and whether it takes its
     /// vouches, which each live connection reports to it, at once and on
@@ -278,6 +279,9 @@ struct Live {
     /// it still answers on this connection a while later, and stays asleep
     /// once the connection ends.
     away: Option<Away>,
+    /// The other daemon asks on it no more, so any other connection
+    /// replaces it ([`Links::given_up`]).
+    given_up: bool,
     signals: Signals,
 }
 
@@ -680,9 +684,9 @@ impl Links {
     }
 
     /// Keeps `opened` as the connection to `id`, unless the live one stays
-    /// ([`replaces`]). The one not kept lasts until neither daemon uses it
-    /// ([`outlive`]), but one its own dialer replaced, having taken it for
-    /// dead, ends at once.
+    /// ([`replaces`]), which one the other daemon gave up never does. The
+    /// one not kept lasts until neither daemon uses it ([`outlive`]), but
+    /// one its own dialer replaced, having taken it for dead, ends at once.
     fn install(&self, id: &DaemonId, opened: Opened) {
         let Opened {
             client,
@@ -710,14 +714,14 @@ impl Links {
                 stop: self.0.stop.clone(),
             };
             if let Conn::Live(existing) = &peer.conn {
-                if !replaces(&dialer, &existing.dialer) {
+                if !existing.given_up && !replaces(&dialer, &existing.dialer) {
                     tracing::debug!(%machine, "gave up a second connection to a linked machine, keeping the one the lower id opened");
                     drop(link);
                     // The other daemon may have it as the link still.
                     tokio::spawn(async move { outlive(halves, uses, &signals, &machine).await });
                     return;
                 }
-                if dialer == existing.dialer {
+                if dialer == existing.dialer && !existing.given_up {
                     existing.signals.close.cancel();
                 } else {
                     existing.signals.replaced.cancel();
@@ -739,6 +743,7 @@ impl Links {
                 since: now,
                 rtt_ms: None,
                 away: None,
+                given_up: false,
                 signals: signals.clone(),
             }));
             peer.last_seen = Some(now);
@@ -753,14 +758,41 @@ impl Links {
         let links = self.clone();
         let id = id.clone();
         tokio::spawn(async move {
-            match carry(&mut halves, upkeep, &signals).await {
+            let stopped = carry(&mut halves, upkeep, &signals, || {
+                links.given_up(&id, live_id);
+            })
+            .await;
+            match stopped {
                 Stopped::Ended => {
                     drop(halves);
                     links.ended(&id, live_id);
                 }
+                Stopped::GivenUp => {
+                    links.ended(&id, live_id);
+                    outlive(halves, uses, &signals, &machine).await;
+                }
                 Stopped::Replaced => outlive(halves, uses, &signals, &machine).await,
             }
+            // Ends what waits on it still, as `check_gone` does.
+            signals.close.cancel();
         });
+    }
+
+    /// Notes that the other daemon stopped asking on connection `live_id` to
+    /// `id`, unless another replaced it: it asks on another, or dials again.
+    /// Any connection replaces this one from now on, and this machine dials
+    /// too, should the other not reach it.
+    fn given_up(&self, id: &DaemonId, live_id: u64) {
+        let mut peers = self.peers();
+        let Some(peer) = peers.by_id.get_mut(id) else {
+            return;
+        };
+        if let Conn::Live(live) = &mut peer.conn {
+            if live.id == live_id {
+                live.given_up = true;
+                peer.up.send_replace(false);
+            }
+        }
     }
 
     /// Notes that connection `live_id` to `id` ended, unless another

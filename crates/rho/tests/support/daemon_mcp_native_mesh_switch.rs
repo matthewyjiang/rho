@@ -6,10 +6,11 @@
 use std::path::Path;
 
 use rho_protocol::{
-    methods::{MeshLink, MeshLinkCode, MeshList},
-    Client, LinkOpener, LinkState, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
+    methods::{DeleteWork, MeshLink, MeshLinkCode, MeshList, SessionDelete, SessionDeleteParams},
+    Client, ClientError, ErrorCode, LinkOpener, LinkState, MeshLinkCodeParams, MeshLinkParams,
+    MeshListParams, SessionId,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::{
     io::AsyncWriteExt as _,
     net::{TcpListener, TcpStream},
@@ -18,12 +19,13 @@ use tokio::{
 };
 
 use super::{
+    super::started,
     machine::{HeldWorktree, TOKEN},
-    Outside,
+    on_b, Outside,
 };
 use crate::{
     devices::{install_bridge_record, serve_bridge},
-    mcp::Sandbox,
+    mcp::{bash, Sandbox, BLOCKED},
 };
 
 const LOWER: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
@@ -162,6 +164,24 @@ impl Machine {
     }
 }
 
+/// Whether a client of `daemon` follows `session`, whose turn is under way:
+/// what a delete that refuses both says, the client first.
+async fn followed(daemon: &Client, session: &SessionId) -> bool {
+    let refused = daemon
+        .request::<SessionDelete>(&SessionDeleteParams {
+            session: session.clone(),
+            unless_attached: true,
+            work: DeleteWork::Refuse,
+        })
+        .await
+        .unwrap_err();
+    match refused {
+        ClientError::Rpc { error, .. } if error.code == ErrorCode::SessionInUse as i64 => true,
+        ClientError::Rpc { error, .. } if error.code == ErrorCode::SessionBusy as i64 => false,
+        refused => panic!("{refused}"),
+    }
+}
+
 /// Gives the daemon of `rho_home`, not started yet, the identity `id`,
 /// called `name`.
 fn write_identity(rho_home: &Path, name: &str, id: &str) {
@@ -190,10 +210,18 @@ enum First {
     RestartedB,
 }
 
-/// Has `a`'s outside agent start a session on `b` over the connection
-/// `first` says, and the two switch to the other's while `b` opens it: what
-/// the agent got.
-async fn starts_a_session_across_a_switch(first: First) -> Result<serde_json::Value, String> {
+/// What `a`'s outside agent got of what it asked of `b` over the first
+/// connection, answered after the switch.
+#[derive(Debug)]
+struct Answers {
+    new: Result<Value, String>,
+    wait: Result<Value, String>,
+}
+
+/// Has `a`'s outside agent wait on a session on `b` and start another over
+/// the connection `first` says, and the two machines switch to the other's
+/// while `b` opens the one and the other's turn still runs.
+async fn asks_across_a_switch(first: First) -> Answers {
     let (a_id, b_id) = match first {
         First::A => (HIGHER, LOWER),
         First::B | First::RestartedB => (LOWER, HIGHER),
@@ -235,7 +263,16 @@ async fn starts_a_session_across_a_switch(first: First) -> Result<serde_json::Va
 
     let outside = Outside::serve(&a.sandbox, TOKEN).await;
     let worktree = HeldWorktree::of(&b.sandbox);
-    let (asked, ()) = tokio::join!(
+    let running = started(
+        &crate::mcp::call(
+            &outside.client,
+            "new",
+            json!({"machine": "b", "workspace": worktree.workspace, "prompt": bash(BLOCKED)}),
+        )
+        .await,
+    );
+    assert!(!followed(&b.client, &on_b(&running)).await);
+    let (new, wait, ()) = tokio::join!(
         crate::mcp::call(
             &outside.client,
             "new",
@@ -246,32 +283,45 @@ async fn starts_a_session_across_a_switch(first: First) -> Result<serde_json::Va
                 "worktree": true,
             }),
         ),
+        crate::mcp::call(
+            &outside.client,
+            "wait",
+            json!({"session": running, "timeout_secs": 50}),
+        ),
         async {
             worktree.asked(&a.sandbox).await;
+            b.sandbox
+                .poll_until("the wait to follow the session", async || {
+                    followed(&b.client, &on_b(&running)).await.then_some(())
+                })
+                .await;
             dials_first.gate.open();
             a.wait_for_link(second_on_a).await;
             worktree.release();
+            std::fs::write(worktree.workspace.join("go"), "").unwrap();
         }
     );
-    asked
+    Answers { new, wait }
 }
 
-// Covers: a session an agent starts on a linked machine is answered though
-// the two machines switch to another connection while it opens, instead of
-// leaving unknown whether it did: whichever of them asked on the connection
-// given up, and also as they connect again after one's daemon restarted.
+// Covers: what an agent asked of a linked machine is answered though the two
+// machines switch to another connection meanwhile: a session it starts,
+// instead of leaving unknown whether it opened, and a `wait` on one. It holds
+// whichever of them asked on the connection given up, and also as they
+// connect again after one's daemon restarted.
 // Owner: daemon mesh link supervisor, through session control, two linked
 // daemons and their bridges.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_new_is_answered_across_a_switch_of_connections() {
+async fn a_new_and_a_wait_are_answered_across_a_switch_of_connections() {
     let mut answers = Vec::new();
     for first in [First::A, First::B, First::RestartedB] {
-        answers.push((first, starts_a_session_across_a_switch(first).await));
+        answers.push((first, asks_across_a_switch(first).await));
     }
     assert!(
-        answers.iter().all(|(_, answer)| answer
-            .as_ref()
-            .is_ok_and(|opened| opened["session"].is_string())),
+        answers.iter().all(|(_, Answers { new, wait })| {
+            new.as_ref().is_ok_and(|new| new["session"].is_string())
+                && wait.as_ref().is_ok_and(|wait| wait["done"] == json!(true))
+        }),
         "by whose connection came first: {answers:#?}"
     );
 }

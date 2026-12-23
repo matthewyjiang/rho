@@ -12,11 +12,16 @@
 //!   so what the other asked is still answered.
 //! - The other may end its half before its new connection came up here, as
 //!   it had it first, or as a rho from before halves did at once, whatever
-//!   ran on it. This daemon's half still works, so the connection stays the
-//!   link for [`SWITCH_GRACE`], in which the new one replaces it.
+//!   ran on it, or because it woke from sleep and dials again. This
+//!   daemon's half still works, so the connection stays the link for
+//!   [`SWITCH_GRACE`], but gives way to whichever comes up next, and this
+//!   daemon dials too ([`Links::given_up`]).
 //!
-//! [`REPLACED_LIMIT`] ends a replaced connection something never lets go
+//! What still runs on a connection that is no longer the link finishes on
+//! it ([`outlive`]). [`REPLACED_LIMIT`] ends one something never lets go
 //! of, and unlinking the machine, or stopping, ends it at once.
+//!
+//! [`Links::given_up`]: super::Links::given_up
 
 use std::{convert::Infallible, future::Future, sync::Arc, time::Duration};
 
@@ -32,11 +37,13 @@ use crate::app::mesh::routes::SessionRoutes;
 // The other daemon ends its half once it asks on the new connection, which
 // this one has a round trip later, once its own hello is answered: 34 ms at
 // most over 4,000 swaps on loopback. A relayed overlay's round trip is a
-// few hundred milliseconds, and past TELL_TIMEOUT, this long too, a link is
-// as good as down.
+// few hundred milliseconds. On a network slower than this the link shows
+// down until the new connection comes up, and what runs on the old one
+// still finishes.
 const SWITCH_GRACE: Duration = Duration::from_secs(10);
 
-/// The longest a replaced connection is kept for what still uses it.
+/// The longest a connection is kept for what still uses it once it is no
+/// longer the link.
 //
 // The longest bounded use is a session's `wait`: 50 s (`MAX_WAIT_SECS`), and
 // up to 10 s (`PEER_TIMEOUT`) each for its turn and for its observe. A `new`
@@ -119,24 +126,30 @@ impl Signals {
 pub(super) enum Stopped {
     /// It ended, with nothing in its place.
     Ended,
+    /// The other daemon stopped asking on it, and none replaced it within
+    /// [`SWITCH_GRACE`]: no longer the link, though what runs on it goes on.
+    GivenUp,
     /// Another replaced it.
     Replaced,
 }
 
 /// Carries a connection for as long as it is the link, with `upkeep`, what
-/// this daemon runs over it only then: until it ends, or another replaces
-/// it, which leaves its halves up for [`outlive`].
+/// this daemon runs over it only then. Calls `given_up` once the other
+/// daemon stops asking on it, from when it only waits to be replaced. Its
+/// halves stay up for [`outlive`], unless it ended.
 pub(super) async fn carry(
     halves: &mut Halves,
     mut upkeep: JoinSet<()>,
     signals: &Signals,
+    given_up: impl FnOnce(),
 ) -> Stopped {
     let Halves { asking, answering } = halves;
-    let given_up = async {
+    let waited = async {
         if answering.is_empty() {
             return std::future::pending().await;
         }
         answering.join_next().await;
+        given_up();
         tokio::time::sleep(SWITCH_GRACE).await;
     };
     tokio::select! {
@@ -147,12 +160,13 @@ pub(super) async fn carry(
         _ = asking.join_next() => Stopped::Ended,
         // Ends once a ping goes unanswered.
         _ = upkeep.join_next() => Stopped::Ended,
-        () = given_up => Stopped::Ended,
+        () = waited => Stopped::GivenUp,
     }
 }
 
-/// Keeps a replaced connection to `machine` until neither daemon needs it:
-/// this one's half until `uses` are over, then the other's until it ends it.
+/// Keeps a connection to `machine` that is no longer the link until neither
+/// daemon needs it: this one's half until `uses` are over, then the other's
+/// until it ends it.
 pub(super) async fn outlive(mut halves: Halves, mut uses: Uses, signals: &Signals, machine: &str) {
     let done = async {
         uses.over().await;
@@ -160,7 +174,7 @@ pub(super) async fn outlive(mut halves: Halves, mut uses: Uses, signals: &Signal
         while halves.answering.join_next().await.is_some() {}
     };
     if within_limit(done, signals).await.is_err() {
-        tracing::info!(%machine, "closed a replaced connection to a linked machine that was still in use after REPLACED_LIMIT ({REPLACED_LIMIT:?})");
+        tracing::info!(%machine, "closed an earlier connection to a linked machine that was still in use after REPLACED_LIMIT ({REPLACED_LIMIT:?})");
     }
 }
 
