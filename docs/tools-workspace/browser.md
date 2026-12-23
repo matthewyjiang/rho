@@ -260,8 +260,9 @@ included, say how far it is and where it was saved.
   from it because it is another site's, isn't counted as the tab's, so its
   download goes on within the limits and is reported. A download that a frame in
   the page starts, and that fails before the browser has made its file, goes
-  unreported. What a crashed daemon left
-  is deleted when the next one opens its first page.
+  unreported. What a crashed daemon left is deleted when the next one opens its
+  first page; so is a file that Chrome on Windows still had open as its session
+  closed.
 - **Network:** downloads follow the same address rules as pages, described under
   [Permissions](#permissions), so none comes from a link-local or metadata
   address.
