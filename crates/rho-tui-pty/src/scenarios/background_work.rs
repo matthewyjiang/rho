@@ -23,6 +23,17 @@ fn wait_for_selected(harness: &mut PtyHarness, state: &str) -> Result<()> {
     harness.wait_for_text(&format!("→ {state}"), SETTLE)
 }
 
+/// Waits for the list to show a running process: the exit line counts what
+/// the list shows, while the rail may still show only the stopped one.
+fn wait_for_running_process(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("a running process in the list", STREAM, |screen| {
+        screen
+            .rows_text()
+            .iter()
+            .any(|row| row.contains("running  ") && row.contains("⚙ echo ready"))
+    })
+}
+
 // Covers: with a turn running and no mouse, the key opens the list, Enter a
 // process's output and Esc the list again, and a stop needs Enter to end the
 // process, which stays listed as stopped; quitting while one runs says so.
@@ -89,7 +100,9 @@ pub(super) const BACKGROUND_WORK_SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::Esc),
         super::TURN_IDLE,
         START_SERVICE,
-        SERVICE_ON_RAIL,
+        Step::Key(Key::Alt('j')),
+        Step::Custom(wait_for_running_process),
+        Step::Key(Key::Alt('j')),
         super::TURN_IDLE,
         Step::ExitCommand,
         Step::AssertText("1 process still running"),

@@ -379,7 +379,7 @@ fn waiting_agents_are_not_counted_as_working() {
         (
             ActivityStatus::Background(mixed),
             &[
-                "⠙ 1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ 1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 process",
                 "⠙ 1 needs input",
                 "⠙",
             ][..],
@@ -387,7 +387,7 @@ fn waiting_agents_are_not_counted_as_working() {
         (
             parent,
             &[
-                "⠙ thinking  ·  1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ thinking  ·  1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 process",
                 "⠙ thinking · 1 needs input",
                 "⠙ 1 needs input",
                 "⠙",
