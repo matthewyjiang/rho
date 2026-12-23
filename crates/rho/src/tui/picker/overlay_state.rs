@@ -148,6 +148,10 @@ impl UiPicker {
     pub(in crate::tui) fn overlay_sizing(&self) -> super::overlay_layout::OverlaySizing {
         super::overlay_layout::OverlaySizing {
             has_details: self.has_item_details(),
+            has_footnote: self
+                .overlay_options
+                .as_ref()
+                .is_some_and(|o| o.footnote.is_some()),
             nav_rows: super::rows::rows(&self.items, 0..self.items.len()).count(),
             shape: self.overlay_shape,
         }

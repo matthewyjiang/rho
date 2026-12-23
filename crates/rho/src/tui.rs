@@ -109,6 +109,7 @@ pub(crate) use terminal_icons::IconScreen;
 mod antigravity_login;
 mod changelog_command;
 mod chat_media;
+mod child_sessions;
 mod choice_actions;
 mod chrome_pointer;
 mod claude_login;
@@ -638,6 +639,7 @@ struct App {
     /// The child a `/jobs` that just closed asked to attach.
     jobs_view_attach: Option<agent_rail::ChildTarget>,
     daemon_options: Option<rho_protocol::SessionOptions>,
+    child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,
     daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers

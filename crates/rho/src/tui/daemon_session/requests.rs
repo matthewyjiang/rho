@@ -25,6 +25,28 @@ impl DaemonSession {
         }
     }
 
+    pub(in crate::tui) fn read_child_sessions(
+        &self,
+        lookup: crate::tui::child_sessions::Lookup,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .read_child_sessions(lookup)
+    }
+
+    pub(in crate::tui) fn edit_child_sessions(
+        &self,
+        edit: crate::tui::child_sessions::Edit,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .edit_child_sessions(edit)
+    }
+
     /// Request live inventory without waiting for the active turn.
     pub(in crate::tui) fn request_mcp(&self) -> anyhow::Result<()> {
         self.ensure_followed()?;

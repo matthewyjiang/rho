@@ -336,6 +336,7 @@ impl App {
         match invocation.id {
             CommandId::Exit => self.execute_exit_command(),
             CommandId::Theme => self.open_theme_picker(),
+            CommandId::ChildSessions => self.open_child_sessions(),
             CommandId::Config => {
                 self.open_daemon_config();
                 Ok(())

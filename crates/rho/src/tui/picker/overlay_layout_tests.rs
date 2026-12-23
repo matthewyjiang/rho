@@ -16,6 +16,7 @@ fn tiny_stacked_layout_keeps_viewports_within_the_body() {
         Rect::new(0, 0, 20, 1),
         OverlaySizing {
             has_details: true,
+            has_footnote: false,
             nav_rows: 2,
             shape: OverlayShape::Compact,
         },
@@ -47,6 +48,7 @@ fn overlay_height_follows_item_count() {
         area,
         OverlaySizing {
             has_details: true,
+            has_footnote: false,
             nav_rows: 5,
             shape: OverlayShape::Compact,
         },
@@ -58,6 +60,7 @@ fn overlay_height_follows_item_count() {
         area,
         OverlaySizing {
             has_details: false,
+            has_footnote: false,
             nav_rows: 5,
             shape: OverlayShape::Compact,
         },
@@ -69,6 +72,7 @@ fn overlay_height_follows_item_count() {
         area,
         OverlaySizing {
             has_details: true,
+            has_footnote: false,
             nav_rows: 100,
             shape: OverlayShape::Compact,
         },
@@ -86,6 +90,7 @@ fn pane_at_maps_positions_to_panes() {
     let area = Rect::new(0, 0, 120, 40);
     let sizing = OverlaySizing {
         has_details: true,
+        has_footnote: false,
         nav_rows: 30,
         shape: OverlayShape::Compact,
     };
@@ -149,6 +154,7 @@ fn nav_body_rect_right_edge_is_scrollbar_column() {
         Rect::new(0, 0, 120, 40),
         OverlaySizing {
             has_details: true,
+            has_footnote: false,
             nav_rows: 40,
             shape: OverlayShape::Compact,
         },
@@ -184,6 +190,7 @@ fn viewer_shape_fills_height_and_widens_nav() {
             area,
             OverlaySizing {
                 has_details: true,
+                has_footnote: false,
                 nav_rows: 3,
                 shape,
             },

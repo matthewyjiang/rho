@@ -514,7 +514,7 @@ impl App {
                     Paragraph::new(overlay.lines).style(Theme::surface()),
                     overlay.outer,
                 );
-                Some(overlay.cursor)
+                overlay.cursor
             }),
             // Single-pane overlays share pointer feedback. The copy notice is
             // painted with the composer, under the overlay, so repaint it on top.

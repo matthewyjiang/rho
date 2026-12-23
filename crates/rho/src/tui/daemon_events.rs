@@ -185,6 +185,7 @@ pub(super) enum DaemonView {
     },
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
+    ChildSessions(super::child_sessions::Update),
     PersistentReasoning(Option<bool>),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
@@ -695,9 +696,12 @@ impl DaemonEvents {
             SessionEvent::Activity { .. } => Vec::new(),
             // The transcript shows no agent change.
             SessionEvent::Agent { .. } => Vec::new(),
-            // The TUI offers no control for what the sessions this one
-            // starts open with.
-            SessionEvent::StartedSessionDefaults(_) => Vec::new(),
+            SessionEvent::StartedSessionDefaults(defaults) => vec![DaemonView::ChildSessions(
+                super::child_sessions::Update::Defaults(defaults),
+            )],
+            SessionEvent::StartedSessionsSource(source) => vec![DaemonView::ChildSessions(
+                super::child_sessions::Update::Source(source),
+            )],
             // The TUI runs sessions on rho's own loop, and offers what that
             // does.
             SessionEvent::Engine { .. } => Vec::new(),

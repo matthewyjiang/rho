@@ -13,6 +13,7 @@ mod basic_steps;
 mod boundary_notifications;
 mod calibrated_context;
 mod changelog;
+mod child_sessions;
 mod code_wrap;
 mod codemode_stream;
 mod command_palette;
@@ -630,6 +631,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     .with_setup(setup_sessions_hub),
     sessions_tool::SESSIONS_TOOL_SCENARIO,
     sessions_control::SESSIONS_CONTROL_SCENARIO,
+    child_sessions::SCENARIO,
     Scenario::new(
         "open_model_picker",
         "Open and dismiss the model picker",

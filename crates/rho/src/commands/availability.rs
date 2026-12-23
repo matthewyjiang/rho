@@ -26,6 +26,7 @@ impl CommandContext {
             | CommandId::Sessions
             | CommandId::Tree
             | CommandId::Config
+            | CommandId::ChildSessions
             | CommandId::Context
             | CommandId::Permissions
             | CommandId::Info

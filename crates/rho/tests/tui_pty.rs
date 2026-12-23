@@ -1480,6 +1480,13 @@ fn sessions_control_cards_name_the_session() {
     assert_pass("sessions_control_cards");
 }
 
+// Covers: a mid-turn change reaches an open follower and its next worker
+// after removing a local override. Owner: interactive TUI as a daemon client.
+#[test]
+fn child_sessions_follow_live() {
+    assert_pass("child_sessions_follow_live");
+}
+
 // Covers: reasoning levels survive compatible pinned-model cycles and normalize
 // for incompatible ones, idle or queued during a turn. Owner: interactive TUI
 #[test]

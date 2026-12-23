@@ -53,6 +53,7 @@ use self::{
     reads::{Read, Reads},
 };
 use super::{
+    child_sessions::{Edit, Lookup, Update},
     daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
     daemon_options::change_failure,
 };
@@ -256,6 +257,7 @@ enum Control {
 
 /// A control request that may change something, or reads what one may.
 enum Change {
+    ChildSessions(Edit),
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
     Rename(String),
@@ -407,6 +409,11 @@ impl DaemonRequests {
                             report: SessionReport::Hooks,
                             result: report_answer(answer),
                         });
+                    }
+                    Change::ChildSessions(edit) => {
+                        let result = edit.send(&mut control_target).await;
+                        let _ =
+                            control_views.send(DaemonView::ChildSessions(Update::Saved(result)));
                     }
                     Change::Rename(title) => {
                         let answer = on_attachment(&mut control_target, |link, session| {
@@ -682,6 +689,18 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Read(Read::Processes(output)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn read_child_sessions(&self, lookup: Lookup) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Read(Read::ChildSessions(lookup)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn edit_child_sessions(&self, edit: Edit) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::ChildSessions(edit)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

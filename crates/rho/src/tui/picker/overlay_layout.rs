@@ -30,6 +30,8 @@ pub(in crate::tui) const HEADER_CHROME_ROWS: usize = 3;
 pub(in crate::tui) const FOOTER_CHROME_ROWS: usize = 2;
 /// Rows consumed inside the border by chrome, above and below the body.
 const INNER_CHROME_ROWS: usize = HEADER_CHROME_ROWS + FOOTER_CHROME_ROWS;
+/// A blank row followed by the note, both outside the scrollable panes.
+const FOOTNOTE_ROWS: usize = 2;
 /// Column reserved beside the detail text for its scrollbar, so wrapped text
 /// never re-flows when the bar appears.
 const DETAIL_SCROLLBAR_GUTTER: usize = 1;
@@ -68,6 +70,7 @@ pub(in crate::tui) struct OverlayLayout {
     pub(in crate::tui) inner_width: usize,
     pub(in crate::tui) inner_height: usize,
     pub(in crate::tui) body_rows: usize,
+    pub(super) show_footnote: bool,
     pub(in crate::tui) panes: OverlayPanes,
 }
 
@@ -370,6 +373,7 @@ pub(in crate::tui) enum OverlayShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct OverlaySizing {
     pub(in crate::tui) has_details: bool,
+    pub(super) has_footnote: bool,
     /// Item rows plus section headers, counted over the full item set (not the
     /// filtered matches) so the box does not resize while typing.
     pub(in crate::tui) nav_rows: usize,
@@ -407,6 +411,11 @@ fn outer_rect(area: Rect, sizing: OverlaySizing) -> Rect {
         sizing
             .nav_rows
             .max(min_body_rows)
+            .saturating_add(if sizing.has_footnote {
+                FOOTNOTE_ROWS
+            } else {
+                0
+            })
             .saturating_add(INNER_CHROME_ROWS)
             .saturating_add(TOP_BORDER_ROWS)
             .saturating_add(BOTTOM_BORDER_ROWS),
@@ -428,7 +437,10 @@ fn layout_for_outer(outer: Rect, sizing: OverlaySizing) -> OverlayLayout {
     let outer_height = outer.height as usize;
     let inner_width = outer_width.saturating_sub(2).max(1);
     let inner_height = outer_height.saturating_sub(2).max(1);
-    let body_rows = inner_height.saturating_sub(INNER_CHROME_ROWS).max(1);
+    let available = inner_height.saturating_sub(INNER_CHROME_ROWS).max(1);
+    // Drop the note before it would displace the last selectable row.
+    let show_footnote = sizing.has_footnote && available > FOOTNOTE_ROWS;
+    let body_rows = available - if show_footnote { FOOTNOTE_ROWS } else { 0 };
 
     let panes = if !has_details {
         OverlayPanes::NavOnly {
@@ -480,6 +492,7 @@ fn layout_for_outer(outer: Rect, sizing: OverlaySizing) -> OverlayLayout {
         inner_width,
         inner_height,
         body_rows,
+        show_footnote,
         panes,
     }
 }

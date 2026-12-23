@@ -42,7 +42,9 @@ pub(super) async fn run(
                     Paragraph::new(overlay.lines).style(Theme::text()),
                     overlay.outer,
                 );
-                frame.set_cursor_position(overlay.cursor);
+                if let Some(cursor) = overlay.cursor {
+                    frame.set_cursor_position(cursor);
+                }
             }
         })?;
         let event = events.next().await?;

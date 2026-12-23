@@ -30,6 +30,7 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ConfigPage {
     Root,
+    ChildSessions(Option<super::child_sessions::Field>),
     SessionModel,
     SessionPermissionMode,
     Category {
@@ -69,6 +70,7 @@ impl App {
     pub(super) fn config_page_picker(&mut self, page: &ConfigPage) -> Option<UiPicker> {
         let mut picker = match page {
             ConfigPage::Root => self.daemon_root_picker()?,
+            ConfigPage::ChildSessions(field) => self.child_sessions_picker(*field)?,
             ConfigPage::SessionModel => self.daemon_model_picker()?,
             ConfigPage::SessionPermissionMode => self.daemon_permission_picker()?,
             ConfigPage::Category { namespace, id } => {
@@ -89,8 +91,11 @@ impl App {
             // A page of values opens on the one in force, so Enter keeps it.
             // The session's pages do it themselves, as `/model` and
             // `/permissions` open them too.
-            ConfigPage::Setting { .. } | ConfigPage::AdvisorOn => picker.select_badged(),
+            ConfigPage::Setting { .. }
+            | ConfigPage::AdvisorOn
+            | ConfigPage::ChildSessions(Some(_)) => picker.select_badged(),
             ConfigPage::Root
+            | ConfigPage::ChildSessions(None)
             | ConfigPage::Category { .. }
             | ConfigPage::SessionModel
             | ConfigPage::SessionPermissionMode => {}
@@ -143,13 +148,17 @@ impl App {
     /// Rebuilds a config page so its rows show the current settings.
     /// Filter, selected row, and parent carry over. Pickers without a
     /// [`ConfigPage`], or whose page is gone, return unchanged.
-    pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
-        let Some(mut fresh) = stale
+    pub(super) fn refreshed_config_page(&mut self, stale: UiPicker) -> UiPicker {
+        let Some(fresh) = stale
             .config_page()
             .and_then(|page| self.config_page_picker(&page))
         else {
             return stale;
         };
+        Self::restore_config_page(stale, fresh)
+    }
+
+    fn restore_config_page(mut stale: UiPicker, mut fresh: UiPicker) -> UiPicker {
         let selected = stale
             .selected_item()
             .map(|item| item.value.clone())
@@ -183,14 +192,18 @@ impl App {
         let Some(page) = picker.config_page() else {
             return;
         };
-        if self.config_page_picker(&page).is_none() {
-            self.reopen_config_root("");
+        let Some(fresh) = self.config_page_picker(&page) else {
+            if matches!(page, ConfigPage::ChildSessions(Some(_))) {
+                self.close_value_page();
+            } else {
+                self.reopen_config_root("");
+            }
             return;
-        }
+        };
         let ComposerMode::Picker(stale) = self.input_ui.take_composer() else {
             unreachable!("checked above");
         };
-        let fresh = self.refreshed_config_page(stale);
+        let fresh = Self::restore_config_page(stale, fresh);
         self.input_ui.set_composer(ComposerMode::Picker(fresh));
     }
 
@@ -200,6 +213,10 @@ impl App {
             anyhow::bail!("unknown settings row");
         };
         match row {
+            ConfigRow::ChildPage { field } => {
+                self.open_config_page(ConfigPage::ChildSessions(Some(field)))
+            }
+            ConfigRow::ChildEdit { edit } => self.save_child_choice(edit),
             // Child pages stack on the page they open from, so Esc returns
             // to it.
             ConfigRow::SessionModel => self.open_config_page(ConfigPage::SessionModel),

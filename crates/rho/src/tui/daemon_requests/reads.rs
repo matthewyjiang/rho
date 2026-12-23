@@ -18,6 +18,7 @@ use crate::{app::daemon_client::Daemon, tui::daemon_events::DaemonView};
 /// A control request that only reads; its answer arrives as a view.
 #[derive(Debug, PartialEq)]
 pub(super) enum Read {
+    ChildSessions(crate::tui::child_sessions::Lookup),
     Mcp,
     Jobs,
     /// The session's processes, and the output named, if any.
@@ -36,6 +37,9 @@ impl Read {
         views: &mpsc::UnboundedSender<DaemonView>,
     ) {
         let view = match self {
+            Self::ChildSessions(lookup) => {
+                DaemonView::ChildSessions(lookup.read(&mut target).await)
+            }
             Self::Mcp => {
                 let answer = on_attachment(&mut target, |link, session| async move {
                     link.request::<SessionMcp>(&SessionMcpParams { session })

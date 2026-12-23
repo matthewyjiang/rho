@@ -77,6 +77,7 @@ impl App {
         }
         self.sessions_hub_state.clear();
         self.daemon_option_requests = Default::default();
+        self.child_sessions = Default::default();
         self.launch_switch = None;
         self.daemon_title = None;
         self.awaited_daemon_report = None;

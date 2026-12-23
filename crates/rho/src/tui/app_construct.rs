@@ -107,6 +107,7 @@ impl App {
             pending_sessions_task: None,
             jobs_view_attach: None,
             daemon_options: None,
+            child_sessions: Default::default(),
             persistent_reasoning: None,
             daemon_option_requests: Default::default(),
             launch_switch: None,

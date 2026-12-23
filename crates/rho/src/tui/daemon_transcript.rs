@@ -36,7 +36,10 @@ impl App {
     ) -> anyhow::Result<()> {
         for view in views {
             match view {
-                DaemonView::Clear => self.clear_daemon_transcript(),
+                DaemonView::Clear => {
+                    self.clear_daemon_transcript();
+                    self.reset_child_choice();
+                }
                 DaemonView::InputsReset => self.drop_daemon_inputs(),
                 DaemonView::User(text) => {
                     self.finish_streams();
@@ -228,6 +231,7 @@ impl App {
                 DaemonView::Title(title) => self.daemon_title = Some(title),
                 DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
                 DaemonView::Options(options) => self.show_daemon_options(*options),
+                DaemonView::ChildSessions(update) => self.show_child_sessions(update),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),

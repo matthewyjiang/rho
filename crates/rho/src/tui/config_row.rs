@@ -16,6 +16,12 @@ use crate::permission::PermissionMode;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]
 pub(super) enum ConfigRow {
+    ChildPage {
+        field: super::child_sessions::Field,
+    },
+    ChildEdit {
+        edit: super::child_sessions::Edit,
+    },
     /// Opens the session's model page.
     SessionModel,
     /// Cycles the session's reasoning level.
@@ -27,7 +33,9 @@ pub(super) enum ConfigRow {
     /// Opens the session's permission-mode page.
     SessionPermissionMode,
     /// Sets the session's permission mode.
-    SetPermissionMode { mode: PermissionMode },
+    SetPermissionMode {
+        mode: PermissionMode,
+    },
     /// Opens the theme picker, local to this terminal.
     Theme,
     /// Asks, then deletes every saved composer prompt.
@@ -54,7 +62,9 @@ pub(super) enum ConfigRow {
         key: SettingKey,
     },
     /// Turns the advisor on with `model`, in one write.
-    EnableAdvisor { model: SettingValue },
+    EnableAdvisor {
+        model: SettingValue,
+    },
 }
 
 const PREFIX: &str = "config:";
