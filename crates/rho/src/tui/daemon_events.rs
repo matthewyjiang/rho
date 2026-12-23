@@ -873,9 +873,9 @@ impl DaemonEvents {
                 })
                 .into_iter()
                 .collect(),
-            // A replayed cancel says so too, though the TUI was never busy
-            // with that turn.
-            TurnOutcome::Cancelled => vec![DaemonView::Status("model interrupted".into())],
+            // The job's state follows and says so, once the composer has its
+            // queued messages back (#2712).
+            TurnOutcome::Cancelled => Vec::new(),
             TurnOutcome::TimedOut { timeout_ms } => {
                 let error = format!(
                     "the turn timed out after {}",
