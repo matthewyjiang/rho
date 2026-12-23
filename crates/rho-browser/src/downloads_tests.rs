@@ -84,12 +84,14 @@ impl Fixture {
 
     /// Download `guid` of `frame` begins as `name`, with `bytes` so far.
     fn begin(&self, guid: &str, name: &str, bytes: u64) {
-        std::fs::write(
-            self.incoming.join(format!("{guid}.crdownload")),
-            body(bytes),
-        )
-        .unwrap();
+        self.write(guid, bytes);
         self.announce(guid, name);
+    }
+
+    /// The browser has `bytes` of download `guid`.
+    fn write(&self, guid: &str, bytes: u64) {
+        let partial = self.incoming.join(format!("{guid}.crdownload"));
+        std::fs::write(partial, body(bytes)).unwrap();
     }
 
     fn announce(&self, guid: &str, name: &str) {
@@ -268,11 +270,13 @@ async fn a_later_download_does_not_end_an_earlier_one() {
     std::fs::create_dir(&saved).unwrap();
     std::fs::write(saved.join("kept"), body(100)).unwrap();
 
-    fixture.begin("early", "early", 90);
+    // The later one's file is seen first, which must not put it first.
+    fixture.announce("early", "early");
+    fixture.begin("late", "late", 90);
     while fixture.downloads.begun() < 1 {
         tokio::task::yield_now().await;
     }
-    fixture.begin("late", "late", 90);
+    fixture.write("early", 90);
     fixture.begin("huge", "huge", FILE + 1);
     // Until both later ones are refused, while the first still runs.
     let mut together = Vec::new();
@@ -371,6 +375,35 @@ async fn a_stalled_download_is_cancelled() {
             Vec::new()
         )
     );
+}
+
+// Covers: the file of a failed download that the browser still has open,
+// which Windows does not delete, is deleted once it is closed. Otherwise a
+// site could fill the disk with files no limit counts.
+// Owner: browser downloads
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_still_open_is_deleted_once_closed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARE_READ_AND_WRITE: u32 = 0x1 | 0x2;
+    let fixture = Fixture::new();
+    fixture.begin("fails", "a", 1);
+    let open = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ_AND_WRITE)
+        .open(fixture.incoming.join("fails.crdownload"))
+        .unwrap();
+    send(&fixture.browser, &progress("fails", 0, "canceled"));
+    fixture.reports(1).await;
+    assert_eq!(names(&fixture.incoming), ["fails.crdownload"]);
+    drop(open);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !names(&fixture.incoming).is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the file should go once closed");
 }
 
 // Covers: other users' downloads, however many the browser goes on to start,

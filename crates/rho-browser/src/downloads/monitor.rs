@@ -12,7 +12,7 @@ use crate::cdp::browser::{CancelDownload, DownloadProgress, DownloadState, Downl
 use crate::cdp::target::GetTargets;
 use crate::cdp::{BrowserContextId, FrameId};
 use crate::{Connection, Event, EventStream, StreamEnd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -89,6 +89,7 @@ impl Monitor {
             begun: 0,
             unclaimed: HashMap::new(),
             running: HashMap::new(),
+            leftover: HashSet::new(),
             held: None,
         };
         tokio::spawn(following.run(events, stopped, keep_open));
@@ -117,6 +118,9 @@ struct Following {
     unclaimed: HashMap<String, (u64, DownloadWillBegin)>,
     /// This context's downloads, by guid.
     running: HashMap<String, Running>,
+    /// Ended downloads whose files could not be deleted yet, by guid:
+    /// Windows deletes none the browser still has open.
+    leftover: HashSet<String>,
     /// How many bytes the user's directory had, and when; `None` to measure
     /// it now.
     held: Option<(u64, Instant)>,
@@ -136,9 +140,9 @@ struct Running {
     /// cannot go on from there.
     moved: Instant,
     total: Option<u64>,
-    /// Whether rho cancelled it: whatever the browser still saves of it is
-    /// deleted.
-    cancelled: bool,
+    /// When rho cancelled it, once it has: whatever the browser still saves
+    /// of it is deleted.
+    cancelled: Option<Instant>,
 }
 
 impl Running {
@@ -150,7 +154,7 @@ impl Running {
             told: 0,
             moved: Instant::now(),
             total: None,
-            cancelled: false,
+            cancelled: None,
         }
     }
 
@@ -193,13 +197,13 @@ impl Following {
                     }
                     Err(StreamEnd::Closed) => break,
                 },
-                _ = measure.tick(), if !(self.unclaimed.is_empty() && self.running.is_empty()) => {
+                _ = measure.tick(), if self.watches() => {
                     self.measure().await;
                 }
             }
             // One rho cancelled holds nothing, should the browser never say
             // it ended.
-            if self.running.values().all(|one| one.cancelled) {
+            if self.running.values().all(|one| one.cancelled.is_some()) {
                 open = None;
             } else if open.is_none() {
                 open = Some(keep_open());
@@ -208,6 +212,11 @@ impl Following {
         for running in self.running.values() {
             self.report(running.key, Outcome::Failed(Failure::BrowserClosed));
         }
+    }
+
+    /// Whether any file is to be measured or deleted.
+    fn watches(&self) -> bool {
+        !(self.unclaimed.is_empty() && self.running.is_empty() && self.leftover.is_empty())
     }
 
     async fn note(&mut self, event: &Event) {
@@ -252,6 +261,7 @@ impl Following {
     /// whose beginning was missed is taken too, without its name.
     fn claim(&mut self, guid: &str) {
         if self.running.contains_key(guid)
+            || self.leftover.contains(guid)
             || !(self.partial(guid).exists() || self.finished(guid).exists())
         {
             return;
@@ -309,20 +319,32 @@ impl Following {
                 running.note(file.len(), running.told);
             }
         }
+        // One the browser never says ended, as when it had already failed
+        // and the event was missed.
+        let silent = |one: &Running| one.cancelled.is_some_and(|at| at.elapsed() >= CALL_LIMIT);
+        let ended: Vec<String> = self
+            .running
+            .extract_if(|_, one| silent(one))
+            .map(|(guid, _)| guid)
+            .chain(std::mem::take(&mut self.leftover))
+            .collect();
+        for guid in ended {
+            self.delete(guid);
+        }
         self.enforce().await;
     }
 
     /// Reports how far each download is, and cancels those that may not go
     /// on.
     async fn enforce(&mut self) {
-        if self.running.values().all(|one| one.cancelled) {
+        if self.running.values().all(|one| one.cancelled.is_some()) {
             return;
         }
         let held = self.held().await;
         for (guid, refusal) in self.refusals(held) {
             self.cancel(guid, refusal);
         }
-        for running in self.running.values().filter(|one| !one.cancelled) {
+        for running in self.running.values().filter(|one| one.cancelled.is_none()) {
             self.report(
                 running.key,
                 Outcome::Running {
@@ -338,10 +360,13 @@ impl Following {
     /// later one, whatever size its site states, ends one that fits.
     fn refusals(&self, held: u64) -> Vec<(String, Failure)> {
         let options = self.downloads.options();
-        let going = self.running.iter().filter(|(_, one)| !one.cancelled);
+        let going = self
+            .running
+            .iter()
+            .filter(|(_, one)| one.cancelled.is_none());
         let mut going: Vec<_> = going.collect();
         going.sort_by_key(|(_, one)| one.order);
-        let mut admitted: u64 = 0;
+        let mut admitted = self.leftover_bytes();
         let mut refusals = Vec::new();
         for (guid, running) in going {
             let bytes = admitted.saturating_add(running.size());
@@ -385,7 +410,7 @@ impl Following {
         let Some(running) = self.running.get_mut(&guid) else {
             return;
         };
-        running.cancelled = true;
+        running.cancelled = Some(Instant::now());
         let key = running.key;
         self.report(key, Outcome::Failed(why));
         let connection = self.connection.clone();
@@ -418,11 +443,11 @@ impl Following {
         };
         let name = running.key.and_then(|key| self.downloads.name(key));
         let stored = match (refusal, name) {
-            (None, Some(name)) if !running.cancelled => self.store(&file, &name),
+            (None, Some(name)) if running.cancelled.is_none() => self.store(&file, &name),
             (refusal, _) => {
                 let why = refusal.map_or(Failure::Interrupted, |(_, why)| why);
+                self.delete(guid.to_owned());
                 self.report(running.key, Outcome::Failed(why));
-                let _ = std::fs::remove_file(&file);
                 return;
             }
         };
@@ -439,7 +464,7 @@ impl Following {
                 }
             }
             Err(error) => {
-                let _ = std::fs::remove_file(&file);
+                self.delete(guid.to_owned());
                 let failure = Failure::NotStored(error.to_string());
                 self.report(running.key, Outcome::Failed(failure));
             }
@@ -478,11 +503,31 @@ impl Following {
     /// deletes its file: the browser keeps that of one it could resume.
     fn fail(&mut self, guid: &str) {
         if let Some(running) = self.running.remove(guid) {
-            for file in [self.partial(guid), self.finished(guid)] {
-                let _ = std::fs::remove_file(file);
-            }
+            self.delete(guid.to_owned());
             self.report(running.key, Outcome::Failed(Failure::Interrupted));
         }
+    }
+
+    /// Deletes what there is of ended download `guid`, at a later
+    /// measurement if it cannot be now.
+    fn delete(&mut self, guid: String) {
+        let left = [self.partial(&guid), self.finished(&guid)]
+            .into_iter()
+            .filter_map(|file| std::fs::remove_file(file).err())
+            .any(|error| error.kind() != std::io::ErrorKind::NotFound);
+        if left {
+            self.leftover.insert(guid);
+        }
+    }
+
+    /// How many bytes the files that could not be deleted yet have.
+    fn leftover_bytes(&self) -> u64 {
+        self.leftover
+            .iter()
+            .flat_map(|guid| [self.partial(guid), self.finished(guid)])
+            .filter_map(|file| file.metadata().ok())
+            .map(|file| file.len())
+            .fold(0, u64::saturating_add)
     }
 
     /// Catches up from the files after events were missed: every file here
