@@ -155,6 +155,16 @@ impl SavedChoice {
         Ok(Self::in_tree(&tree))
     }
 
+    pub(super) fn check_save(stored: &Session, rho_home: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            folder(stored.engine()?, rho_home)?.is_some()
+                || stored
+                    .with_session_tree(|tree| Ok(tree.nodes_in_storage_order().next().is_some()))?,
+            "session has no snapshot"
+        );
+        Ok(())
+    }
+
     pub(super) fn save(&self, stored: &Session, rho_home: &Path) -> anyhow::Result<()> {
         match folder(stored.engine()?, rho_home)? {
             Some(dir) => self.save_folder(&dir),

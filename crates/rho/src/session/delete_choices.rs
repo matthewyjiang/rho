@@ -287,7 +287,7 @@ fn settle_child(
         Err(error) if is_in_use(&error) && current && saved.is_readable() => return Ok(()),
         other => other?,
     };
-    if current || phase == Phase::Check {
+    if current {
         return Ok(());
     }
     let session = Session::from_parts_with_lease(
@@ -297,7 +297,10 @@ fn settle_child(
         child.path.clone(),
         lease,
     );
-    SavedChoice::following(expected.to_owned()).save(&session, home)
+    match phase {
+        Phase::Check => SavedChoice::check_save(&session, home),
+        Phase::Stage => SavedChoice::following(expected.to_owned()).save(&session, home),
+    }
 }
 
 #[cfg(test)]

@@ -88,6 +88,45 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
     assert_eq!(chosen, vec![leads.clone(), leads]);
 }
 
+// Covers: deleting the starter during worktree setup must not turn a
+// stale opening choice into the permanent choice for a new subtree.
+// Owner: follower admission after worktree setup.
+#[tokio::test]
+async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
+    let Some(home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
+    let lead = load(&sessions, &root, Load::Saved).await;
+    let id = lead.id.clone();
+    drop(lead);
+    let session = session_to_wire(id.clone());
+    let edit = |mode| {
+        sessions.configure(SessionConfigureParams {
+            session: session.clone(),
+            change: SessionChange::StartedSessionPermissionMode { mode: Some(mode) },
+        })
+    };
+    edit(wire::PermissionMode::Bypass).await.unwrap();
+    let choice = sessions.resolve_start(&id, None).await.unwrap();
+    assert_eq!(choice.permission_mode, Some(wire::PermissionMode::Bypass));
+    edit(wire::PermissionMode::Plan).await.unwrap();
+    sessions
+        .delete(wire::SessionDeleteParams {
+            session,
+            unless_attached: false,
+            work: wire::DeleteWork::Refuse,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        sessions.admit_follower(&id).await.unwrap_err().error_code(),
+        Some(wire::ErrorCode::SessionOpenFailed)
+    );
+}
+
 // Covers: concurrent edits must freeze one entire inherited choice, and
 // removing that override must resume live delivery through an open child.
 // Owner: the daemon's start and configure boundary.
