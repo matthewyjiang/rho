@@ -341,7 +341,9 @@ pub(super) enum ActivityStatus {
         background: BackgroundCounts,
     },
     Background(BackgroundCounts),
-    /// Nothing is running, but the rail still shows finished, undelivered rows.
+    /// Nothing is running, but the rail still shows finished, undelivered
+    /// rows, for as long as nothing gives the model their results: its line
+    /// stays blank.
     FinishedRowsOnly,
 }
 
@@ -390,7 +392,7 @@ fn activity_status_labels(status: ActivityStatus) -> Vec<String> {
             background,
         } => parent_background_rungs(spinner, &phase_label(phase, retry), background),
         ActivityStatus::Background(background) => background_only_rungs(spinner, background),
-        ActivityStatus::FinishedRowsOnly => vec![spinner.into()],
+        ActivityStatus::FinishedRowsOnly => vec![String::new()],
     }
 }
 
@@ -452,7 +454,9 @@ fn background_wide(counts: BackgroundCounts) -> String {
     .join(" · ")
 }
 
-/// Status ladder first, then a trailing timer on the widest label.
+/// Status ladder first, then a trailing timer on the widest label while a
+/// turn runs, whose clock `elapsed` is: background work started at times of
+/// its own, which its rows show.
 ///
 /// Narrow widths drop the timer before degrading the status text, matching
 /// stacked rails that keep elapsed as a trailing column.
@@ -460,7 +464,7 @@ fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Dura
     let first_frame = LoadingSpinner::FRAMES[0];
     let labels = activity_status_labels(status);
     let mut candidates = Vec::with_capacity(labels.len() + usize::from(elapsed.is_some()));
-    if let Some(elapsed) = elapsed {
+    if let (Some(elapsed), ActivityStatus::Parent { .. }) = (elapsed, status) {
         candidates.push(format!(
             "{} · {}",
             labels[0],

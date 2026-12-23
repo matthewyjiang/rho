@@ -250,8 +250,6 @@ fn activity_label_trails_elapsed_then_drops_it() {
             retry: None,
             background: counts(2, 0),
         },
-        ActivityStatus::Background(counts(2, 0)),
-        ActivityStatus::Background(counts(0, 1)),
     ] {
         let widest = activity_status_labels(status).remove(0);
         let timed = activity_label(80, status, elapsed);
@@ -266,6 +264,23 @@ fn activity_label_trails_elapsed_then_drops_it() {
         );
         assert_eq!(activity_label(80, status, None), widest, "{status:?}");
     }
+}
+
+// Covers: with no turn under way the line shows no time, since the clock is
+// not that of the work it counts, and no spinner once only finished rows
+// are left.
+// Owner: pure unit (activity label assembly)
+#[test]
+fn the_line_is_timed_and_spins_only_for_what_runs() {
+    let elapsed = Some(Duration::from_secs(15));
+    assert_eq!(
+        [
+            ActivityStatus::Background(counts(0, 1)),
+            ActivityStatus::FinishedRowsOnly,
+        ]
+        .map(|status| activity_label(80, status, elapsed)),
+        ["⠙ 1 job running", ""]
+    );
 }
 
 // Covers: every status ladder shrinks strictly rung by rung and bottoms out at

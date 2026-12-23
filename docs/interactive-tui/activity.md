@@ -6,7 +6,7 @@ Parent: [Interactive TUI](/interactive-tui).
 
 While a model turn, background `agent` run, or `process` job is live, Rho keeps a spinner at the bottom of the transcript and hangs rail rows off it as one tree. The rail stays visible in zen mode.
 
-The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops elapsed time first, then compresses; how many need input goes last.
+The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops elapsed time first, then compresses; how many need input goes last.
 
 The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
 

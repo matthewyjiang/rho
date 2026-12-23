@@ -1196,6 +1196,13 @@ fn process_rail_stays_visible_after_turn_ends() {
     assert_pass("process_rail");
 }
 
+// Covers: the activity line stops spinning once a service ended and nothing
+// runs. Owner: interactive TUI
+#[test]
+fn process_rail_does_not_spin_over_an_ended_service() {
+    assert_pass("ended_service_rail");
+}
+
 // Covers: clicking a process rail row opens peek and q returns to the composer.
 // Owner: interactive TUI
 #[test]
