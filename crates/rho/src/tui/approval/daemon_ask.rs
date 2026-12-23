@@ -8,6 +8,8 @@
 use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
+use crate::agent::AgentRuntime;
+
 use super::render::{
     format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
     Actor, ApprovalDetails, ApprovalPrompt,
@@ -20,7 +22,12 @@ impl ApprovalPrompt {
             ApprovalSource::BuiltInTool { name } => Actor::BuiltInTool(name),
             ApprovalSource::HostTool { name } => Actor::HostTool(name),
             ApprovalSource::Rho => Actor::Rho,
-            ApprovalSource::ExternalAgent { runtime } => Actor::ExternalAgent(runtime),
+            // One this rho does not know goes by its id.
+            ApprovalSource::ExternalAgent { runtime } => Actor::ExternalAgent(
+                runtime
+                    .parse()
+                    .map_or(runtime.as_str(), AgentRuntime::display_name),
+            ),
             // `Unknown`, or a source a newer daemon sends.
             _ => Actor::Rho,
         };
