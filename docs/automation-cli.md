@@ -322,8 +322,9 @@ Delete 1 worktree? [y/N]
 
 A worktree stays when its session is open, running, or opening, when a process
 works in it, when `git worktree lock` locked it, when it holds a submodule or
-another git repository, when a rebase, merge or bisect under way in it holds
-commits or stashed changes nothing else has, or when Rho can't read all of it.
+another git repository, when a rebase, merge, cherry-pick or bisect is under way
+in it, since that may hold commits or changes nothing else has, or when Rho
+can't read all of it.
 If one of those you name can't be deleted, none is. Rho doesn't look inside folders git ignores: a
 repository in one, such as a clone under `node_modules/`, is deleted with it.
 Nor does it see a subagent that a `rho run` in the foreground gave its own

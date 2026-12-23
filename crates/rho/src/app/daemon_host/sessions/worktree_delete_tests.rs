@@ -670,6 +670,7 @@ async fn a_delete_git_refuses_keeps_the_worktree_until_its_place_is_free() {
     let outcome = fixture.delete(&name, &seen).await;
     let after_restart = fixture.restarted().await;
     let stray_stays = stray.exists();
+    let in_its_place = listed(&after_restart, &name).await.deletion;
     let aside = Aside::checking(path.parent().unwrap(), &name);
     let kept = files(&aside);
     std::fs::remove_dir_all(&path).unwrap();
@@ -678,6 +679,15 @@ async fn a_delete_git_refuses_keeps_the_worktree_until_its_place_is_free() {
     assert!(
         matches!(outcome, WorktreeDeleteOutcome::Failed { .. }),
         "{outcome:?}"
+    );
+    assert!(
+        matches!(
+            in_its_place,
+            WorktreeDeletion::Refused {
+                why: WorktreeRefusal::Unreadable { .. }
+            }
+        ),
+        "{in_its_place:?}"
     );
     assert_eq!(
         (stray_stays, &kept, files(&path)),

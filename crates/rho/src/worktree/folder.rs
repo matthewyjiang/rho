@@ -273,6 +273,7 @@ impl Linked {
     /// What deleting it, now at `dir`, loses, and the head that is of.
     async fn survey(&self, dir: &Path) -> Result<(Survey, Head), Unfit> {
         self.refuse_hidden_commits().await?;
+        self.refuse_unfinished().await?;
         let head = self.head().await?;
         let index = self.git(dir, None, &["ls-files", "-v", "-z"], None).await?;
         let index = index_entries(&index)?;
@@ -294,7 +295,6 @@ impl Linked {
                 status.files.push(file);
             }
         }
-        self.refuse_unfinished_commits(&head).await?;
         let commits = self.commits(&head).await?;
         let mut digest = Sha256::new();
         add(&mut digest, b"worktree");
@@ -329,18 +329,6 @@ impl Linked {
         {
             return Err(Unfit::HoldsRepository(module));
         }
-        // What `--autostash` put away until the rebase or merge ends.
-        let autostash = ["rebase-merge", "rebase-apply"]
-            .map(|rebase| self.admin.join(rebase).join("autostash"))
-            .into_iter()
-            .chain([self.admin.join("MERGE_AUTOSTASH")])
-            .any(|autostash| autostash.exists());
-        if autostash {
-            return Err(Unfit::Unreadable(
-                "a rebase or merge under way in it holds stashed changes; finish or abort it first"
-                    .to_owned(),
-            ));
-        }
         let own = [
             "for-each-ref",
             "--count=1",
@@ -357,50 +345,43 @@ impl Linked {
         Ok(())
     }
 
-    /// Refuses a worktree in the middle of a rebase, merge, cherry-pick or
-    /// bisect that holds commits nothing else does, such as those a rebase
-    /// has yet to replay: they go with it, and none is `head`'s to count.
-    async fn refuse_unfinished_commits(&self, head: &Head) -> Result<(), Unfit> {
-        // Each only while its operation is under way.
-        const NAMED_IN: [&str; 7] = [
-            "MERGE_HEAD",
-            "CHERRY_PICK_HEAD",
-            "REVERT_HEAD",
-            "REBASE_HEAD",
-            "rebase-merge/orig-head",
-            "rebase-apply/orig-head",
-            "sequencer/head",
+    /// Refuses a worktree in the middle of an operation that may hold commits
+    /// or stashed changes nothing else does, such as those a rebase has yet
+    /// to replay. Git names them in many places, so any such operation keeps
+    /// the worktree, not only one known to hold some.
+    async fn refuse_unfinished(&self) -> Result<(), Unfit> {
+        // Each there only while its operation is under way.
+        const FILES: [(&str, &str); 6] = [
+            ("rebase-merge", "rebase"),
+            // Of `git am` too.
+            ("rebase-apply", "rebase"),
+            ("MERGE_HEAD", "merge"),
+            ("MERGE_AUTOSTASH", "merge"),
+            ("BISECT_START", "bisect"),
+            ("sequencer", "cherry-pick or revert"),
         ];
-        let refs = ["for-each-ref", "--format=%(objectname)"]
-            .into_iter()
-            .chain(["refs/bisect/", "refs/rewritten/"]);
-        let refs = in_git_dir(&self.admin, refs);
-        let mut named = succeeded(&self.admin, "for-each-ref", refs).await?;
-        for file in NAMED_IN {
-            let file = self.admin.join(file);
-            match std::fs::read_to_string(&file) {
-                Ok(commits) => named = format!("{named}\n{commits}"),
-                Err(error) if crate::git::is_missing(&error) => {}
-                Err(error) => {
-                    return Err(Unfit::Unreadable(format!("{}: {error}", file.display())))
-                }
+        // Refs, which a repository may keep elsewhere than in files.
+        const REFS: [(&str, &str); 2] = [
+            ("CHERRY_PICK_HEAD", "cherry-pick"),
+            ("REVERT_HEAD", "revert"),
+        ];
+        let mut under_way = None;
+        for (file, operation) in FILES {
+            if super::present(&self.admin.join(file))? {
+                under_way = Some(operation);
             }
         }
-        // A merge has a line for each commit it merges.
-        let named: Vec<&str> = named.split_whitespace().collect();
-        if named.is_empty() {
-            return Ok(());
+        for (name, operation) in REFS {
+            let verify = ["rev-parse", "--verify", "--quiet", name];
+            let verify = in_git_dir(&self.admin, verify);
+            if answered(&self.admin, "rev-parse", verify).await?.is_some() {
+                under_way = Some(operation);
+            }
         }
-        let args = ["rev-list", "--count"]
-            .into_iter()
-            .chain(named)
-            .chain(["--not", head.commit()])
-            .chain(["--branches", "--tags", "--remotes"]);
-        let args = in_git_dir(&self.common, args);
-        match succeeded(&self.common, "rev-list", args).await?.as_str() {
-            "0" => Ok(()),
-            count => Err(Unfit::Unreadable(format!(
-                "a rebase, merge or bisect under way in it holds commits that are on no branch ({count}); finish or abort it first"
+        match under_way {
+            None => Ok(()),
+            Some(operation) => Err(Unfit::Unreadable(format!(
+                "a {operation} is under way in it, which may hold commits or changes nothing else has; finish or abort it first"
             ))),
         }
     }

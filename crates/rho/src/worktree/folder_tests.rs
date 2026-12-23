@@ -143,73 +143,67 @@ async fn only_a_folder_git_lost_is_a_leftover() {
     );
 }
 
-// Covers: commits on no branch that only an operation under way still names,
-// which are not the checked out commit's and so in no count, keep a worktree:
-// those a rebase has yet to replay, a bisect's, and a merge's; and it is
-// deletable again once the operation is over.
+// Covers: a rebase, bisect, cherry-pick or merge under way keeps a worktree,
+// since it may hold commits that are not the checked out commit's, and so in
+// no count: those yet to be replayed or picked, or the one a bisect started
+// from. Once it is over, the worktree is deletable again.
 // Owner: deleting a worktree (work git keeps out of sight).
 #[tokio::test]
-async fn commits_only_an_unfinished_operation_has_keep_a_worktree() {
+async fn an_unfinished_operation_keeps_a_worktree() {
     let home = TempDir::new().unwrap();
     let (_, worktree) = repository_with_worktree(&home);
     let run = |args: &[&str]| git(&worktree, args);
     let base = run(&["rev-parse", "HEAD"]);
     run(&["checkout", "--quiet", "--detach"]);
     let commits = [1, 2, 3].map(|number| {
-        run(&[
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            &format!("{number}"),
-        ]);
+        let message = number.to_string();
+        run(&["commit", "--quiet", "--allow-empty", "-m", &message]);
         run(&["rev-parse", "HEAD"])
     });
-    let last = commits[2].as_str();
+    let [first, second, last] = commits.each_ref().map(String::as_str);
     let todo = home.path().join("todo");
-    let steps = format!("edit {}\npick {}\npick {last}\n", commits[0], commits[1]);
+    let steps = format!("edit {first}\npick {second}\npick {last}\n");
     std::fs::write(&todo, steps).unwrap();
     // Git runs it with the file it is to edit after.
     let editor = format!("sequence.editor=cp '{}'", todo.display());
     let keeps = async || matches!(loss(&worktree).await, Err(Unfit::Unreadable(_)));
 
     let before = keeps().await;
-    let rebase = ["rebase", "--quiet", "-i", "--keep-empty", base.as_str()];
-    run(&[&["-c", editor.as_str()][..], &rebase[..]].concat());
+    let config = ["-c", editor.as_str()];
+    let rebase = ["rebase", "--quiet", "-i", "--keep-empty", &base];
+    run(&[&config[..], &rebase[..]].concat());
     let rebasing = keeps().await;
     run(&["rebase", "--abort"]);
-    run(&["bisect", "start", last, &base]);
+    // Only git's note of where it started names the last commit.
+    run(&["bisect", "start", second, &base]);
     let bisecting = keeps().await;
     run(&["bisect", "reset"]);
     run(&["checkout", "--quiet", &base]);
     run(&["merge", "--quiet", "--no-ff", "--no-commit", last]);
     let merging = keeps().await;
     run(&["merge", "--abort"]);
+    // As a cherry-pick stopped on a conflict leaves it.
+    run(&["update-ref", "CHERRY_PICK_HEAD", last]);
+    let picking = keeps().await;
+    run(&["update-ref", "-d", "CHERRY_PICK_HEAD"]);
     let after = keeps().await;
 
     assert_eq!(
-        [before, rebasing, bisecting, merging, after],
-        [false, true, true, true, false]
+        [before, rebasing, bisecting, merging, picking, after],
+        [false, true, true, true, true, false]
     );
 }
 
-// Covers: changes a rebase put away with `--autostash`, and refs only the
-// worktree has, which its own git files hold, keep it, as no count shows
-// them.
+// Covers: refs only the worktree has, which its own git files hold, keep it,
+// as no count shows them.
 // Owner: deleting a worktree (work git keeps out of sight).
 #[tokio::test]
-async fn work_only_its_git_files_hold_keeps_a_worktree() {
+async fn a_ref_only_the_worktree_has_keeps_it() {
     let home = TempDir::new().unwrap();
     let (_, worktree) = repository_with_worktree(&home);
-    let admin = PathBuf::from(git(&worktree, &["rev-parse", "--absolute-git-dir"]));
-    std::fs::create_dir(admin.join("rebase-merge")).unwrap();
-    std::fs::write(admin.join("rebase-merge/autostash"), "a stash commit").unwrap();
-
-    let stashed = loss(&worktree).await;
-    std::fs::remove_dir_all(admin.join("rebase-merge")).unwrap();
     git(&worktree, &["update-ref", "refs/worktree/kept", "HEAD"]);
+
     let own_ref = loss(&worktree).await;
 
-    assert!(matches!(stashed, Err(Unfit::Unreadable(_))), "{stashed:?}");
     assert!(matches!(own_ref, Err(Unfit::Unreadable(_))), "{own_ref:?}");
 }
