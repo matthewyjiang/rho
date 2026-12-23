@@ -208,3 +208,19 @@ fn a_failed_save_leaves_everything_as_it_was() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "old");
     assert_eq!(names(folder), ["read-only.txt"]);
 }
+
+// Covers: a new file whose name Windows trims is made by the trimmed name,
+// so reading it, or sending the save again, finds it.
+// Owner: daemon host calls on Windows.
+#[cfg(windows)]
+#[test]
+fn a_name_windows_trims_is_found_again() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let saved = save(dir.path(), "notes.", "text", FsWriteOver::Nothing).unwrap();
+    let again = save(dir.path(), "notes.", "text", FsWriteOver::Nothing).unwrap();
+
+    assert_eq!(names(dir.path()), ["notes"]);
+    assert_eq!(saved, written_as(&dir.path().join("notes")));
+    assert_eq!(again, saved);
+}

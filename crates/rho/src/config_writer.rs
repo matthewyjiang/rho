@@ -116,8 +116,9 @@ pub(crate) enum StagedAccess<'a> {
     Umask,
     /// Whom these permissions let.
     Permissions(fs::Permissions),
-    /// Whom this file lets: its owner, group, permissions and, on Linux, its
-    /// access control list. Staging fails when they cannot be kept.
+    /// Whom this file lets: its permissions, on Unix its owner and group, and
+    /// on Linux its access control list. Staging fails when they cannot be
+    /// kept.
     Like(&'a File),
 }
 

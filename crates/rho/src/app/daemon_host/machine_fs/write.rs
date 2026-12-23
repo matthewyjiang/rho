@@ -1,11 +1,11 @@
 //! What `rho/fs/write` does: puts a file's whole new text in place of what
 //! the client says is there, and nothing in place of anything else.
 //!
-//! Agents rewrite a file in place under a lock on the file itself
-//! ([`rho_tools::lock_for_rewrite`]), all but their `write` tool, so a write takes that lock before it
-//! reads what is there, and holds it until its own file has the name. An
-//! agent that waited for the lock then finds the path names another file,
-//! and reads again. What takes no lock is caught by the file's stamp and
+//! Agents' tools, all but `write`, rewrite a file in place under a lock on
+//! the file itself ([`rho_tools::lock_for_rewrite`]), so a save takes that
+//! lock before it reads what is there, and holds it until its own file has
+//! the name. An agent that waited for the lock then finds the path names
+//! another file, and reads again. What takes no lock is caught by the file's stamp and
 //! identity, checked last before the rename.
 
 use std::{
@@ -155,8 +155,10 @@ impl Write<'_> {
         let folders = MissingFolders::make(self.folder, &self.path)?;
         let mut target = config_writer::link_destination(&self.path);
         // A canonical path may be longer than the 260 characters Windows
-        // takes otherwise.
+        // takes otherwise. It is also taken literally, so what Windows trims
+        // from a name, such as a last dot, is trimmed first.
         if cfg!(windows) {
+            target = std::path::absolute(target)?;
             if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
                 target = parent.canonicalize()?.join(name);
             }

@@ -23,7 +23,8 @@ pub(super) fn copy(original: &File, file: &File) -> io::Result<()> {
     file.set_permissions(metadata.permissions())
 }
 
-/// `ReplaceFileW` keeps the replaced file's owner and access control list.
+/// `ReplaceFileW` keeps the replaced file's access control list. The owner is
+/// then the daemon's user.
 #[cfg(not(unix))]
 pub(super) fn copy(original: &File, file: &File) -> io::Result<()> {
     let metadata: Metadata = original.metadata()?;
