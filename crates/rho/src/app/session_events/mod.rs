@@ -65,7 +65,7 @@ pub(crate) use message_ids::user_message_id;
 pub(crate) use origins::{RESUME_NOTE, RESUME_NOTICE};
 pub(crate) use replay::{
     newest_fitting, row_locations, row_user_message_id, Boundary, NewestTurns, SavedTranscript,
-    SavedTurn,
+    SavedTurn, WholeSurfaces,
 };
 pub(crate) use tools::{Link, LinkSources};
 

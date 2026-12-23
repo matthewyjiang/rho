@@ -13,11 +13,16 @@
 //! one with no usage, turn in progress, browser or activity to send, has
 //! nothing to carry that last one: a client resuming from the entry before
 //! it gets one entry more.
+//!
+//! A reset a window bounds carries each surface whole in the first call it
+//! shows the surface in ([`WholeSurfaces`]), beyond the window's budget.
 
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
-use super::{usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
-use crate::app::session_events::{Boundary, FeedEvent, SavedTranscript};
+use super::{super::ANSWER_LIMIT, usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
+use crate::app::session_events::{
+    encoded_len, Boundary, FeedEvent, SavedTranscript, WholeSurfaces,
+};
 
 /// The events an attach replays, oldest first, and how many there are. A
 /// transcript renders as its client takes it.
@@ -99,7 +104,11 @@ impl FeedState {
                     Some((entry, start)) => (ReplayedFrom::Entry(entry.clone()), start),
                     None => (ReplayedFrom::Reset { earlier }, window_start),
                 };
-                let (events, stamps) = self.saved_events(start);
+                let (mut events, stamps) = self.saved_events(start);
+                if resume.window.is_some() && matches!(from, ReplayedFrom::Reset { .. }) {
+                    events.events =
+                        with_whole_surfaces(events.events, self.transcript.whole_surfaces());
+                }
                 (from, events, self.turn_start, stamps)
             };
         // A replay whose last event is the activity event says the level
@@ -233,6 +242,29 @@ impl FeedState {
     }
 }
 
+/// `events` with their surfaces whole. An event that one message could then
+/// not hold goes as it is, since the client's connection would fail on it.
+fn with_whole_surfaces(
+    events: Box<dyn Iterator<Item = StreamEvent> + Send + Sync>,
+    mut surfaces: WholeSurfaces,
+) -> Box<dyn Iterator<Item = StreamEvent> + Send + Sync> {
+    Box::new(events.map(move |mut event| {
+        if let Some(whole) = surfaces.complete(&event.event) {
+            let bytes = encoded_len(&whole).unwrap_or(usize::MAX);
+            if bytes <= ANSWER_LIMIT {
+                event.event = whole;
+            } else {
+                tracing::warn!(
+                    bytes,
+                    limit = ANSWER_LIMIT,
+                    "a window shows a surface's update alone: whole, it outgrows ANSWER_LIMIT"
+                );
+            }
+        }
+        event
+    }))
+}
+
 /// `transcript`'s boundaries at its events in `within`, moved to count
 /// from a replay that sends the first of them `at` events in.
 pub(super) fn shifted(
@@ -285,3 +317,7 @@ impl<I: Iterator<Item = StreamEvent>> Iterator for Stamped<I> {
         Some(event)
     }
 }
+
+#[cfg(test)]
+#[path = "feed_surfaces_tests.rs"]
+pub(super) mod surfaces_tests;

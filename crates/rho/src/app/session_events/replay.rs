@@ -18,6 +18,7 @@ use rho_sdk::{
 
 pub(crate) use self::entries::{newest_fitting, Boundary};
 pub(crate) use self::newest::NewestTurns;
+pub(crate) use self::surfaces::WholeSurfaces;
 use self::{
     entries::TurnEntries,
     finished::{FinishedCalls, JoinedEvents},
@@ -989,6 +990,8 @@ mod finished;
 mod newest;
 #[path = "replay_rows.rs"]
 mod rows;
+#[path = "replay_surfaces.rs"]
+mod surfaces;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]
