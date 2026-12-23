@@ -58,7 +58,9 @@ pub(in crate::tui) fn questionnaire_frame(
     );
 
     lines.push(Line::raw(""));
-    for part in crate::tui::composer_chrome::wrap_footer_parts(footer_parts(questionnaire), width) {
+    for part in
+        crate::tui::composer_chrome::wrap_footer_parts(footer_parts(questionnaire, keys), width)
+    {
         lines.push(styled_line(
             truncate_one_line(&keys.hints(part), width),
             width,
@@ -332,7 +334,7 @@ fn question_number(index: usize, total: usize) -> String {
     }
 }
 
-fn footer_parts(questionnaire: &QuestionnaireComposer) -> Vec<&'static str> {
+fn footer_parts(questionnaire: &QuestionnaireComposer, keys: RequestKeys) -> Vec<&'static str> {
     let question = questionnaire.active_question();
     let mut parts = Vec::new();
     parts.push("↑↓ choose");
@@ -343,8 +345,14 @@ fn footer_parts(questionnaire: &QuestionnaireComposer) -> Vec<&'static str> {
         parts.push("type for other");
     }
     if questionnaire.fields.len() > 1 {
-        parts.push("Shift+Tab previous");
-        parts.push("Tab next");
+        // Past either end they go to the message below instead.
+        let ends = matches!(keys, RequestKeys::AboveMessage | RequestKeys::InMessage);
+        if !(ends && questionnaire.on_first_question()) {
+            parts.push("Shift+Tab previous");
+        }
+        if !(ends && questionnaire.on_last_question()) {
+            parts.push("Tab next");
+        }
     }
     if questionnaire.on_last_question() {
         parts.push("Enter submit");

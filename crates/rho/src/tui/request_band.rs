@@ -82,7 +82,7 @@ impl App {
             }
             RequestKeys::InMessage => (vec![TO_REQUEST.to_owned()], Theme::dim()),
             RequestKeys::Held => (Vec::new(), Theme::dim()),
-            RequestKeys::Active => (Vec::new(), Theme::input_prompt()),
+            RequestKeys::Active | RequestKeys::AboveMessage => (Vec::new(), Theme::input_prompt()),
         };
         labeled_divider_line(
             DividerCaption::new(caption, Theme::input_prompt()),

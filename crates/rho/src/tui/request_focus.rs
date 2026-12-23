@@ -89,6 +89,8 @@ pub(in crate::tui) struct RequestFocus {
 pub(in crate::tui) enum RequestKeys {
     /// Its own keys work.
     Active,
+    /// Its own keys work, and `Tab` ends at the message box below it.
+    AboveMessage,
     /// It ignores keys for a moment, as it just opened.
     Held,
     /// The message box has the keyboard.
@@ -100,7 +102,7 @@ impl RequestKeys {
     /// rows stay, so nothing moves as the keyboard does.
     pub(in crate::tui) fn hints(self, hints: String) -> String {
         match self {
-            Self::Active => hints,
+            Self::Active | Self::AboveMessage => hints,
             Self::Held | Self::InMessage => String::new(),
         }
     }
@@ -172,6 +174,8 @@ impl InputUi {
             RequestKeys::Held
         } else if self.request_focus().beside.is_some() {
             RequestKeys::InMessage
+        } else if self.message_below_request() {
+            RequestKeys::AboveMessage
         } else {
             RequestKeys::Active
         }
@@ -356,6 +360,11 @@ impl App {
     /// burst go to the request they were typed into first.
     pub(super) fn go_to_message(&mut self) {
         self.flush_pending_paste_burst();
+        // A secret prompt whose request is over has nothing to come back to.
+        if matches!(self.input_ui.composer(), ComposerMode::SecretAsk(ask) if !ask.asking()) {
+            self.close_request();
+            return;
+        }
         self.input_ui.focus_message();
     }
 
@@ -382,6 +391,13 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Whether a plain `Tab` goes from the request to the message box, as the
+    /// caption between them says.
+    pub(super) fn tab_goes_to_message(&self) -> bool {
+        self.input_ui.request_keys(Instant::now()) == RequestKeys::AboveMessage
+            && self.request_ends_at_tab(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
     }
 
     /// `Tab` in the message box goes to the request above it. An open

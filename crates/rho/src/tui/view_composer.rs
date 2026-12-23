@@ -26,7 +26,6 @@ use super::{
     palette::{ActivePalette, PaletteFrame, PaletteRow},
     questionnaire_frame,
     request_band::TO_MESSAGE,
-    request_focus::RequestKeys,
     secret_ask::secret_ask_frame,
     styled_line,
     text_input::text_input_frame,
@@ -169,10 +168,11 @@ impl App {
     /// shell mode, or both, while the free-text composer is showing.
     fn composer_mode_captions(&self) -> Vec<String> {
         if self.input_ui.message_below_request() {
-            return match self.input_ui.request_keys(Instant::now()) {
-                RequestKeys::Held => Vec::new(),
-                RequestKeys::Active | RequestKeys::InMessage => vec![TO_MESSAGE.to_owned()],
-            };
+            return self
+                .tab_goes_to_message()
+                .then(|| TO_MESSAGE.to_owned())
+                .into_iter()
+                .collect();
         }
         if !matches!(self.input_ui.composer(), ComposerMode::Input) {
             return Vec::new();
