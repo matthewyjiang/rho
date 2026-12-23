@@ -54,7 +54,8 @@ pub(in crate::app::daemon_host) enum WordChange {
     /// Nothing: the session does not report to its starter, or the turn
     /// did not answer.
     Keep,
-    /// The turn answered with a report: the session owes nothing more.
+    /// The turn made a report, however it ended: the session owes nothing
+    /// more.
     Reported,
     /// The turn answered with `answer` and no report: a session that owes
     /// a report now owes it with that answer.

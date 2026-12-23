@@ -51,9 +51,9 @@ use crate::app::{
 
 impl LoadedSession {
     /// Hands what the session's job owes other machines' sessions to their
-    /// outboxes: the end of its last turn, to the session that started or
-    /// prompted it, and the stop of a session that reports to one and
-    /// stopped without its report. Call once the job recorded the end or
+    /// outboxes: each report it made, the end of its last turn, to the
+    /// session that started or prompted it, and the stop of a session that
+    /// reports to one and stopped without its report. Call once the job recorded the end or
     /// the stop.
     pub(super) fn hand_over_remote(&self) {
         let Some(reach) = MeshReach::get() else {

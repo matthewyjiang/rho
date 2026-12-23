@@ -571,15 +571,23 @@ async fn a_started_sessions_notice_is_heard_once_offered() {
     assert!(heard, "the offered notice's session was not heard from");
 }
 
-// Covers: a turn that wrote its session's report to its starter ends on it,
-// though a result arrived meanwhile, which waits for the session's next
-// turn; a turn that wrote none goes on with the result. A miss keeps the
-// starter waiting while its session works on the news.
+// Covers: a result that arrives once a turn marked its session's report to
+// its starter, or wrote it, waits for the session's next turn, and the turn
+// ends on the report; a turn that reports nothing goes on with the result.
+// A miss puts the result ahead of the report, which the model then forgets,
+// or keeps the starter waiting while its session works on the news.
 // Owner: session runtime delegation (natural completion).
 #[tokio::test]
 async fn a_turn_ends_on_the_report_it_wrote() {
+    /// How far the turn's report is as the result arrives.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Report {
+        None,
+        Marked,
+        Written,
+    }
     let mut seen = Vec::new();
-    for reports in [false, true] {
+    for reported in [Report::None, Report::Marked, Report::Written] {
         let mut fixture = Fixture::build(
             Child::Absent,
             BackgroundWait::HostTurns,
@@ -590,11 +598,20 @@ async fn a_turn_ends_on_the_report_it_wrote() {
         .await;
         let report = StarterReport::to(here("starter"));
         fixture.host = fixture.host.ends_on(Some(report.clone()));
-        let request = fixture.final_boundary().await;
-        if reports {
-            report.mark(ReportKind::NeedsDecision);
-            report.replied("initial answer");
-        }
+        let request = match reported {
+            Report::None => fixture.final_boundary().await,
+            // Before the request to the model that writes the report.
+            Report::Marked => {
+                report.mark(ReportKind::NeedsDecision);
+                fixture.host.requests.recv().await.unwrap()
+            }
+            Report::Written => {
+                let request = fixture.final_boundary().await;
+                report.mark(ReportKind::NeedsDecision);
+                report.replied("initial answer");
+                request
+            }
+        };
         let peers = fixture.peers.clone();
         peers.expect_for_tests("started").tell_ended(
             /*title*/ None,
@@ -606,17 +623,17 @@ async fn a_turn_ends_on_the_report_it_wrote() {
             // The run takes the answer to its boundary as it is polled.
             run.next_event().await;
         });
-        let (answer, applied) = fixture.finish_run().await;
-        seen.push((reports, answer, !applied.is_empty(), peers.has_notices()));
+        let (answer, _) = fixture.finish_run().await;
+        seen.push((reported, answer, peers.has_notices()));
     }
 
-    // (reported, the turn's answer, whether the turn took the news, whether
-    // the news still waits)
+    // (reported, the turn's answer, whether the news still waits)
     assert_eq!(
         seen,
         vec![
-            (false, "result incorporated".to_owned(), true, false),
-            (true, "initial answer".to_owned(), false, true),
+            (Report::None, "result incorporated".to_owned(), false),
+            (Report::Marked, "initial answer".to_owned(), true),
+            (Report::Written, "initial answer".to_owned(), true),
         ]
     );
 }

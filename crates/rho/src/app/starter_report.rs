@@ -181,7 +181,9 @@ impl StarterReport {
         if let Some(kind) = marked {
             written.push(Report::new(kind, text.to_owned(), stop));
         } else if let Some(last) = written.last_mut().filter(|last| last.text == text) {
-            // Taken before the run said why the model stopped.
+            // The answer is this report, taken before the run said why the
+            // model stopped. One a steer went on from is not, and reads as
+            // complete though it may have been cut off.
             last.stop = stop;
         }
         written

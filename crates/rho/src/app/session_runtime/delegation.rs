@@ -14,10 +14,11 @@
 //! Notices of turns the session started in other sessions through session
 //! control (see `app::peer_sessions`) deliver like finished work and never
 //! hold completion; only a session whose host starts its turns has them.
-//! A turn that wrote its session's report to its starter (see
-//! `app::starter_report`) ends there: whatever arrived waits for the
-//! session's next turn, which the host starts for it, so the starter hears
-//! the report without waiting for the work the news sets off.
+//! A turn that marked its session's report to its starter (see
+//! `app::starter_report`) is given nothing until it wrote it, so that what
+//! it writes next is the report, and it ends there: whatever arrived waits
+//! for the session's next turn, which the host starts for it, so the
+//! starter hears the report without waiting for the work the news sets off.
 //! Hosts that show a transcript take [`Delegation::offered_displays`] to
 //! render what the model was given. Children the host runs as its own threads
 //! ([`super::ChildAgents::HostThreads`]) are not registered here: they
@@ -175,8 +176,11 @@ impl Delegation {
 
     async fn respond(&mut self, request: BoundaryInputRequest) {
         let boundary = request.boundary();
-        let reported = self.report.as_ref().is_some_and(StarterReport::has_written);
-        if boundary == InputBoundary::BeforeCompletion && reported {
+        let held = self.report.as_ref().is_some_and(|report| {
+            report.is_writing()
+                || (boundary == InputBoundary::BeforeCompletion && report.has_written())
+        });
+        if held {
             let _ = request.respond(None).await;
             return;
         }

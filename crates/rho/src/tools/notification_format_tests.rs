@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rho_sdk::TRUNCATION_MARKER;
 
 use super::notification_format::{
     bounded_notification, join_budgeted_sections, Excerpt, MODEL_NOTIFICATION_BYTES,
@@ -14,50 +15,70 @@ fn join_budgeted_sections_reserves_omission_marker() {
     assert_eq!(body, "aaaa\n...2");
 }
 
-// Covers: excerpts too long for one notification are cut so the whole text
-// fits the notification budget, every summary still shows ahead of them,
-// and every excerpt that starts also closes. Otherwise one long result
-// hides how the others ended, the wake overflows its budget, or an open
-// fence swallows the footer.
-// Owner: notification format
-#[test]
-fn long_excerpts_are_cut_to_the_notification_budget() {
-    let long = "x".repeat(MODEL_NOTIFICATION_BYTES);
-    let names = ["a", "b", "c"];
-    let model = bounded_notification(
+/// The notification that quotes each of `texts`, named by its place.
+fn quoting(texts: &[String]) -> String {
+    bounded_notification(
         "header\n",
         "\nfooter",
-        names.iter().map(|name| format!("summary {name}")),
+        (0..texts.len()).map(|name| format!("summary {name}")),
         |remaining| format!("{remaining} more"),
         "\nexcerpts:",
-        names
+        texts
             .iter()
-            .map(|name| Excerpt {
+            .enumerate()
+            .map(|(name, text)| Excerpt {
                 label: format!("\n{name}:\n<<"),
-                text: &long,
+                text,
                 close: ">>".into(),
             })
             .collect(),
-    );
-    let summaries: Vec<&str> = model
-        .lines()
-        .filter(|line| line.starts_with("summary "))
-        .collect();
+    )
+}
 
-    assert_eq!(
-        (
-            model.len() <= MODEL_NOTIFICATION_BYTES,
-            summaries,
-            model.matches("<<").count() == model.matches(">>").count(),
-            model.ends_with("\nfooter"),
-        ),
-        (
-            true,
-            vec!["summary a", "summary b", "summary c"],
-            true,
-            true
-        ),
-        "{}-byte text over the {MODEL_NOTIFICATION_BYTES}-byte budget",
-        model.len()
-    );
+// Covers: results too long for one notification share it: a short one shows
+// whole after a long one, long ones are each cut with a mark, and the last
+// of more than fit are counted. Every summary still shows and every excerpt
+// that starts also closes. Otherwise one long result hides what another
+// said or how it ended, the wake overflows its budget, or an open fence
+// swallows the footer.
+// Owner: notification format
+#[test]
+fn long_excerpts_share_the_notification_budget() {
+    let long = || "x".repeat(MODEL_NOTIFICATION_BYTES);
+    // (texts, those quoted, those quoted whole, whether the rest are counted)
+    let cases = [
+        (vec![long()], 1, 0, false),
+        (vec![long(), "which way?".to_owned()], 2, 1, false),
+        (vec![long(), long(), long()], 3, 0, false),
+        ((0..200).map(|_| long()).collect(), 27, 0, true),
+    ];
+    for (texts, quoted, whole, counted) in cases {
+        let model = quoting(&texts);
+        let excerpts: Vec<&str> = model
+            .split("<<")
+            .skip(1)
+            .filter_map(|rest| rest.split_once(">>"))
+            .map(|(text, _)| text)
+            .collect();
+        let cut = excerpts
+            .iter()
+            .filter(|text| text.ends_with(TRUNCATION_MARKER))
+            .count();
+        let summaries = model.lines().filter(|line| line.starts_with("summary "));
+
+        assert_eq!(
+            (
+                excerpts.len(),
+                excerpts.len() - cut,
+                model.contains("more not quoted"),
+                summaries.count(),
+                model.len() <= MODEL_NOTIFICATION_BYTES,
+                model.ends_with("\nfooter"),
+            ),
+            (quoted, whole, counted, texts.len(), true, true),
+            "{} texts, {} bytes",
+            texts.len(),
+            model.len()
+        );
+    }
 }

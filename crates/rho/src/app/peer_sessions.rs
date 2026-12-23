@@ -100,7 +100,9 @@ struct State {
     /// or delivered (see [`PeerInbox::heard_from`]).
     heard: HashSet<Addressed>,
     /// The reports of this machine's sessions told so far, taken or not,
-    /// so none is told twice ([`PeerInbox::tell_report`]).
+    /// so none is told twice ([`PeerInbox::tell_report`]). One short id per
+    /// report, kept until the session unloads: a teller may still hold one
+    /// it read from a job before the report was taken.
     reported: HashSet<ReportId>,
 }
 
@@ -536,9 +538,23 @@ impl PeerInbox {
         report: Report,
         receipt: Receipt,
     ) {
-        if self.state().reported.insert(report.id.clone()) {
-            self.tell_ended(session, name, PeerTurnEnd::reported(report), receipt);
+        let id = report.id.clone();
+        let notice = PeerNotice {
+            session,
+            from: None,
+            name,
+            event: PeerEvent::TurnEnded(PeerTurnEnd::reported(report)),
+        };
+        {
+            // One lock for both, so a report that races this one in is told
+            // after it.
+            let mut state = self.state();
+            if !state.reported.insert(id) {
+                return;
+            }
+            state.queue(notice, Some(receipt));
         }
+        self.shared.arrived.notify_waiters();
     }
 
     /// Tells this inbox that session `session`, which reports to it,
@@ -650,24 +666,30 @@ impl PeerInbox {
     /// delivered. A notice that a daemon restarted queues only when none of
     /// its session waits, which would tell more of the session.
     fn queue(&self, notice: PeerNotice, receipt: Option<Receipt>) -> bool {
-        {
-            let mut state = self.state();
-            let yields = matches!(notice.event, PeerEvent::Restarted { .. });
-            if yields
-                && state
-                    .notices
-                    .iter()
-                    .any(|queued| queued.session == notice.session)
-            {
-                return false;
-            }
-            state
-                .notices
-                .retain(|queued| queued.session != notice.session || queued.is_report());
-            state.notices.push(notice);
-            state.receipts.0.extend(receipt);
+        let queued = self.state().queue(notice, receipt);
+        if queued {
+            self.shared.arrived.notify_waiters();
         }
-        self.shared.arrived.notify_waiters();
+        queued
+    }
+}
+
+impl State {
+    /// [`PeerInbox::queue`], without telling waiters.
+    fn queue(&mut self, notice: PeerNotice, receipt: Option<Receipt>) -> bool {
+        let yields = matches!(notice.event, PeerEvent::Restarted { .. });
+        if yields
+            && self
+                .notices
+                .iter()
+                .any(|queued| queued.session == notice.session)
+        {
+            return false;
+        }
+        self.notices
+            .retain(|queued| queued.session != notice.session || queued.is_report());
+        self.notices.push(notice);
+        self.receipts.0.extend(receipt);
         true
     }
 }
