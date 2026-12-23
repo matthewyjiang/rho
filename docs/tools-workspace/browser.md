@@ -258,7 +258,9 @@ included, say how far it is and where it was saved.
   when it fails, when its tab is closed, and when the session closes or unloads.
   A frame that is gone from the page by then, or that a full Chrome runs apart
   from it because it is another site's, isn't counted as the tab's, so its
-  download goes on within the limits and is reported. What a crashed daemon left
+  download goes on within the limits and is reported. A download that a frame in
+  the page starts, and that fails before the browser has made its file, goes
+  unreported. What a crashed daemon left
   is deleted when the next one opens its first page.
 - **Network:** downloads follow the same address rules as pages, described under
   [Permissions](#permissions), so none comes from a link-local or metadata
@@ -269,9 +271,10 @@ permission. It doesn't check what is in it: treat it as you would any file from
 the web. A page can start a download without being asked, and the agent can then
 read the file, so its text is as untrusted as the page's.
 
-Deleting the session deletes its downloads. Otherwise they stay until the system
-clears its temp files: Linux and macOS do so on a schedule or at a restart, and
-Windows only when you or Storage Sense clean up.
+Deleting the session deletes its downloads, except when `rho sessions rm` runs
+with another `TMPDIR` than the daemon's, as in a Nix shell. Otherwise they stay
+until the system clears its temp files: Linux and macOS do so on a schedule or at
+a restart, and Windows only when you or Storage Sense clean up.
 
 ## Permissions
 

@@ -121,9 +121,9 @@ pub(crate) fn temp_root() -> PathBuf {
     }
 }
 
-/// The temp roots the daemon may use, seen from any process of the user's:
-/// this one's, and for a command a session runs, whose temp dir is the
-/// session's own, the one that is in.
+/// The temp roots the daemon may use, as this process can tell: its own,
+/// and for a command a session runs, whose temp dir is the session's own,
+/// the one that is in. A process given yet another temp dir cannot tell.
 pub(crate) fn possible_roots() -> Vec<PathBuf> {
     roots_from(temp_root())
 }

@@ -323,6 +323,7 @@ async fn an_unfinished_download_leaves_nothing() {
     fixture.begin("fails", "a", 1);
     send(&fixture.browser, &progress("fails", 0, "canceled"));
     let failed = fixture.reports(1).await;
+    let left = names(&fixture.incoming);
 
     fixture.begin("tab", "b", 1);
     // Until it is known whose it is, no tab can end it.
@@ -344,9 +345,10 @@ async fn an_unfinished_download_leaves_nothing() {
 
     let ended = |name: &str, failure| vec![(name.to_owned(), Ended::Failed(failure))];
     assert_eq!(
-        (failed, closed, gone, fixture.saved()),
+        (failed, left, closed, gone, fixture.saved()),
         (
             ended("a", Failure::Interrupted),
+            Vec::new(),
             ended("b", Failure::TabClosed),
             ended("c", Failure::BrowserClosed),
             Vec::new(),
@@ -368,6 +370,34 @@ async fn a_stalled_download_is_cancelled() {
             vec![("a".to_owned(), Ended::Failed(Failure::Stalled { limit }))],
             Vec::new()
         )
+    );
+}
+
+// Covers: other users' downloads, however many the browser goes on to start,
+// hold up a user who started none for a moment only.
+// Owner: browser downloads
+#[tokio::test(start_paused = true)]
+async fn others_downloads_do_not_hold_a_user_up() {
+    let nowhere: PrepareDir = Arc::new(|| Err(std::io::Error::other("unused")));
+    let downloads = Downloads::new(DownloadOptions::new(Arc::clone(&nowhere), nowhere));
+    downloads.started();
+    let others = async {
+        loop {
+            // timing-ok: runs on tokio's paused clock
+            tokio::time::sleep(CLAIM_WITHIN / 2).await;
+            downloads.started();
+        }
+    };
+    let began = Instant::now();
+    let mine = tokio::select! {
+        mine = tokio::time::timeout(CLAIM_WITHIN * 10, downloads.may_begin(0)) => mine,
+        () = others => unreachable!("they never stop"),
+    };
+    // A timer may fire up to a millisecond late.
+    let waited = began.elapsed();
+    assert!(
+        mine == Ok(false) && waited < CLAIM_WITHIN * 2,
+        "{mine:?} after {waited:?}"
     );
 }
 

@@ -119,8 +119,8 @@ struct Entry {
     report: Report,
 }
 
-/// Names a download in its ledger; those that began earlier come first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Names a download in its ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key(u64);
 
 /// A download and where it stands.
@@ -228,22 +228,16 @@ impl Downloads {
     }
 
     /// Whether more than `before` downloads have begun, as
-    /// [`Downloads::begun`] counts them, once it is known whose any the
-    /// browser just started is, which takes at most [`CLAIM_WITHIN`].
+    /// [`Downloads::begun`] counts them, once it is known whose the one the
+    /// browser last started is, which takes at most [`CLAIM_WITHIN`].
     pub async fn may_begin(&self, before: u64) -> bool {
         let mut changes = self.inner.changes.subscribe();
-        while self.begun() <= before {
-            let Some(until) = self.ledger().unclaimed_until else {
-                return false;
-            };
-            if tokio::time::timeout_at(until, changes.changed())
-                .await
-                .is_err()
-            {
-                return false;
-            }
-        }
-        true
+        // Read once: other users' downloads, which move it on, may go on
+        // without end.
+        let until = self.ledger().unclaimed_until.unwrap_or_else(Instant::now);
+        let begun = changes.wait_for(|_| self.begun() > before);
+        let begun = tokio::time::timeout_at(until, begun).await;
+        matches!(begun, Ok(Ok(_)))
     }
 
     /// Waits until at least `begun` downloads have begun, as

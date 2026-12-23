@@ -86,6 +86,7 @@ impl Monitor {
             context,
             dir,
             downloads: downloads.clone(),
+            begun: 0,
             unclaimed: HashMap::new(),
             running: HashMap::new(),
             held: None,
@@ -109,9 +110,11 @@ struct Following {
     context: BrowserContextId,
     dir: tempfile::TempDir,
     downloads: Downloads,
-    /// Downloads with no file in `dir` yet, by guid: most are other
-    /// contexts'.
-    unclaimed: HashMap<String, DownloadWillBegin>,
+    /// How many downloads the browser has begun, for any context.
+    begun: u64,
+    /// Downloads with no file in `dir` yet, by guid, each with its place in
+    /// the order they began: most are other contexts'.
+    unclaimed: HashMap<String, (u64, DownloadWillBegin)>,
     /// This context's downloads, by guid.
     running: HashMap<String, Running>,
     /// How many bytes the user's directory had, and when; `None` to measure
@@ -122,6 +125,8 @@ struct Following {
 struct Running {
     /// `None` for one that is only counted.
     key: Option<Key>,
+    /// Its place in the order downloads began.
+    order: u64,
     /// How large its file is.
     file: u64,
     /// How many bytes the browser last said came.
@@ -137,9 +142,10 @@ struct Running {
 }
 
 impl Running {
-    fn new(key: Option<Key>) -> Self {
+    fn new(key: Option<Key>, order: u64) -> Self {
         Self {
             key,
+            order,
             file: 0,
             told: 0,
             moved: Instant::now(),
@@ -208,7 +214,8 @@ impl Following {
         if let Some(Ok(begun)) = event.parse::<DownloadWillBegin>() {
             let guid = begun.guid.clone();
             if !self.running.contains_key(&guid) {
-                self.unclaimed.insert(guid.clone(), begun);
+                self.begun += 1;
+                self.unclaimed.insert(guid.clone(), (self.begun, begun));
                 self.claim(&guid);
                 if self.unclaimed.contains_key(&guid) {
                     self.downloads.started();
@@ -233,7 +240,7 @@ impl Following {
                 self.complete(guid).await;
             }
             DownloadState::Canceled => {
-                if let Some(begun) = self.unclaimed.remove(guid) {
+                if let Some((_, begun)) = self.unclaimed.remove(guid) {
                     self.never_stored(begun);
                 }
                 self.fail(guid);
@@ -250,19 +257,25 @@ impl Following {
             return;
         }
         let begun = self.unclaimed.remove(guid);
-        let begun = begun.unwrap_or_else(|| DownloadWillBegin {
-            frame_id: FrameId::from(""),
-            guid: guid.to_owned(),
-            url: String::new(),
-            suggested_filename: String::new(),
+        let (order, begun) = begun.unwrap_or_else(|| {
+            self.begun += 1;
+            let unknown = DownloadWillBegin {
+                frame_id: FrameId::from(""),
+                guid: guid.to_owned(),
+                url: String::new(),
+                suggested_filename: String::new(),
+            };
+            (self.begun, unknown)
         });
         let key = self.downloads.begin(&begun);
-        self.running.insert(guid.to_owned(), Running::new(key));
+        self.running
+            .insert(guid.to_owned(), Running::new(key, order));
         self.held = None;
     }
 
     /// Reports a download that ended before the browser made its file, if
-    /// a tab of this context caused it: only then is it known whose it was.
+    /// a tab of this context caused it, not a frame in one: only then is it
+    /// known whose it was.
     /// Asks in a task of its own, so events are not kept waiting.
     fn never_stored(&self, begun: DownloadWillBegin) {
         let connection = self.connection.clone();
@@ -327,7 +340,7 @@ impl Following {
         let options = self.downloads.options();
         let going = self.running.iter().filter(|(_, one)| !one.cancelled);
         let mut going: Vec<_> = going.collect();
-        going.sort_by_key(|(_, one)| one.key);
+        going.sort_by_key(|(_, one)| one.order);
         let mut admitted: u64 = 0;
         let mut refusals = Vec::new();
         for (guid, running) in going {
@@ -415,6 +428,7 @@ impl Following {
         };
         match stored {
             Ok(path) => {
+                self.held = None;
                 let saved = Outcome::Saved {
                     path: path.clone(),
                     bytes: running.file,
@@ -460,9 +474,13 @@ impl Following {
         }
     }
 
-    /// Reports download `guid`, which the browser cancelled, as failed.
+    /// Reports download `guid`, which the browser cancelled, as failed, and
+    /// deletes its file: the browser keeps that of one it could resume.
     fn fail(&mut self, guid: &str) {
         if let Some(running) = self.running.remove(guid) {
+            for file in [self.partial(guid), self.finished(guid)] {
+                let _ = std::fs::remove_file(file);
+            }
             self.report(running.key, Outcome::Failed(Failure::Interrupted));
         }
     }
@@ -482,9 +500,11 @@ impl Following {
         self.unclaimed.clear();
         let running: Vec<String> = self.running.keys().cloned().collect();
         for guid in running {
+            // In this order, as the browser renames the one to the other.
+            let partial = self.partial(&guid).exists();
             if self.finished(&guid).exists() {
                 self.complete(&guid).await;
-            } else if !self.partial(&guid).exists() {
+            } else if !partial {
                 self.fail(&guid);
             }
         }

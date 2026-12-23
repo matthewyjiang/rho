@@ -4,7 +4,8 @@
 
 use super::text;
 use rho_browser::downloads::{Downloads, Failure, Outcome, Report, Reports};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use url::Url;
 
 /// How long a call that started a download waits for it to finish, so its
@@ -17,6 +18,9 @@ const GRACE: Duration = Duration::from_millis(500);
 pub(super) struct Started<'a> {
     downloads: &'a Downloads,
     before: u64,
+    /// When the call stops waiting for them, set as it first waits: it
+    /// waits [`GRACE`] in all.
+    until: OnceLock<Instant>,
 }
 
 impl<'a> Started<'a> {
@@ -25,6 +29,7 @@ impl<'a> Started<'a> {
         Self {
             downloads,
             before: downloads.begun(),
+            until: OnceLock::new(),
         }
     }
 
@@ -32,7 +37,9 @@ impl<'a> Started<'a> {
     /// started, as when the browser said a navigation became one: its event
     /// may still be on the way.
     pub(super) async fn expected(&self) {
-        self.downloads.settled(self.before + 1, GRACE).await;
+        let until = self.until.get_or_init(|| Instant::now() + GRACE);
+        let left = until.saturating_duration_since(Instant::now());
+        self.downloads.settled(self.before + 1, left).await;
     }
 
     /// Waits up to [`GRACE`] for downloads the call started, if any, and
