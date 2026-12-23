@@ -32,14 +32,14 @@ impl<'a> Started<'a> {
     /// started, as when the browser said a navigation became one: its event
     /// may still be on the way.
     pub(super) async fn expected(&self) {
-        self.downloads.settled(self.before, GRACE).await;
+        self.downloads.settled(self.before + 1, GRACE).await;
     }
 
-    /// Waits up to [`GRACE`] for downloads the call started, if any, and
-    /// says what became of every one not told of yet.
+    /// Waits up to [`GRACE`] for downloads the call started or cancelled, if
+    /// any, and says what became of every one not told of yet.
     pub(super) async fn told(&self) -> Option<String> {
-        if self.downloads.begun() > self.before {
-            self.expected().await;
+        if self.downloads.begun() > self.before || self.downloads.cancelling() {
+            self.downloads.settled(self.before, GRACE).await;
         }
         tell(&self.downloads.take_reports())
     }

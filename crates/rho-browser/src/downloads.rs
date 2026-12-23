@@ -217,16 +217,16 @@ impl Downloads {
         self.ledger().begun
     }
 
-    /// Waits until more than `before` downloads have begun, as
+    /// Waits until at least `begun` downloads have begun, as
     /// [`Downloads::begun`] counts them, and none runs, for at most `limit`.
-    pub async fn settled(&self, before: u64, limit: Duration) {
+    pub async fn settled(&self, begun: u64, limit: Duration) {
         let mut changes = self.inner.changes.subscribe();
         let settled = async {
             // The ledger holds a sender, so the channel stays open.
             let _ = changes
                 .wait_for(|_| {
                     let ledger = self.ledger();
-                    ledger.begun > before && !ledger.entries.iter().any(Entry::runs)
+                    ledger.begun >= begun && !ledger.entries.iter().any(Entry::runs)
                 })
                 .await;
         };
@@ -237,6 +237,14 @@ impl Downloads {
     /// the browser itself would finish them.
     pub fn close_tab(&self, frames: &[FrameId]) {
         self.end(&Failure::TabClosed, |entry| frames.contains(&entry.frame));
+    }
+
+    /// Whether a download that still runs is being cancelled, as by
+    /// [`Downloads::close_tab`].
+    pub fn cancelling(&self) -> bool {
+        let ledger = self.ledger();
+        let mut entries = ledger.entries.iter();
+        entries.any(|entry| entry.runs() && entry.ended.is_some())
     }
 
     /// Whether nothing holds these downloads but this handle, none runs and

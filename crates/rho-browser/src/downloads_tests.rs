@@ -115,9 +115,7 @@ impl Fixture {
     /// The reports once `begun` downloads have begun and none runs, with
     /// each one's name and how it ended.
     async fn reports(&self, begun: u64) -> Vec<(String, Ended)> {
-        self.downloads
-            .settled(begun - 1, Duration::from_secs(10))
-            .await;
+        self.downloads.settled(begun, Duration::from_secs(10)).await;
         let reports = self.downloads.take_reports();
         let ended = reports.kept.into_iter().map(|report| {
             let ended = match report.outcome {
@@ -330,7 +328,7 @@ async fn downloads_past_the_reports_kept_are_only_counted() {
     }
     fixture
         .downloads
-        .settled(kept + 1, Duration::from_secs(10))
+        .settled(kept + 2, Duration::from_secs(10))
         .await;
     let reports = fixture.downloads.take_reports();
 

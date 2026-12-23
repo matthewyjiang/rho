@@ -214,7 +214,7 @@ impl Fixture {
 
     /// The reports once the download that began after `before` has ended.
     async fn ended(&self, before: u64) -> Reports {
-        self.downloads.settled(before, LIMIT).await;
+        self.downloads.settled(before + 1, LIMIT).await;
         self.downloads.take_reports()
     }
 

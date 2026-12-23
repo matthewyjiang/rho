@@ -427,7 +427,7 @@ async fn a_running_download_holds_the_browser_open() {
     send(json!({ "method": "Browser.downloadProgress", "params": {
         "guid": "g", "totalBytes": 1, "receivedBytes": 1, "state": "completed",
     } }));
-    within(downloads.settled(0, IDLE)).await;
+    within(downloads.settled(1, IDLE)).await;
     let past_idle = Instant::now() + 2 * IDLE;
     let once_done = core.unload_if_idle(generation, past_idle).await;
 
