@@ -48,6 +48,11 @@ impl App {
     async fn commit_picker(&mut self, mut commit: PickerCommit<'_>) -> anyhow::Result<()> {
         let turn = commit.turn();
         let Some((action, value)) = self.active_picker_selection() else {
+            // Setup is its picker: a search without a match stays to be
+            // edited rather than close it.
+            if self.setup_step().is_some() {
+                return Ok(());
+            }
             self.input_ui.set_composer(ComposerMode::Input);
             self.set_status(match turn {
                 PickerTurn::Idle => "ready",

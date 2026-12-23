@@ -58,6 +58,12 @@ fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
     let mut tui = PtyHarness::spawn_named(&plan, "setup_failed_login").unwrap();
     tui.wait_for_text(PROVIDERS, STEP).unwrap();
 
+    // Enter on a search without a match, which can still be edited.
+    enter(&mut tui, "zzz", "no matches");
+    tui.type_into_field("q").unwrap();
+    tui.assert_screen_contains("> zzzq").unwrap();
+    erase(&mut tui, "zzzq");
+
     // An external program that is not installed.
     enter(&mut tui, "claude", "Select Anthropic login method");
     enter(&mut tui, "claude", "Hand the terminal to Claude Code?");
