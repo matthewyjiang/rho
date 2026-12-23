@@ -249,7 +249,7 @@ fn asks_closely_while_looked_at() {
             .interest
     };
     for (event, now, expected) in cases {
-        let mut pull_requests = PullRequests::new(Focus::launched(launch));
+        let mut pull_requests = PullRequests::new(Focus::Unreported { used: launch });
         if let Some(event) = &event {
             pull_requests.observe(event, left_alone);
         }

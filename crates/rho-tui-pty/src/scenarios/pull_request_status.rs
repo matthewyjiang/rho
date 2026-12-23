@@ -93,7 +93,8 @@ pub(super) const AT_LAUNCH: Scenario = Scenario::new(
 );
 
 // Covers: in a terminal that never reports its focus, as tmux by default, a
-// ready pull request has the ready color after launch, before any input.
+// ready pull request has the ready color after launch, before any input,
+// also when the daemon last read it before it was ready.
 // Owner: interactive TUI (PTY)
 pub(super) fn run_at_launch(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;

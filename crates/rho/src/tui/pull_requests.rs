@@ -69,7 +69,7 @@ const USED_FOR: Duration = LISTED_LEASE;
 
 /// Whether someone is likely looking at the terminal.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Focus {
+enum Focus {
     /// The terminal said it has the focus.
     Gained,
     /// The terminal said it has not.
@@ -80,10 +80,6 @@ pub(super) enum Focus {
 }
 
 impl Focus {
-    pub(super) fn launched(now: Instant) -> Self {
-        Self::Unreported { used: now }
-    }
-
     fn observe(&mut self, event: &Event, now: Instant) {
         match event {
             Event::FocusGained => *self = Self::Gained,
@@ -290,8 +286,18 @@ fn extra(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtr
 }
 
 impl PullRequests {
+    /// The TUI launched at `now`. It first asks for a fresh read: the daemon
+    /// may last have read the branch long ago, and before the first prompt
+    /// no event tells what it reads next.
+    pub(super) fn launched(now: Instant) -> Self {
+        Self {
+            owed: Some(PullRequestRead::Fresh),
+            ..Self::new(Focus::Unreported { used: now })
+        }
+    }
+
     /// None known, and none asked for yet.
-    pub(super) fn new(focus: Focus) -> Self {
+    fn new(focus: Focus) -> Self {
         Self {
             set: SessionPullRequests::default(),
             detail: None,
