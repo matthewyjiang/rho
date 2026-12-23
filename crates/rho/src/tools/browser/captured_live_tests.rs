@@ -113,7 +113,7 @@ fn failed() -> NetworkQuery {
 }
 
 /// Reads the console and the failed requests until they show everything
-/// that went wrong on [`BROKEN`]: the 500's answer may come after the load.
+/// that went wrong on [`BROKEN`]: the 500's answer may end after the load.
 async fn diagnosed(open: &mut OpenTab) -> (String, String) {
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         loop {
@@ -122,7 +122,9 @@ async fn diagnosed(open: &mut OpenTab) -> (String, String) {
             if console.contains("app is not defined")
                 && console.contains("status of 500")
                 && network.contains("/missing.js")
-                && network.contains(" 500 ")
+                && network
+                    .lines()
+                    .any(|line| line.contains(" 500 ") && line.contains(" ms "))
             {
                 return (console, network);
             }

@@ -473,6 +473,8 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
         messages(&mut text, request, room);
     } else if request.redirected {
         text.push_str("Response body: the browser does not keep a redirect's.\n");
+    } else if request.status.is_some() && request.took.is_none() {
+        text.push_str("Response body: still arriving; read the request again.\n");
     } else if request.status.is_some() {
         let body = answer(capture.response_body(request)).await;
         let body = body.map(|body| (body.body, body.base64_encoded));
