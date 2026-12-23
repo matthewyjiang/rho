@@ -88,13 +88,19 @@ impl App {
         }
         self.start_catalog_hydrate();
         self.start_github_pr_fetch();
-        let open_resume_after_draw = self.info.session.open_resume_picker;
-        self.info.session.open_resume_picker = false;
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
         self.start_setup_screen(terminal);
-        self.reconcile_auto_classifier_gate()?;
+        // Setup that opened keeps the screen: a picker inside it would leave
+        // it over the session picked.
+        let open_resume_after_draw = std::mem::take(&mut self.info.session.open_resume_picker)
+            && self.setup_step().is_none();
+        // The picker needs a free composer; Esc in it runs the gate for the
+        // new session, which then stays.
+        if !open_resume_after_draw {
+            self.reconcile_auto_classifier_gate()?;
+        }
         if self.tool_sources_pending() {
             self.set_status_quiet("loading external tools");
             // Claim the status so `show_daemon_tool_sources_loaded` clears
@@ -137,6 +143,11 @@ impl App {
                     first_frame = false;
                     if open_resume_after_draw {
                         self.open_resume_picker()?;
+                        // Nothing to pick, so the new session stays.
+                        if matches!(self.input_ui.composer(), ComposerMode::Input) {
+                            self.start_setup_screen(terminal);
+                            self.reconcile_auto_classifier_gate()?;
+                        }
                     }
                     // Only skip the first event wait when startup work still
                     // needs a loop-top poll. A blanket continue changed paste

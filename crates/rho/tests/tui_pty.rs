@@ -25,6 +25,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_setup_resume.rs"]
+mod setup_resume;
 
 use std::{fs, path::PathBuf, time::Duration};
 

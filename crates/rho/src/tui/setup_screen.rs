@@ -96,6 +96,11 @@ impl App {
 
     /// Open the setup screen at the step this launch asked for.
     ///
+    /// [`SetupEntry::NoLaunchModel`] opens it only over a session that needs
+    /// it: over one that runs on its own model, setup would hide the
+    /// conversation and any question it asks. While `--resume`'s picker is
+    /// yet to open, which session that is isn't known.
+    ///
     /// [`SetupEntry::Auto`] picks the first step that can do anything: models
     /// come from the credentials available to the session, stored or from the
     /// environment, so a launch with none to offer starts at sign-in, and one
@@ -106,10 +111,20 @@ impl App {
             return;
         };
         let step = match entry {
+            SetupEntry::NoLaunchModel
+                if self.info.session.open_resume_picker || self.daemon_session_names_model() =>
+            {
+                return
+            }
             SetupEntry::SignIn => SetupStep::SignIn,
             SetupEntry::ChooseModel => SetupStep::ChooseModel,
-            SetupEntry::Auto if self.daemon_setup_can_choose_model() => SetupStep::ChooseModel,
-            SetupEntry::Auto => SetupStep::SignIn,
+            SetupEntry::NoLaunchModel | SetupEntry::Auto => {
+                if self.daemon_setup_can_choose_model() {
+                    SetupStep::ChooseModel
+                } else {
+                    SetupStep::SignIn
+                }
+            }
         };
         self.enter_setup(step);
         match step {
