@@ -16,7 +16,6 @@ use super::{settings_screen::ConfigPage, App, ComposerMode, Entry};
 #[derive(Default)]
 pub(super) struct ChildSessions {
     defaults: StartedSessionDefaults,
-    default_model: Option<ModelRef>,
     source: Option<StartedSessionsSource>,
     source_title: Option<String>,
     runtimes: Vec<RuntimeInfo>,
@@ -71,18 +70,6 @@ impl App {
     }
 
     pub(super) fn open_child_sessions(&mut self) -> anyhow::Result<()> {
-        self.child_sessions.default_model = self
-            .info
-            .session
-            .daemon
-            .launch()
-            .config_now()
-            .and_then(|(_, file)| {
-                file.conversation_model.as_ref().map(|m| ModelRef {
-                    provider: m.provider.clone(),
-                    model: m.model.clone(),
-                })
-            });
         if let Some(picker) = self.config_page_picker(&ConfigPage::ChildSessions(None)) {
             self.input_ui.set_composer(ComposerMode::Picker(picker));
             self.read_child_catalog();
@@ -158,12 +145,12 @@ impl App {
             Update::Saved(result) => {
                 state.saving = false;
                 if let Err(reason) = result {
+                    let message = format!("could not change child settings: {reason}");
                     if open {
-                        self.input_ui.set_composer(ComposerMode::Input);
+                        self.show_settings_error(message);
+                    } else {
+                        self.insert_entry(&Entry::Error(message));
                     }
-                    self.insert_entry(&Entry::Error(format!(
-                        "could not change child settings: {reason}"
-                    )));
                     return;
                 }
             }
@@ -177,13 +164,10 @@ impl App {
         if self.child_sessions.saving {
             return;
         }
-        let inherit = edit == Edit::Inherit;
         match self.info.session.daemon.edit_child_sessions(edit) {
             Ok(()) => {
                 self.child_sessions.saving = true;
-                if !inherit {
-                    self.close_value_page();
-                }
+                self.refresh_open_config_page();
             }
             Err(error) => self.show_child_sessions(Update::Saved(Err(error.to_string()))),
         }

@@ -636,6 +636,13 @@ impl DaemonSession {
                     let part = attachment.position.observe(seq);
                     match &event {
                         rho_protocol::SessionEvent::TitleChanged { .. } => attachment.saved = true,
+                        // Only an actual change publishes this live. Every reset
+                        // replay carries defaults, even before the first save.
+                        rho_protocol::SessionEvent::StartedSessionDefaults(_)
+                            if part == Part::Live =>
+                        {
+                            attachment.saved = true;
+                        }
                         rho_protocol::SessionEvent::OptionsChanged { options } => {
                             attachment.options = Some((**options).clone());
                         }

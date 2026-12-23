@@ -4,7 +4,7 @@ use rho_protocol::methods::{
 };
 
 pub(super) struct Catalog<'a> {
-    pub(super) models: &'a [ModelChoice],
+    pub(super) models: Option<&'a [ModelChoice]>,
     pub(super) runtimes: &'a [RuntimeInfo],
     pub(super) default_model: Option<&'a ModelRef>,
 }
@@ -24,7 +24,7 @@ pub(super) struct Active {
     pub(super) levels: Vec<ReasoningLevel>,
 }
 
-pub(super) fn runtime_label(runtime: AgentRuntime) -> &'static str {
+fn runtime_label(runtime: AgentRuntime) -> &'static str {
     match runtime {
         AgentRuntime::Rho => "Rho",
         AgentRuntime::ClaudeCli => "Claude Code",
@@ -35,6 +35,19 @@ pub(super) fn runtime_label(runtime: AgentRuntime) -> &'static str {
 }
 
 impl Catalog<'_> {
+    pub(super) fn runtime_label(&self, runtime: AgentRuntime) -> String {
+        let label = runtime_label(runtime);
+        if self
+            .runtimes
+            .iter()
+            .any(|r| r.runtime == runtime && r.preview)
+        {
+            format!("{label} (preview)")
+        } else {
+            label.into()
+        }
+    }
+
     /// Default first, then rho's models, then each other runnable runtime.
     pub(super) fn options(&self) -> Vec<ModelOption> {
         let mut options = vec![ModelOption {
@@ -47,11 +60,16 @@ impl Catalog<'_> {
             .iter()
             .find(|r| r.runtime == AgentRuntime::Rho);
         if rho.is_none_or(|r| r.unavailable.is_none()) {
-            options.extend(self.models.iter().map(|choice| ModelOption {
-                runtime: None,
-                model: Some(choice.model.clone()),
-                label: choice.label.clone(),
-            }));
+            options.extend(
+                self.models
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|choice| ModelOption {
+                        runtime: None,
+                        model: Some(choice.model.clone()),
+                        label: choice.label.clone(),
+                    }),
+            );
         }
         for info in self.runtimes {
             if info.unavailable.is_some()
@@ -78,7 +96,7 @@ impl Catalog<'_> {
 
     fn offered<'a>(&'a self, info: &'a RuntimeInfo) -> Option<&'a [ModelChoice]> {
         match &info.models {
-            RuntimeModels::ModelList => Some(self.models),
+            RuntimeModels::ModelList => self.models,
             RuntimeModels::Static { models, .. } | RuntimeModels::LastSeen { models, .. } => {
                 Some(models)
             }
@@ -92,12 +110,26 @@ impl Catalog<'_> {
         let offered = if runtime == AgentRuntime::Rho {
             self.models
         } else {
-            info.and_then(|r| self.offered(r)).unwrap_or_default()
+            info.and_then(|r| self.offered(r))
         };
+        let model = if runtime == AgentRuntime::Rho {
+            saved.model.as_ref().or(self.default_model)
+        } else {
+            saved.model.as_ref()
+        };
+        let choice = model.and_then(|model| {
+            let list = offered?;
+            if runtime != AgentRuntime::Rho {
+                return list.iter().find(|c| c.model == *model);
+            }
+            let ids = crate::app::ModelIds::new(&model.provider, &model.model);
+            list.iter()
+                .find(|c| ids.is(&c.model.provider, &c.model.model))
+        });
         let label = saved.model.as_ref().map_or_else(
             || "Default".to_owned(),
             |model| {
-                offered.iter().find(|c| c.model == *model).map_or_else(
+                choice.map_or_else(
                     || format!("{}/{}", model.provider, model.model),
                     |c| c.label.clone(),
                 )
@@ -111,8 +143,12 @@ impl Catalog<'_> {
                 "{} isn't listed on this machine.",
                 runtime_label(runtime)
             )),
-        };
-        if runtime != AgentRuntime::Rho {
+        }
+        .or_else(|| {
+            (offered.is_some() && saved.model.is_some() && choice.is_none())
+                .then(|| "The saved model isn't listed on this machine.".into())
+        });
+        if runtime != AgentRuntime::Rho || (model.is_some() && choice.is_none()) {
             return Active {
                 label,
                 unavailable,
@@ -122,10 +158,7 @@ impl Catalog<'_> {
 
         // Missing metadata means rho picks the nearest supported level. An
         // explicitly empty list means there's no choice to make.
-        let model = saved.model.as_ref().or(self.default_model);
-        let levels = offered
-            .iter()
-            .find(|c| Some(&c.model) == model)
+        let levels = choice
             .and_then(|c| c.reasoning.as_deref())
             .unwrap_or(&[
                 ReasoningLevel::Off,

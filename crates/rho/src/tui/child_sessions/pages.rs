@@ -1,16 +1,14 @@
 use rho_protocol::{
-    AgentRuntime, DaemonFeature, PermissionMode, ReasoningLevel, StartedSessionDefaults,
+    AgentRuntime, DaemonFeature, ModelRef, ModelSelection, PermissionMode, ReasoningLevel,
+    SettingKey, SettingValue, StartedSessionDefaults,
 };
 
-use super::{
-    catalog::{runtime_label, Catalog},
-    Edit, Field,
-};
+use super::{catalog::Catalog, Edit, Field};
 use crate::{
     permission::PermissionMode as Mode,
     tui::{
-        config_row::ConfigRow, picker::OverlayChrome, App, PickerBadge, PickerBadgePlacement,
-        PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
+        config_row::ConfigRow, daemon_settings::SettingsNamespace, picker::OverlayChrome, App,
+        PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
     },
 };
 
@@ -76,14 +74,20 @@ fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerIt
         .map(|option| {
             let runtime = option.runtime;
             let section = (runtime.is_some() || option.model.is_some())
-                .then(|| runtime_label(runtime.unwrap_or(AgentRuntime::Rho)).into());
+                .then(|| catalog.runtime_label(runtime.unwrap_or(AgentRuntime::Rho)));
             let selected = current == runtime && saved.model == option.model;
+            let search_terms = option
+                .model
+                .iter()
+                .map(|m| format!("{}/{}", m.provider, m.model))
+                .collect();
             let edit = Edit::Model {
                 runtime,
                 model: option.model,
             };
             PickerItem {
                 section,
+                search_terms,
                 ..choice(option.label, edit, selected)
             }
         })
@@ -104,17 +108,41 @@ impl App {
         let state = &self.child_sessions;
         let saved = &state.defaults;
         let settings = self.daemon_settings.as_ref();
+        let default = settings.and_then(|s| {
+            s.value(
+                SettingsNamespace::Agent,
+                &SettingKey::new(rho_protocol::methods::CONVERSATION_MODEL),
+            )
+        });
+        let default_model = match default {
+            Some(SettingValue::Model(ModelSelection::Rho { provider, model })) => Some(ModelRef {
+                provider: provider.clone(),
+                model: model.clone(),
+            }),
+            _ => None,
+        };
         let catalog = Catalog {
-            models: settings.map_or(&[], |s| s.models()),
+            models: settings
+                .filter(|s| s.unlisted_models().is_none())
+                .map(|s| s.models()),
             runtimes: &state.runtimes,
-            default_model: state.default_model.as_ref(),
+            default_model: default_model.as_ref(),
         };
         let active = catalog.active(saved);
         let unreadable = saved.permission_mode == Some(PermissionMode::Unknown);
+        let live = self.supports_children(DaemonFeature::StartedSessionsInherit);
+        let source = state
+            .source
+            .as_ref()
+            .filter(|s| live && s.session.is_some());
+        let repair_at_source = unreadable && source.is_some_and(|s| !s.overridden);
         let reasoning = !unreadable
             && !active.levels.is_empty()
             && self.supports_children(DaemonFeature::StartedSessionReasoning);
         if let Some(field) = field {
+            if repair_at_source || state.saving {
+                return None;
+            }
             let items = match field {
                 Field::Model if unreadable => return None,
                 Field::Model => models(&catalog, saved),
@@ -146,11 +174,6 @@ impl App {
             );
         }
 
-        let live = self.supports_children(DaemonFeature::StartedSessionsInherit);
-        let source = state
-            .source
-            .as_ref()
-            .filter(|s| live && s.session.is_some());
         let subtitle = source.map(|s| {
             if s.overridden {
                 "Overridden".to_owned()
@@ -165,14 +188,16 @@ impl App {
         if !unreadable {
             let runtime = saved.runtime.filter(|r| *r != AgentRuntime::Rho);
             items.push(PickerItem {
-                preview: runtime.map(|r| runtime_label(r).into()),
+                preview: runtime.map(|r| catalog.runtime_label(r)),
                 ..Field::Model.row(active.label)
             });
         }
         if reasoning {
             items.push(Field::Reasoning.row(level_label(saved.reasoning).into()));
         }
-        items.push(Field::Mode.row(mode_label(saved.permission_mode).into()));
+        if !repair_at_source {
+            items.push(Field::Mode.row(mode_label(saved.permission_mode).into()));
+        }
         if source.is_some_and(|s| s.overridden) {
             items.push(PickerItem {
                 selection_verb: Some("remove"),
@@ -185,7 +210,11 @@ impl App {
                 )
             });
         }
-        let note = if unreadable {
+        let note = if state.saving {
+            Some("Saving…".into())
+        } else if repair_at_source {
+            Some("Set the permission mode again in the session above.".into())
+        } else if unreadable {
             Some("Rho can't read the saved choice. Set the permission mode again.".into())
         } else {
             active
@@ -194,6 +223,7 @@ impl App {
         };
         Some(
             overlay("Child sessions".into(), items)
+                .with_empty_message("Rho can't read the inherited settings.")
                 .with_badge_placement(PickerBadgePlacement::Column)
                 .with_overlay_notes(subtitle, note)
                 .with_close_hint(),

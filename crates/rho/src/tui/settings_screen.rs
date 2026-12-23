@@ -163,11 +163,16 @@ impl App {
     }
 
     fn restore_config_page(mut stale: UiPicker, mut fresh: UiPicker) -> UiPicker {
+        // A live refresh must never clear a search and make Enter apply an
+        // unrelated value, especially while there are no matches.
         let selected = stale
             .selected_item()
-            .map(|item| item.value.clone())
-            .unwrap_or_default();
-        Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
+            .and_then(|old| fresh.items.iter().position(|item| item.value == old.value));
+        fresh.filter = std::mem::take(&mut stale.filter);
+        fresh.select_first_match();
+        if let Some(index) = selected.filter(|i| fresh.matching_indices().contains(i)) {
+            fresh.selected = index;
+        }
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),

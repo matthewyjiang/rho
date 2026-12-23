@@ -139,7 +139,8 @@ fn pick(tui: &mut PtyHarness, field: &str, value: &str) -> Result<()> {
     tui.type_into_field(value)?;
     tui.inject_key(&Key::Enter)?;
     tui.wait_for_text_gone(&title, SETTLE)?;
-    row(tui, field, value)
+    row(tui, field, value)?;
+    tui.wait_for_text_gone("Saving…", SETTLE)
 }
 
 fn row(tui: &mut PtyHarness, field: &str, value: &str) -> Result<()> {

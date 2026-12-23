@@ -38,7 +38,18 @@ impl Read {
     ) {
         let view = match self {
             Self::ChildSessions(lookup) => {
-                DaemonView::ChildSessions(lookup.read(&mut target).await)
+                // An optional title can take a walk through the whole session
+                // list. It must not hold up a change behind the read barrier.
+                let views = views.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        () = views.closed() => {}
+                        update = lookup.read(&mut target) => {
+                            let _ = views.send(DaemonView::ChildSessions(update));
+                        }
+                    }
+                });
+                return;
             }
             Self::Mcp => {
                 let answer = on_attachment(&mut target, |link, session| async move {
