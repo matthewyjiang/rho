@@ -328,6 +328,12 @@ impl Sessions {
         let starter = parent_job
             .as_ref()
             .and_then(|job| self.jobs.runs_under(job));
+        let local_starter = starter.as_ref().map(|job| job.session.clone()).or_else(|| {
+            choosing
+                .as_ref()
+                .filter(|owner| owner.saved_in.is_some())
+                .map(|owner| owner.id.clone())
+        });
         let opening = grant::opening(
             grant::asked(grant, &environment)?,
             starter.as_ref().map(|starter| &starter.grant),
@@ -415,7 +421,7 @@ impl Sessions {
                     Self::check_worktree_modes(
                         bound,
                         &with,
-                        starter.is_some() || started_by.is_some(),
+                        local_starter.is_some() || started_by.is_some(),
                         opens_in,
                         choosing
                             .as_ref()
@@ -459,7 +465,7 @@ impl Sessions {
                 workspace,
                 agent,
                 runtime: engine,
-                started_by: choosing.as_ref().map(|owner| owner.id.clone()),
+                started_by: local_starter,
                 model: opens_on,
                 permission_mode: opens_in.or(chosen_mode),
             },
@@ -546,7 +552,7 @@ impl Sessions {
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
         // The session's job names its workspace now.
-        drop((opening_in, opening_worktree));
+        drop((_opening_choice, opening_in, opening_worktree));
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),

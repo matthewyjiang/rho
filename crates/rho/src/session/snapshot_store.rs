@@ -403,17 +403,6 @@ impl Session {
         super::agent_identity::read_started_by(&super::resolve_saved(cwd, id)?.path)
     }
 
-    /// Read related keys from one node of the exact local session, without
-    /// taking its lease. Two independent reads could straddle a checkpoint.
-    pub(crate) fn metadata_by_id<const N: usize>(
-        cwd: &std::path::Path,
-        id: &str,
-        keys: [&str; N],
-    ) -> anyhow::Result<[Option<String>; N]> {
-        let tree = super::resolve_saved(cwd, id)?.tree()?;
-        Ok(keys.map(|key| tree.newest_node_metadata(key).map(str::to_owned)))
-    }
-
     /// Updates the node read by [`Self::session_metadata`] without selecting
     /// it or recording activity. Returns false only before the first snapshot.
     pub(crate) fn replace_session_metadata(

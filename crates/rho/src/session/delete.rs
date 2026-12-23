@@ -20,6 +20,9 @@ use super::{
     SessionSummary, SessionTarget,
 };
 
+#[path = "delete_choices.rs"]
+mod choices;
+
 /// Controls for [`super::Session::delete_target`] and batch deletion.
 #[derive(Clone, Debug, Default)]
 pub struct DeleteOptions {
@@ -234,7 +237,7 @@ pub(super) fn cleanup_missing_targets_in_roots(
 ) -> anyhow::Result<CleanupOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
     let mut outcome = CleanupOutcome::default();
-    for target in targets {
+    for target in batch.prepare_choices(targets)? {
         // Confirmation and deletion are separate operations. Re-check only the
         // reviewed target so restored workspaces are kept and new sessions are
         // never swept into an old confirmation.
@@ -283,6 +286,7 @@ pub(super) fn delete_in_roots(
 ) -> anyhow::Result<DeleteOutcome> {
     let resolved = SessionStore::new(session_root, cwd).resolve(id_prefix)?;
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
+    batch.prepare_choices(&[SessionTarget::new(&resolved.id, &resolved.cwd)])?;
     let outcome = batch.delete_resolved(resolved);
     batch.finish();
     outcome
@@ -317,6 +321,7 @@ pub(super) fn delete_target_in_roots(
     options: &DeleteOptions,
 ) -> anyhow::Result<DeleteOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
+    batch.prepare_choices(std::slice::from_ref(target))?;
     let outcome = batch.delete_target(target);
     // Even after a failure: child sessions deleted before it leave the index.
     batch.finish();
@@ -331,7 +336,7 @@ pub(super) fn delete_targets_in_roots(
 ) -> anyhow::Result<WorkspaceDeleteOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
     let mut outcome = WorkspaceDeleteOutcome::default();
-    for target in targets {
+    for target in batch.prepare_choices(targets)? {
         if options.protected_session.as_ref() == Some(target) {
             outcome.kept_protected.push(target.clone());
             continue;
@@ -373,6 +378,7 @@ struct BatchDelete<'a> {
     /// own session or one of these as its parent makes a cycle, which must
     /// neither recurse forever nor block the delete.
     deleting: HashSet<index::IndexKey>,
+    choices: choices::Settlements,
 }
 
 impl<'a> BatchDelete<'a> {
@@ -389,6 +395,7 @@ impl<'a> BatchDelete<'a> {
             removed: Vec::new(),
             synced_workspaces: HashSet::new(),
             deleting: HashSet::new(),
+            choices: choices::Settlements::default(),
         })
     }
 
@@ -574,6 +581,9 @@ impl<'a> BatchDelete<'a> {
         if !children.is_empty() {
             self.linked_runs(&unit, &resolved.id)?;
         }
+        // Staging leaves the following mark intact: if an owned child or
+        // run later blocks the delete, the starter is still authoritative.
+        self.choices.settle(self.session_root, &resolved)?;
         for child in &children {
             let deleted = self
                 .delete_child(child)

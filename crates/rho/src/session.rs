@@ -17,6 +17,7 @@ use rho_sdk::{CompactionState, Revision, SessionId};
 mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
+pub(crate) mod child_choice;
 mod delete;
 mod display_rows;
 mod engine;

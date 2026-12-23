@@ -4,7 +4,6 @@
 use std::sync::{Arc, Mutex, Weak};
 
 use rho_sdk::{ReasoningLevel, SessionSnapshot};
-use serde::{Deserialize, Serialize};
 
 use super::{SessionRuntime, SettingChangeError};
 use crate::{
@@ -13,77 +12,8 @@ use crate::{
     session::Session as StoredSession,
 };
 
-/// The snapshot metadata key of a session's [`StartedSessionDefaults`].
-pub(super) const STARTED_SESSION_DEFAULTS_METADATA: &str = "rho.session.started_session_defaults";
-
-/// The permission mode, runtime, model and reasoning level the sessions a
-/// session starts open with, as its file keeps them. A part left `None`
-/// leaves it to the config those sessions open with. A record with a field
-/// this rho does not know, as a newer one may save, does not read: reading
-/// it would drop that field, so a rho that predates `runtime` refuses to
-/// start sessions under a choice of another runtime rather than start them
-/// on its own loop, and one that predates `reasoning` those under a chosen
-/// level. Each part is saved only when chosen, so a choice without it reads
-/// in a rho that predates it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct StartedSessionDefaults {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) permission_mode: Option<StartedMode>,
-    /// The runtime they run on, on another than rho's as its built-in agent
-    /// or the agent that reports to its starter; saved only then, so a
-    /// choice of rho's loop reads in a rho that predates the field.
-    #[serde(default, skip_serializing_if = "is_rho")]
-    pub(crate) runtime: AgentRuntime,
-    /// One of `runtime`'s models.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) model: Option<StartedModel>,
-    /// The level they reason at, each at the nearest its model takes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) reasoning: Option<ReasoningLevel>,
-}
-
-fn is_rho(runtime: &AgentRuntime) -> bool {
-    *runtime == AgentRuntime::Rho
-}
-
-/// A chosen permission mode, saved as [`PermissionMode::as_str`] names it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub(crate) enum StartedMode {
-    Known(PermissionMode),
-    /// A name this rho does not know, as a newer one may have saved. Kept
-    /// as it was read, so a save does not erase it, and no session opens in
-    /// it: the daemon refuses to start one under it.
-    Unknown(String),
-}
-
-impl From<String> for StartedMode {
-    fn from(name: String) -> Self {
-        PermissionMode::ALL
-            .into_iter()
-            .find(|mode| mode.as_str() == name)
-            .map_or(Self::Unknown(name), Self::Known)
-    }
-}
-
-impl From<StartedMode> for String {
-    fn from(mode: StartedMode) -> Self {
-        match mode {
-            StartedMode::Known(mode) => mode.as_str().to_owned(),
-            StartedMode::Unknown(name) => name,
-        }
-    }
-}
-
-/// A model by its provider and the provider's model id. Each started
-/// session runs it on an auth that has credentials.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct StartedModel {
-    pub(crate) provider: String,
-    pub(crate) model: String,
-}
+use crate::session::child_choice::{SavedChoice, STARTED_SESSION_DEFAULTS_METADATA};
+pub(crate) use crate::session::child_choice::{StartedMode, StartedModel, StartedSessionDefaults};
 
 /// What the sessions a session starts open with, as the session holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,8 +60,7 @@ impl StartedSessions {
         let Some(record) = record else {
             return Self::default();
         };
-        let decoded = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&record)
-            .and_then(|object| serde_json::from_value(serde_json::Value::Object(object)));
+        let decoded = SavedChoice::decode(&record);
         match decoded {
             Ok(defaults) => Self::Chosen(defaults),
             Err(error) => {
@@ -205,8 +134,6 @@ impl StartedSessions {
 /// their permission mode, is refused while the saved choice does not read.
 const UNREADABLE_CHOICE_CHANGE: &str = "could not read the choice saved for the sessions this one starts, as when a newer rho saved it; set their permission mode first, which replaces it";
 
-const FOLLOWING: &str = "rho.session.follows_starter";
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ChildChoice {
     #[default]
@@ -216,31 +143,18 @@ pub(crate) enum ChildChoice {
 }
 
 impl ChildChoice {
-    pub(crate) fn read(record: Option<String>, mark: Option<&str>) -> Self {
-        let Some(record) = record else {
+    pub(crate) fn from_saved(saved: SavedChoice) -> Self {
+        if saved.record.is_none() {
             return Self::Unset;
-        };
-        let follows = mark == Some(record.as_str());
-        match StartedSessions::read(Some(record)) {
-            StartedSessions::Chosen(choice) if follows => Self::Following(choice),
+        }
+        match StartedSessions::read(saved.record) {
+            StartedSessions::Chosen(choice) if saved.follows => Self::Following(choice),
             choice => Self::Own(choice),
         }
     }
 
     pub(crate) fn saved_in(stored: &StoredSession) -> anyhow::Result<Self> {
-        stored.with_session_tree(|tree| {
-            Ok(Self::read(
-                tree.newest_node_metadata(STARTED_SESSION_DEFAULTS_METADATA)
-                    .map(str::to_owned),
-                tree.newest_node_metadata(FOLLOWING),
-            ))
-        })
-    }
-
-    pub(crate) fn saved_by_id(cwd: &std::path::Path, id: &str) -> anyhow::Result<Self> {
-        let [record, mark] =
-            StoredSession::metadata_by_id(cwd, id, [STARTED_SESSION_DEFAULTS_METADATA, FOLLOWING])?;
-        Ok(Self::read(record, mark.as_deref()))
+        stored.with_session_tree(|tree| Ok(Self::from_saved(SavedChoice::in_tree(tree))))
     }
 
     pub(crate) fn local(&self) -> StartedSessions {
@@ -261,59 +175,50 @@ impl ChildChoice {
         }
     }
 
-    fn metadata<'a>(&self, record: &'a str) -> [(&'static str, &'a str); 2] {
-        let mark = if matches!(self, Self::Following(_)) {
-            record
-        } else {
-            ""
-        };
-        [
-            (STARTED_SESSION_DEFAULTS_METADATA, record),
-            (FOLLOWING, mark),
-        ]
-    }
-
-    fn decorate(&self, mut snapshot: SessionSnapshot) -> SessionSnapshot {
-        if let Some(record) = self.record() {
-            for (key, value) in self.metadata(&record) {
-                snapshot = snapshot.with_metadata(key, value);
-            }
+    pub(crate) fn saved(&self) -> SavedChoice {
+        SavedChoice {
+            record: self.record(),
+            follows: !matches!(self, Self::Own(_)),
         }
-        snapshot
-    }
-
-    pub(crate) fn save(
-        &self,
-        stored: &StoredSession,
-        initial: Option<&SessionSnapshot>,
-    ) -> anyhow::Result<()> {
-        let record = self
-            .record()
-            .ok_or_else(|| anyhow::anyhow!("missing child settings"))?;
-        if !stored.replace_session_metadata(&self.metadata(&record))? {
-            let snapshot = initial.ok_or_else(|| anyhow::anyhow!("session has no snapshot"))?;
-            stored.save_snapshot(&self.decorate(snapshot.clone()), &[])?;
-        }
-        Ok(())
     }
 }
 
 /// Shared with the turn's checkpoint store. The lock spans decoration AND
 /// commit, so even an already-prepared checkpoint cannot undo a change.
 #[derive(Clone, Default)]
-pub(super) struct SharedChoice(Arc<Mutex<ChildChoice>>);
+pub(super) struct SharedChoice(Arc<Mutex<ChoiceState>>);
+
+#[derive(Default)]
+struct ChoiceState {
+    local: ChildChoice,
+    // A child edit may be the session's first save. Keep this current
+    // until then, including a grant that tightened the opening mode.
+    initial: Option<SessionSnapshot>,
+}
 
 impl SharedChoice {
+    fn state(&self) -> std::sync::MutexGuard<'_, ChoiceState> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn refresh_initial(&self, runtime: &SessionRuntime) {
+        let mut state = self.state();
+        if state.initial.is_some() {
+            state.initial = Some(runtime.durable_snapshot());
+        }
+    }
+
     pub(super) fn commit<T>(
         &self,
         snapshot: SessionSnapshot,
         save: impl FnOnce(&SessionSnapshot) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let choice = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        save(&choice.decorate(snapshot))
+        let mut state = self.state();
+        let result = save(&state.local.saved().decorate(snapshot))?;
+        state.initial = None;
+        Ok(result)
     }
 }
 
@@ -322,59 +227,48 @@ impl SharedChoice {
 pub(crate) struct ChoiceEditor {
     choice: SharedChoice,
     storage: Weak<super::SessionStorage>,
-    initial: Option<SessionSnapshot>,
 }
 
 impl ChoiceEditor {
     pub(crate) fn read(&self) -> ChildChoice {
-        self.choice
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.choice.state().local.clone()
     }
 
     pub(crate) fn save(&self, next: ChildChoice) -> anyhow::Result<()> {
-        let mut choice = self
-            .choice
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.choice.state();
+        if state.local == next {
+            return Ok(());
+        }
         let storage = self
             .storage
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
         if let Some(stored) = storage.ensure_file()? {
-            next.save(stored, self.initial.as_ref())?;
+            next.saved().save_metadata(stored, state.initial.as_ref())?;
+            state.initial = None;
         }
-        *choice = next;
+        state.local = next;
         Ok(())
     }
 }
 
 impl SessionRuntime {
     pub(crate) fn choice_editor(&self) -> ChoiceEditor {
+        if self.storage.file().is_none_or(|stored| {
+            stored
+                .with_session_tree(|tree| Ok(tree.active_leaf_id().is_none()))
+                .unwrap_or(false)
+        }) {
+            self.started_sessions.state().initial = Some(self.durable_snapshot());
+        }
         ChoiceEditor {
             choice: self.started_sessions.clone(),
             storage: Arc::downgrade(&self.storage),
-            initial: self
-                .storage
-                .file()
-                .is_none_or(|stored| {
-                    stored
-                        .with_session_tree(|tree| Ok(tree.active_leaf_id().is_none()))
-                        .unwrap_or(false)
-                })
-                .then(|| self.durable_snapshot()),
         }
     }
 
     pub(crate) fn restore_child_choice(&mut self, choice: ChildChoice) {
-        *self
-            .started_sessions
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = choice;
+        self.started_sessions.state().local = choice;
     }
 
     /// The override from the same config the agent bound with, not a later

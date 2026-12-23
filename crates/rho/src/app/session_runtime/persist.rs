@@ -401,6 +401,7 @@ impl SessionRuntime {
     /// differs from its leaf only by state a load restores, such as its
     /// settings or what it leaves out. A new session's first save writes it.
     pub(crate) fn save_state(&mut self) -> anyhow::Result<()> {
+        self.started_sessions.refresh_initial(self);
         let Some(stored) = self.storage.file() else {
             return Ok(());
         };

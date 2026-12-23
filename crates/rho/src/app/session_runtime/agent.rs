@@ -295,9 +295,13 @@ impl SessionRuntime {
             .decorate(built.session.snapshot())
         });
         // An ephemeral session has no file to record the rebind on.
+        let choice = self.started_sessions.clone();
         let rebound = self.stored().and_then(|stored| {
-            stored.map_or(Ok(()), |stored| {
-                stored.rebind_fresh_delegated_agent(&bound.saved(), initial_snapshot.as_ref())
+            stored.map_or(Ok(()), |stored| match initial_snapshot {
+                Some(snapshot) => choice.commit(snapshot, |snapshot| {
+                    stored.rebind_fresh_delegated_agent(&bound.saved(), Some(snapshot))
+                }),
+                None => stored.rebind_fresh_delegated_agent(&bound.saved(), None),
             })
         });
         if let Err(error) = rebound {

@@ -294,9 +294,6 @@ impl Sessions {
             };
             checked.push((hold, owner, staged));
         }
-        let _opening = self.choices.opening.write().await;
-        let _choices = self.choices.changes.lock().await;
-        self.settle_children(&id).await?;
         let mut taken = Vec::with_capacity(checked.len());
         let mut discards = Vec::new();
         for (hold, owner, staged) in checked {
@@ -311,9 +308,11 @@ impl Sessions {
             }
             taken.push(held);
         }
+        let _opening = self.choices.opening.write().await;
         let unloaded = self
             .unload_to_delete(&id, taken, discards, params.unless_attached)
             .await?;
+        let _choices = self.choices.changes.lock().await;
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {

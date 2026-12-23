@@ -2,7 +2,11 @@
 //! resolves, persists and publishes under the same lock. No transaction
 //! waits for an engine or holds the loaded map across file I/O.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use anyhow::Context;
 use rho_protocol::{self as wire, ErrorCode, RpcError};
@@ -17,7 +21,7 @@ use crate::{
         daemon_host::wire::session_to_wire,
         session_runtime::{ChildChoice, ChoiceEditor, StartedMode, StartedSessions},
     },
-    session::{Session as StoredSession, SessionListing},
+    session::{child_choice::SavedChoice, Session as StoredSession},
 };
 
 #[path = "choices_edit.rs"]
@@ -56,9 +60,11 @@ impl Local {
     fn read(&self) -> ChildChoice {
         match &self.record {
             Record::Rho(editor) => editor.read(),
-            Record::Agent(dir, fallback) => {
-                started::read_kept(dir).unwrap_or_else(|| fallback.clone())
-            }
+            Record::Agent(dir, fallback) => match SavedChoice::in_folder(dir) {
+                Ok(Some(saved)) => ChildChoice::from_saved(saved),
+                Ok(None) => fallback.clone(),
+                Err(_) => ChildChoice::Own(StartedSessions::Unreadable(None)),
+            },
         }
     }
 
@@ -70,6 +76,7 @@ impl Local {
     }
 }
 
+#[derive(Clone)]
 struct Resolved {
     source: SessionId,
     value: StartedSessions,
@@ -114,7 +121,7 @@ impl Sessions {
                 None => return Ok(None),
             },
         };
-        let choice = started::saved_by_id(&cwd, id.as_str())?;
+        let choice = ChildChoice::from_saved(SavedChoice::by_id(&cwd, id.as_str())?);
         let starter = StoredSession::started_by_id(&cwd, id.as_str())?
             .as_deref()
             .map(SessionId::from_string)
@@ -180,38 +187,13 @@ impl Sessions {
         .await
     }
 
-    fn project(
-        &self,
-        local: ChildChoice,
-        starter: Option<SessionId>,
-    ) -> (wire::StartedSessionDefaults, wire::StartedSessionsSource) {
-        let own = matches!(local, ChildChoice::Own(_));
-        let source = starter.map(|id| self.resolve(id, None)).transpose();
-        let (value, source) = match source {
-            Ok(Some(Some(parent))) => (
-                if own { local.local() } else { parent.value },
-                Some(session_to_wire(parent.source)),
-            ),
-            Err(error) if !own => {
-                tracing::warn!(%error,"could not resolve child settings");
-                (StartedSessions::Unreadable(None), None)
-            }
-            _ => (local.local(), None),
-        };
-        let overridden = own && source.is_some();
-        (
-            options::started_session_defaults(&value),
-            wire::StartedSessionsSource::new(source, overridden),
-        )
-    }
-
     pub(super) async fn seed_choice(&self, session: &LoadedSession) {
-        let local = session.choice.read();
-        let starter = session.choice.starter.clone();
+        let local = Arc::clone(&session.choice);
         let sessions = self.myself.upgrade().expect("daemon sessions");
-        let projection = tokio::task::spawn_blocking(move || sessions.project(local, starter))
-            .await
-            .expect("child settings lookup");
+        let projection =
+            tokio::task::spawn_blocking(move || Projection::new(&sessions).loaded(&local))
+                .await
+                .expect("child settings lookup");
         session.feed.seed_choices(projection);
     }
 
@@ -227,7 +209,7 @@ impl Sessions {
             let (local, starter) = sessions
                 .choice_record(&id, None)?
                 .context("session disappeared")?;
-            Ok(sessions.project(local, starter))
+            Ok(Projection::new(&sessions).view(local, starter.as_ref(), None))
         })
         .await?;
         feed.seed_choices(projection);
@@ -236,9 +218,16 @@ impl Sessions {
 
     fn publish_choices(&self) {
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
+        let mut projection = Projection::new(self);
         for session in loaded {
-            let (value, source) =
-                self.project(session.choice.read(), session.choice.starter.clone());
+            let held = {
+                let Some(mut turn) = session.enter() else {
+                    continue;
+                };
+                super::Held::change(&session, &mut turn)
+            };
+            let Ok(_held) = held else { continue };
+            let (value, source) = projection.loaded(&session.choice);
             session.feed.update_started_session_defaults(value, source);
         }
     }
@@ -251,54 +240,74 @@ impl Sessions {
         })
         .await
     }
+}
 
-    pub(super) async fn settle_children(&self, id: &SessionId) -> Result<(), RpcError> {
-        let sessions = self.myself.upgrade().expect("daemon sessions");
-        let id = id.clone();
-        store_blocking(
-            "keep child settings before deleting the starter",
-            move || {
-                let loaded: Vec<_> = sessions
-                    .loaded()
-                    .values()
-                    .filter(|s| s.choice.starter.as_ref() == Some(&id))
-                    .cloned()
-                    .collect();
-                let mut saved = StoredSession::list_all(SessionListing::Everything)?;
-                saved.retain(|s| {
-                    s.started_by.as_deref() == Some(id.as_str())
-                        && !loaded.iter().any(|l| l.id.as_str() == s.id)
-                });
-                if loaded.is_empty() && saved.is_empty() {
-                    return Ok(());
-                }
-                let choice = sessions
-                    .resolve(id, None)?
-                    .context("could not find starter")?;
-                let own = ChildChoice::Own(choice.value);
-                for session in loaded {
-                    if !matches!(session.choice.read(), ChildChoice::Own(_)) {
-                        session.choice.save(own.clone())?;
-                    }
-                }
-                for child in saved {
-                    if matches!(
-                        started::saved_by_id(&child.cwd, &child.id)?,
-                        ChildChoice::Own(_)
-                    ) {
-                        continue;
-                    }
-                    let (file, _) = StoredSession::open_exact_in_workspace(&child.cwd, &child.id)?
-                        .context("child disappeared")?;
-                    if let Some(dir) = started::artifacts(file.engine()?)? {
-                        started::save(&dir, &own)?;
-                    } else {
-                        own.save(&file, None)?;
-                    }
-                }
-                Ok(())
-            },
+/// One view per publication pass. Siblings share the same resolved source,
+/// even when their starter is closed and has to be read from disk.
+struct Projection<'a> {
+    sessions: &'a Sessions,
+    parents: HashMap<SessionId, Option<Resolved>>,
+}
+
+type View = (wire::StartedSessionDefaults, wire::StartedSessionsSource);
+
+impl<'a> Projection<'a> {
+    fn new(sessions: &'a Sessions) -> Self {
+        Self {
+            sessions,
+            parents: HashMap::new(),
+        }
+    }
+
+    fn loaded(&mut self, local: &Local) -> View {
+        self.view(local.read(), local.starter.as_ref(), Some(local))
+    }
+
+    fn parent(&mut self, id: &SessionId) -> anyhow::Result<Option<Resolved>> {
+        if let Some(parent) = self.parents.get(id) {
+            return Ok(parent.clone());
+        }
+        let found = self.sessions.resolve(id.clone(), None)?;
+        self.parents.insert(id.clone(), found.clone());
+        Ok(found)
+    }
+
+    fn view(
+        &mut self,
+        local: ChildChoice,
+        starter: Option<&SessionId>,
+        writer: Option<&Local>,
+    ) -> View {
+        let own = matches!(local, ChildChoice::Own(_));
+        let (value, source, refresh) = match starter.map(|id| self.parent(id)) {
+            Some(Ok(Some(parent))) => {
+                let next = if own {
+                    None
+                } else {
+                    parent.readable().ok().cloned().map(ChildChoice::Following)
+                };
+                (
+                    if own { local.local() } else { parent.value },
+                    Some(session_to_wire(parent.source)),
+                    next,
+                )
+            }
+            Some(Ok(None)) if !own => (local.local(), None, Some(ChildChoice::Own(local.local()))),
+            Some(Err(error)) if !own => {
+                tracing::warn!(%error,"could not resolve child settings");
+                (StartedSessions::Unreadable(None), None, None)
+            }
+            _ => (local.local(), None, None),
+        };
+        if let (Some(writer), Some(next)) = (writer, refresh.filter(|next| *next != local)) {
+            if let Err(error) = writer.save(next) {
+                tracing::warn!(?starter,%error,"could not refresh the child settings copy");
+            }
+        }
+        let overridden = own && source.is_some();
+        (
+            options::started_session_defaults(&value),
+            wire::StartedSessionsSource::new(source, overridden),
         )
-        .await
     }
 }

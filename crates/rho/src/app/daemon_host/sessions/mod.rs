@@ -292,7 +292,7 @@ pub(super) struct Sessions {
 
 /// A session this daemon loaded.
 struct LoadedSession {
-    choice: choices::Local,
+    choice: Arc<choices::Local>,
     /// The session's id, which its usage is recorded under in the usage
     /// ledger.
     id: SessionId,
@@ -537,7 +537,7 @@ impl LoadedSession {
         });
         Self {
             id: engine.session_id().clone(),
-            choice: choices::Local::new(local_starter, &engine),
+            choice: Arc::new(choices::Local::new(local_starter, &engine)),
             runtime,
             acp_steers: acp_steer::AcpSteers::default(),
             steer_keys,

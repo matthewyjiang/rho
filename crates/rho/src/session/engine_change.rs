@@ -230,7 +230,7 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
 /// artifacts, or one an agent created, whose folder still holds the
 /// conversation the agent would resume instead of starting from the
 /// summary.
-fn engine_after(
+pub(super) fn engine_after(
     path: &Path,
     header: Option<SessionEngine>,
     latest: Option<&ContextHandoff>,
