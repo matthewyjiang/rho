@@ -107,7 +107,7 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
         let slow = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = format!("http://{}/v8/management", slow.local_addr()?);
         preview(&mut tui, &address, settle)?;
-        tui.resize_and_wait_repaint(12, 100)?;
+        tui.resize_and_wait_repaint(8, 100)?;
         tui.wait_for_text("Resize for setup", settle)?;
         tui.resize_and_wait_repaint(48, 100)?;
         tui.wait_for_text("Dedicated management key", settle)?;
