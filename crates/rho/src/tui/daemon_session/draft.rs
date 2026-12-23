@@ -356,6 +356,20 @@ impl DaemonSession {
         }
     }
 
+    /// Shows what a draft will open with now that `config.toml` changed;
+    /// nothing once the session opened, which keeps the settings it opened
+    /// with. A file that does not load leaves the draft as it was, as the
+    /// daemon keeps its last good settings.
+    pub(in crate::tui) fn config_changed(&mut self) {
+        let Following::Draft(draft) = &mut self.following else {
+            return;
+        };
+        if let Some((config, _)) = self.launch.config_now() {
+            draft.options.follow_config(config);
+            draft.publish_options(&mut self.pending);
+        }
+    }
+
     /// Lists a draft's models again once the daemon fetched model lists,
     /// which may add or drop some; nothing once the session opened, whose
     /// options the daemon refreshes itself.

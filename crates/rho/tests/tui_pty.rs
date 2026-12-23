@@ -1848,6 +1848,16 @@ fn daemon_config_changes_settings_through_the_daemon() {
     assert_pass("daemon_config");
 }
 
+// Covers: a refused setting says why on the open page and never reads as
+// saved, `/config` search finds what it names, the status line follows a new
+// default model before the first prompt, and `/theme` saves its choice and
+// marks a broken theme file.
+// Owner: interactive TUI settings screen.
+#[test]
+fn config_says_what_happened() {
+    assert_pass("config_feedback");
+}
+
 // Covers: `/advisor on` without a model asks for one, Space filters its page,
 // the session's next turn takes the advisor, and `/advisor off` turns it off.
 // Owner: interactive TUI `/advisor` as a daemon client.

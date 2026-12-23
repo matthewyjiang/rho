@@ -220,6 +220,8 @@ pub(super) enum DaemonView {
     SettingsLoaded(Result<Box<super::daemon_settings::DaemonSettings>, String>),
     /// Settings of a namespace the TUI read changed.
     SettingsChanged(Box<rho_protocol::ConfigChangedParams>),
+    /// A settings write of this TUI's did not save, and why.
+    SettingRefused(String),
     /// The models the settings' model pages offer changed.
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.

@@ -5,6 +5,8 @@
 
 use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
+use crate::tui::daemon_requests::SettingsWords;
+
 use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
 
 impl DaemonSession {
@@ -138,12 +140,13 @@ impl DaemonSession {
             .rename(title)
     }
 
-    /// Writes settings without waiting for the active turn; a refusal
-    /// arrives as a view, and the change itself as `SettingsChanged`.
+    /// Writes settings without waiting for the active turn; how it went
+    /// arrives as a view in `words`, and the change itself as
+    /// `SettingsChanged`.
     pub(in crate::tui) fn set_config(
         &self,
         params: rho_protocol::ConfigSetParams,
-        label: String,
+        words: SettingsWords,
     ) -> anyhow::Result<()> {
         if self.ended() {
             anyhow::bail!(LOST);
@@ -151,7 +154,7 @@ impl DaemonSession {
         self.requests
             .as_ref()
             .expect("attached session has requests")
-            .set_config(params, label)
+            .set_config(params, words)
     }
 
     /// Queue a rewind of `checkpoint` held to `tip`, the node its preview

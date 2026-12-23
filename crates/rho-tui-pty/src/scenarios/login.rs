@@ -204,7 +204,7 @@ const LOGIN_OAUTH_FLOW_CHOICE_STEPS: &[Step] = &[
     Step::TypeIntoField("dev"),
     Step::Key(Key::Tab),
     Step::WaitText {
-        text: "> device",
+        text: "> Device code",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
