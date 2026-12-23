@@ -124,7 +124,8 @@ pub(super) struct JobsView {
     /// up again.
     drafts: Arc<Mutex<HashMap<SessionId, String>>>,
     /// The new sessions left unstarted, with Esc once they had a prompt or
-    /// because the daemon did not open them; `n` takes up the last again.
+    /// because the start failed before the prompt was sent; `n` takes up
+    /// the last again.
     new_drafts: Arc<Mutex<Vec<NewSession>>>,
     /// The session whose turn the last key, `c`, asked to cancel, which a
     /// second `c` confirms.
@@ -485,6 +486,7 @@ impl JobsView {
                 };
                 let new_drafts = Arc::clone(&self.new_drafts);
                 let drafts = Arc::clone(&self.drafts);
+                let notice = Arc::clone(&self.notice);
                 self.send("start session", |daemon| async move {
                     let session = match open(&daemon, &params).await {
                         Ok(session) => session,
@@ -493,13 +495,16 @@ impl JobsView {
                             return Err(error);
                         }
                     };
-                    let started = prompt(daemon, session.clone(), new.prompt.clone()).await;
-                    if started.is_err() {
+                    let sent = prompt(daemon, session.clone(), new.prompt.clone()).await;
+                    if let Err(error) = sent {
                         // The session is there, so `m` on it tries again
                         // rather than `n`, which would open another.
                         lock(&drafts).insert(session, new.prompt);
+                        *lock(&notice) = Some(format!(
+                            "could not send the prompt: {error}; m on the new session retries"
+                        ));
                     }
-                    Ok(started?)
+                    Ok(())
                 });
             }
         }

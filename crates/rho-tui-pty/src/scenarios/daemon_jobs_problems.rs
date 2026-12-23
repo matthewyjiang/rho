@@ -58,7 +58,7 @@ const REFUSED_STEPS: &[Step] = &[
     Step::TypeText("/agent:planner"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "could not start session",
+        text: "could not send the prompt",
         timeout: STREAM,
     },
     Step::WaitText {
