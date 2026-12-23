@@ -146,9 +146,13 @@ fn responding_parent() -> (ActivityPhase, Option<ProviderRetryHint>) {
     (ActivityPhase::Responding, None)
 }
 
-fn counts(agent_count: usize, job_count: usize) -> BackgroundCounts {
+/// `working` agents beside `job_count` jobs.
+fn counts(working: usize, job_count: usize) -> BackgroundCounts {
     BackgroundCounts {
-        agent_count,
+        agents: AgentCounts {
+            working,
+            ..AgentCounts::default()
+        },
         job_count,
         workflow_count: 0,
     }
@@ -319,6 +323,69 @@ fn activity_status_labels_shrink_to_bare_spinner() {
             Some(spinner),
             "{status:?}"
         );
+    }
+}
+
+// Covers: agents that wait are told apart from those that work, and on a
+// narrow line the ones that need an answer outlast every other count.
+// Owner: pure unit (activity label assembly)
+#[test]
+fn waiting_agents_are_not_counted_as_working() {
+    let mixed = BackgroundCounts {
+        agents: AgentCounts {
+            needs_input: 1,
+            working: 2,
+            asks_session: 1,
+            queued: 1,
+        },
+        job_count: 1,
+        workflow_count: 0,
+    };
+    let only = |agents| BackgroundCounts {
+        agents,
+        ..BackgroundCounts::default()
+    };
+    let queued = only(AgentCounts {
+        queued: 2,
+        ..AgentCounts::default()
+    });
+    let asking = only(AgentCounts {
+        needs_input: 2,
+        ..AgentCounts::default()
+    });
+    let parent = ActivityStatus::Parent {
+        phase: ActivityPhase::Thinking,
+        retry: None,
+        background: mixed,
+    };
+    for (status, expected) in [
+        (
+            ActivityStatus::Background(mixed),
+            &[
+                "⠙ 1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ 1 needs input",
+                "⠙",
+            ][..],
+        ),
+        (
+            parent,
+            &[
+                "⠙ thinking  ·  1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ thinking · 1 needs input",
+                "⠙ 1 needs input",
+                "⠙",
+            ],
+        ),
+        (
+            ActivityStatus::Background(queued),
+            &["⠙ 2 agents queued", "⠙ 2", "⠙"],
+        ),
+        (
+            ActivityStatus::Background(asking),
+            &["⠙ 2 need input", "⠙"],
+        ),
+    ] {
+        assert_eq!(activity_status_labels(status), expected);
     }
 }
 

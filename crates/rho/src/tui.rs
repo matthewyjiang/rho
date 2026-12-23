@@ -509,7 +509,7 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::translate_run_event;
+pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_receipt, ExitReceipt};

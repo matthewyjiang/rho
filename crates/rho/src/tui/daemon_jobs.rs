@@ -19,7 +19,7 @@
 //! as pending (`daemon_workflows`).
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -28,8 +28,11 @@ use rho_protocol::{
 };
 
 use super::{
-    daemon_job, daemon_started::StartedSessions, daemon_subagents::SubagentRuns,
-    daemon_workflows::WorkflowRuns, App,
+    daemon_job,
+    daemon_started::StartedSessions,
+    daemon_subagents::{asking_runs, SubagentRuns},
+    daemon_workflows::WorkflowRuns,
+    App,
 };
 use crate::subagent;
 
@@ -153,6 +156,20 @@ pub(super) fn rail_jobs<'a>(
         .collect()
 }
 
+/// The jobs of the session `session` itself.
+pub(super) fn session_jobs<'a>(
+    jobs: &'a [JobSummary],
+    session: &'a str,
+) -> impl Iterator<Item = &'a JobSummary> {
+    jobs.iter().filter(move |job| {
+        job.kind == JobKind::Session
+            && job
+                .session
+                .as_ref()
+                .is_some_and(|id| id.as_str() == session)
+    })
+}
+
 /// The jobs of `kind` the session `session` started itself, whatever they
 /// are doing. A workflow's agent nodes are not the session's own, and keep
 /// their artifacts elsewhere.
@@ -161,17 +178,7 @@ pub(super) fn own_jobs<'a>(
     session: &str,
     kind: JobKind,
 ) -> Vec<&'a JobSummary> {
-    let own: HashSet<&JobId> = jobs
-        .iter()
-        .filter(|job| {
-            job.kind == JobKind::Session
-                && job
-                    .session
-                    .as_ref()
-                    .is_some_and(|id| id.as_str() == session)
-        })
-        .map(|job| &job.id)
-        .collect();
+    let own: HashSet<&JobId> = session_jobs(jobs, session).map(|job| &job.id).collect();
     jobs.iter()
         .filter(|job| {
             job.kind == kind
@@ -260,8 +267,9 @@ impl App {
             Some(session) => own_jobs(&jobs, session, JobKind::Session),
             None => Vec::new(),
         };
+        let asking = session.map_or_else(HashMap::new, |session| asking_runs(&jobs, session));
         self.show_daemon_workflows(&workflows, now);
-        self.show_daemon_subagents(&subagents, now);
+        self.show_daemon_subagents(&subagents, &asking, now);
         let shows_sessions = self.show_started_sessions(&sessions, now);
         self.daemon_rail
             .jobs
@@ -271,7 +279,7 @@ impl App {
     /// Forgets the session the rails showed, for the one followed next.
     pub(super) fn reset_daemon_rail(&mut self) {
         self.daemon_rail = DaemonRail::default();
-        self.agent_rail.ingest_runs(Vec::new());
+        self.agent_rail.ingest_runs(Vec::new(), &HashMap::new());
         self.agent_rail.ingest_sessions(Vec::new());
         self.workflow_panel.ingest(Vec::new());
         self.process_panel.ingest(Vec::new());

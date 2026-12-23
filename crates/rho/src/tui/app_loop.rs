@@ -587,7 +587,7 @@ impl App {
         ActivityStatus::from_parent_and_background(
             self.loading_active().then_some((phase, retry)),
             BackgroundCounts {
-                agent_count: self.agent_rail.count(),
+                agents: self.agent_rail.counts(),
                 job_count: self.process_panel.live_count(),
                 workflow_count: self.workflow_panel.live_count(),
             },

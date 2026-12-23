@@ -6,13 +6,13 @@ Parent: [Interactive TUI](/interactive-tui).
 
 While a model turn, background `agent` run, or `process` job is live, Rho keeps a spinner at the bottom of the transcript and hangs rail rows off it as one tree. The rail stays visible in zen mode.
 
-The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`. On narrow widths the label drops elapsed time first, then compresses.
+The spinner aggregates parent work and background counts, for example `running tool · 2 agents · 1 job · 1m 12s`. When the parent turn is idle but background work remains, it stays up as `1 job running`, `2 agents working`, or `2 agents · 1 job`. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops elapsed time first, then compresses; how many need input goes last.
 
-The rail shows at most two agent rows and two process rows. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
+The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
 
 | Row | Shows | Action |
 | --- | --- | --- |
-| Subagent | Role, generated title, current tool or action, elapsed | Click to attach. Hover shows `⏎ attach` and keeps the timer |
+| Subagent | Role, generated title, current tool or action (`needs input` while its question waits for your answer), elapsed | Click to attach. Hover shows `⏎ attach` and keeps the timer |
 | Started session | Agent (unless it's the default agent), title, what it's doing (`needs input` when it waits on a person), and how long its turn ran | Click to follow the session between turns, as `/jobs` attaches one. A draft in the composer refuses it, since following clears the composer. The row shows while the session's turn runs or it waits on you; once its turn ends, it folds into the finished row for 10 seconds |
 | Finished agents | `✓ 3 finished`; with `✗ 1 failed` or `1 stopped` when any failed or was stopped | Every subagent and started session that ended folds into this one row, after the live ones, so a finished child never takes a working one's place. Click to open `/attach` with finished runs and sessions between turns shown |
 | Process | Command, freshness, and elapsed. No process id | Click to peek captured output. Read-only, no stop. Hover shows `⏎ peek` |
@@ -26,7 +26,7 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 
 ## Watch a subagent
 
-`/attach` or a rail click opens a read-only view of a delegated run in place. The parent session keeps running. The view shows the delegated prompt, reasoning, assistant output, tool activity, usage, and final state. It has no message box and cannot submit prompts or change the subagent environment.
+`/attach` or a rail click opens a read-only view of a delegated run in place. The parent session keeps running. The view shows the delegated prompt, reasoning, assistant output, tool activity, usage, and final state. A question the subagent asks shows as `waiting for an answer in the parent`, where you answer it, then as `answered`, or `timed out`. It has no message box and cannot submit prompts or change the subagent environment.
 
 `/attach` opens a picker of subagents from the current directory, then the sessions this session started, each under the agent it runs as. It starts on running ones: a session shows while its turn runs or it waits on you. Ctrl-R includes finished transcripts and sessions between turns. Each badge is coloured by outcome (running, done, error, stopped). The side pane shows a run card: model and reasoning, elapsed time, tokens and cost when reported, the delegated task, and the newest output, final result, or error. A session's card shows its id and how long its turn ran. `Enter` on a session follows it between turns, as a click on its rail row does, so the overflow row's `/attach` reaches every session the rail has no room for.
 
