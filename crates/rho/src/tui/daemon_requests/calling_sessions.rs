@@ -56,9 +56,9 @@ impl CallingSessions {
     }
 
     /// Says which sessions call, now and after each `wake`, until dropped.
-    /// Beside the task that applies the jobs' changes, which looking for
-    /// files must not hold up.
-    pub(super) async fn follow(mut self, wake: Arc<Wake>) {
+    /// Runs beside the loop that applies the jobs' changes, which looking
+    /// for files must not hold up.
+    pub(super) async fn follow(mut self, wake: &Wake) {
         loop {
             self.tell().await;
             tokio::select! {

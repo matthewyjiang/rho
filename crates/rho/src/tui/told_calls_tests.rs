@@ -26,8 +26,9 @@ fn failed(session: &str, ended_at_ms: u64) -> Calling {
 }
 
 // Covers: of the TUIs that see one call, the first alone claims it; another
-// request of its session is another, though older; and a session that stopped calling is
-// forgotten, so the file stays small and request ids may start over.
+// request of its session is another, though older; and a session that stopped
+// calling is forgotten, so the file stays small and request ids may start
+// over.
 // Owner: the claims TUIs share
 #[test]
 fn one_tui_claims_a_call() {

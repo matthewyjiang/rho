@@ -202,10 +202,7 @@ impl App {
             // daemon someone just stopped.
             self.owe_daemon_jobs();
         }
-        // A session that is not saved keeps to itself.
-        if !self.info.session.no_save {
-            self.session_calls.update(calls, Instant::now());
-        }
+        self.session_calls.update(calls, Instant::now());
     }
 
     /// Tells the calls that are due, and names the window. Both loops call
@@ -213,7 +210,11 @@ impl App {
     pub(super) fn tell_session_calls(&mut self) {
         let open = self.info.session.daemon.id();
         let focused = self.notifier.focused();
-        let due = self.session_calls.take_due(open, focused, Instant::now());
+        let mut due = self.session_calls.take_due(open, focused, Instant::now());
+        if self.info.session.no_save {
+            // Tells, and claims, its own session alone.
+            due.retain(|due| Some(due.session.as_str()) == open);
+        }
         // A terminal that never said it has the focus may not have it, and
         // must not keep the others quiet.
         let claims = if focused {
@@ -235,8 +236,8 @@ impl App {
         let title = self.info.services.settings.window_title.then(|| {
             let name = self.session_name();
             match self.session_calls.need_you() {
-                0 => name,
-                count => format!("({count}) {name}"),
+                count if count > 0 && !self.info.session.no_save => format!("({count}) {name}"),
+                _ => name,
             }
         });
         if let Some(bytes) = self.window_title.show(title) {
@@ -254,10 +255,10 @@ impl App {
     }
 
     /// The count of the other sessions for the message box's top rule;
-    /// `None` when none calls, or while a request is open, whose own keys
-    /// that rule then carries.
+    /// `None` when none calls, under `--no-save`, or while a request is
+    /// open, whose own keys that rule then carries.
     pub(super) fn session_calls_caption(&self) -> Option<DividerCaption> {
-        if self.input_ui.request_or_composer().is_request() {
+        if self.info.session.no_save || self.input_ui.request_or_composer().is_request() {
             return None;
         }
         let count = self

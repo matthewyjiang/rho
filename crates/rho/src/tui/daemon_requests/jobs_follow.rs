@@ -141,26 +141,33 @@ async fn ask(
     let wake = Arc::new(Wake::default());
     // A daemon that does not say when a turn ended and who saw it since
     // leaves the TUI to notify of its own session as it did before.
-    let calling = link.names(DaemonFeature::SessionSeen).then(|| {
-        let calling = CallingSessions::new(Arc::clone(&list), target, views.clone());
-        AbortOnDrop(tokio::spawn(calling.follow(Arc::clone(&wake))))
-    });
+    let calling = link
+        .names(DaemonFeature::SessionSeen)
+        .then(|| CallingSessions::new(Arc::clone(&list), target, views.clone()));
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
         let wake = Arc::clone(&wake);
         let views = views.clone();
         async move {
-            while let Some(changed) = changes.recv().await {
-                let parents = apply_job_change(&mut lock(&list), changed);
-                for parent in parents {
-                    let _ = views.send(DaemonView::SubagentAdded(parent));
+            let apply = async {
+                while let Some(changed) = changes.recv().await {
+                    let parents = apply_job_change(&mut lock(&list), changed);
+                    for parent in parents {
+                        let _ = views.send(DaemonView::SubagentAdded(parent));
+                    }
+                    wake.changed.notify_one();
                 }
-                wake.changed.notify_one();
-            }
-            // Ended first, so it says nothing after this.
-            if let Some(mut calling) = calling {
-                calling.0.abort();
-                let _ = (&mut calling.0).await;
+            };
+            let say_calls = async {
+                match calling {
+                    Some(calling) => calling.follow(&wake).await,
+                    None => std::future::pending().await,
+                }
+            };
+            // The end of the changes ends both, so nothing calls after it.
+            tokio::select! {
+                () = apply => {}
+                () = say_calls => {}
             }
             let _ = views.send(DaemonView::SessionCalls(None));
         }
@@ -170,15 +177,6 @@ async fn ask(
         wake,
         applying,
     }))
-}
-
-/// A task that ends with whoever holds it.
-struct AbortOnDrop(JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 pub(super) fn lock(list: &Mutex<JobListResponse>) -> std::sync::MutexGuard<'_, JobListResponse> {

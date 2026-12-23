@@ -2,9 +2,9 @@
 //! turns, and which of them call the person: the one place that decides it,
 //! for the count above the message box, notifications and the window title.
 //!
-//! Pure: `daemon_requests/jobs_follow.rs` reads the calls again on each
-//! change of the followed jobs and sends them on only when they differ, and
-//! `session_calls.rs` says what to do about them.
+//! Pure: `daemon_requests/calling_sessions.rs` reads the calls again on
+//! each change of the followed jobs and sends them on only when they differ,
+//! and `session_calls.rs` says what to do about them.
 
 use std::collections::HashMap;
 
