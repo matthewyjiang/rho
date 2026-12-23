@@ -5,8 +5,10 @@
 //! what a machine may do and pairing each act for a person.
 
 mod everywhere;
+mod host_key;
 mod join;
 mod link;
+mod ssh;
 mod text;
 
 use std::{
