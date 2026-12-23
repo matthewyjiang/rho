@@ -146,7 +146,7 @@ The `ui` tool lets the model show the user a small interface in the transcript, 
 | `surface` | The block's default surface: the id to create or update. Without it, a new surface gets an id, which the result returns as `surfaceId`. |
 | `wait` | Return the user's next action on the surface instead of returning at once. Refused while no client that draws surfaces follows the session. |
 
-One call shows or updates one surface. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
+One call shows or updates one surface. An update may leave components out: what its new tree no longer reaches from `root` is removed, and clients get the surface again whole, as `deleteSurface` and then `createSurface` with only what `root` reaches and the data model as the session's calls left it, so a value the user typed but has not sent is reset. A component the call itself defines but leaves unreached is the call's error, and so is a later reference to a removed one. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
 
 The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
 
@@ -173,8 +173,8 @@ Each component of the A2UI basic catalog has a terminal form:
 
 | Component | Drawn as |
 | --- | --- |
-| `Text` | Markdown, as assistant text is. A heading (`h1` to `h5`) is bold in the accent color, and a caption is dimmed |
-| `Row`, `Column`, `List` | Layout. A row puts its children side by side when they fit, in equal columns when those are at least 12 columns wide, and stacks them otherwise. A column leaves a blank line between its children, except between lines of text, between checkboxes, and beside a divider |
+| `Text` | Markdown, as assistant text is, so `###` headings, lists and a Mermaid fence draw as they do in a reply. A fenced code block has no copy button. A heading variant (`h1` to `h5`, which only older catalogs have) is bold in the accent color, and a caption is dimmed |
+| `Row`, `Column`, `List` | Layout. A row puts its children side by side when they fit. Otherwise a child no wider than an equal share keeps its width, such as an icon beside a title, and the rest share what is left in equal columns of at least 12 columns. A row that has no room for that stacks its children. A column leaves a blank line between its children, except between lines of text, between checkboxes, beside a divider, and above a modal, or a row that starts with one, that follows text or another of them |
 | `Card` | A rounded border. A card at the root is the surface's own frame. A line of bold text that opens a card is its title, drawn as a heading |
 | `Button` | Its label on a filled block: the accent color for a primary button, a muted wash for a default one. A borderless button is its label in the accent color. `▸` leads the label of the filled button the keyboard is on |
 | `CheckBox` | `■ label` when checked, `□ label` when not |
@@ -183,7 +183,7 @@ Each component of the A2UI basic catalog has a terminal form:
 | `ChoicePicker` | One line for each option, `●` or `○` for one choice and `■` or `□` for several, or a row of `( chip )`s with each selected one filled as `(✓ chip)`. The `filterable` option is ignored |
 | `Slider` | `━━━━●──── 3` |
 | `Tabs` | A tab bar with the active tab bold in the accent color over a heavy rule, then that tab's content |
-| `Modal` | Its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it |
+| `Modal` | The icons and text of its trigger as `▸ label`, and `▾ label` once opened, with the content in a border below it. In a row, the content goes below the whole row. An open modal stays open as later calls change the surface, until one removes it |
 | `Icon` | One glyph for each icon name, `◆` for a name without one |
 | `Divider` | A rule |
 | `Image`, `Video`, `AudioPlayer` | One line with the description and the URL |

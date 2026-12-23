@@ -356,3 +356,104 @@ pub(super) const ZEN: Scenario = Scenario::new(
     /*smoke*/ false,
 )
 .with_setup(setup_zen);
+
+/// A prompt whose turn makes one `ui` call on the surface `list` for each
+/// Express block, already escaped for JSON.
+macro_rules! show_list {
+    ($first:expr $(, $rest:expr)* $(,)?) => {
+        concat!(
+            r#"fixture tools call [{"tool":"ui","arguments":{"surface":"list","express":""#,
+            $first,
+            $(r#""}},{"tool":"ui","arguments":{"surface":"list","express":""#, $rest,)*
+            r#""}}]"#,
+        )
+    };
+}
+
+/// An item with a button on its line and details behind its title.
+macro_rules! item {
+    ($id:literal, $title:literal, $details:literal) => {
+        concat!(
+            r"\n",
+            $id,
+            r#" = Row([Modal(Button(Row([Icon(\"help\"), Text(\"**"#,
+            $title,
+            r#"**\")]), \"borderless\", Event(\"open\")), Text(\""#,
+            $details,
+            r#"\")), Button(Text(\"Skip\"), action=Event(\"skip\"))])"#,
+        )
+    };
+}
+
+const DISCLOSURE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText(show_list!(concat!(
+        r"root = Column([one, two])",
+        item!("one", "First", "first details"),
+        item!("two", "Second", "second details"),
+    ))),
+    Step::WaitText {
+        text: "tools calls complete: 1:",
+        timeout: STREAM,
+    },
+    Step::AssertText("▸ ? First    Skip"),
+    Step::AssertText("▸ ? Second    Skip"),
+    Step::Phase("open_the_second_item"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "│ second details",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    // Leaving the first item out shows the surface again as a delete and a
+    // create, and the next call only moves it.
+    Step::Phase("another_item_goes_and_the_surface_moves"),
+    Step::SubmitText(show_list!(
+        r#"surface(\"list\", update=true)\nroot = Column([two, Text($/note)])"#,
+        r#"$/note = \"moved\""#,
+    )),
+    Step::WaitText {
+        text: "tools calls complete: 2:",
+        timeout: STREAM,
+    },
+    Step::AssertText("│ moved"),
+    Step::AssertText("▾ ? Second    Skip"),
+    Step::AssertText("│ second details"),
+    Step::Phase("the_open_item_goes_and_comes_back"),
+    Step::SubmitText(show_list!(
+        r#"surface(\"list\", update=true)\nroot = Column([Text(\"empty\")])"#,
+        concat!(
+            r#"surface(\"list\", update=true)\nroot = Column([two, Text(\"back\")])"#,
+            item!("two", "Second", "second details"),
+        ),
+    )),
+    Step::WaitText {
+        text: "│ back",
+        timeout: STREAM,
+    },
+    Step::AssertText("▸ ? Second    Skip"),
+    Step::ExitCommand,
+];
+
+pub(super) const DISCLOSURE: Scenario = Scenario::new(
+    "surface_disclosure",
+    "An item opened in place stays open while later calls change the surface",
+    TALL,
+    DISCLOSURE_STEPS,
+    /*smoke*/ false,
+);

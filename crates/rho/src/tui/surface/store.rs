@@ -59,9 +59,23 @@ impl SurfaceStore {
         for error in processed.errors() {
             tracing::debug!(surface, error = error.message(), "a2ui message refused");
         }
+        self.forget_gone(surface);
         self.shown.retain(|(shown, _)| shown != surface);
         self.shown.push((surface.to_owned(), call.clone()));
         true
+    }
+
+    /// Drops the local state of the components a call removed. It runs
+    /// after the whole call, since a call may delete a surface and create
+    /// it again with the same components.
+    fn forget_gone(&mut self, surface: &str) {
+        let Some(shown) = self.processor.surface(surface) else {
+            self.local.remove(surface);
+            return;
+        };
+        if let Some(local) = self.local.get_mut(surface) {
+            local.retain(|target, _| shown.component(&target.component).is_some());
+        }
     }
 
     /// The call whose card `surface` is drawn under, while it exists.

@@ -12,7 +12,7 @@ use super::{
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
-    markdown::{render_markdown, CodeFenceState},
+    markdown::{push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart},
     render::{clip_line, display_width, push_wrapped_text, spans_display_width, LineFill},
     theme::Theme,
 };
@@ -246,16 +246,12 @@ impl Painter<'_> {
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
-        let mut lines = render_markdown(text, width, &mut CodeFenceState::default()).lines;
         let style = match role {
             TextRole::Heading => Theme::input_prompt(),
-            TextRole::Body => return lines,
+            TextRole::Body => Style::default(),
             TextRole::Caption => Theme::dim(),
         };
-        for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
-            span.style = span.style.patch(style);
-        }
-        lines
+        markdown(text, width, style)
     }
 
     fn block(&self, node: &Node, width: usize) -> Vec<Line<'static>> {
@@ -324,21 +320,9 @@ impl Painter<'_> {
                 lines.extend(body.iter().flat_map(|body| self.block(body, width)));
                 lines
             }
-            Node::Modal {
-                focus,
-                label,
-                content,
-            } => {
-                let marker = if content.is_some() { "▾" } else { "▸" };
-                let style = self.label(Some(*focus), Theme::accent());
-                let mut lines = vec![Line::from(Span::styled(format!("{marker} {label}"), style))];
-                if let Some(content) = content {
-                    lines.extend(framed(
-                        self.card(content, frame_inner(width)),
-                        width,
-                        Theme::dim(),
-                    ));
-                }
+            Node::Modal { .. } => {
+                let mut lines = self.head(node, width);
+                lines.extend(self.disclosed(node, width));
                 lines
             }
             Node::Button {
@@ -521,26 +505,79 @@ impl Painter<'_> {
         }
     }
 
-    /// Children side by side at their natural widths when they fit, in
-    /// equal columns when those are wide enough, and stacked otherwise.
+    /// `node` as a row lays it out: a modal by its line alone, open or not.
+    fn head(&self, node: &Node, width: usize) -> Vec<Line<'static>> {
+        match node {
+            Node::Modal {
+                focus,
+                label,
+                content,
+            } => {
+                let style = self.label(Some(*focus), Theme::accent());
+                let marker = if content.is_some() { "▾" } else { "▸" };
+                beside(
+                    Span::styled(marker, style),
+                    |width| markdown(label, width, style),
+                    width,
+                )
+            }
+            node => self.block(node, width),
+        }
+    }
+
+    /// What `node` shows below its line when it is an open modal.
+    fn disclosed(&self, node: &Node, width: usize) -> Vec<Line<'static>> {
+        let Node::Modal {
+            content: Some(content),
+            ..
+        } = node
+        else {
+            return Vec::new();
+        };
+        framed(self.card(content, frame_inner(width)), width, Theme::dim())
+    }
+
+    /// Its children's [`heads`](Self::heads), then what each open modal
+    /// among them shows, as wide as the row.
     fn row(&self, children: &[Node], width: usize) -> Vec<Line<'static>> {
+        let mut lines = self.heads(children, width);
+        lines.extend(
+            children
+                .iter()
+                .flat_map(|child| self.disclosed(child, width)),
+        );
+        lines
+    }
+
+    /// Children side by side at their natural widths when they fit, and
+    /// otherwise with each child no wider than an equal share at its own
+    /// width and the others in equal columns of what is left, when those
+    /// are wide enough. Stacked when they are not.
+    fn heads(&self, children: &[Node], width: usize) -> Vec<Line<'static>> {
         let stacked: Vec<Vec<Line<'static>>> = children
             .iter()
-            .map(|child| self.block(child, width))
+            .map(|child| self.head(child, width))
             .collect();
         let gaps = ROW_GAP * children.len().saturating_sub(1);
         let natural: Vec<usize> = stacked.iter().map(|lines| block_width(lines)).collect();
         if natural.iter().sum::<usize>() + gaps <= width {
             return side_by_side(natural.into_iter().zip(stacked).collect());
         }
-        let column = width.saturating_sub(gaps) / children.len().max(1);
-        if column < MIN_COLUMN {
+        let Some(column) = shared_column(&natural, width.saturating_sub(gaps)) else {
             return stacked.into_iter().flatten().collect();
-        }
+        };
         side_by_side(
             children
                 .iter()
-                .map(|child| (column, self.block(child, column)))
+                .zip(natural)
+                .zip(stacked)
+                .map(|((child, natural), lines)| {
+                    if natural <= column {
+                        (natural, lines)
+                    } else {
+                        (column, self.head(child, column))
+                    }
+                })
                 .collect(),
         )
     }
@@ -583,7 +620,8 @@ fn is_bold_line(text: &str) -> bool {
 }
 
 /// Whether `below` follows `above` in a column with no blank line between:
-/// a divider and its neighbors, lines of text, and a run of checkboxes.
+/// a divider and its neighbors, lines of text, a run of checkboxes, and a
+/// run of modals, or of rows each opened by one, with the text above it.
 fn sits_tight(above: &Node, below: &Node) -> bool {
     let prose = |node: &Node| {
         matches!(
@@ -592,10 +630,39 @@ fn sits_tight(above: &Node, below: &Node) -> bool {
         )
     };
     let checkbox = |node: &Node| matches!(node, Node::CheckBox { .. });
+    let discloses = |node: &Node| match node {
+        Node::Row(children) => matches!(children.first(), Some(Node::Modal { .. })),
+        node => matches!(node, Node::Modal { .. }),
+    };
     matches!(above, Node::Divider)
         || matches!(below, Node::Divider)
         || (prose(above) && prose(below))
         || (checkbox(above) && checkbox(below))
+        || ((prose(above) || discloses(above)) && discloses(below))
+}
+
+/// The width of each column a row gives a child wider than it, when the
+/// children no wider than an equal share keep their own widths, or `None`
+/// when that is under [`MIN_COLUMN`]. A child no wider than the column
+/// keeps its natural width.
+fn shared_column(natural: &[usize], available: usize) -> Option<usize> {
+    let mut sharing = natural.len();
+    let mut column = available / sharing.max(1);
+    loop {
+        let (kept, wide) = natural.iter().fold((0, 0), |(kept, wide), &width| {
+            if width <= column {
+                (kept + width, wide)
+            } else {
+                (kept, wide + 1)
+            }
+        });
+        if wide == 0 || wide == sharing {
+            break;
+        }
+        sharing = wide;
+        column = available.saturating_sub(kept) / sharing;
+    }
+    (column >= MIN_COLUMN).then_some(column)
 }
 
 /// The width a frame `width` columns wide leaves its content.
@@ -694,11 +761,37 @@ fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     lines
 }
 
+/// `text` as markdown with `style` over its own.
+fn markdown(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    // A surface's rows register no code blocks, so a COPY there would do nothing.
+    let mut lines = Vec::new();
+    push_wrapped_markdown_without_copy_button(
+        &mut lines,
+        text,
+        width,
+        &mut CodeFenceState::default(),
+        StreamLineStart::Fresh,
+    );
+    for span in lines.iter_mut().flat_map(|line| &mut line.spans) {
+        span.style = span.style.patch(style);
+    }
+    lines
+}
+
 /// `mark`, then `text` wrapped beside it with a hanging indent.
 fn hanging(mark: Span<'static>, text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    beside(mark, |width| wrapped(text, width, style), width)
+}
+
+/// `mark`, then the lines `body` draws in the width left beside it.
+fn beside(
+    mark: Span<'static>,
+    body: impl FnOnce(usize) -> Vec<Line<'static>>,
+    width: usize,
+) -> Vec<Line<'static>> {
     let indent = display_width(&mark.content) + 1;
     let mut mark = Some(mark);
-    wrapped(text, width.saturating_sub(indent).max(1), style)
+    body(width.saturating_sub(indent).max(1))
         .into_iter()
         .map(|line| {
             let mut spans = match mark.take() {

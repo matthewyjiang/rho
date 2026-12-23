@@ -27,6 +27,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{oneshot, Notify};
 
+use super::rewrite::{self, Orphans};
+
 /// The messages a `ui` call may compile to. Calls to renderer functions are
 /// left out: no client answers them yet.
 const ALLOWED: [AllowedMessage; 4] = [
@@ -177,8 +179,10 @@ impl Drop for Waiting {
 
 struct State {
     processor: MessageProcessor,
-    /// What every call showed, in order: what a client's processor has
-    /// applied, and what rebuilds `processor` after a call it refused.
+    /// What the calls showed, in order: what a client's processor has
+    /// applied, and what rebuilds `processor` after a call it refused. A
+    /// call that deletes its surface drops the calls before it that showed
+    /// that surface, which a rebuild no longer needs.
     accepted: Vec<Arc<SurfaceContent>>,
     /// The latest call shown under each provider call id, and its outcome.
     shown: HashMap<String, (SurfaceRequest, Result<Arc<SurfaceContent>, String>)>,
@@ -396,38 +400,106 @@ impl State {
                 format!("{error}\nTo read the notation, call this tool with `notation: true`.")
             })?;
         let surface = one_surface(&messages)?;
-        let processed = self.processor.process(&Value::Array(messages.clone()));
-        let refused = processed
+        let messages = match self.applied(&surface, messages, shows) {
+            Ok(messages) => messages,
+            Err(refused) => {
+                // A message the processor took before the one it refused
+                // stays applied, so start over from what the calls before
+                // showed, applied as they were.
+                self.processor = new_processor();
+                for content in &self.accepted {
+                    let _ = self
+                        .processor
+                        .process_with(&Value::Array(content.messages.clone()), rewrite::APPLYING);
+                }
+                return Err(refused);
+            }
+        };
+        let content = Arc::new(SurfaceContent { surface, messages });
+        if rewrite::deletes(&content.messages) {
+            self.accepted
+                .retain(|earlier| earlier.surface != content.surface);
+        }
+        self.accepted.push(Arc::clone(&content));
+        Ok(content)
+    }
+
+    /// Applies `messages` about `surface`, and returns the messages that
+    /// show what they left, for clients to apply. The error is written for
+    /// the model; the processor may hold part of a refused call.
+    fn applied(
+        &mut self,
+        surface: &str,
+        messages: Vec<Value>,
+        shows: Shows,
+    ) -> Result<Vec<Value>, String> {
+        self.processed(&messages, rewrite::APPLYING)?;
+        if shows == Shows::ToActOn && self.processor.surface(surface).is_none() {
+            return Err(format!(
+                "the block leaves no surface `{surface}`, so there is nothing to wait on; \
+                 call again without `wait`"
+            ));
+        }
+        let messages = self.without_orphans(surface, messages)?;
+        match self.unresolved(surface) {
+            Some(refused) => Err(refused),
+            None => Ok(messages),
+        }
+    }
+
+    /// Applies `messages` to the processor with `validation`; the error
+    /// names what it refused.
+    fn processed(&mut self, messages: &[Value], validation: Validation) -> Result<(), String> {
+        let refused = self
+            .processor
+            .process_with(&Value::Array(messages.to_vec()), validation)
             .errors()
             .map(|error| match error.path() {
                 Some(path) if !path.is_empty() => format!("{} (at {path})", error.message()),
                 _ => error.message().to_owned(),
             })
             .collect::<Vec<_>>();
-        let refused = if !refused.is_empty() {
-            Some(refused.join("; "))
-        } else if shows == Shows::ToActOn && self.processor.surface(&surface).is_none() {
-            Some(format!(
-                "the block leaves no surface `{surface}`, so there is nothing to wait on; \
-                 call again without `wait`"
-            ))
+        if refused.is_empty() {
+            Ok(())
         } else {
-            self.unresolved(&surface)
-        };
-        if let Some(refused) = refused {
-            // A message the processor took before the one it refused stays
-            // applied, so start over from what the calls before showed.
-            self.processor = new_processor();
-            for content in &self.accepted {
-                let _ = self
-                    .processor
-                    .process(&Value::Array(content.messages.clone()));
-            }
-            return Err(refused);
+            Err(refused.join("; "))
         }
-        let content = Arc::new(SurfaceContent { surface, messages });
-        self.accepted.push(Arc::clone(&content));
-        Ok(content)
+    }
+
+    /// The messages that show what `messages`, just applied, left on
+    /// `surface`: themselves, or, when the root no longer reaches components
+    /// that earlier calls showed, the surface created again without them,
+    /// which the processor then holds. A component of the call's own that
+    /// the root does not reach is the call's error.
+    fn without_orphans(
+        &mut self,
+        surface: &str,
+        messages: Vec<Value>,
+    ) -> Result<Vec<Value>, String> {
+        match rewrite::orphans(&self.processor, surface, &messages) {
+            Orphans::None => Ok(messages),
+            Orphans::Own(id) => Err(format!("Component '{id}' is not reachable from 'root'")),
+            Orphans::Earlier => {
+                let written = self
+                    .accepted
+                    .iter()
+                    .filter(|earlier| earlier.surface == surface)
+                    .flat_map(|earlier| &earlier.messages)
+                    .chain(&messages);
+                let recreated = self
+                    .processor
+                    .surface(surface)
+                    .and_then(|shown| rewrite::recreated(shown, written))
+                    .ok_or_else(|| {
+                        format!(
+                            "could not show surface `{surface}` again without the components \
+                             its root no longer reaches"
+                        )
+                    })?;
+                self.processed(&recreated, Validation::Check(ValidationConfig::STRICT))?;
+                Ok(recreated)
+            }
+        }
     }
 
     /// The first binding of `surface` that fails to resolve, walking from

@@ -32,6 +32,24 @@ fn checkbox(label: &str) -> Node {
     }
 }
 
+/// An item of a list: a modal labelled `title`, open when it has
+/// `details`, then a button.
+fn item(title: &str, details: Option<&str>) -> Node {
+    Node::Row(vec![
+        Node::Modal {
+            focus: 0,
+            label: format!("? {title}"),
+            content: details.map(|details| Box::new(text(details))),
+        },
+        Node::Button {
+            focus: 1,
+            label: "Skip".to_owned(),
+            variant: ButtonVariant::Default,
+            failures: Vec::new(),
+        },
+    ])
+}
+
 fn rows(root: Node, width: usize) -> Vec<String> {
     let view = SurfaceView {
         tree: Arc::new(SurfaceTree {
@@ -64,31 +82,94 @@ fn drawn(root: Node, width: usize) -> Vec<String> {
 }
 
 // Covers: a row must not overflow a narrow terminal, where it stacks its
-// children, nor waste a wide one, where they sit side by side.
+// children, nor waste a wide one, where they sit side by side, nor give a
+// narrow child such as an icon an equal share of a row its neighbor needs.
 // Owner: pure layout
 #[test]
 fn row_lays_children_out_by_the_width_it_has() {
-    let row = || Node::Row(vec![text("alpha beta gamma"), text("delta epsilon zeta")]);
-    let cases: [(&str, usize, &[&str]); 3] = [
+    let texts = || Node::Row(vec![text("alpha beta gamma"), text("delta epsilon zeta")]);
+    let titled = || {
+        Node::Row(vec![
+            Node::Icon("help".to_owned()),
+            text("a title that needs more than half the row"),
+        ])
+    };
+    let cases: [(&str, Node, usize, &[&str]); 4] = [
         (
             "natural widths fit",
+            texts(),
             40,
             &["alpha beta gamma  delta epsilon zeta"],
         ),
         (
             "equal columns, each wrapped",
+            texts(),
             30,
             &["alpha beta      delta epsilon", "gamma           zeta"],
         ),
         (
             "too narrow for columns",
+            texts(),
             20,
             &["alpha beta gamma", "delta epsilon zeta"],
         ),
+        (
+            "a narrow child keeps its width",
+            titled(),
+            30,
+            &["?  a title that needs more", "   than half the row"],
+        ),
     ];
-    for (name, width, expected) in cases {
-        assert_eq!(drawn(row(), width), expected, "{name}");
+    for (name, row, width, expected) in cases {
+        assert_eq!(drawn(row, width), expected, "{name}");
     }
+}
+
+// Covers: a list of items that open must take one line for each closed one,
+// and an open one must keep its buttons on its line and take the whole
+// width for its details, or a long list fills the screen.
+// Owner: pure layout
+#[test]
+fn a_list_of_modals_takes_a_line_for_each_closed_one() {
+    let cases: [(&str, Node, usize, &[&str]); 2] = [
+        (
+            "one open",
+            Node::Column(vec![
+                text("Questions"),
+                item("**First**", None),
+                item("**Second**", Some("who asks, and why")),
+                item("**Third**", None),
+            ]),
+            24,
+            &[
+                "Questions",
+                "▸ ? First    Skip",
+                "▾ ? Second    Skip",
+                "╭──────────────────────╮",
+                "who asks, and why",
+                "╰──────────────────────╯",
+                "▸ ? Third    Skip",
+            ],
+        ),
+        (
+            "a title wider than its share",
+            item("**A title that wraps**", None),
+            24,
+            &["▸ ? A title       Skip", "  that wraps"],
+        ),
+    ];
+    for (name, list, width, expected) in cases {
+        assert_eq!(drawn(list, width), expected, "{name}");
+    }
+}
+
+// Covers: a surface's rows register no code blocks, so a fence in its text
+// must not draw a COPY button that does nothing when clicked.
+// Owner: pure layout
+#[test]
+fn a_fence_in_surface_text_draws_no_copy_button() {
+    let fenced = text("```rust\nlet x = 1;\n```");
+    assert_eq!(drawn(fenced, 30), ["RUST", "let x = 1;"]);
 }
 
 // Covers: a column must keep a control's own lines together and set groups
@@ -132,6 +213,7 @@ fn surface_stays_within_its_width() {
             text("**A title longer than a narrow terminal**"),
             field("Name", "a value longer than a narrow terminal"),
             checkbox("Email me updates"),
+            item("**A title longer than a narrow terminal**", Some("details")),
             Node::Tabs {
                 focus: 0,
                 titles: vec!["Inputs".to_owned(), "Media".to_owned()],
