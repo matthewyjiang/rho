@@ -75,9 +75,9 @@
 //!
 //! [`PROTOCOL_VERSION`] is independent of this crate's version. Within a
 //! major, 0 included, the protocol only adds to what the last rho release
-//! shipped: optional fields, methods, notifications, capabilities, error
-//! codes, and values of enums that read unknown values as `Unknown`;
-//! receivers ignore fields they do not know. While the major is 0, a client
+//! shipped: optional fields, methods, notifications, error codes, and values
+//! of enums that read unknown values as `Unknown`; receivers ignore fields
+//! they do not know. While the major is 0, a client
 //! and daemon work together only when both numbers match, so an addition
 //! does not raise the minor. From major 1 on it does, and they work together
 //! when their majors match. [`schema::document`] is the protocol as JSON

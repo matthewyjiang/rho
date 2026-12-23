@@ -52,6 +52,8 @@ SCHEMA = Path("crates/rho-protocol/schema/protocol.json")
 RELEASE_TAG = re.compile(r"rho-coding-agent-v(\d+)\.(\d+)\.(\d+)")
 REMOTE = "origin"
 OTHER = "x-rho-other"
+# The root of the facts that say which methods a refused connection serves.
+REFUSED = "refused connection"
 # What a client and a daemon of different versions still read of each other:
 # what a hello says of the client, which an older daemon reads to tell a
 # person's frontend it may still update or restart it, and the refusal's
@@ -63,6 +65,7 @@ HANDSHAKE = (
     ("method rho/hello params", ".capabilities"),
     ("method rho/hello params", ".client"),
     ("error -32001",),
+    (REFUSED,),
 )
 REFUSED_METHODS = "x-rho-refused-methods"
 # The members of a schema and of its methods, notifications and errors.
@@ -150,7 +153,7 @@ class Required(NamedTuple):
 
 
 class Exists(NamedTuple):
-    """An error code that exists."""
+    """An error code that exists, or a method a refused connection serves."""
 
 
 Fact = Shape | Values | AnyValue | Required | Exists
@@ -177,6 +180,8 @@ def facts(document: dict) -> dict[Where, Fact]:
         out[(f"error {code}",)] = Exists()
         if "data" in error:
             walk(defs, error["data"], (f"error {code}", " data"), out)
+    for name in document.get(REFUSED_METHODS, []):
+        out[(REFUSED, f" {name}")] = Exists()
     return out
 
 
@@ -342,25 +347,17 @@ def variant_labels(variant: object, index: int) -> list[str]:
 
 
 def breaking_changes(
-    baseline: dict[Where, Fact], current: dict[Where, Fact], unasked: frozenset[str]
+    baseline: dict[Where, Fact], current: dict[Where, Fact], may_widen: set[str]
 ) -> list[str]:
-    """What `current` changed other than by adding. `unasked` names the
-    methods a client calls before it knows what the daemon supports."""
-
-    def accepts_more(path: Where) -> bool:
-        """Whether a wider value is fine at `path`: only a client that knows
-        the daemon reads it sends it. Every method is a client's request; the
-        daemon only answers and notifies."""
-        method = path[0].removeprefix("method ").removesuffix(" params")
-        return path[0] == f"method {method} params" and method not in unasked
-
+    """What `current` changed other than by adding. Under the roots in
+    `may_widen`, accepting more than before counts as adding."""
     problems = []
     for path, old in baseline.items():
         new = current.get(path)
         if new is None:
             problems.append(f"{render(path)}: removed")
             continue
-        if accepts_more(path):
+        if path[0] in may_widen:
             old = loosened(old, new)
         if old == new:
             continue
@@ -375,13 +372,20 @@ def breaking_changes(
         else:
             problems.append(f"{render(path)}: {describe(old)} became {describe(new)}")
     for path, new in current.items():
-        if path in baseline or not isinstance(new, Required):
+        if path in baseline:
+            continue
+        if path[-1] == "{}":
+            # The object took any other field before, unless it refused them.
+            parent = baseline.get(path[:-1])
+            if isinstance(parent, Shape) and not parent.closed:
+                problems.append(f"{render(path)}: any value became {describe(new)}")
+        if not isinstance(new, Required):
             continue
         # `path` is `(*parent, ".field", " required")`.
         parent = baseline.get(path[:-2])
         if parent is not None and new.required:
             problems.append(f"{render(path[:-1])}: added as required")
-        elif isinstance(parent, Shape) and parent.closed and not accepts_more(path):
+        elif isinstance(parent, Shape) and parent.closed and path[0] not in may_widen:
             problems.append(f"{render(path[:-1])}: added to an object that refuses unknown fields")
     return problems
 
@@ -452,7 +456,11 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
         return [f"PROTOCOL_VERSION {new[0]}.{new[1]} is below {baseline_name}'s {old[0]}.{old[1]}"]
     # A method stays frozen once any version lists it.
     refused = frozenset(baseline.get(REFUSED_METHODS, []) + current.get(REFUSED_METHODS, []))
-    unasked = refused | {"rho/hello"}
+    # Every method is a client's request, and the daemon only answers and
+    # notifies. A client that has read the hello's answer sends only what the
+    # daemon reads, so params may widen, except where it calls without one.
+    asked = baseline["methods"].keys() - refused - {"rho/hello"}
+    may_widen = {f"method {name} params" for name in asked}
     if new[0] > old[0]:
         # Every version reads the handshake, across majors above all: that is
         # where a hello is refused.
@@ -460,12 +468,12 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
         return [
             f"{problem} (clients and daemons of every version read the handshake, so it may "
             "only gain optional fields)"
-            for problem in breaking_changes(before, after, unasked)
+            for problem in breaking_changes(before, after, may_widen)
         ]
     problems = [
         f"{problem} (the protocol may only add: keep what {baseline_name} has, and add a new "
         "optional field, method, or value of an open enum instead)"
-        for problem in breaking_changes(before, after, unasked)
+        for problem in breaking_changes(before, after, may_widen)
     ]
     if new[0] == 0:
         if new != old:

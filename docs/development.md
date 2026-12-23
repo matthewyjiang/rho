@@ -103,7 +103,7 @@ While `PROTOCOL_VERSION` in `crates/rho-protocol/src/version.rs` is 0.x, a chang
 cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json
 ```
 
-A change may only add to what the last rho release shipped: [Versions and compatibility](/protocol#versions-and-compatibility) says what counts as an addition. Instead of changing or removing something released, add a new field, method or value and keep the old one. What only `main` has may still change or go. CI compares each change with the last release. To run the same check:
+A change may only add to what the last rho release shipped: [Versions and compatibility](/protocol#versions-and-compatibility) says what counts as an addition. Instead of changing or removing something released, add a new field, method or value and keep the old one. What only `main` has may still change or go. CI compares each change with the last release. To run the same check, first merge `main` into a branch older than that release, or what the release added counts as removed:
 
 ```bash
 python3 scripts/check_protocol_compat.py

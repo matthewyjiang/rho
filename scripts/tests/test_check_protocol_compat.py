@@ -166,6 +166,15 @@ def require_update_note(document: dict) -> None:
     result["required"].append("note")
 
 
+def stop_serving_refused(document: dict) -> None:
+    document["x-rho-refused-methods"].remove("rho/daemon/restart")
+
+
+def type_free_form_map(document: dict) -> None:
+    arguments = defs(document)["SessionControlActParams"]["properties"]["arguments"]
+    arguments["additionalProperties"] = {"type": "string"}
+
+
 def refuse_unknown_fields(document: dict) -> None:
     defs(document)["HelloAnswer"]["additionalProperties"] = False
 
@@ -318,6 +327,11 @@ class CompatibilityTests(unittest.TestCase):
                 'integer (format "uint64", minimum 0) became string (format "uint64", minimum 0)',
             ),
             ("a removed method", remove_method, "method rho/session/steer params: removed"),
+            (
+                "a map of any values given a type",
+                type_free_form_map,
+                "method rho/session_control/act params.arguments{}: any value became string",
+            ),
             ("a removed error code", remove_error, "error -32011: removed"),
             (
                 "unknown fields refused",
@@ -487,6 +501,16 @@ class VersionTests(unittest.TestCase):
                     "method rho/hello params.client.version",
                     "method rho/hello params.client.version required",
                 ],
+            ),
+            (
+                "a refused connection's method takes a new value",
+                add_value("UpdateRestart"),
+                ["method rho/daemon/update params.restart"],
+            ),
+            (
+                "a refused connection stops serving a method",
+                stop_serving_refused,
+                ["refused connection rho/daemon/restart"],
             ),
             ("a hello names a new role", add_role, ["method rho/hello params.role"]),
             (
