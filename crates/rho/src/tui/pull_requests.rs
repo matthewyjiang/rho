@@ -16,8 +16,7 @@
 //! folder, whose branch is the same.
 
 use std::{
-    num::NonZeroUsize,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -303,8 +302,8 @@ async fn send(daemon: Arc<Daemon>, ask: Ask, read: PullRequestRead) -> Option<An
     let (session, followed) = match ask.subject {
         Subject::Session(session) => (session, true),
         Subject::Folder(folder) => {
-            let newest = tokio::task::spawn_blocking(move || newest_saved(&folder));
-            (newest.await.ok()??, false)
+            let newest = tokio::task::spawn_blocking(move || catalog::newest(&folder));
+            (SessionId::new(newest.await.ok()?.ok()??), false)
         }
     };
     // Showing a linked one leases only it: the list keeps the branch looked
@@ -338,13 +337,6 @@ async fn send(daemon: Arc<Daemon>, ask: Ask, read: PullRequestRead) -> Option<An
         answer.set.linked.clear();
     }
     Some(answer)
-}
-
-/// The newest session saved in `folder`. Blocking.
-fn newest_saved(folder: &Path) -> Option<SessionId> {
-    let page = catalog::list(Some(folder), None, NonZeroUsize::MIN).ok()?;
-    let newest = page.sessions.into_iter().next()?;
-    Some(SessionId::new(newest.id))
 }
 
 /// True when a finished shell command likely created, closed, or retargeted
