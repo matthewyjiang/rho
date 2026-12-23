@@ -23,6 +23,7 @@ use rho_browser::cdp::runtime::{
 use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
+use rho_browser::downloads::Downloads;
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -79,6 +80,8 @@ pub(super) struct Tabs {
     takeovers: u64,
     /// The viewport the tabs render at.
     sizing: sizing::Sizing,
+    /// What the session downloads, for a tab that closes to cancel its own.
+    downloads: Option<Downloads>,
 }
 
 pub(super) struct OpenTab {
@@ -248,8 +251,11 @@ impl SessionTabs {
 
     pub(super) fn new(browser: SessionBrowser) -> Self {
         Self {
+            tabs: tokio::sync::Mutex::new(Tabs {
+                downloads: Some(browser.downloads().clone()),
+                ..Tabs::default()
+            }),
             browser,
-            tabs: tokio::sync::Mutex::default(),
         }
     }
 
@@ -352,6 +358,7 @@ impl Tabs {
             opened: self.opened,
             takeovers: self.takeovers,
             sizing: self.sizing,
+            downloads: self.downloads.take(),
             ..Self::default()
         };
         had_tabs
@@ -505,7 +512,8 @@ impl Tabs {
         Ok(())
     }
 
-    /// Closes tab `id`. The last tab opened becomes current if it was.
+    /// Closes tab `id`, cancelling the downloads it started that still run.
+    /// The last tab opened becomes current if it was.
     pub(super) async fn close(&mut self, id: &str) -> Result<(), ToolError> {
         self.get(Some(id))?;
         let index = self
@@ -516,6 +524,14 @@ impl Tabs {
         let closed = self.open.remove(index);
         if self.current.as_deref() == Some(id) {
             self.current = self.open.last().map(|tab| tab.id.clone());
+        }
+        if let Some(downloads) = &self.downloads {
+            // Of a tab that cannot say, only its main frame's.
+            let frames = match closed.call(&GetFrameTree {}).await {
+                Ok(tree) => tree.frame_tree.ids(),
+                Err(_) => vec![closed.tab.frame().clone()],
+            };
+            downloads.close_tab(&frames);
         }
         // A tab the browser already closed is closed all the same.
         let _ = answer(closed.tab.close()).await;
