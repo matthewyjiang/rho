@@ -10,8 +10,12 @@
 use std::time::Duration;
 
 /// How long [`describe`] may take.
+//
+// Four times the 15 s `sample` took for a debug rho daemon on a macOS CI
+// runner busy with the whole test suite (run 51245508507). For a small test
+// binary it took 1.4 s there.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-const COLLECT_LIMIT: Duration = Duration::from_secs(20);
+const COLLECT_LIMIT: Duration = Duration::from_secs(60);
 
 /// One line per thread of `pid`: its name, its state, the kernel function it
 /// sleeps in, and its system call (number, arguments, stack pointer, program
