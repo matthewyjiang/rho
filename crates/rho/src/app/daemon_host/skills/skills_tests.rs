@@ -522,7 +522,7 @@ mod links {
                 symlink(home.mine().join("SKILL.md"), rho.join("mine/SKILL.md")).unwrap();
             }),
             ("a user folder inside it", |home, rho| {
-                write(&home.mine().join("pack/other/SKILL.md"), &text("other"));
+                write(&home.mine().join("pack/notes.md"), "notes\n");
                 fs::remove_dir(rho).unwrap();
                 symlink(home.mine().join("pack"), rho).unwrap();
             }),
