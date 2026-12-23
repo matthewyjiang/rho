@@ -126,7 +126,9 @@ impl SessionRuntime {
         // An ephemeral session has nothing to save.
         let saved = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
-                stored.save_compaction_snapshot(&snapshot, &[], &outcome, handoff.clone())
+                state.started_sessions.commit(snapshot, |snapshot| {
+                    stored.save_compaction_snapshot(snapshot, &[], &outcome, handoff.clone())
+                })
             })
         });
         if let Err(error) = saved {

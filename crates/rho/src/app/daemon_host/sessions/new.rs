@@ -1,38 +1,8 @@
-//! Opening a new session for `rho/session/new`, in its workspace or in a
-//! worktree added for it, and registering the job of its turns.
-//!
-//! A session opened under a `parent` takes what a person chose for the
-//! sessions its choosing session starts (see `configure.rs`): its runtime,
-//! unless the `new` names its own runtime or model, or an agent that runs
-//! elsewhere (see `started_agent.rs`), and its permission mode and model,
-//! before anything else can reach it, kept as its own settings, and a copy
-//! of the choice itself, kept as its own, in its folder on another runtime
-//! than rho's, so the sessions it starts take
-//! it too. The choosing session is the nearest session a person or session
-//! control opened: the parent itself, or, for a subagent's or workflow
-//! node's session, the session whose turn runs that, found as the grant of
-//! a session it starts is, through the job writing it or, once that run
-//! ended, the latest run that wrote it. A parent this daemon has no job
-//! record of, such as a subagent whose job was never recorded or one an
-//! in-process rho runs, is found through its file instead: a subagent's
-//! session records the session that started it, with that session's
-//! workspace, followed up to the first session that is no subagent's. Its
-//! choice is read before the session opens, for the runtime and model it
-//! opens on, before adding a worktree for an external runtime to check
-//! the inherited mode, and again just before it applies: from its feed while it is
-//! loaded, as it is while its turn runs, else from its file, or its folder
-//! for a session an agent runs. A runtime the choice decided that changed
-//! between reads fails the `new` rather than run the session on one
-//! nobody chose now. A choice that cannot be read or taken, or a recorded
-//! owner whose file cannot be read, fails the `new` rather than open the
-//! session on the config's, which may be looser.
-//!
-//! One gap remains, reached only when this daemon has no job record of the
-//! parent: a parent whose file records no owner to follow, a workflow
-//! node's session or a subagent of a session that had saved nothing yet,
-//! is its own choosing session, and chose nothing, so the session takes
-//! the config's. So does a session started without a parent, or under one
-//! nothing is saved under, as any new session does.
+//! A start snapshots one choice before worktree setup or agent binding.
+//! A subagent or workflow starts under the session owning the run. Without
+//! job history we trace subagent ownership in the saved files instead.
+//! `choices.rs` follows local starters from there. Only a missing parent
+//! without a saved copy uses the config; an unreadable one fails the start.
 
 use std::{future::Future, path::Path, pin::Pin};
 
@@ -52,7 +22,7 @@ use super::{
     grant, mode_cap,
     open::{bind_external, config_for_new, open_session, OpenWith, Opening, OpensOn, OpensUnder},
     open_failed::{open_failed, ModeUnsupported},
-    options, reopen,
+    reopen,
     reopen::FirstTurn,
     started_agent::{Names, RuntimeFrom, StartRequest, StartersModel},
     store::store_blocking,
@@ -252,26 +222,17 @@ pub(in crate::app::daemon_host) enum RemoteStarter {
 impl Sessions {
     /// Checks the mode `agent`, bound by [`worktree_external`], opens in
     /// before a worktree is added. The actual open still binds in the
-    /// checkout and reads the starter's choice again before setup.
-    async fn check_worktree_modes(
-        &self,
+    /// checkout with the same choice.
+    fn check_worktree_modes(
         agent: ExternalAgent,
         with: &OpenWith,
         started: bool,
         opens_in: Option<PermissionMode>,
-        choice: Option<(&Choosing, RuntimeFrom)>,
+        inherited: Option<(&SessionId, Option<wire::PermissionMode>)>,
     ) -> Result<(), RpcError> {
         let started = StartedAs::of(started, agent.agent().definition().starter_hears);
         let attendance = acp_turns::attendance(started, acp_turns::Opener::of(&with.grant));
         let agent = agent.attended_as(attendance);
-        let inherited = match choice {
-            Some((choosing, from)) => {
-                let now = self.chosen_by(choosing).await?;
-                from.check_choice(&choosing.id, now.runtime)?;
-                Some((&choosing.id, now.permission_mode))
-            }
-            None => None,
-        };
         if let Some((choosing, Some(mode))) = inherited {
             let mode = readable_mode(choosing, mode)?;
             apply_started_mode(choosing, Some(mode), opens_in, |mode| agent.admits(mode))?;
@@ -345,6 +306,7 @@ impl Sessions {
         // Resolved before the session opens, so a malformed parent, or
         // one whose choosing session is lost, opens nothing.
         let parent = parent.as_ref().map(reopen::parse_session).transpose()?;
+        let _opening_choice = self.choices.opening.read().await;
         let parent_job = parent.as_ref().and_then(|parent| self.job_writing(parent));
         let choosing = match &parent {
             Some(parent) => Some(self.choosing_session(parent, parent_job.as_ref()).await?),
@@ -450,14 +412,16 @@ impl Sessions {
                     let bound = worktree_external(agent, engine, workspace.path(), &global, &with)
                         .await
                         .map_err(open_failed)?;
-                    self.check_worktree_modes(
+                    Self::check_worktree_modes(
                         bound,
                         &with,
                         starter.is_some() || started_by.is_some(),
                         opens_in,
-                        choosing.as_ref().map(|choosing| (choosing, runtime_from)),
-                    )
-                    .await?;
+                        choosing
+                            .as_ref()
+                            .zip(chosen.as_ref())
+                            .map(|(owner, choice)| (&owner.id, choice.permission_mode)),
+                    )?;
                 }
                 let start = crate::worktree::Start::of(&global);
                 let (workspace, added, opening) =
@@ -474,13 +438,13 @@ impl Sessions {
         // loop, which the session switches to once it opens all the same
         // (below). An agent on another runtime takes the model its client
         // named, or else its chosen one, once it opened.
-        let opens_on = match (engine, &with.setup.model, starters, chosen) {
+        let opens_on = match (engine, &with.setup.model, starters, chosen.as_ref()) {
             (AgentRuntime::Rho, Some(asked), ..) => Some(OpensOn::Asked(asked.clone())),
             (AgentRuntime::Rho, None, Some(StartersModel::Rho(model)), _) => {
                 Some(OpensOn::Starters(model.clone()))
             }
             (AgentRuntime::Rho, None, None, Some(chosen)) if chosen.runtime.is_none() => {
-                chosen.model.map(OpensOn::Chosen)
+                chosen.model.clone().map(OpensOn::Chosen)
             }
             _ => None,
         };
@@ -495,7 +459,7 @@ impl Sessions {
                 workspace,
                 agent,
                 runtime: engine,
-                started_by: starter.map(|starter| starter.session),
+                started_by: choosing.as_ref().map(|owner| owner.id.clone()),
                 model: opens_on,
                 permission_mode: opens_in.or(chosen_mode),
             },
@@ -519,42 +483,15 @@ impl Sessions {
             _ => error,
         })
         .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
-        // Read now, so a change a person made while the session opened
-        // counts, and applied before it is added, so no prompt finds it on
-        // the config's.
-        let started = match &choosing {
-            Some(choosing) => self
-                .chosen_by(choosing)
-                .await
-                .map(|chosen| Some((&choosing.id, chosen))),
-            None => Ok(None),
-        };
-        // A runtime the choice decided that changed meanwhile fails the
-        // open rather than run the session on one nobody chose now, and so
-        // does a chosen mode it opened in that was cleared meanwhile, which
-        // may be looser than the config's. Another mode replaces it (below).
-        let started = started.and_then(|started| {
-            if let Some((choosing, now)) = &started {
-                runtime_from.check_choice(choosing, now.runtime)?;
-                if chosen_mode.is_some() && now.permission_mode.is_none() {
-                    return Err(choice_refused(
-                        choosing,
-                        "in the permission mode",
-                        "it was cleared while the session opened; start it again",
-                    ));
-                }
-            }
-            Ok(started)
-        });
+        let started = choosing.as_ref().map(|owner| &owner.id).zip(chosen);
         let asked_model = with.setup.model.as_ref().map(|asked| &asked.model);
         let set_up = match (started, &mut opened.engine) {
-            (Err(error), _) => Err(error),
-            (Ok(started), Engine::Rho(runtime)) => {
+            (started, Engine::Rho(runtime)) => {
                 set_up_new_session(runtime, &opened.config, started, new_model, opens_in)
                     .await
                     .and_then(|()| runtime.check_model_prompt().map_err(open_failed))
             }
-            (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
+            (Some((choosing, chosen)), Engine::Acp(turns)) => {
                 let model = match (asked_model, starters) {
                     (Some(_), _) => AgentModel::Asked,
                     (None, Some(StartersModel::ClaudeCode(model))) => AgentModel::Starters(model),
@@ -563,7 +500,7 @@ impl Sessions {
                 set_up_started_agent_session(turns, engine, choosing, chosen, model, opens_in)
                     .and_then(|()| open_with(turns, asked_model, runtime_options, opens_in))
             }
-            (Ok(None), Engine::Acp(turns)) => {
+            (None, Engine::Acp(turns)) => {
                 open_with(turns, asked_model, runtime_options, opens_in).and_then(|()| {
                     match (&opener, with.grant.is_root()) {
                         // A person's own session, which nothing started.
@@ -676,44 +613,14 @@ impl Sessions {
         })
     }
 
-    /// What `choosing` chose for the sessions it starts, as it is now: from
-    /// its feed while it is loaded, as it is while its turn or that of one
-    /// of its subagents runs, else from its file, or, for a session an agent
-    /// runs, its folder, in the workspace the walk found it in, if it did.
-    /// A session nothing is saved under chose
-    /// nothing. A choice its file keeps but this rho cannot read is a mode
-    /// this rho does not know, which the new session refuses to open in: it
-    /// may be stricter than the config.
     async fn chosen_by(
         &self,
         choosing: &Choosing,
     ) -> Result<wire::StartedSessionDefaults, RpcError> {
-        let loaded = self.loaded().get(&choosing.id).cloned();
-        if let Some(session) = loaded {
-            return Ok(session.feed.started_session_defaults());
-        }
-        let Choosing { id, saved_in } = choosing.clone();
-        let saved = store_blocking(READ_CHOICE, move || {
-            let cwd = match saved_in {
-                Some(cwd) => cwd,
-                None => match StoredSession::workspace_of(id.as_str())? {
-                    Some(cwd) => cwd,
-                    None => return Ok(None),
-                },
-            };
-            acp_turns::started::saved_by_id(&cwd, id.as_str()).map(Some)
-        })
-        .await?;
-        Ok(saved
-            .as_ref()
-            .map(options::started_session_defaults)
-            .unwrap_or_default())
+        self.resolve_start(&choosing.id, choosing.saved_in.clone())
+            .await
     }
 }
-
-/// What a failed read of a starting session's choice could not do.
-const READ_CHOICE: &str =
-    "read what the session that starts this one chose for the sessions it starts";
 
 /// What a failed walk of [`owning_session`] could not do.
 const FIND_OWNER: &str = "find the session that owns the subagent that starts this one";

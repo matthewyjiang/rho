@@ -22,16 +22,10 @@
 //! no turn under way and none the daemon or its host will start for work it
 //! waits on; see [`settle`].
 //!
-//! Clients attach to a loaded session to follow its events (#1657); see
-//! [`feed`]. A client that only reads a session observes it instead, which
-//! never loads it; see [`observe`]. Observing is also how a client follows
-//! a subagent run, by the session the run writes; see [`child_feeds`]. A client may change the session's settings, which apply
-//! between turns, a change sent during a turn once it ends, and which the
-//! session keeps with its file; see [`configure`] and [`options`]. A
-//! session that sits idle, with no turn under way and no client attached,
-//! is unloaded until a request reopens it, or discarded when it has saved
-//! nothing yet; see [`unload`]. Clients list, rename, and delete saved
-//! sessions, loaded or not; see [`catalog`].
+//! Clients attach to a loaded session ([`feed`]) or read without loading
+//! ([`observe`], [`child_feeds`]). Settings apply between turns ([`configure`])
+//! except for future children ([`choices`]). Idle sessions unload or, if
+//! unsaved, disappear ([`unload`]). See [`catalog`] for saved sessions.
 //!
 //! Once the daemon starts stopping, or restarting in place (#1713), it
 //! refuses new sessions and prompts and detaches every client, telling it
@@ -100,6 +94,7 @@ mod capabilities;
 mod catalog;
 mod child_feeds;
 mod child_questions;
+mod choices;
 mod commands_refresh;
 mod configure;
 mod cost;
@@ -228,6 +223,7 @@ pub(super) struct Sessions {
     jobs: Arc<JobRegistry>,
     /// Lock order: a session's turn lock, then this; never the reverse.
     loaded: Mutex<HashMap<SessionId, Arc<LoadedSession>>>,
+    choices: choices::Transactions,
     /// The saved sessions being reopened, one at a time each, and those the
     /// idle unload or a delete is tearing down, which a reopen waits for. A
     /// delete holds a session's until its files are gone, so a reopen then
@@ -296,6 +292,7 @@ pub(super) struct Sessions {
 
 /// A session this daemon loaded.
 struct LoadedSession {
+    choice: choices::Local,
     /// The session's id, which its usage is recorded under in the usage
     /// ledger.
     id: SessionId,
@@ -490,6 +487,7 @@ impl LoadedSession {
         settings: &Arc<ConfigStore>,
     ) -> Self {
         let OpenedSession {
+            local_starter,
             engine,
             config,
             global,
@@ -539,6 +537,7 @@ impl LoadedSession {
         });
         Self {
             id: engine.session_id().clone(),
+            choice: choices::Local::new(local_starter, &engine),
             runtime,
             acp_steers: acp_steer::AcpSteers::default(),
             steer_keys,
@@ -781,6 +780,7 @@ impl Sessions {
             subagents,
             jobs,
             loaded: Mutex::default(),
+            choices: choices::Transactions::default(),
             reopening: ReopenLocks::default(),
             uploads: uploads::Batches::default(),
             sharing: guest::Sharing::default(),
@@ -872,6 +872,7 @@ impl Sessions {
             ),
             None => (Vec::new(), None),
         };
+        let _choices = self.choices.changes.lock().await;
         let entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
@@ -880,6 +881,7 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        self.seed_choice(&entry).await;
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.

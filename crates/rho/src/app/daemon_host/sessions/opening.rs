@@ -92,9 +92,6 @@ pub(super) fn opening_feed(
         runtime.agent_id().to_string(),
     );
     feed.seed_persistent_reasoning(runtime.persistent_reasoning());
-    feed.seed_started_session_defaults(options::started_session_defaults(
-        runtime.started_session_defaults(),
-    ));
     let saved = runtime.saved_history();
     let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
     let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {

@@ -62,9 +62,7 @@ use crate::{
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
         session_events::{runtime_model, ExternalEvents},
-        session_runtime::{
-            first_user_message, stamp_origin, StartedSessions, TitleJob, TitleState,
-        },
+        session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
@@ -184,8 +182,6 @@ pub(super) struct AcpTurns {
     children: Option<Arc<dyn ChildObserver>>,
     /// Whether the session asked rho's title agent to name it yet.
     title: TitleState,
-    /// What the sessions it starts open with (see `started.rs`).
-    started_sessions: StartedSessions,
     /// What the first run of the agent's conversation carries ahead of its
     /// prompt, for a session a handoff moved to it (see `handed_off.rs`):
     /// sent until a run starts that conversation.
@@ -227,7 +223,6 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            started_sessions: StartedSessions::default(),
             handoff_summary: None,
             earlier: Vec::new(),
         })
@@ -271,10 +266,6 @@ impl AcpTurns {
             .transpose()
             .map_err(|_| anyhow::anyhow!("the session runs in a mode this rho does not know"))?;
         settings::restore(&mut agent, &artifacts, handed_off_mode)?;
-        // Without a choice in its folder, it keeps what its file kept, as
-        // Rho's loop did before a handoff.
-        let started_sessions =
-            started::read_kept(&artifacts).unwrap_or_else(|| StartedSessions::saved_in(&file));
         let (history, handoff_summary, earlier) = match handed_off {
             Some(handed_off) => (
                 handed_off.history,
@@ -305,7 +296,6 @@ impl AcpTurns {
             tools: None,
             children: None,
             title: TitleState::Unasked,
-            started_sessions,
             handoff_summary,
             earlier,
         })
@@ -417,9 +407,6 @@ impl AcpTurns {
             self.options(),
             self.agent_id().to_owned(),
         );
-        feed.seed_started_session_defaults(super::options::started_session_defaults(
-            &self.started_sessions,
-        ));
         feed.seed_runtime_options(self.runtime_options().clone().into());
         let earlier = std::mem::take(&mut self.earlier);
         handed_off::publish_earlier(&feed, &earlier, &self.workspace);

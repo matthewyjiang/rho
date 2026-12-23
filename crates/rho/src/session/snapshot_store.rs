@@ -398,6 +398,72 @@ impl Session {
         self.with_session_tree(|tree| Ok(tree.newest_node_metadata(key).map(str::to_owned)))
     }
 
+    /// Reads the exact local session's starter without taking its lease.
+    pub(crate) fn started_by_id(cwd: &std::path::Path, id: &str) -> anyhow::Result<Option<String>> {
+        super::agent_identity::read_started_by(&super::resolve_saved(cwd, id)?.path)
+    }
+
+    /// Read related keys from one node of the exact local session, without
+    /// taking its lease. Two independent reads could straddle a checkpoint.
+    pub(crate) fn metadata_by_id<const N: usize>(
+        cwd: &std::path::Path,
+        id: &str,
+        keys: [&str; N],
+    ) -> anyhow::Result<[Option<String>; N]> {
+        let tree = super::resolve_saved(cwd, id)?.tree()?;
+        Ok(keys.map(|key| tree.newest_node_metadata(key).map(str::to_owned)))
+    }
+
+    /// Updates the node read by [`Self::session_metadata`] without selecting
+    /// it or recording activity. Returns false only before the first snapshot.
+    pub(crate) fn replace_session_metadata(
+        &self,
+        entries: &[(&str, &str)],
+    ) -> anyhow::Result<bool> {
+        let mut cursor = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (header, mut rest) = self.read_for_rewrite()?;
+        let mut start = rest.len();
+        for line in rest.split_inclusive(|&byte| byte == b'\n').rev() {
+            let end = start;
+            start -= line.len();
+            let line = std::str::from_utf8(line)?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut node = match serde_json::from_str::<SessionEntry>(line) {
+                Ok(SessionEntry::Node { node }) => node,
+                Ok(SessionEntry::SetLeaf { .. }) => continue,
+                Ok(SessionEntry::Session { .. }) => anyhow::bail!("duplicate session header"),
+                // Like SessionTree::read, ignore an interrupted final append.
+                Err(error) if !line.ends_with('\n') && error.is_eof() => continue,
+                Err(error) => return Err(error.into()),
+            };
+            match node.transition {
+                StoredStateTransition::Snapshot { snapshot } => {
+                    let mut snapshot = *snapshot;
+                    for &(key, value) in entries {
+                        snapshot = snapshot.with_metadata(key, value);
+                    }
+                    node.transition = StoredStateTransition::Snapshot {
+                        snapshot: Box::new(snapshot),
+                    };
+                }
+                StoredStateTransition::SnapshotDelta { ref mut delta } => {
+                    delta.replace_metadata(entries);
+                }
+            }
+            let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
+            record.push(b'\n');
+            rest.splice(start..end, record);
+            self.replace_file(&mut cursor, &header, &rest)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub(crate) fn snapshot_for_resume(
         &self,
         provider: ModelIdentity,

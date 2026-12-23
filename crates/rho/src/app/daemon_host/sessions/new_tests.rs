@@ -12,7 +12,7 @@ use crate::{
             sessions::{
                 configure::{set_up_new_session, NewModel},
                 options::started_session_defaults,
-                test_sessions::{load, Load},
+                test_sessions::{load, load_started, Load},
                 Sessions,
             },
             wire::session_to_wire,
@@ -88,6 +88,121 @@ async fn a_session_a_subagent_starts_takes_its_leads_choice() {
     assert_eq!(chosen, vec![leads.clone(), leads]);
 }
 
+// Covers: concurrent edits must freeze one entire inherited choice, and
+// removing that override must resume live delivery through an open child.
+// Owner: the daemon's start and configure boundary.
+#[tokio::test]
+async fn an_override_pins_the_whole_choice_until_removed() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = new_sessions(&home);
+    let lead = load(&sessions, &root, Load::Saved).await;
+    let child = load_started(&sessions, &root, &lead).await;
+    let worker = load_started(&sessions, &root, &child).await;
+    let edit = |id: &rho_sdk::SessionId, change| {
+        sessions.configure(SessionConfigureParams {
+            session: session_to_wire(id.clone()),
+            change,
+        })
+    };
+    let mode = |mode| SessionChange::StartedSessionPermissionMode { mode: Some(mode) };
+    edit(&lead.id, mode(wire::PermissionMode::Plan))
+        .await
+        .unwrap();
+    let high = Some(wire::ReasoningLevel::High);
+    let claude = wire::AgentRuntime::ClaudeCli;
+    tokio::try_join!(
+        edit(
+            &child.id,
+            SessionChange::StartedSessionReasoning { level: high }
+        ),
+        edit(
+            &child.id,
+            SessionChange::StartedSessionRuntime {
+                runtime: claude,
+                model: None
+            }
+        )
+    )
+    .unwrap();
+    edit(&lead.id, mode(wire::PermissionMode::Bypass))
+        .await
+        .unwrap();
+    let pinned = wire::StartedSessionDefaults {
+        permission_mode: Some(wire::PermissionMode::Plan),
+        runtime: Some(claude),
+        reasoning: high,
+        model: None,
+    };
+    assert_eq!(
+        sessions.resolve_start(&worker.id, None).await.unwrap(),
+        pinned
+    );
+    let inherit = |id: &rho_sdk::SessionId| {
+        sessions.inherit_started_sessions(wire::SessionStartedInheritParams {
+            session: session_to_wire(id.clone()),
+        })
+    };
+    assert_eq!(
+        inherit(&lead.id).await.unwrap_err().error_code(),
+        Some(wire::ErrorCode::InvalidParams)
+    );
+    inherit(&child.id).await.unwrap();
+    let restored = wire::StartedSessionDefaults {
+        permission_mode: Some(wire::PermissionMode::Bypass),
+        ..Default::default()
+    };
+    assert_eq!(
+        sessions.resolve_start(&worker.id, None).await.unwrap(),
+        restored
+    );
+    let events = worker.feed.buffered_for_tests();
+    assert_eq!(
+        &events[events.len() - 2..],
+        &[
+            wire::SessionEvent::StartedSessionDefaults(restored),
+            wire::SessionEvent::StartedSessionsSource(wire::StartedSessionsSource::new(
+                Some(session_to_wire(lead.id.clone())),
+                /*overridden*/ false
+            )),
+        ]
+    );
+}
+
+// Covers: editing a rewound session must not move the leaf, add history,
+// or let a later checkpoint revive an older copy of child settings.
+// Owner: runtime persistence through the daemon's settings path.
+#[tokio::test]
+async fn child_settings_do_not_commit_another_tree_node() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = new_sessions(&home);
+    let session = load(&sessions, &root, Load::Unsaved).await;
+    let edit = |mode| {
+        sessions.configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::StartedSessionPermissionMode { mode },
+        })
+    };
+    edit(Some(wire::PermissionMode::Plan)).await.unwrap();
+    let mut engine = session.engine.lock().await;
+    let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
+    let file = runtime.saved_file().unwrap().clone();
+    let first = file.tree_facts().unwrap().active_leaf_id.unwrap();
+    runtime.save_state().unwrap();
+    file.set_leaf(&first).unwrap();
+    let before = file.tree_facts().unwrap();
+    edit(None).await.unwrap();
+    assert_eq!(file.tree_facts().unwrap(), before);
+    assert_eq!(
+        runtime.saved_started_sessions_record_for_tests().as_deref(),
+        Some("{}")
+    );
+    runtime.save_state().unwrap();
+    assert_eq!(
+        runtime.saved_started_sessions_record_for_tests().as_deref(),
+        Some("{}")
+    );
+}
+
 // Covers: a choice for the sessions a session starts that this rho cannot
 // use, a mode a newer rho named, a field it added, or a record it cannot
 // read at all, fails every session started under it rather than open it on
@@ -113,7 +228,7 @@ async fn a_saved_choice_this_rho_cannot_use_refuses_new_and_survives_a_save() {
         let mut started_runtime = started.engine.try_lock().unwrap();
         choosing_runtime.reopen_with_started_sessions_record_for_tests(record);
 
-        let chosen = started_session_defaults(choosing_runtime.started_session_defaults());
+        let chosen = started_session_defaults(&choosing_runtime.choice_editor().read().local());
         let opened = set_up_new_session(
             started_runtime.as_mut().unwrap().as_rho_mut().unwrap(),
             &Config::default(),
@@ -192,7 +307,7 @@ async fn a_chosen_level_applies_unless_the_session_reasons_as_its_starter() {
         )
         .await
         .unwrap();
-        let kept = started_session_defaults(runtime.started_session_defaults()).reasoning;
+        let kept = started_session_defaults(&runtime.choice_editor().read().local()).reasoning;
         ran.push((case, runtime.reasoning_level(), kept));
         let runs_at = if applies { level } else { before };
         expected.push((case, runs_at, Some(reasoning_to_wire(level))));

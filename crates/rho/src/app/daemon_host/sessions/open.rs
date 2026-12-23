@@ -9,20 +9,12 @@
 //! agents and instructions are those of the session's workspace, as `rho`
 //! launched there would find them.
 //!
-//! A new session runs as the agent its client names, else the default
-//! agent, with the configured model, reasoning, fast mode, and permission
-//! mode; one opened under a `parent` then takes the permission mode and
-//! model a person chose for the sessions its choosing session starts (see
-//! `new.rs`). A reopened one runs as the agent it was saved as, which must still
-//! be defined as it was, and with the settings a client last chose for it
-//! (`rho/session/configure`), else the configured ones. Either way it takes
-//! the setup of the request that opens it, on top of the directories and
-//! parts left out its file keeps (see `setup.rs`). Its host answers
-//! approvals and questions (both reach the daemon as turn events), its
-//! children run in the daemon on the daemon-wide budget, each a child job
-//! of the session's (see `subagents.rs`), unless its setup has the client's
-//! host run them as its own threads, and an MCP server's browser login
-//! is refused rather than left waiting for a terminal nobody watches.
+//! New sessions take the agent their client names and, under a parent,
+//! the choice resolved by `new.rs`. Reopened sessions keep their saved
+//! agent and settings. Both take the client's setup (`setup.rs`).
+//! Approvals and questions reach the daemon as turn events. Children
+//! share the daemon budget unless the host runs them as its own threads.
+//! An MCP browser login is refused rather than wait for a terminal.
 //! A session whose model has no usable credentials opens only when its
 //! setup's `sign_in` is `later`, signed out as the TUI starts; otherwise
 //! the open fails with `SignInRequired`.
@@ -293,6 +285,7 @@ pub(super) struct OpenWith {
 
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
+    pub(super) local_starter: Option<rho_sdk::SessionId>,
     /// What runs its turns.
     pub(super) engine: Engine,
     /// The config the session was built with, which every prompt reads.
@@ -592,6 +585,7 @@ async fn open_runtime(
     // which a client's setup, never saved, could not: a prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
+    let local_starter = starter.clone();
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));
@@ -643,6 +637,7 @@ async fn open_runtime(
             };
             let turns = acp_turns::open(opening, external, (opener, started), tools)?;
             return Ok(OpenedSession {
+                local_starter,
                 engine: Engine::Acp(Box::new(turns)),
                 config,
                 global,
@@ -827,6 +822,7 @@ async fn open_runtime(
         }
     };
     Ok(OpenedSession {
+        local_starter,
         engine: Engine::Rho(Box::new(runtime)),
         config,
         global,

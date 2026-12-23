@@ -128,7 +128,8 @@ impl SessionRuntime {
         };
         let snapshot = self.durable_snapshot();
         if snapshot.metadata().contains_key(MODEL_OVERRIDE_METADATA) {
-            stored.save_snapshot(&snapshot, &[])?;
+            self.started_sessions
+                .commit(snapshot, |snapshot| stored.save_snapshot(snapshot, &[]))?;
         }
         Ok(())
     }

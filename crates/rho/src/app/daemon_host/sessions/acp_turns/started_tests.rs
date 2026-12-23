@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 
 use crate::permission::PermissionMode;
 
-use super::{read_kept, write, STARTED_SESSIONS_FILE};
+use super::{read_kept, save, ChildChoice, STARTED_SESSIONS_FILE};
 use crate::{
     agent::AgentRuntime,
     app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions},
@@ -49,12 +49,19 @@ fn a_folder_reads_back_its_choice_and_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(STARTED_SESSIONS_FILE);
         match folder {
-            Folder::Saved(chosen) => write(dir.path(), chosen).unwrap(),
+            Folder::Saved(chosen) => save(
+                dir.path(),
+                &ChildChoice::Own(StartedSessions::Chosen(chosen.clone())),
+            )
+            .unwrap(),
             Folder::Empty => {}
             Folder::Holds(record) => std::fs::write(&file, record).unwrap(),
             Folder::NotAFile => std::fs::create_dir(&file).unwrap(),
         }
-        read_back.push((format!("{folder:?}"), read_kept(dir.path())));
+        read_back.push((
+            format!("{folder:?}"),
+            read_kept(dir.path()).map(|c| c.local()),
+        ));
         expected.push((format!("{folder:?}"), want));
     }
 

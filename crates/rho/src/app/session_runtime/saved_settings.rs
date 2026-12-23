@@ -173,8 +173,8 @@ impl SessionRuntime {
             return Ok(());
         };
         let saved = saved_settings(stored);
-        let started = StartedSessions::saved_in(stored);
-        self.restore_started_session_defaults(started);
+        let choice = super::ChildChoice::saved_in(stored)?;
+        self.restore_child_choice(choice);
         self.apply_saved_settings(saved, process_config).await
     }
 
@@ -185,7 +185,7 @@ impl SessionRuntime {
         source: &StoredSession,
         process_config: &Config,
     ) -> anyhow::Result<()> {
-        self.restore_started_session_defaults(StartedSessions::saved_in(source));
+        self.restore_child_choice(super::ChildChoice::Own(StartedSessions::saved_in(source)));
         self.apply_saved_settings(saved_settings(source), process_config)
             .await
     }

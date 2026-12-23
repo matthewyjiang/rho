@@ -159,6 +159,7 @@ async fn loaded_session_under(
         &jobs.get(&job).unwrap(),
         Arc::clone(jobs),
         OpenedSession {
+            local_starter: None,
             engine: super::super::engine::Engine::Rho(Box::new(runtime)),
             config,
             global: Arc::new(Config::with_test_model()),

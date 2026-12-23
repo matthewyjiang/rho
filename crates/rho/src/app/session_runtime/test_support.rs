@@ -415,7 +415,7 @@ impl SessionRuntime {
         let stored = self.storage.file().expect("a saved session");
         stored.save_snapshot(&snapshot, &[]).unwrap();
         let saved = StartedSessions::saved_in(stored);
-        self.restore_started_session_defaults(saved);
+        self.restore_child_choice(super::ChildChoice::Own(saved));
     }
 
     /// The session's choice for the sessions it starts as its file keeps
