@@ -19,13 +19,14 @@
 //! every time, and reach the page only once the scrolling stops.
 //!
 //! Anything else keeps its place. Other input, a wheel event that cannot
-//! join the one waiting, a navigation and a tab action send what waits first, so a press
-//! lands on the page as the person scrolled it and no wheel event reaches
-//! the page after. What still waits when the person's turn ends, as they
-//! hand the browser back, another takes it over or their client leaves, is
-//! dropped, as it is when the browser closes: the turn ends at once, and
-//! nothing of it reaches the page in the next. Input that waited and then
-//! fails, its tab closed meanwhile, goes unreported: it was answered.
+//! join the one waiting, a navigation and a tab action send what waits
+//! first, so a press lands on the page as the person scrolled it and no
+//! wheel event reaches the page after. What still waits when the person's
+//! turn ends, as they hand the browser back, another takes it over or their
+//! client leaves, is dropped, as it is when the browser closes: the turn
+//! ends at once, and nothing of it reaches the page in the next. Input that
+//! waited and then fails, its tab closed meanwhile, goes unreported: it was
+//! answered.
 //!
 //! The page's cursor after each mouse input goes to the watches of its
 //! tab ([`SessionBrowser::point`]).

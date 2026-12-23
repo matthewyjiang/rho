@@ -327,6 +327,7 @@ impl SessionBrowser {
         tab: String,
         to: BrowserDestination,
     ) -> Result<(), Refused> {
+        // Not keeping the guard: a slow name lookup holds up no other client.
         let (_, tabs) = self.after_input().await?;
         tabs.navigate(tab, to).await?;
         self.follow_person();
