@@ -73,8 +73,10 @@ pub(super) const SUPERVISED_APPROVAL_STEPS: &[Step] = &[
     },
     Step::AssertText("→ Deny"),
     Step::Key(Key::Tab),
+    // The message box stays below, so this short screen has no row for the
+    // approval's own key hints.
     Step::WaitText {
-        text: "Enter confirm",
+        text: "Tab message",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
