@@ -60,6 +60,10 @@ pub(in crate::app::daemon_host) enum WordChange {
     /// The turn answered with `answer` and no report: a session that owes
     /// a report now owes it with that answer.
     Answered { answer: String },
+    /// The turn called for a report to `starter` and answered with `answer`,
+    /// which says nothing: the session owes `starter` that report, though it
+    /// may have owed nothing before.
+    Unwritten { starter: Addressed, answer: String },
     /// The turn ended without answering, as one that failed, and its end is
     /// told: that notice, which the turn's record keeps until it is
     /// delivered, is the word the session owed, so it owes nothing more
@@ -77,6 +81,12 @@ impl WordChange {
                 if let Some(owed) = &mut record.word {
                     owed.word = Word::Unreported { answer };
                 }
+            }
+            Self::Unwritten { starter, answer } => {
+                record.word = Some(OwedWord {
+                    starter,
+                    word: Word::Unreported { answer },
+                });
             }
             Self::Told => record.word = None,
         }

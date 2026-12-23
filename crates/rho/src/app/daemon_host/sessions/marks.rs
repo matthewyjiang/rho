@@ -382,9 +382,13 @@ pub(super) fn turn_ended(
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
+    let answer = match close.outcome {
+        Some(wire::TurnOutcome::Answered { text, stop }) => Some((text.as_str(), *stop)),
+        _ => None,
+    };
     let said = marked
         .report
-        .map(|report| Said::of(close, report.last(), unix_ms() / 1000));
+        .map(|report| Said::of(close, report.last(answer), unix_ms() / 1000));
     let over = match said {
         Some(_) => WorkOver::Reported,
         None => WorkOver::Merged,

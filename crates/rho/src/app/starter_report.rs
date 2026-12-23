@@ -158,18 +158,20 @@ impl StarterReport {
         !self.turn().written.is_empty()
     }
 
-    /// What the last report of the turn under way, or of the one that just
-    /// ended, says, written or not; it stays until [`Self::take`].
-    pub(crate) fn last(&self) -> Option<ReportKind> {
+    /// What the last report says that [`Self::take`] will return for the turn
+    /// that just ended with `answer`, if it made any.
+    pub(crate) fn last(&self, answer: Option<(&str, AnswerStop)>) -> Option<ReportKind> {
         let turn = self.turn();
         turn.marked
+            .filter(|_| answer.is_some_and(is_report))
             .or_else(|| turn.written.last().map(|report| report.kind))
     }
 
     /// The reports of the turn that just ended, oldest first, given its
     /// final `answer` and why the model stopped there, if it answered: the
     /// text of a report still marked. One marked by a turn that did not
-    /// answer was never written. The next turn starts with none.
+    /// answer, or whose answer says nothing, was never written. The next
+    /// turn starts with none.
     pub(crate) fn take(&self, answer: Option<(&str, AnswerStop)>) -> Vec<Report> {
         let TurnReports {
             marked,
@@ -179,7 +181,9 @@ impl StarterReport {
             return written;
         };
         if let Some(kind) = marked {
-            written.push(Report::new(kind, text.to_owned(), stop));
+            if is_report((text, stop)) {
+                written.push(Report::new(kind, text.to_owned(), stop));
+            }
         } else if let Some(last) = written.last_mut().filter(|last| last.text == text) {
             // The answer is this report, taken before the run said why the
             // model stopped. One a steer went on from is not, and reads as
@@ -193,4 +197,11 @@ impl StarterReport {
         // Each change is whole once its line runs.
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Whether the final answer `text`, which the model stopped at as `stop`
+/// says, is the text of a report marked: one that says nothing is not,
+/// unless the model was cut off or refused, which its notice then says.
+fn is_report((text, stop): (&str, AnswerStop)) -> bool {
+    !text.trim().is_empty() || matches!(stop, AnswerStop::MaxTokens | AnswerStop::Refusal)
 }
