@@ -9,14 +9,16 @@ use rho_sdk::ReasoningLevel;
 
 use super::super::{
     acp_turns::AcpTurns,
+    capabilities,
     new::{apply_started_mode, choice_refused, UNREADABLE_CHOICE},
     options::available_auths,
     started_agent::ClaudeModel,
 };
-use super::{setting_error, Change};
+use super::{invalid, setting_error, Change};
 use crate::{
     agent::AgentRuntime,
     app::{
+        daemon_host::runtimes,
         session_options::reasoning_from_wire,
         session_runtime::{SessionRuntime, StartedMode, StartedSessionDefaults},
     },
@@ -65,7 +67,7 @@ pub(in super::super) fn set_up_started_agent_session(
                 .set_model(model.model.clone())
                 .map_err(|error| choice_refused(choosing, &part, &format!("{error:#}")))?;
         }
-        (AgentModel::Chosen, _) => {}
+        (AgentModel::Asked | AgentModel::Chosen, _) => {}
     }
     apply_started_mode(choosing, mode, asked, |mode| {
         turns.set_permission_mode(mode)
@@ -86,9 +88,45 @@ pub(in super::super) fn set_up_started_agent_session(
         })
 }
 
+/// Refuses `asked`, the model a client named for a new session on `engine`,
+/// where [`Change::Model`] would be refused once an agent of another runtime
+/// ran it: a model of another runtime, or a runtime whose sessions switch no
+/// model. Like that change, it leaves a model the runtime does not list to
+/// the agent, and ignores `auth`, as the runtime signs in itself. Rho's loop
+/// checks its own as it resolves them. The refusal says what to send
+/// instead, since an agent's `sessions` call may have named the model.
+pub(in super::super) fn check_agent_model(
+    engine: AgentRuntime,
+    asked: &wire::SetupModel,
+) -> Result<(), RpcError> {
+    let Some(own) = engine.model_provider() else {
+        return Ok(());
+    };
+    let wire::ModelRef { provider, model } = &asked.model;
+    let refused = |why: String| {
+        invalid(format!(
+            "could not open the session on the model {provider}/{model}: {why}"
+        ))
+    };
+    if runtimes::model_runtime(&asked.model) != engine {
+        let runtime = engine.display_name();
+        return Err(refused(format!(
+            "it is not a model of {runtime}, which runs this session; leave `model` out for {runtime}'s default, or name one of its own as `{own}/<model>`"
+        )));
+    }
+    match capabilities::unavailable(engine.into(), wire::SessionCapability::SwitchModel) {
+        Some(why) => Err(refused(format!("{why}; leave `model` out"))),
+        None => Ok(()),
+    }
+}
+
 /// What model a new session on another runtime than rho's opens on.
 #[derive(Clone, Copy, Debug)]
 pub(in super::super) enum AgentModel<'a> {
+    /// The one its client named in [`wire::SessionSetup::model`], which
+    /// `new.rs` sets with what else the client asked for, in place of its
+    /// starter's or a chosen one.
+    Asked,
     /// The one its starter runs on, with its effort, in place of a chosen
     /// one.
     Starters(&'a ClaudeModel),
