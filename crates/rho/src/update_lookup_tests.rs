@@ -139,7 +139,8 @@ async fn offers_only_a_complete_rho_release() {
 #[test]
 fn tells_the_limit_from_other_answers() {
     const NOW: i64 = 1_000;
-    let cases: [(u16, &[(&'static str, &str)], LookupError); 6] = [
+    type Headers = &'static [(&'static str, &'static str)];
+    let cases: [(u16, Headers, LookupError); 6] = [
         (
             403,
             &[
