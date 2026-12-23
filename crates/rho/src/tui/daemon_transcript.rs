@@ -248,6 +248,7 @@ impl App {
                     }
                     self.show_daemon_jobs(jobs);
                 }
+                DaemonView::Calls(calls) => self.show_session_calls(calls),
                 DaemonView::PullRequests(set) => self.show_daemon_pull_requests(*set),
                 DaemonView::Processes { asked, result } => {
                     self.show_daemon_processes(asked, result);

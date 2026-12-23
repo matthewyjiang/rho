@@ -8,12 +8,15 @@
 //! notify once at the end instead of after every turn. A session at rest is
 //! held the same way until the person looks at it
 //! ([`TerminalNotifier::take_seen`]).
+//!
+//! These say only what happens in the open session, for a daemon that does
+//! not say which sessions call the person; `session_calls.rs` has the rest.
 
 use std::io::{self, Write};
 
 use crossterm::event::Event;
 
-use super::UserWait;
+use super::{session_states::Call, UserWait};
 
 /// How the host terminal is asked to get the user's attention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +75,15 @@ pub(super) enum Notification {
 }
 
 impl Notification {
+    /// What to say of a session's `call`.
+    pub(super) const fn of(call: Call) -> Self {
+        match call {
+            Call::NeedsYou { wait, .. } => Self::Wait(wait),
+            Call::Failed { .. } => Self::TurnFailed,
+            Call::Done { .. } => Self::TurnFinished,
+        }
+    }
+
     const fn message(self) -> &'static str {
         match self {
             Self::TurnFinished => "turn finished",
@@ -91,6 +103,8 @@ pub(super) struct TerminalNotifier {
     /// launched Rho, so start focused; terminals without focus reporting
     /// never notify, and count as watched.
     focused: bool,
+    /// Whether the terminal ever said where the focus is.
+    reports_focus: bool,
     /// How the last turn ended, if the event loop has not waited for input
     /// since.
     ended_turn: Option<Notification>,
@@ -103,6 +117,7 @@ impl TerminalNotifier {
         Self {
             channel,
             focused: true,
+            reports_focus: false,
             ended_turn: None,
             unseen: false,
         }
@@ -112,10 +127,20 @@ impl TerminalNotifier {
     /// exclusive screen consumes it.
     pub(super) fn observe_focus(&mut self, event: &Event) {
         match event {
-            Event::FocusGained => self.focused = true,
-            Event::FocusLost => self.focused = false,
+            Event::FocusGained | Event::FocusLost => {
+                self.focused = *event == Event::FocusGained;
+                self.reports_focus = true;
+            }
             Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Resize(..) => {}
         }
+    }
+
+    pub(super) fn focused(&self) -> bool {
+        self.focused
+    }
+
+    pub(super) fn reports_focus(&self) -> bool {
+        self.reports_focus
     }
 
     /// Holds what to say of the turn that just ended, in place of any turn
