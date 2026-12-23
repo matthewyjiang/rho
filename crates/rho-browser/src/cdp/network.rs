@@ -19,6 +19,15 @@ impl Command for Enable {
     type Response = Empty;
 }
 
+/// `Network.disable`: stop, and let go of every body.
+#[derive(Debug, Clone, Serialize)]
+pub struct Disable {}
+
+impl Command for Disable {
+    const METHOD: &'static str = "Network.disable";
+    type Response = Empty;
+}
+
 /// `Network.getResponseBody`: refused once the browser has let go of the
 /// body, as when its page navigated.
 #[derive(Debug, Clone, Serialize)]

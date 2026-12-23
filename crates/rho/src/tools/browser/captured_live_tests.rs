@@ -36,13 +36,30 @@ const CHATTY: &str = r#"<title>chatty</title><script>
 for (let i = 0; i < 20000; i++) console.log('line ' + i);
 </script><img src="/late.png" onload="document.title = 'late'" onerror="document.title = 'late'">"#;
 
+/// Holds a request open while it makes enough others for capture to restart
+/// at the latest, eight at a time, and another one from shortly before that.
+const BUSY: &str = r#"<title>busy</title><script>
+fetch('/held');
+let left = COUNT;
+async function poll() {
+  while (left-- > 0) {
+    if (left === 100) fetch('/late').then(late => late.text()).then(text => { document.title = text });
+    await (await fetch('/ok')).text();
+  }
+}
+for (let i = 0; i < 8; i++) poll();
+</script>"#;
+
 /// Serves the pages above, `/opener`, whose script opens [`BROKEN`], and a
 /// 500 with a JSON body for the API.
 async fn serve() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let busy: &str = Box::leak(BUSY.replace("COUNT", &RESTART_AT_LATEST.to_string()).into());
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
+            let release = std::sync::Arc::clone(&release);
             tokio::spawn(async move {
                 let mut request = vec![0; 8192];
                 let read = stream.read(&mut request).await.unwrap_or(0);
@@ -50,6 +67,16 @@ async fn serve() -> String {
                 let path = request.split_whitespace().nth(1).unwrap_or_default();
                 let (status, kind, body) = match path {
                     "/broken" => ("200 OK", "text/html", BROKEN),
+                    "/busy" => ("200 OK", "text/html", busy),
+                    "/ok" => ("200 OK", "text/plain", "ok"),
+                    "/held" | "/late" => {
+                        release.notified().await;
+                        ("200 OK", "text/plain", "let go")
+                    }
+                    "/release" => {
+                        release.notify_waiters();
+                        ("200 OK", "text/plain", "ok")
+                    }
                     "/half" => ("200 OK", "text/html; charset=utf-8", HALF),
                     "/chatty" => ("200 OK", "text/html", CHATTY),
                     "/opener" => (
@@ -252,4 +279,58 @@ async fn each_load_shows_its_own_errors_even_with_half_a_character() {
         .expect("each load should show its exception");
         assert_eq!(read.matches("logged \u{fffd}").count(), loads, "{read}");
     }
+}
+
+// Covers: a request under way as capture restarts shown as merely pending,
+// or never ending; and a body the restart lost given as a browser error.
+// Owner: browser capture, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_request_that_spans_a_restart_says_so_and_still_ends() {
+    let started = started().await;
+    let mut held = started.session.hold().await.unwrap();
+    let context = std::sync::Arc::clone(&held.context);
+    held.tabs.open(&context).await.unwrap();
+    let capture = &held.tabs.capture_of(None).await.unwrap();
+    let open = held.tabs.get(None).unwrap();
+    open.load(&format!("{}/busy", started.site)).await.unwrap();
+    let within = std::time::Duration::from_secs(60);
+    tokio::time::timeout(within, async {
+        while capture.network(0).restarts == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("so many requests should restart capture");
+    let requests = capture.network(0).requests;
+    // The last to end before it: the page's newer requests push out the oldest.
+    let ended = requests
+        .iter()
+        .rfind(|request| request.restarted == Restarted::Since);
+    let query = NetworkQuery::One(ended.unwrap().id);
+    let read = network(open, capture, &query, LIMIT).await.unwrap().text;
+    assert!(read.contains("Response body: gone"), "{read}");
+    let late = requests
+        .iter()
+        .find(|request| request.url.ends_with("/late"));
+    let late = NetworkQuery::One(late.unwrap().id);
+    let read = network(open, capture, &late, LIMIT).await.unwrap().text;
+    assert!(read.contains("pending, no end seen"), "{read}");
+
+    open.evaluate("fetch('/release').then(() => 0)")
+        .await
+        .unwrap();
+    let read = tokio::time::timeout(within, async {
+        loop {
+            let read = network(open, capture, &late, LIMIT).await.unwrap().text;
+            if !read.contains("no end seen") {
+                return read;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the request should end");
+    assert!(read.contains("200 OK"), "{read}");
+    assert!(read.contains("Response body: gone"), "{read}");
 }

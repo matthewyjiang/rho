@@ -17,7 +17,8 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many bytes one message, URL, header or WebSocket message may take; a
-/// longer one is redacted, then cut.
+/// longer one is redacted, then cut. Chosen, not measured: no one of them can
+/// take more than a sixteenth of what a tab keeps of its console.
 pub const TEXT_BYTES: usize = 16 * 1024;
 
 /// As [`TEXT_BYTES`], for the URL of a frame or worker, which each of its
@@ -105,6 +106,11 @@ impl Store {
 
     pub(super) fn lagged(&mut self) {
         self.lost.lagged += 1;
+    }
+
+    /// `Network` restarted in `session`.
+    pub(super) fn restarted(&mut self, session: &PageSession) {
+        self.requests.restarted(session);
     }
 
     /// Takes in `event` from `session`, whose page script's reports start

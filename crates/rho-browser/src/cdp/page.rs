@@ -295,8 +295,6 @@ impl EventKind for FrameNavigated {
 #[serde(rename_all = "camelCase")]
 pub struct AddScriptToEvaluateOnNewDocument {
     pub source: String,
-    /// Run it in the documents already there, too.
-    pub run_immediately: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

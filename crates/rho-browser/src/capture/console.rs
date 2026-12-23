@@ -6,7 +6,9 @@ use crate::cdp::log;
 use serde::Deserialize;
 use std::collections::VecDeque;
 
-/// How many bytes of console entries a tab keeps; the oldest go first.
+/// How many bytes of console entries a tab keeps; the oldest go first. It held
+/// the last 1,390 lines of a page that logged 200 short ones a second, about
+/// five times the bytes one read shows.
 pub const CONSOLE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

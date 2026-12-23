@@ -12,7 +12,10 @@ use crate::{Event, PageSession};
 use std::collections::{HashMap, VecDeque};
 
 /// How many bytes of requests, with their headers and WebSocket messages, a
-/// tab keeps; the oldest go first.
+/// tab keeps; the oldest go first. It held the last 287 requests of a page
+/// that fetched one small file over and over. With the console's bytes, it
+/// cost rho 2.4 MB for a tab that logged and fetched for 4.5 minutes, reached
+/// after two.
 pub const NETWORK_BYTES: usize = 512 * 1024;
 
 /// How many bytes of headers wait for the request they are for, which the
@@ -43,6 +46,19 @@ pub struct Frame {
     pub bytes: usize,
 }
 
+/// Whether capture restarted since a request began, as
+/// [`RESTART_AFTER`](super::RESTART_AFTER) says. The browser has let go of
+/// its bodies then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restarted {
+    No,
+    /// After it had ended.
+    Since,
+    /// While it was under way, so that something about it, such as its end,
+    /// may have gone unseen.
+    Meanwhile,
+}
+
 /// One request. A redirect's hops are a request each.
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -68,6 +84,7 @@ pub struct Request {
     pub took: Option<f64>,
     /// Whether this hop redirected, so that its body is gone.
     pub redirected: bool,
+    pub restarted: Restarted,
     pub frames: VecDeque<Frame>,
     pub frames_dropped: u64,
     frame_bytes: usize,
@@ -127,6 +144,7 @@ impl Request {
             started: 0.0,
             took: None,
             redirected: false,
+            restarted: Restarted::No,
             frames: VecDeque::new(),
             frames_dropped: 0,
             frame_bytes: 0,
@@ -158,6 +176,9 @@ pub struct Network {
     /// As for [`Console`], for [`NETWORK_BYTES`].
     pub dropped: u64,
     pub lost: Lost,
+    /// How many times capture restarted. A request that began just then may
+    /// be missing.
+    pub restarts: u64,
     pub next: u64,
 }
 
@@ -229,6 +250,7 @@ pub(super) struct Requests {
     dropped: u64,
     /// Counts changes, so one number says where a read got to.
     changes: u64,
+    restarts: u64,
     hops: HashMap<String, Hops>,
     early: VecDeque<Early>,
     early_bytes: usize,
@@ -253,6 +275,20 @@ impl Requests {
         }
     }
 
+    pub(super) fn restarted(&mut self, session: &PageSession) {
+        self.restarts += 1;
+        for request in &mut self.kept {
+            if request.session.session_id() != session.session_id() {
+                continue;
+            }
+            if request.took.is_none() {
+                request.restarted = Restarted::Meanwhile;
+            } else if request.restarted == Restarted::No {
+                request.restarted = Restarted::Since;
+            }
+        }
+    }
+
     pub(super) fn documents(&self) -> impl Iterator<Item = u64> + '_ {
         self.kept.iter().map(|request| request.document)
     }
@@ -270,6 +306,7 @@ impl Requests {
             documents,
             dropped: self.dropped,
             lost,
+            restarts: self.restarts,
             next: self.changes,
         }
     }

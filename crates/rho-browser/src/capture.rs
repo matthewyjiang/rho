@@ -26,18 +26,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 
+use console::Report;
 pub use console::{Console, Entry, Level, Place, Source, CONSOLE_BYTES};
-pub use requests::{Failure, Frame, Network, Request, RequestId, NETWORK_BYTES, SOCKET_BYTES};
+pub use requests::{
+    Failure, Frame, Network, Request, RequestId, Restarted, NETWORK_BYTES, SOCKET_BYTES,
+};
+use restart::Restarts;
+pub use restart::{RESTART_AFTER, RESTART_AT_LATEST};
 use store::Store;
 pub use store::{redacted_for, whole_words, Document, Lost, Origin, Redacted, TEXT_BYTES};
 
 mod console;
 mod requests;
+mod restart;
 mod store;
 
 /// How many bytes of response bodies the browser keeps for a tab's
 /// documents, in all and for one response, for [`TabCapture::response_body`].
+/// After 2,000 answers of 2 KB, which fill it, a tab's renderer held 8 MB more
+/// than with no buffer (chrome-headless-shell 158, one run).
 const BODIES_BYTES: u64 = 4 * 1024 * 1024;
 const BODY_BYTES: u64 = 1024 * 1024;
 
@@ -176,15 +185,10 @@ impl Capture {
         // `Page` domain and refuses its commands.
         let script = AddScriptToEvaluateOnNewDocument {
             source: PAGE_SCRIPT.replace("MARKER", &marker),
-            run_immediately: true,
-        };
-        let network = network::Enable {
-            max_total_buffer_size: BODIES_BYTES,
-            max_resource_buffer_size: BODY_BYTES,
         };
         let _ = tokio::join!(
             session.call(&page::Enable {}),
-            session.call(&network),
+            session.call(&NETWORK),
             session.call(&crate::cdp::log::Enable {}),
             session.call(&EnableConsole {}),
             session.call(&script),
@@ -197,24 +201,36 @@ impl Capture {
                 tabs.insert(target.clone(), tab.clone());
             });
         }
-        let mut last_report = None;
+        let mut listener = Listener {
+            capture: self.clone(),
+            session: session.clone(),
+            tab: tab.clone(),
+            origin: origin.clone(),
+            marker,
+            last_report: None,
+            restarts: Restarts::default(),
+        };
+        let mut restarting = JoinSet::new();
         loop {
-            match events.recv().await {
-                Ok(event) => {
-                    if let Some(Ok(dialog)) = event.parse::<JavascriptDialogOpening>() {
-                        self.answer_dialog(&session, dialog.kind == DialogKind::Beforeunload);
-                        continue;
+            tokio::select! {
+                event = events.recv() => match event {
+                    Ok(event) => listener.take(&event),
+                    Err(StreamEnd::Lagged) => {
+                        events = session.events();
+                        listener.lagged();
                     }
-                    let store = &mut tab.lock().store;
-                    store.event(&event, &session, &origin, &marker, &mut last_report);
+                    Err(StreamEnd::Closed) => break,
+                },
+                Some(restarted) = restarting.join_next() => {
+                    // What came before the answer is queued by now.
+                    while let Ok(Some(event)) = events.queued() {
+                        listener.take(&event);
+                    }
+                    listener.restarted(restarted.unwrap_or(Ok(())));
                 }
-                Err(StreamEnd::Lagged) => {
-                    events = session.events();
-                    tab.lock().store.lagged();
-                    // A dialog may be among what was lost.
-                    self.answer_dialog(&session, /*accept*/ false);
-                }
-                Err(StreamEnd::Closed) => break,
+            }
+            if restarting.is_empty() && listener.restarts.is_due() {
+                restarting.spawn(restart_network(session.clone()));
             }
         }
         let mut held = tab.lock();
@@ -228,6 +244,64 @@ impl Capture {
                 tabs.remove(&target);
             });
         }
+    }
+}
+
+/// `Network`, as capture turns it on.
+const NETWORK: network::Enable = network::Enable {
+    max_total_buffer_size: BODIES_BYTES,
+    max_resource_buffer_size: BODY_BYTES,
+};
+
+/// Turns `Network` off and on again. Both commands go out at once, to leave
+/// as little as can be between them.
+async fn restart_network(session: PageSession) -> Result<(), CdpError> {
+    let (disabled, enabled) =
+        tokio::join!(session.call(&network::Disable {}), session.call(&NETWORK));
+    disabled.and(enabled).map(drop)
+}
+
+/// Stores what one session of a tab says.
+struct Listener {
+    capture: Capture,
+    session: PageSession,
+    tab: TabCapture,
+    origin: Origin,
+    marker: String,
+    last_report: Option<Report>,
+    restarts: Restarts,
+}
+
+impl Listener {
+    fn take(&mut self, event: &Event) {
+        if let Some(Ok(dialog)) = event.parse::<JavascriptDialogOpening>() {
+            let accept = dialog.kind == DialogKind::Beforeunload;
+            self.capture.answer_dialog(&self.session, accept);
+            return;
+        }
+        self.restarts.event(event);
+        self.tab.lock().store.event(
+            event,
+            &self.session,
+            &self.origin,
+            &self.marker,
+            &mut self.last_report,
+        );
+    }
+
+    fn lagged(&mut self) {
+        self.restarts.lagged();
+        self.tab.lock().store.lagged();
+        // A dialog may be among what was lost.
+        self.capture.answer_dialog(&self.session, /*accept*/ false);
+    }
+
+    fn restarted(&mut self, result: Result<(), CdpError>) {
+        self.restarts.restarted();
+        if let Err(error) = result {
+            tracing::warn!(%error, "could not restart a tab's network capture");
+        }
+        self.tab.lock().store.restarted(&self.session);
     }
 }
 

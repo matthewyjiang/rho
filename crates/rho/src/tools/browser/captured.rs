@@ -7,8 +7,8 @@ use super::tabs::{answer, execution, OpenTab};
 use super::text::{self, one_line};
 use rho_browser::capture::{
     redacted_for, whole_words, Console, Document, Entry, Frame, Level, Lost, Network, Origin,
-    Place, Request, RequestId, Source, Stacks, TabCapture, CONSOLE_BYTES, NETWORK_BYTES,
-    REPLAY_LIMIT, SOCKET_BYTES, TEXT_BYTES,
+    Place, Request, RequestId, Restarted, Source, Stacks, TabCapture, CONSOLE_BYTES, NETWORK_BYTES,
+    REPLAY_LIMIT, RESTART_AFTER, RESTART_AT_LATEST, SOCKET_BYTES, TEXT_BYTES,
 };
 use rho_sdk::tool::ToolError;
 
@@ -114,6 +114,8 @@ struct Listed<'a> {
     /// The bytes a tab keeps.
     kept: usize,
     lost: Lost,
+    /// How many times capture restarted, which can lose requests.
+    restarts: u64,
     /// Where the next read goes on when this one shows everything.
     next: u64,
 }
@@ -183,6 +185,13 @@ fn list(items: impl Iterator<Item = Item>, listed: &Listed, limit: usize) -> Str
             listed.lost.unreadable
         ));
     }
+    if listed.restarts > 0 {
+        text.push_str(&format!(
+            "[Capture restarted {} times: {}. A request made at that very moment may be missing, and the bodies from before are gone.]\n",
+            listed.restarts,
+            why_restarted()
+        ));
+    }
     if hidden > 0 {
         text.push_str(&format!(
             "[{hidden} more {what} do not match the filters.]\n"
@@ -226,6 +235,7 @@ fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> Stri
         dropped: console.dropped,
         kept: CONSOLE_BYTES,
         lost: console.lost,
+        restarts: 0,
         next: console.next,
     };
     list(items, &listed, limit)
@@ -250,6 +260,7 @@ fn network_text(network: &Network, filter: &NetworkFilter, limit: usize) -> Stri
         dropped: network.dropped,
         kept: NETWORK_BYTES,
         lost: network.lost,
+        restarts: network.restarts,
         next: network.next,
     };
     list(items, &listed, limit)
@@ -430,11 +441,21 @@ fn outcome(request: &Request) -> String {
             .map_or_else(String::new, |why| format!(" ({})", shown(why, 100)));
         format!("failed: {}{blocked}", shown(&failure.error, 200))
     });
-    match (status, failure) {
+    let outcome = match (status, failure) {
         (Some(status), Some(failure)) => format!("{status}, {failure}"),
         (Some(only), None) | (None, Some(only)) => only,
         (None, None) => "pending".to_owned(),
+    };
+    if request.took.is_none() && request.restarted == Restarted::Meanwhile {
+        format!("{outcome}, no end seen (capture restarted meanwhile)")
+    } else {
+        outcome
     }
+}
+
+/// When capture restarts, for a reply that shows what that lost.
+fn why_restarted() -> String {
+    format!("the browser keeps memory for every request, so rho restarts capture after {RESTART_AFTER} requests in a tab, or after {RESTART_AT_LATEST} if one is always under way")
 }
 
 /// Everything about `request`: its headers and bodies, or its messages.
@@ -452,6 +473,9 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
             .map_or_else(String::new, |took| format!(", took {took:.0} ms")),
         origin(&request.origin),
     );
+    if request.restarted == Restarted::Meanwhile {
+        text.push_str("[Capture restarted while this request was under way. What happened at that very moment may be missing: headers, a message or its end. After a redirect, headers may stand on the hop before theirs.]\n");
+    }
     headers(&mut text, "Request headers", &request.request_headers);
     let is_socket = request.kind == "WebSocket";
     if request.has_body {
@@ -459,7 +483,7 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
         let body = body.map(|body| (body.post_data, body.base64_encoded));
         // Leaves the response at least half of what is left.
         let room = limit.saturating_sub(text.len()) / 2;
-        push_body(&mut text, "Request body", body, "", room);
+        push_body(&mut text, "Request body", body, "", request.restarted, room);
     }
     headers(&mut text, "Response headers", &request.response_headers);
     let room = limit.saturating_sub(text.len());
@@ -471,9 +495,17 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
         let body = answer(capture.response_body(request)).await;
         let body = body.map(|body| (body.body, body.base64_encoded));
         let has_ended = request.took.is_some();
-        if has_ended || body.as_ref().is_ok_and(|(body, _)| !body.is_empty()) {
-            push_body(&mut text, "Response body", body, &request.mime_type, room);
-            if !has_ended {
+        let is_gone = body.is_err() && request.restarted != Restarted::No;
+        if has_ended || is_gone || body.as_ref().is_ok_and(|(body, _)| !body.is_empty()) {
+            push_body(
+                &mut text,
+                "Response body",
+                body,
+                &request.mime_type,
+                request.restarted,
+                room,
+            );
+            if !has_ended && !is_gone {
                 text.push_str("[The response had not ended, as far as rho saw.]\n");
             }
         } else {
@@ -514,6 +546,7 @@ fn push_body(
     title: &str,
     body: Result<(String, bool), String>,
     mime_type: &str,
+    restarted: Restarted,
     room: usize,
 ) {
     let body = match body {
@@ -527,6 +560,13 @@ fn push_body(
             };
             text.push_str(&format!(
                 "{title}: binary, {kind}{bytes} bytes, not shown.\n"
+            ));
+            return;
+        }
+        Err(_) if restarted != Restarted::No => {
+            text.push_str(&format!(
+                "{title}: gone, as capture restarted after this request began: {}. Load the page again and read the request sooner.\n",
+                why_restarted()
             ));
             return;
         }

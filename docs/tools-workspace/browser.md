@@ -113,6 +113,13 @@ rho keeps the latest 256 KiB of a tab's console and 512 KiB of its requests,
 with at most 16 KiB for one message, URL or header. Every read says how many
 entries were dropped, what was cut, and by which limit.
 
+While rho records requests, the browser keeps some memory for each one. So that
+a page left open does not grow without limit, rho restarts the recording after
+2,000 requests in a tab, once none is under way, and after 4,000 in any case.
+The page does not notice. Bodies from before a restart are gone, and a request
+made at that very moment may be missing; the reply says so. A request that was
+under way shows `no end seen` until rho sees it end.
+
 ### Hidden credentials
 
 Both tools hide credentials and show `[redacted: 16 to 63 characters]` instead:

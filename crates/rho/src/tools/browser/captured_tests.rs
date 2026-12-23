@@ -18,6 +18,7 @@ fn reading_on_gets_past_entries_of_any_length() {
         dropped: 0,
         kept: 0,
         lost: Lost::default(),
+        restarts: 0,
         next: 5,
     };
     let limit = NOTES_BYTES + 200;
