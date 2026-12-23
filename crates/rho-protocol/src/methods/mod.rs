@@ -98,6 +98,8 @@
 //! | [`SESSION_DELETE`] | [`SessionDeleteParams`] | [`SessionDeleteResponse`] |
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
+//! | [`WORKTREE_LIST`] | [`WorktreeListParams`] | [`WorktreeListResponse`] |
+//! | [`WORKTREE_DELETE`] | [`WorktreeDeleteParams`] | [`WorktreeDeleteResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -799,6 +801,8 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
+        WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
+        WorktreeDelete = WORKTREE_DELETE: WorktreeDeleteParams => WorktreeDeleteResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,

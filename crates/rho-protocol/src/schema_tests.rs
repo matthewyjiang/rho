@@ -602,6 +602,30 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), VouchedLinkOutcome::Unknown),
         ),
         (
+            "WorktreeContents",
+            reads_as(unseen_kind(), WorktreeContents::Unknown),
+        ),
+        (
+            "WorktreeDeleteOutcome",
+            reads_as(unseen_kind(), WorktreeDeleteOutcome::Unknown),
+        ),
+        (
+            "WorktreeDeletion",
+            reads_as(unseen_kind(), WorktreeDeletion::Unknown),
+        ),
+        (
+            "WorktreeHead",
+            reads_as(unseen_kind(), WorktreeHead::Unknown),
+        ),
+        (
+            "WorktreeLoss",
+            reads_as(unseen_kind(), WorktreeLoss::Unknown),
+        ),
+        (
+            "WorktreeRefusal",
+            reads_as(unseen_kind(), WorktreeRefusal::Unknown),
+        ),
+        (
             "WorktreeVerdict",
             reads_as(unseen_kind(), WorktreeVerdict::Unknown),
         ),

@@ -311,6 +311,10 @@ const NEEDS_ANSWER: &[&str] = &[
     SYNC_EXPORT,
     // Reveals activity across the entire home, not just the caller's sessions.
     USAGE_HISTORY_READ,
+    // A delete takes uncommitted work with it, after a person saw what it
+    // loses; the list is what they see, and hands out what a delete needs.
+    WORKTREE_DELETE,
+    WORKTREE_LIST,
 ];
 
 /// The methods a linked machine's connection may call, in name order: session

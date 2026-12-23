@@ -4912,6 +4912,11 @@
           "type": "string"
         },
         {
+          "const": "worktree_delete",
+          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -28415,6 +28420,471 @@
       ],
       "type": "object"
     },
+    "WorktreeContents": {
+      "anyOf": [
+        {
+          "description": "A git worktree.",
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/WorktreeHead"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "origin": {
+              "description": "The directory it was added from, as [`SessionWorktree::origin`]\nsays; for one no session owns, the repository's main checkout.",
+              "type": "string"
+            },
+            "stale": {
+              "description": "Whether it is stale, as [`super::JobSummary::worktree_stale`]\nsays.",
+              "type": "boolean"
+            },
+            "verdict": {
+              "$ref": "#/$defs/WorktreeVerdict",
+              "description": "What a [`WORKTREE_PRUNE`] dry run says of it."
+            }
+          },
+          "required": [
+            "kind",
+            "origin",
+            "head",
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Files left where a worktree was: no longer a git worktree.",
+          "properties": {
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`WorktreeFolder`] is."
+    },
+    "WorktreeDeleteOutcome": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "deleted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing is there: it was deleted already.",
+          "properties": {
+            "kind": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not deleted: it is no longer as the person saw it. A client shows\n`now` and asks again.",
+          "properties": {
+            "kind": {
+              "const": "changed",
+              "type": "string"
+            },
+            "now": {
+              "$ref": "#/$defs/WorktreeFolder"
+            }
+          },
+          "required": [
+            "kind",
+            "now"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not deleted.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Deleting it failed, saying `error`. The folder is still there, unless\n`error` says otherwise.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How deleting one folder went."
+    },
+    "WorktreeDeleteParams": {
+      "description": "Params of [`WORKTREE_DELETE`].",
+      "properties": {
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/WorktreeToDelete"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "worktrees"
+      ],
+      "type": "object"
+    },
+    "WorktreeDeleteResponse": {
+      "description": "Result of [`WORKTREE_DELETE`].",
+      "properties": {
+        "results": {
+          "description": "One for each folder asked for, in the order asked.",
+          "items": {
+            "$ref": "#/$defs/WorktreeDeleteResult"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "type": "object"
+    },
+    "WorktreeDeleteResult": {
+      "description": "What [`WORKTREE_DELETE`] did with one folder.",
+      "properties": {
+        "name": {
+          "description": "The [`WorktreeToDelete::name`] asked for.",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/WorktreeDeleteOutcome"
+        }
+      },
+      "required": [
+        "name",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "WorktreeDeletion": {
+      "anyOf": [
+        {
+          "description": "It can, losing `loss`.",
+          "properties": {
+            "kind": {
+              "const": "allowed",
+              "type": "string"
+            },
+            "loss": {
+              "$ref": "#/$defs/WorktreeLoss"
+            },
+            "seen": {
+              "description": "Stands for exactly what the list found in the folder. Opaque: a\nclient sends it back as [`WorktreeToDelete::seen`].",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "loss",
+            "seen"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It can't.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a [`WorktreeFolder`] can be deleted now."
+    },
+    "WorktreeFolder": {
+      "description": "One folder directly in the daemon's worktree directory.",
+      "properties": {
+        "bytes": {
+          "description": "The bytes of the files in it, each file linked more than once counted\nonce: about what deleting it frees. Only a list asked to\n[`WorktreeListParams::measure`] measures.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "contents": {
+          "$ref": "#/$defs/WorktreeContents"
+        },
+        "deletion": {
+          "$ref": "#/$defs/WorktreeDeletion",
+          "description": "What deleting it loses, or why it can't be deleted."
+        },
+        "name": {
+          "description": "Its name in the worktree directory, which names it to\n[`WORKTREE_DELETE`].",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its whole path, for showing.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the worktree was added for; absent for one no daemon\nsession owns."
+        },
+        "used_at": {
+          "description": "When it was last used, in Unix seconds: when a job in it last\nchanged or its checkout last moved, whichever is later. Absent when\nthe daemon can't tell.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "contents",
+        "deletion"
+      ],
+      "type": "object"
+    },
+    "WorktreeHead": {
+      "anyOf": [
+        {
+          "description": "A branch, which a delete keeps with its commits.",
+          "properties": {
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A commit on no branch.",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "detached",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a worktree has checked out."
+    },
+    "WorktreeListParams": {
+      "description": "Params of [`WORKTREE_LIST`].",
+      "properties": {
+        "measure": {
+          "description": "Also measure the space each folder takes ([`WorktreeFolder::bytes`]),\nwhich walks every file in it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "WorktreeListResponse": {
+      "description": "Result of [`WORKTREE_LIST`].",
+      "properties": {
+        "folders": {
+          "description": "Every folder directly in the daemon's worktree directory, by name.",
+          "items": {
+            "$ref": "#/$defs/WorktreeFolder"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders"
+      ],
+      "type": "object"
+    },
+    "WorktreeLoss": {
+      "anyOf": [
+        {
+          "properties": {
+            "changed": {
+              "description": "Tracked files with uncommitted changes, deleted and renamed ones\nincluded.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "description": "Commits on no other branch, tag or remote branch. They stay on a\n[`WorktreeHead::Branch`], and are lost with a\n[`WorktreeHead::Detached`].",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "untracked": {
+              "description": "Files git doesn't track and doesn't ignore.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "changed",
+            "untracked",
+            "commits"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every file in it.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What deleting a [`WorktreeFolder`] loses, besides the files git ignores."
+    },
     "WorktreePruneParams": {
       "description": "Params of [`WORKTREE_PRUNE`].",
       "properties": {
@@ -28444,6 +28914,111 @@
         "worktrees"
       ],
       "type": "object"
+    },
+    "WorktreeRefusal": {
+      "anyOf": [
+        {
+          "description": "A session in it is loaded, running, or still opening.",
+          "properties": {
+            "kind": {
+              "const": "in_use",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A process works in it.",
+          "properties": {
+            "kind": {
+              "const": "occupied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`git worktree lock` locked it.",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It holds another git repository, or a submodule's, whose commits\nwould go too.",
+          "properties": {
+            "kind": {
+              "const": "holds_repository",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where, relative to the folder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The name isn't a plain folder directly in the worktree directory: it\nis a path, `..`, a symlink, or a file.",
+          "properties": {
+            "kind": {
+              "const": "not_ours",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Git or rho couldn't read it, so rho can't say what would be lost.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a [`WorktreeFolder`] can't be deleted."
     },
     "WorktreeReport": {
       "description": "One worktree, and what [`WORKTREE_PRUNE`] did with it.",
@@ -28486,6 +29061,24 @@
       "required": [
         "worktree",
         "verdict"
+      ],
+      "type": "object"
+    },
+    "WorktreeToDelete": {
+      "description": "One folder a person confirmed deleting.",
+      "properties": {
+        "name": {
+          "description": "Its [`WorktreeFolder::name`], never a path.",
+          "type": "string"
+        },
+        "seen": {
+          "description": "The [`WorktreeDeletion::Allowed`] `seen` the person was shown the\nloss of.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "seen"
       ],
       "type": "object"
     },
@@ -30449,6 +31042,22 @@
       },
       "result": {
         "$ref": "#/$defs/UsageHistoryReadResponse"
+      }
+    },
+    "rho/worktree/delete": {
+      "params": {
+        "$ref": "#/$defs/WorktreeDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WorktreeDeleteResponse"
+      }
+    },
+    "rho/worktree/list": {
+      "params": {
+        "$ref": "#/$defs/WorktreeListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WorktreeListResponse"
       }
     },
     "rho/worktree/prune": {

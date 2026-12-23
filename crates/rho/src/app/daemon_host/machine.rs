@@ -21,7 +21,8 @@ use rho_protocol::{
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
     HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
     RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, WorktreeDeleteParams,
+    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -262,6 +263,23 @@ impl Machine {
     }
 }
 
+impl rho_protocol::WorktreeService for Machine {
+    async fn list(&self, params: WorktreeListParams) -> Result<WorktreeListResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let folders = sessions.list_worktree_folders(params.measure).await?;
+        Ok(WorktreeListResponse::new(folders))
+    }
+
+    async fn delete(
+        &self,
+        params: WorktreeDeleteParams,
+    ) -> Result<WorktreeDeleteResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let results = sessions.delete_worktree_folders(params.worktrees).await?;
+        Ok(WorktreeDeleteResponse::new(results))
+    }
+}
+
 impl HostService for Machine {
     async fn guest_create(
         &self,
@@ -471,6 +489,10 @@ impl HostService for Machine {
     /// Answered from what this machine's `rho mcp serve` records.
     fn mcp_status(&self) -> &impl rho_protocol::McpStatusService {
         &super::mcp_status::McpStatus
+    }
+
+    fn worktrees(&self) -> &impl rho_protocol::WorktreeService {
+        self
     }
 }
 

@@ -165,7 +165,8 @@ impl AgentTool {
                     worktree: added.worktree.clone(),
                     cwd: added.cwd,
                 };
-                (workspace, Some((added.worktree, added.started)))
+                let worktree = (added.worktree, added.started, added.opening);
+                (workspace, Some(worktree))
             }
         };
         let spawn = self.manager.spawn(binding, &args.prompt, &cwd, workspace);
@@ -191,11 +192,13 @@ impl AgentTool {
             .status(&run_id)
             .expect("newly registered delegated run");
         // A subagent's worktree is one no daemon session owns.
-        let worktree = worktree.as_ref().map(|(worktree, from)| StartedWorktree {
-            worktree,
-            from,
-            removal: crate::worktree::Removal::Unowned,
-        });
+        let worktree = worktree
+            .as_ref()
+            .map(|(worktree, from, _opening)| StartedWorktree {
+                worktree,
+                from,
+                removal: crate::worktree::Removal::Unowned,
+            });
         rho_tools::Rendered::new(
             format_background_start(&run_id, &definition_id, worktree),
             AgentRunView::started_with_identity(&snapshot),

@@ -442,8 +442,8 @@ impl Sessions {
         };
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
-        let (workspace, worktree) = match worktree {
-            false => (workspace, None),
+        let (workspace, worktree, opening_worktree) = match worktree {
+            false => (workspace, None, None),
             true => {
                 if engine != AgentRuntime::Rho {
                     let agent = agent.as_deref();
@@ -460,9 +460,9 @@ impl Sessions {
                     .await?;
                 }
                 let start = crate::worktree::Start::of(&global);
-                let (workspace, added) =
-                    worktree::add_for_session(&self.worktrees, &workspace, start).await?;
-                (workspace, Some(added))
+                let (workspace, added, opening) =
+                    worktree::add_for_session(&self.worktrees.root, &workspace, start).await?;
+                (workspace, Some(added), Some(opening))
             }
         };
         // The model its starter runs on, for an agent that opens on it.
@@ -609,7 +609,7 @@ impl Sessions {
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
         // The session's job names its workspace now.
-        drop(opening_in);
+        drop((opening_in, opening_worktree));
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),

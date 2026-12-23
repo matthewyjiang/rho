@@ -19,6 +19,7 @@ use crate::{
     server_mesh::MeshCall,
     server_skills::SkillsCall,
     server_sync::SyncCall,
+    server_worktrees::WorktreeService as _,
     ErrorCode, RpcError,
 };
 
@@ -110,6 +111,8 @@ pub(crate) enum ServiceCall {
     SeeSession(SessionSeenParams),
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
+    ListWorktrees(WorktreeListParams),
+    DeleteWorktrees(WorktreeDeleteParams),
     ListRuntimes(RuntimeListParams),
     ReadLimits(LimitsReadParams, Option<ClientEnvironment>),
     ReadUsageHistory(UsageHistoryReadParams),
@@ -298,6 +301,8 @@ impl ServiceCall {
             SESSION_SEEN => decode_params::<SessionSeenMethod>(params).map(Self::SeeSession),
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
+            WORKTREE_LIST => decode_params::<WorktreeList>(params).map(Self::ListWorktrees),
+            WORKTREE_DELETE => decode_params::<WorktreeDelete>(params).map(Self::DeleteWorktrees),
             RUNTIME_LIST => decode_params::<RuntimeList>(params).map(Self::ListRuntimes),
             PROVIDER_LIST => decode_params::<ProviderList>(params).map(Self::ListProviders),
             LIMITS_CLIPROXYAPI_GET => decode_params::<MonitorGet>(params)
@@ -433,6 +438,8 @@ impl ServiceCall {
             | Self::ListSessionBackground
             | Self::ListSessionPullRequests(_)
             | Self::PruneWorktrees(_)
+            | Self::ListWorktrees(_)
+            | Self::DeleteWorktrees(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -554,6 +561,8 @@ impl ServiceCall {
             | Self::SeeSession(_)
             | Self::DeleteSession(_)
             | Self::PruneWorktrees(_)
+            | Self::ListWorktrees(_)
+            | Self::DeleteWorktrees(_)
             | Self::ListRuntimes(_)
             | Self::ReadLimits(..)
             | Self::ReadUsageHistory(_)
@@ -773,6 +782,12 @@ impl ServiceCall {
             }
             Self::PruneWorktrees(params) => {
                 answer::<WorktreePrune, _>(|| service.prune_worktrees(params))
+            }
+            Self::ListWorktrees(params) => {
+                answer::<WorktreeList, _>(|| service.host().worktrees().list(params))
+            }
+            Self::DeleteWorktrees(params) => {
+                answer::<WorktreeDelete, _>(|| service.host().worktrees().delete(params))
             }
             Self::ListRuntimes(params) => {
                 answer::<RuntimeList, _>(|| service.list_runtimes(params))

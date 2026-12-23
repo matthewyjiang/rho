@@ -117,7 +117,8 @@ impl MadeFolders {
         self.lock().made.remove(folder);
     }
 
-    /// Keeps `folder` until the guard drops, for a session opening in it.
+    /// Keeps `folder` until the guard drops, for a session opening in it, and
+    /// the worktree it may be in.
     pub(in crate::app::daemon_host) fn opening(&self, folder: &Path) -> OpeningIn<'_> {
         let mut folders = self.lock();
         *folders.opening.entry(folder.to_owned()).or_default() += 1;
@@ -128,6 +129,7 @@ impl MadeFolders {
         OpeningIn {
             folders: self,
             folder: folder.to_owned(),
+            _in_worktree: crate::worktree::opening(folder),
         }
     }
 
@@ -186,6 +188,7 @@ impl MadeFolders {
 pub(in crate::app::daemon_host) struct OpeningIn<'a> {
     folders: &'a MadeFolders,
     folder: PathBuf,
+    _in_worktree: crate::worktree::Opening,
 }
 
 impl Drop for OpeningIn<'_> {

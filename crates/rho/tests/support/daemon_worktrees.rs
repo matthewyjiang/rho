@@ -14,9 +14,10 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionObserve, WorktreePrune},
-    Client, JobKind, JobListParams, SessionId, SessionObserveParams, SessionWorktree,
-    WorktreePruneParams, WorktreeVerdict,
+    methods::{JobList, SessionObserve, WorktreeDelete, WorktreeList, WorktreePrune},
+    Client, ClientError, ErrorCode, JobKind, JobListParams, SessionId, SessionObserveParams,
+    SessionWorktree, WorktreeDeleteParams, WorktreeListParams, WorktreePruneParams,
+    WorktreeToDelete, WorktreeVerdict,
 };
 
 use super::{
@@ -590,6 +591,116 @@ async fn a_checkout_left_by_a_crash_does_not_block_reading() {
         (Some(0), Ok(()), worktree.branch.clone()),
         "log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `rho worktrees delete` deletes nothing without a terminal and
+// without `--yes`, nor while one of the worktrees named can't go; with
+// `--yes` it deletes a worktree with uncommitted work, and reopening its
+// session adds it back on the branch it had switched to, with its commit.
+// Owner: deleting worktrees through `rho worktrees delete` and the daemon's
+// reopen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_worktrees_session_reopens_on_the_branch_it_switched_to() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let (session, worktree) = finished_worktree_session(&sandbox, &client).await;
+    let (_, locked) = finished_worktree_session(&sandbox, &client).await;
+    git(
+        &sandbox.workspace,
+        &["worktree", "lock", locked.path.to_str().unwrap()],
+    );
+    git(&worktree.path, &["checkout", "--quiet", "-b", "switched"]);
+    commit(&worktree.path, "committed.txt");
+    let head = git(&worktree.path, &["rev-parse", "HEAD"]);
+    let draft = worktree.path.join("draft.txt");
+    std::fs::write(&draft, "draft").unwrap();
+    let delete = |args: &[&Path]| {
+        sandbox
+            .rho("fixed")
+            .args(["worktrees", "delete"])
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    };
+    let yes = Path::new("--yes");
+    let name = Path::new(worktree.path.file_name().unwrap());
+
+    let unasked = delete(&[name]);
+    let after_unasked = draft.exists();
+    let with_locked = delete(&[name, &locked.path, yes]);
+    let after_locked = draft.exists();
+    let deleted = delete(&[name, yes]);
+    let after_deleted = worktree.path.exists();
+    let attached = attach(&sandbox, "fixed", &session);
+
+    assert_eq!(
+        (
+            (unasked.status.success(), after_unasked),
+            (with_locked.status.success(), after_locked),
+            (deleted.status.code(), after_deleted),
+            attached.status.code(),
+            git(&worktree.path, &["branch", "--show-current"]),
+            git(&worktree.path, &["rev-parse", "HEAD"]),
+            draft.exists(),
+        ),
+        (
+            (false, true),
+            (false, true),
+            (Some(0), false),
+            Some(0),
+            "switched".to_owned(),
+            head,
+            false,
+        ),
+        "stderr: {}\n{}\nlog:\n{}",
+        String::from_utf8_lossy(&deleted.stderr),
+        String::from_utf8_lossy(&attached.stderr),
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an agent's connection, as `rho mcp serve` opens, neither lists
+// the worktrees nor deletes one, even with what a person's list gave.
+// Owner: daemon capabilities (`rho/worktree/list`, `rho/worktree/delete`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_can_neither_list_nor_delete_worktrees() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let (_, worktree) = finished_worktree_session(&sandbox, &client).await;
+    let list = WorktreeListParams::new(/*measure*/ false);
+    let listed = client.request::<WorktreeList>(&list).await.unwrap();
+    let [folder] = listed.folders.as_slice() else {
+        panic!("{listed:?}")
+    };
+    let rho_protocol::WorktreeDeletion::Allowed { seen, .. } = &folder.deletion else {
+        panic!("{folder:?}")
+    };
+    let asked = WorktreeDeleteParams::new(vec![WorktreeToDelete::new(
+        folder.name.clone(),
+        seen.clone(),
+    )]);
+    let agent = sandbox.connect_as_agent().await;
+
+    let refused = |error: ClientError| error.error_code();
+    assert_eq!(
+        (
+            agent.request::<WorktreeList>(&list).await.map_err(refused),
+            agent
+                .request::<WorktreeDelete>(&asked)
+                .await
+                .map_err(refused),
+            worktree.path.exists(),
+        ),
+        (
+            Err(Some(ErrorCode::CapabilityRequired)),
+            Err(Some(ErrorCode::CapabilityRequired)),
+            true
+        )
     );
 }
 

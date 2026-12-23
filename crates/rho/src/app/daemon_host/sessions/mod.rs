@@ -124,6 +124,7 @@ mod idle_wake;
 mod inputs;
 mod inspect;
 mod job_record;
+mod keyed_locks;
 mod limit;
 mod line;
 mod locate;
@@ -185,6 +186,7 @@ mod unloaded;
 pub(super) mod uploads;
 mod workflows;
 mod worktree;
+mod worktree_delete;
 
 use super::settings::ConfigStore;
 use background::SessionBackground;
@@ -252,12 +254,8 @@ pub(super) struct Sessions {
     /// Where the sessions' T3 wake watchers keep their files (see
     /// [`t3_wake`]).
     wakes: WakeDir,
-    /// Where the daemon adds the worktrees sessions ask to work in, under
-    /// its rho home (see `crate::worktree`).
-    worktrees: PathBuf,
-    /// How many worktrees cleanup may check at once, over every pass
-    /// running: a person can ask again while a pass still runs.
-    worktree_checks: tokio::sync::Semaphore,
+    /// The folder the daemon adds the worktrees sessions ask for in.
+    worktrees: worktree::Folders,
     /// This, for the tasks that start a turn on their own (see
     /// [`idle_wake`]).
     myself: Weak<Sessions>,
@@ -791,8 +789,7 @@ impl Sessions {
             rho_home: rho_home.to_path_buf(),
             made_folders: Arc::new(super::machine_fs::MadeFolders::new(rho_home)),
             wakes: WakeDir::in_home(rho_home),
-            worktrees: crate::worktree::root(rho_home),
-            worktree_checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
+            worktrees: worktree::Folders::new(rho_home),
             restart_resumes: RestartResumes::default(),
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
