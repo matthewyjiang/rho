@@ -5,8 +5,9 @@
 //! counted (edits hidden with `assume-unchanged` or `skip-worktree`) or keeps
 //! the folder ([`Unfit`]): commits of another repository inside it, or
 //! anything unreadable. The exceptions are what is inside a folder git
-//! ignores, which goes unread, and commits only the worktree's reflog still
-//! names, as amending leaves behind.
+//! ignores, which goes unread, commits only the worktree's reflog still names,
+//! as amending leaves behind, and what a clean filter of the repository's
+//! leaves out of a commit, such as a notebook's output.
 //!
 //! Git is told where the repository is rather than finding it from the
 //! folder, so a folder set aside reads as it did in its place, and git

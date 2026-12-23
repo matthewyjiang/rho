@@ -277,7 +277,10 @@ needs git 2.38 or later to detect. Files git ignores, such as `.env` or
 ignores: a repository in one goes too. So do commits that only the worktree's
 reflog names, such as ones you amended. A worktree on no branch goes once its
 changes are merged, and nothing keeps its own commits after a squash or rebase
-merge. If you reopen a daemon session later,
+merge. If the repository has a git clean filter, such as one that strips the
+output from notebooks, what it left out of your commits goes too.
+
+If you reopen a daemon session later,
 the daemon restores its worktree on the branch. A worktree no session owns
 doesn't come back.
 

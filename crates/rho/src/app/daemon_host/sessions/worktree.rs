@@ -532,9 +532,7 @@ impl Sessions {
         }
         let in_use = self.worktrees_in_use(&self.jobs.list());
         let verdict = match present {
-            Err(error) => WorktreeVerdict::Failed {
-                error: error.to_string(),
-            },
+            Err(error) => failed(error),
             Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
             Ok(_) => self.prune_folder(worktree, Some(record), act).await,
         };
@@ -616,9 +614,14 @@ impl Sessions {
                 return WorktreeVerdict::Dirty;
             }
             Err(NotTaken::Changed(_)) => {
-                return failed("what it has checked out changed while rho was removing it");
+                return failed("it changed while rho was removing it");
             }
-            Err(NotTaken::Failed(error)) => return failed(error),
+            Err(NotTaken::Failed(error)) => {
+                // It may wait where it was set aside, and nobody reads what
+                // the daemon's own pass reports.
+                tracing::warn!(path = %path.display(), %error, "could not remove a merged worktree");
+                return failed(error);
+            }
         };
         tracing::info!(
             branch = %worktree.branch,

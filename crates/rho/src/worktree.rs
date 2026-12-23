@@ -649,7 +649,7 @@ pub(crate) enum Removal {
     /// and adds it back when the session reopens.
     Daemon,
     /// As one no session owns, a foreground run's or a subagent's: also
-    /// only once no job and no process works in it, and never adds it back.
+    /// only once unused for a day, and never adds it back.
     Unowned,
 }
 
