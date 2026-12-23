@@ -36,7 +36,7 @@ use super::{
 use crate::app::{
     daemon_host::{
         auth::off_workers,
-        bridge_calls::{log_call, log_failure, mint_code, open_bridge_store},
+        bridge_calls::{log_call, log_failure, log_polled, mint_code, open_bridge_store},
         mcp_secrets::store_error,
     },
     daemon_http::{
@@ -169,19 +169,6 @@ pub(in crate::app::daemon_host) async fn vouch(
         "vouched for a device to a linked machine"
     );
     Ok(vouched.pairing)
-}
-
-/// [`log_failure`], but that no bridge runs is logged only for debugging:
-/// `rho machines pair --all` asks each second until one does, and tells the
-/// person.
-fn log_polled<T>(caller: &Caller, what: &str, answer: Result<T, RpcError>) -> Result<T, RpcError> {
-    match answer {
-        Err(error) if error.error_code() == Some(ErrorCode::BridgeNotSetUp) => {
-            tracing::debug!(connection = ?caller.connection, why = %error.message, "could not {what}");
-            Err(error)
-        }
-        answer => log_failure(caller, what, answer),
-    }
 }
 
 /// What a vouch can't do without a running bridge here.
