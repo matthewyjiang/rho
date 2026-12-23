@@ -343,7 +343,9 @@ async fn a_prune_keeps_work_git_status_hides() {
         git(path, &["init", "--quiet"]);
         git(path, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
     }
-    let cases: [(&str, fn(&Path), &str); 8] = [
+    // What hides work in a worktree, and the verdict that then keeps it.
+    type Hide = fn(&Path);
+    let cases: [(&str, Hide, &str); 8] = [
         ("nothing", |_| {}, "merged"),
         ("assumed", |path| hide(path, "--assume-unchanged"), "dirty"),
         ("skipped", |path| hide(path, "--skip-worktree"), "dirty"),

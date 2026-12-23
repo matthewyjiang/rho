@@ -241,27 +241,28 @@ impl Linked {
         super::moved_at(&self.admin)
     }
 
+    /// What it has checked out, the commit and the branch in one reading.
     pub(crate) async fn head(&self) -> Result<Head, WorktreeError> {
-        let read = ["symbolic-ref", "--quiet", "HEAD"];
-        let branch = answered(&self.admin, "symbolic-ref", in_git_dir(&self.admin, read)).await?;
-        let verify = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
-        let failed = |detail: &str| WorktreeError::Git {
-            action: "rev-parse".to_owned(),
-            repository: self.admin.clone(),
-            detail: detail.to_owned(),
-        };
-        let commit = answered(&self.admin, "rev-parse", in_git_dir(&self.admin, verify))
-            .await?
-            .ok_or_else(|| failed("it has no commit checked out"))?;
-        match branch.as_deref() {
-            None => Ok(Head::Detached { commit }),
-            Some(branch) => match branch.strip_prefix("refs/heads/") {
-                Some(name) => Ok(Head::Branch {
-                    name: name.to_owned(),
-                    commit,
+        // The commit, then the whole name of its branch, or `HEAD` for none.
+        let read = ["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"];
+        let read = in_git_dir(&self.admin, read);
+        let read = succeeded(&self.admin, "rev-parse", read).await?;
+        match read.split_once('\n') {
+            Some((commit, "HEAD")) => Ok(Head::Detached {
+                commit: commit.to_owned(),
+            }),
+            named => named
+                .and_then(|(commit, branch)| {
+                    Some(Head::Branch {
+                        name: branch.strip_prefix("refs/heads/")?.to_owned(),
+                        commit: commit.to_owned(),
+                    })
+                })
+                .ok_or_else(|| WorktreeError::Git {
+                    action: "rev-parse".to_owned(),
+                    repository: self.admin.clone(),
+                    detail: "its HEAD names no branch".to_owned(),
                 }),
-                None => Err(failed("its HEAD names no branch")),
-            },
         }
     }
 
