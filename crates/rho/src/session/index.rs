@@ -15,9 +15,13 @@ use super::{
 #[path = "index_connection.rs"]
 mod connection;
 pub(super) use connection::{open_index, sync_committed_writes};
+use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
 pub(super) use list::{child_summaries, list_all_sessions, summaries_matching_id_prefix};
+#[path = "index_paths.rs"]
+mod paths;
+pub(super) use paths::RootSpelling;
 #[path = "index_reconcile.rs"]
 mod reconcile;
 pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
@@ -66,10 +70,8 @@ pub(super) fn list_workspace_sessions(
     cwd: &Path,
 ) -> anyhow::Result<Vec<SessionSummary>> {
     sync_workspace(session_root, cwd)?;
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     let workspace_key = workspace_key(cwd);
     let mut statement = connection.prepare(&format!(
         "select {SUMMARY_COLUMNS}
@@ -77,7 +79,9 @@ pub(super) fn list_workspace_sessions(
          where workspace_key = ?1
          order by updated_at desc, created_at desc, id asc"
     ))?;
-    let rows = statement.query_map(params![workspace_key], summary_from_row)?;
+    let rows = statement.query_map(params![workspace_key], |row| {
+        summary_from_row(&index.spelling, row)
+    })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -86,12 +90,11 @@ pub(super) fn matching_session_paths(
     cwd: &Path,
     id_prefix: &str,
 ) -> anyhow::Result<Vec<PathBuf>> {
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     let paths = query_existing_paths(
         &connection,
+        &index.spelling,
         "select path
          from sessions
          where workspace_key = ?1 and substr(id, 1, length(?2)) = ?2
@@ -114,10 +117,8 @@ pub(super) fn matching_sessions_any_workspace(
     session_root: &Path,
     id_prefix: &str,
 ) -> anyhow::Result<Vec<(PathBuf, PathBuf)>> {
-    let connection = open_index(session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     // One row per path: `distinct path, cwd` still returns multiple rows when
     // the same file was indexed under different workspaces with different cwds.
     let mut statement = connection.prepare(
@@ -138,7 +139,7 @@ pub(super) fn matching_sessions_any_workspace(
     let rows = statement.query_map(params![id_prefix], |row| {
         let path: String = row.get(0)?;
         let cwd: String = row.get(1)?;
-        Ok((PathBuf::from(path), PathBuf::from(cwd)))
+        Ok((index.spelling.to_own(path), PathBuf::from(cwd)))
     })?;
     let matches = rows
         .collect::<rusqlite::Result<Vec<_>>>()?
@@ -151,13 +152,14 @@ pub(super) fn matching_sessions_any_workspace(
 /// Runs a `select path` query and returns the paths whose files still exist.
 fn query_existing_paths(
     connection: &Connection,
+    spelling: &RootSpelling,
     sql: &str,
     params: impl rusqlite::Params,
 ) -> anyhow::Result<Vec<PathBuf>> {
     let mut statement = connection.prepare(sql)?;
     let rows = statement.query_map(params, |row| {
         let path: String = row.get(0)?;
-        Ok(PathBuf::from(path))
+        Ok(spelling.to_own(path))
     })?;
     Ok(rows
         .collect::<rusqlite::Result<Vec<_>>>()?
@@ -171,7 +173,8 @@ pub(super) fn sync_session_file(
     cwd: &Path,
     path: &Path,
 ) -> anyhow::Result<()> {
-    let connection = open_index(session_root)?;
+    let index = open_spelled(session_root)?;
+    let stored_path = index.spelling.to_stored(path);
     let id = session_id_from_path(path)
         .ok_or_else(|| anyhow::anyhow!("session file has invalid name: {}", path.display()))?;
     let workspace_key = workspace_key(cwd);
@@ -180,15 +183,13 @@ pub(super) fn sync_session_file(
     // transcript parse so other index operations are not blocked during I/O.
     let (file_size, file_mtime) = session_file_stats(path);
     let needs_sync = {
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
+        let connection = index.db.lock().expect("session index connection poisoned");
         !indexed_file_is_current(
             &connection,
             &workspace_key,
             &id,
             cwd,
-            path,
+            &stored_path,
             file_size,
             file_mtime,
         )?
@@ -206,20 +207,18 @@ pub(super) fn sync_session_file(
         // Re-check metadata under the lock to handle a concurrent writer that
         // changed the file between the staleness check and the parse.
         let (file_size, file_mtime) = session_file_stats(path);
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
+        let connection = index.db.lock().expect("session index connection poisoned");
         let stale = !indexed_file_is_current(
             &connection,
             &workspace_key,
             &id,
             cwd,
-            path,
+            &stored_path,
             file_size,
             file_mtime,
         )?;
         if stale {
-            upsert_record(&connection, &workspace_key, &record)?;
+            upsert_record(&connection, &stored_path, &workspace_key, &record)?;
         }
     }
     Ok(())
@@ -234,10 +233,8 @@ pub(super) fn record_created(
     engine: Option<&SessionEngine>,
     provenance: SessionProvenance,
 ) -> anyhow::Result<()> {
-    let connection = open_index(&session.session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let index = open_spelled(&session.session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
     let (file_size, file_mtime) = session_file_stats(&session.path);
     let record = SessionIndexRecord {
         summary: SessionSummary {
@@ -265,7 +262,12 @@ pub(super) fn record_created(
         effective_format_version: SessionEngine::header_version(engine),
         parent_session: provenance.parent,
     };
-    upsert_record(&connection, &session.workspace_key, &record)
+    upsert_record(
+        &connection,
+        &index.spelling.to_stored(&session.path),
+        &session.workspace_key,
+        &record,
+    )
 }
 
 pub(super) fn set_title(
@@ -354,16 +356,20 @@ pub(super) fn record_snapshot_record(
     session: &Session,
     record: &SessionIndexRecord,
 ) -> anyhow::Result<()> {
-    let connection = open_index(&session.session_root)?;
-    let connection = connection
-        .lock()
-        .expect("session index connection poisoned");
-    upsert_record(&connection, &session.workspace_key, record)
+    let index = open_spelled(&session.session_root)?;
+    let connection = index.db.lock().expect("session index connection poisoned");
+    upsert_record(
+        &connection,
+        &index.spelling.to_stored(&session.path),
+        &session.workspace_key,
+        record,
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct IndexedFile {
     cwd: String,
+    /// As the row spells it (see [`RootSpelling`]).
     path: String,
     file_size: Option<i64>,
     file_mtime: Option<i64>,
@@ -374,8 +380,13 @@ struct IndexedFile {
 }
 
 impl IndexedFile {
-    fn is_current(&self, path: &Path, file_size: Option<i64>, file_mtime: Option<i64>) -> bool {
-        self.path == path.to_string_lossy().as_ref()
+    fn is_current(
+        &self,
+        stored_path: &Path,
+        file_size: Option<i64>,
+        file_mtime: Option<i64>,
+    ) -> bool {
+        self.path == stored_path.to_string_lossy().as_ref()
             && self.file_size == file_size
             && self.file_mtime == file_mtime
             && self.added_dirs_read_at == Some(FileStamp(file_size, file_mtime))
@@ -526,24 +537,27 @@ fn indexed_file_is_current(
     workspace_key: &str,
     id: &str,
     cwd: &Path,
-    path: &Path,
+    stored_path: &Path,
     file_size: Option<i64>,
     file_mtime: Option<i64>,
 ) -> rusqlite::Result<bool> {
     Ok(
         indexed_file(connection, workspace_key, id)?.is_some_and(|indexed| {
-            indexed.cwd == cwd.to_string_lossy() && indexed.is_current(path, file_size, file_mtime)
+            indexed.cwd == cwd.to_string_lossy()
+                && indexed.is_current(stored_path, file_size, file_mtime)
         }),
     )
 }
 
+/// Writes `record`'s row, whose transcript the index names `stored_path`.
 fn upsert_record(
     connection: &Connection,
+    stored_path: &Path,
     workspace_key: &str,
     record: &SessionIndexRecord,
 ) -> anyhow::Result<()> {
     let cwd = record.summary.cwd.to_string_lossy().to_string();
-    let path = record.summary.path.to_string_lossy().to_string();
+    let path = stored_path.to_string_lossy();
     let parent_workspace_key = record
         .parent_session
         .as_ref()
@@ -648,13 +662,16 @@ pub(super) fn remove_sessions(session_root: &Path, sessions: &[IndexKey]) -> any
 const SUMMARY_COLUMNS: &str = "id, path, cwd, created_at, updated_at, message_count, title,
     first_user_message, last_user_message, added_dirs, origin, agent_starter, mark";
 
-fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
+fn summary_from_row(
+    spelling: &RootSpelling,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<SessionSummary> {
     let (agent, started_by, runs_on) = StampedAgentStarter::decode(row.get(11)?)
         .map(|stamped| (stamped.agent, stamped.started_by, stamped.runs_on))
         .unwrap_or_default();
     Ok(SessionSummary {
         id: row.get(0)?,
-        path: PathBuf::from(row.get::<_, String>(1)?),
+        path: spelling.to_own(row.get(1)?),
         cwd: PathBuf::from(row.get::<_, String>(2)?),
         created_at: row.get::<_, i64>(3)?.max(0) as u64,
         updated_at: row.get::<_, i64>(4)?.max(0) as u64,
