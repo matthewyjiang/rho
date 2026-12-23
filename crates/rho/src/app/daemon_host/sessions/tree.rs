@@ -52,9 +52,9 @@ impl Sessions {
         } else {
             ListCheckpoints::Yes
         };
-        // Not waited for: a turn holds it to its end. Free, it is held for
-        // the read, so an unload that frees the file for a delete waits.
-        let _unloads_after = session.engine.try_lock();
+        // Beside the engine, which a turn holds to its end. Nor does it wait
+        // for a change being applied: the tree is then as it was before or
+        // after the change, and a client reads it again once one is done.
         let tree = session.handle.saved_tree().clone();
         let mut rows = tokio::task::spawn_blocking(move || tree.rows(checkpoints))
             .await

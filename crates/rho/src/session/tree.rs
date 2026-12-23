@@ -565,14 +565,14 @@ impl SessionTree {
         let mut id = target_id;
         let mut path = Vec::new();
         loop {
-            // Longer than every node once.
-            if path.len() == self.nodes.len() {
-                anyhow::bail!("session tree contains a cycle at node '{id}'");
-            }
             let node = self
                 .nodes
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("session tree is missing node '{id}'"))?;
+            // The path has every node already, so this one is a repeat.
+            if path.len() == self.nodes.len() {
+                anyhow::bail!("session tree contains a cycle at node '{id}'");
+            }
             path.push(node);
             let Some(parent_id) = node.parent_id() else {
                 break;

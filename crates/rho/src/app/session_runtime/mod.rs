@@ -279,7 +279,7 @@ impl SessionRuntime {
         built.tools.bind_recall(storage.file());
         build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
-        let handle = SessionHandle::new(storage.saved_tree());
+        let handle = SessionHandle::new(storage.saved_tree().clone());
         let mut runtime = Self {
             persistent_enabled: false,
             turn_provider: persistent::TurnProvider::bind(&built),

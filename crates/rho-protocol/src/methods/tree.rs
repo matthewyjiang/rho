@@ -24,8 +24,9 @@ use super::{is_zero, CompactionCounts, MessageId, SessionId};
 /// [`SessionTreeRow::checkpoints`] is left out, as nothing rewinds then, and
 /// [`SessionTreeResponse::current`] is the row the turn is saving to, whose
 /// id changes as the turn saves. The turn's prompt is in it once the
-/// daemon sent the prompt's [`super::SessionEvent::UserMessage`]. Ask again
-/// once the turn ends. A daemon that predates this answers
+/// daemon sent the prompt's [`super::SessionEvent::UserMessage`], unless it
+/// ran a command that saves no prompt, such as `/compact`. Ask again once
+/// the turn ends. A daemon that predates this answers
 /// [`crate::ErrorCode::SessionBusy`] instead.
 pub const SESSION_TREE: &str = "rho/session/tree";
 

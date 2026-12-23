@@ -14,7 +14,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock, Weak},
+    sync::{Arc, OnceLock},
 };
 
 use super::{model_scoped_config, open::prompt_cache_key, SessionRuntime, SettingChangeError};
@@ -24,7 +24,7 @@ use crate::{
     session::{
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
-        Session as StoredSession,
+        Session as StoredSession, TreeReader,
     },
 };
 
@@ -49,40 +49,41 @@ pub(crate) enum ListCheckpoints {
     No,
 }
 
-/// A session's saved tree, read from its file beside the runtime, which a
-/// running turn holds. A read shares the file's lock with the runtime's
-/// saves, so it sees each save whole. It keeps neither the file open nor
-/// its lease: those end with the runtime.
+/// A session's saved tree, read beside the runtime, which a running turn
+/// holds (see [`TreeReader`]). Empty until the session's first save. Clones
+/// read the same session.
 #[derive(Clone, Default)]
-pub(crate) struct SavedTree(Weak<OnceLock<StoredSession>>);
+pub(crate) struct SavedTree(Arc<OnceLock<TreeReader>>);
 
 impl SavedTree {
-    /// The tree of the session saved in `file`, once it is.
-    pub(super) fn of(file: &Arc<OnceLock<StoredSession>>) -> Self {
-        Self(Arc::downgrade(file))
+    /// The tree of `stored`, a session already saved.
+    pub(super) fn of(stored: &StoredSession) -> Self {
+        Self(Arc::new(OnceLock::from(TreeReader::of(stored))))
+    }
+
+    /// Reads `stored` from now on, which the session's first save made.
+    pub(super) fn saved_as(&self, stored: &StoredSession) {
+        self.0.get_or_init(|| TreeReader::of(stored));
     }
 
     /// The tree, one row for each prompt, each with the workspace
     /// checkpoints of the turns that started on it if `checkpoints` asks;
-    /// empty when nothing is saved, and `None` once the runtime is gone.
+    /// empty when nothing is saved, and `None` once the session closed.
     pub(crate) fn rows(
         &self,
         checkpoints: ListCheckpoints,
     ) -> anyhow::Result<Option<Vec<TreeRow>>> {
-        let Some(file) = self.0.upgrade() else {
-            return Ok(None);
-        };
-        let Some(stored) = file.get() else {
+        let Some(reader) = self.0.get() else {
             return Ok(Some(Vec::new()));
         };
         // Before the tree, which then holds every node they name.
-        let store = match checkpoints {
-            ListCheckpoints::Yes => stored.workspace_checkpoint_store()?,
-            ListCheckpoints::No => None,
+        let checkpoints = match checkpoints {
+            ListCheckpoints::Yes => reader.checkpoints()?,
+            ListCheckpoints::No => Vec::new(),
         };
-        let checkpoints = store.map_or_else(|| Ok(Vec::new()), |store| store.list())?;
-        let rows = stored.with_session_tree(|tree| {
+        reader.with_tree(|tree| {
             let items = tree.turn_items()?;
+            // As the loop below leaves them, without holding up a save.
             if checkpoints.is_empty() {
                 let row = |item| TreeRow {
                     item,
@@ -113,8 +114,7 @@ impl SavedTree {
                 .zip(taken)
                 .map(|(item, checkpoints)| TreeRow { item, checkpoints })
                 .collect())
-        })?;
-        Ok(Some(rows))
+        })
     }
 }
 

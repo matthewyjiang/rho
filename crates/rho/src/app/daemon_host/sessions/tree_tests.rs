@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, MessageId, SessionChange, SessionConfigureParams,
@@ -17,11 +18,12 @@ use super::rewind_to_wire;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobRegistry, JobStore},
+            jobs::{JobRegistry, JobStore, TurnRecord},
             wire::session_to_wire,
         },
         pull_requests::ScriptedForge,
     },
+    caller_context::CallerContext,
     session::{
         tree::MessageKey,
         workspace_checkpoint::{CheckpointOutcome, WorkspaceCheckpointTracker},
@@ -253,6 +255,57 @@ async fn a_tree_read_during_a_turn_shows_its_prompt_and_offers_no_rewind() {
             (rows(1), running),
         )
     );
+}
+
+// Covers: a turn that starts while the tree is read leaves the answer
+// without checkpoints too, though the read began at rest.
+// Owner: daemon session tree.
+#[tokio::test]
+async fn a_turn_that_starts_during_the_read_takes_its_checkpoints() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        ScriptedForge::new(),
+    );
+    let session = load(&sessions, &root, Load::Saved).await;
+    prompt(&session, "before", None).await;
+    checkpointed_prompt(&session, "earlier").await;
+    let stored = {
+        let engine = session.engine.lock().await;
+        let runtime = engine.as_ref().unwrap().as_rho().unwrap();
+        runtime.saved_file().expect("a saved session").clone()
+    };
+    let checkpoints = |tree: wire::SessionTreeResponse| {
+        let rows = tree.rows.into_iter();
+        rows.map(|row| row.checkpoints.len()).sum::<usize>()
+    };
+    let params = || SessionTreeParams::new(session_to_wire(session.id.clone()));
+    let at_rest = checkpoints(sessions.tree(params()).await.unwrap());
+
+    let tree = sessions.tree(params());
+    tokio::pin!(tree);
+    stored
+        .with_session_tree(|_| {
+            // The read waits for this one, so the turn starts before it ends.
+            assert!(tree.as_mut().now_or_never().is_none());
+            sessions
+                .jobs
+                .start_turn(
+                    &session.job,
+                    TurnRecord::starting(/*key*/ None),
+                    CallerContext::ROOT,
+                )
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let started = timeout(TEST_BUDGET, tree)
+        .await
+        .expect("the tree waits for no turn")
+        .unwrap();
+
+    assert_eq!((at_rest, checkpoints(started)), (1, 0));
 }
 
 // Covers: a rewind held to a tip the conversation moved on from is
