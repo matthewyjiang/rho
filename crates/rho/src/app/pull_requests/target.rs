@@ -270,8 +270,8 @@ fn web(url: String) -> Option<String> {
 /// The PR `#N`, `N` or `owner/name#N` names in a workspace whose `origin` is
 /// a repository of an adapter's host.
 fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
-    // Prose, or what must not reach a prompt.
-    if text.contains(|c: char| c.is_whitespace() || c.is_control()) {
+    // Prose.
+    if text.contains(char::is_whitespace) {
         return None;
     }
     let (repo, number) = match text.split_once('#') {
@@ -290,6 +290,13 @@ fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
             (repo, number)
         }
     };
+    // `origin`'s too: they reach prompts.
+    if [&repo.owner, &repo.name]
+        .iter()
+        .any(|part| part.contains(char::is_control))
+    {
+        return None;
+    }
     let number = number_of(number)?;
     let pr = PrId { repo, number };
     Some(Named {

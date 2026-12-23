@@ -1050,6 +1050,8 @@ async fn a_failing_adapter_never_gives_its_references_away() {
 // request, after a read gave its forge's: in its own session and in another,
 // though the adapter claims its own host and its `resolve` doesn't know that
 // URL. An owner the origin's URL holds encoded isn't the one it decodes to.
+// On a host without an adapter, where rho makes none up, a URL of that form
+// is some other page's in another session, whatever this one links.
 // Owner: PR service
 #[tokio::test]
 async fn a_made_up_url_names_its_link_after_a_read() {
@@ -1098,6 +1100,12 @@ esac"#,
             assert_eq!((&named.pr, &named.url), (&linked.pr, &read));
         }
     }
+
+    let on_github = "https://github.com/acme/rho/pull/5";
+    let linked = inbox.link(on_github, LinkOrigin::User, NOW).await;
+    assert!(linked.unwrap().new);
+    let page = other.resolve("https://github.com/acme/rho#5").await;
+    assert!(matches!(page, Err(PullRequestError::InvalidTarget(_))));
 }
 
 // Covers: a URL that is no pull request's is never linked as one, though it

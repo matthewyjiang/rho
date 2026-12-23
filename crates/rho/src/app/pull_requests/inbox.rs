@@ -336,19 +336,31 @@ impl PullRequestInbox {
     /// [`target::resolve`] reads it. It may wait on a forge adapter, up to a
     /// minute for each of two calls.
     pub(crate) async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
-        let links = {
+        let (mut links, elsewhere) = {
             let state = self.shared.state();
             let own = state.sessions.get(&self.session);
-            let own = own.map_or(&[][..], |entry| entry.record.links());
-            // rho gave the URL it made up for another session's link to
-            // whoever linked it, who may name the pull request by it here.
-            let made_up = state
+            let own = own.map_or_else(Vec::new, |entry| entry.record.links().to_vec());
+            let mut linked = state
                 .sessions
                 .values()
-                .flat_map(|entry| entry.record.links())
-                .filter(|link| target::names_as_made_up(target, &link.pr));
-            own.iter().chain(made_up).cloned().collect::<Vec<_>>()
+                .flat_map(|entry| entry.record.links());
+            let elsewhere = linked.find(|link| target::names_as_made_up(target, &link.pr));
+            (own, elsewhere.cloned())
         };
+        // rho gave the URL it made up for another session's link to whoever
+        // linked it, who may name the pull request by it here. It makes one
+        // up only on a host with an adapter: on any other it is some page's.
+        if let Some(link) = elsewhere {
+            if self
+                .shared
+                .forges
+                .adapter(&link.pr.repo.host)
+                .await
+                .is_some()
+            {
+                links.push(link);
+            }
+        }
         target::resolve(&self.shared.forges, target, &self.cwd, &links).await
     }
 

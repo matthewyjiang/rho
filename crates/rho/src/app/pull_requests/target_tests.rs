@@ -100,4 +100,5 @@ fn a_shorthand_is_read_on_the_workspaces_host() {
     for (text, expected) in cases {
         assert_eq!(shorthand(text, &origin), expected, "{text}");
     }
+    assert_eq!(shorthand("#12", &repo("a\nb", "app")), None);
 }
