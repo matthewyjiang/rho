@@ -358,6 +358,16 @@ impl QuestionnaireComposer {
         }
     }
 
+    /// Whether this question has a use for `text`: a field for it, or a
+    /// space, which marks the highlighted choice.
+    pub(super) fn takes_text(&self, text: &str) -> bool {
+        self.active_text_entry_active() || self.active_question().permits_other() || text == " "
+    }
+
+    pub(super) fn on_first_question(&self) -> bool {
+        self.active_index == 0
+    }
+
     pub(super) fn on_last_question(&self) -> bool {
         self.active_index + 1 >= self.fields.len()
     }

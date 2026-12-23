@@ -257,6 +257,7 @@ fn workflow_background(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("fixture questionnaire")?;
     harness.wait_for_text("Choose one color", STREAM)?;
     click_live_workflow(harness)?;
+    harness.wait_for_text("Enter submit", STREAM)?;
     harness.inject_key(&Key::Down)?;
     harness.inject_key(&Key::Enter)?;
     let answered = "questionnaire response observed exactly 1 time";

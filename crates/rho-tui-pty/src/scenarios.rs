@@ -116,6 +116,8 @@ mod quiet_subagent;
 #[cfg(unix)]
 mod reasoning_output;
 mod remember;
+#[cfg(unix)]
+mod request_draft;
 mod resume_delete;
 mod resume_scrollback;
 mod run_events;
@@ -389,6 +391,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
+    #[cfg(unix)]
+    request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
+    #[cfg(unix)]
+    request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
     palette_click::SLASH_PALETTE_CLICK_SCENARIO,
     palette_click::FILE_PALETTE_CLICK_SCENARIO,

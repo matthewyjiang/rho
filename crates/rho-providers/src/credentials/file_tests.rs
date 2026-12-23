@@ -114,6 +114,86 @@ fn file_store_uses_protected_single_user_windows_acl() {
     }
 }
 
+/// Opens the secrets file as another program would, with `access` and
+/// sharing it as `share` says.
+#[cfg(windows)]
+fn hold_secrets(store: &FileCredentialStore, access: u32, share: u32) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    fs::OpenOptions::new()
+        .access_mode(access)
+        .share_mode(share)
+        .open(store.secrets_path())
+        .unwrap()
+}
+
+// Covers: a save or removal is refused with "Access is denied" because
+// something has the secrets file open (#2739).
+// Owner: the file store's replace on Windows.
+#[cfg(windows)]
+#[test]
+fn saves_and_removes_while_the_secrets_file_is_open() {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
+        WRITE_DAC,
+    };
+
+    let share_writes = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    for (holder, access, share) in [
+        (
+            "Windows passing the directory's ACL on",
+            READ_CONTROL | WRITE_DAC,
+            share_writes,
+        ),
+        (
+            "a reader that shares deletion",
+            FILE_GENERIC_READ,
+            share_writes | FILE_SHARE_DELETE,
+        ),
+    ] {
+        let root = TempDir::new().unwrap();
+        let store = FileCredentialStore::with_rho_home(root.path()).unwrap();
+        store.set_secret("acct", "old").unwrap();
+
+        let held = hold_secrets(&store, access, share);
+        let saved = store.set_secret("acct", "new");
+        drop(held);
+        assert!(saved.is_ok(), "{holder}: {saved:?}");
+        assert_eq!(store.get_secret("acct").unwrap().as_deref(), Some("new"));
+
+        let held = hold_secrets(&store, access, share);
+        let removed = store.delete_secret("acct");
+        drop(held);
+        assert!(matches!(removed, Ok(true)), "{holder}: {removed:?}");
+        assert_eq!(store.get_secret("acct").unwrap(), None);
+    }
+}
+
+// Covers: a save Windows refuses falls back to writing the file in place,
+// which could lose the secrets already stored.
+// Owner: the file store's replace on Windows.
+#[cfg(windows)]
+#[test]
+fn a_refused_save_keeps_the_old_secrets() {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let root = TempDir::new().unwrap();
+    let store = FileCredentialStore::with_rho_home(root.path()).unwrap();
+    store.set_secret("acct", "old").unwrap();
+
+    let held = hold_secrets(
+        &store,
+        FILE_GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    );
+    assert!(store.set_secret("acct", "new").is_err());
+    drop(held);
+
+    assert_eq!(store.get_secret("acct").unwrap().as_deref(), Some("old"));
+}
+
 #[cfg(unix)]
 #[test]
 fn rejects_symlinked_credential_paths() {

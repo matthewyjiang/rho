@@ -151,6 +151,11 @@ const BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
     },
     // Check dispatch before answering. Completion can scroll the dispatch
     // receipt out of view as soon as the child receives the answer.
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
     Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {
@@ -200,6 +205,11 @@ const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
     },
     Step::WaitText {
         text: "Choose one color",
+        timeout: STREAM,
+    },
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
         timeout: STREAM,
     },
     Step::Key(Key::Down),
