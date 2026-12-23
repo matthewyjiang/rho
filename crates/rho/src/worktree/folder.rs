@@ -715,7 +715,9 @@ fn walk_blocking(dir: &Path, ignored: &HashSet<PathBuf>) -> Result<Vec<PathBuf>,
             && entries
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(".git"));
-        let bare = has("HEAD", false) && has("objects", true) && has("refs", true);
+        let bare = has("HEAD", /*dir*/ false)
+            && has("objects", /*dir*/ true)
+            && has("refs", /*dir*/ true);
         if checked_out || bare {
             return Err(Unfit::HoldsRepository(match top {
                 true => PathBuf::from("."),
