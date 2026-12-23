@@ -6,35 +6,30 @@
 //! asks it again.
 //!
 //! While it follows, it also says which sessions call the person
-//! ([`Calling`]), whenever that differs from what it last said, so other
-//! changes wake nobody.
+//! (`session_calls.rs`).
 //!
 //! The follow lasts as long as the connection: its end closes the changes,
 //! and the next read lists again on the next connection.
 
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
     methods::{JobList, JobListQueried},
-    ClientError, FinishedJobs, JobListParams, JobListQuery, JobListResponse, SessionId,
+    ClientError, FinishedJobs, JobListParams, JobListQuery, JobListResponse,
 };
 use tokio::{
     sync::{mpsc, watch, Notify},
     task::JoinHandle,
 };
 
-use super::{on_connection, Target, LOST};
+use super::{
+    on_connection,
+    session_calls::{Calls, Look},
+    Target, LOST,
+};
 use crate::{
     app::daemon_client::{Daemon, Link},
-    session::Session,
-    tui::{
-        daemon_events::DaemonView,
-        daemon_jobs::apply_job_change,
-        session_states::{calling, Calling},
-    },
+    tui::{daemon_events::DaemonView, daemon_jobs::apply_job_change},
 };
 
 /// The control worker's job reads: the list a follow keeps current, while
@@ -50,9 +45,8 @@ pub(super) struct JobsFollow {
 /// connection ends.
 struct Followed {
     list: Arc<Mutex<JobListResponse>>,
-    /// Tells `applying` that the list was read, when it looks again at
-    /// which sessions are still saved: nothing says that one was deleted.
-    read: Arc<Notify>,
+    /// Tells `applying` to look again for the sessions that call.
+    look_again: Arc<Notify>,
     applying: JoinHandle<()>,
 }
 
@@ -98,15 +92,21 @@ impl JobsFollow {
     }
 }
 
+impl JobsFollow {
+    /// Looks again whether the sessions that call are still saved, which
+    /// nothing says when one is deleted.
+    pub(super) async fn recheck_calls(&self) {
+        if let Some(followed) = &*self.followed.lock().await {
+            followed.look_again.notify_one();
+        }
+    }
+}
+
 impl Followed {
     /// The list as it is now; `None` once the connection ended, so nothing
     /// keeps it current.
     fn view(&self) -> Option<DaemonView> {
-        if self.applying.is_finished() {
-            return None;
-        }
-        self.read.notify_one();
-        Some(DaemonView::Jobs(Ok(lock(&self.list).jobs.clone())))
+        (!self.applying.is_finished()).then(|| DaemonView::Jobs(Ok(lock(&self.list).jobs.clone())))
     }
 }
 
@@ -134,10 +134,10 @@ async fn ask(
         .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
         .await?;
     let list = Arc::new(Mutex::new(answer));
-    let read = Arc::new(Notify::new());
+    let look_again = Arc::new(Notify::new());
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
-        let read = Arc::clone(&read);
+        let look_again = Arc::clone(&look_again);
         let views = views.clone();
         async move {
             let mut calls = Calls::default();
@@ -152,7 +152,7 @@ async fn ask(
                         }
                         Look::AtNew
                     }
-                    () = read.notified() => Look::Again,
+                    () = look_again.notified() => Look::Again,
                 };
                 calls.tell(&list, look, &views).await;
             }
@@ -161,80 +161,12 @@ async fn ask(
     });
     Ok(Listed::Followed(Followed {
         list,
-        read,
+        look_again,
         applying,
     }))
 }
 
-/// Which sessions the follow last said call the person.
-#[derive(Default)]
-struct Calls {
-    told: Option<Vec<Calling>>,
-    /// Sessions whose files were there at the last look, and those whose
-    /// were not, which never come back.
-    saved: HashSet<SessionId>,
-    deleted: HashSet<SessionId>,
-}
-
-/// Which sessions to look for on disk.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
-    /// Those not looked for yet.
-    AtNew,
-    /// Those that were there too.
-    Again,
-}
-
-impl Calls {
-    /// Says which sessions of `list` call, if that changed.
-    async fn tell(
-        &mut self,
-        list: &Mutex<JobListResponse>,
-        look: Look,
-        views: &mpsc::UnboundedSender<DaemonView>,
-    ) {
-        if look == Look::Again {
-            self.saved.clear();
-        }
-        let mut unknown = Vec::new();
-        let mut now = calling(&lock(list).jobs, |session| {
-            if !self.saved.contains(session) && !self.deleted.contains(session) {
-                unknown.push(session.clone());
-            }
-            !self.deleted.contains(session)
-        });
-        if !unknown.is_empty() {
-            self.look_for(unknown).await;
-            now.retain(|calling| !self.deleted.contains(&calling.session));
-        }
-        if self.told.as_ref() != Some(&now) {
-            let _ = views.send(DaemonView::Calls(Some(now.clone())));
-            self.told = Some(now);
-        }
-    }
-
-    /// Looks for the files of `sessions`. One that cannot be looked for
-    /// counts as there.
-    async fn look_for(&mut self, sessions: Vec<SessionId>) {
-        let ids: Vec<String> = sessions.iter().map(ToString::to_string).collect();
-        let found = tokio::task::spawn_blocking(move || {
-            crate::paths::rho_dir().map(|rho_home| Session::workspaces_of(&rho_home, &ids))
-        })
-        .await;
-        let Ok(Ok(found)) = found else {
-            self.saved.extend(sessions);
-            return;
-        };
-        for (session, found) in sessions.into_iter().zip(found) {
-            match found {
-                Ok(None) => self.deleted.insert(session),
-                Ok(Some(_)) | Err(_) => self.saved.insert(session),
-            };
-        }
-    }
-}
-
-fn lock(list: &Mutex<JobListResponse>) -> std::sync::MutexGuard<'_, JobListResponse> {
+pub(super) fn lock(list: &Mutex<JobListResponse>) -> std::sync::MutexGuard<'_, JobListResponse> {
     // `apply` only replaces, inserts and drops whole jobs, so a panic
     // cannot leave one half-written.
     list.lock().unwrap_or_else(PoisonError::into_inner)

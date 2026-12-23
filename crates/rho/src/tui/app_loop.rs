@@ -283,11 +283,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
-        self.notifier.observe_focus(&event);
-        if event == Event::FocusGained {
-            // Nothing says that a session was deleted elsewhere meanwhile.
-            self.owe_daemon_jobs();
-        }
+        self.observe_focus(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {

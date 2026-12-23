@@ -28,19 +28,22 @@ struct Told {
     ended_at_ms: Option<u64>,
 }
 
-/// Claims `call` for this TUI: whether no other told it, or a newer one of
-/// its session. Forgets the sessions that are not among `calling`. A file
-/// that cannot be used claims it: twice is better than never.
-pub(super) fn claim(call: &Calling, calling: &[Calling]) -> bool {
-    crate::paths::rho_dir()
-        .and_then(|rho_home| Ok(claim_in(&rho_home.join(FILE), call, calling)?))
-        .unwrap_or_else(|error| {
-            tracing::debug!(error = %format!("{error:#}"), "could not claim a session's call");
-            true
-        })
+/// Claims `due` for this TUI: those that no other told, nor a newer one of
+/// the same session. Forgets the sessions that are not among `calling`. A
+/// file that cannot be used claims them all: twice is better than never.
+pub(super) fn claim(due: Vec<Calling>, calling: &[Calling]) -> Vec<Calling> {
+    let claimed = crate::paths::rho_dir()
+        .and_then(|rho_home| Ok(claim_in(&rho_home.join(FILE), &due, calling)?));
+    match claimed {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            tracing::debug!(error = %format!("{error:#}"), "could not claim the sessions' calls");
+            due
+        }
+    }
 }
 
-fn claim_in(path: &Path, call: &Calling, calling: &[Calling]) -> io::Result<bool> {
+fn claim_in(path: &Path, due: &[Calling], calling: &[Calling]) -> io::Result<Vec<Calling>> {
     let _lock = lock(path)?;
     let mut told: BTreeMap<String, Told> = match std::fs::read(path) {
         // A file no TUI can read is as good as none.
@@ -53,23 +56,37 @@ fn claim_in(path: &Path, call: &Calling, calling: &[Calling]) -> io::Result<bool
             .iter()
             .any(|calling| calling.session.as_str() == session)
     });
-    let of_session = told.entry(call.session.to_string()).or_default();
-    let (last, this) = match call.call {
-        Call::NeedsYou { request, .. } => (&mut of_session.request, request),
-        Call::Failed { ended_at_ms } | Call::Done { ended_at_ms, .. } => {
-            (&mut of_session.ended_at_ms, ended_at_ms)
-        }
-    };
-    if last.is_some_and(|last| last >= this) {
-        return Ok(false);
+    let mut claimed = due.to_vec();
+    claimed.retain(|due| {
+        told.entry(due.session.to_string())
+            .or_default()
+            .take(due.call)
+    });
+    if !claimed.is_empty() {
+        write_bytes_atomically_with_durability(
+            path,
+            &serde_json::to_vec(&told)?,
+            WriteDurability::Replaceable,
+        )?;
     }
-    *last = Some(this);
-    write_bytes_atomically_with_durability(
-        path,
-        &serde_json::to_vec(&told)?,
-        WriteDurability::Replaceable,
-    )?;
-    Ok(true)
+    Ok(claimed)
+}
+
+impl Told {
+    /// Notes `call` as told: whether it was not, nor a newer one.
+    fn take(&mut self, call: Call) -> bool {
+        let (last, this) = match call {
+            Call::NeedsYou { request, .. } => (&mut self.request, request),
+            Call::Failed { ended_at_ms } | Call::Done { ended_at_ms, .. } => {
+                (&mut self.ended_at_ms, ended_at_ms)
+            }
+        };
+        let new = last.is_none_or(|last| last < this);
+        if new {
+            *last = Some(this);
+        }
+        new
+    }
 }
 
 fn lock(path: &Path) -> io::Result<impl Drop> {

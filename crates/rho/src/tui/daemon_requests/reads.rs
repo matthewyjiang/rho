@@ -20,6 +20,8 @@ use crate::{app::daemon_client::Daemon, tui::daemon_events::DaemonView};
 pub(super) enum Read {
     Mcp,
     Jobs,
+    /// Which sessions still call the person; answered only if that changed.
+    Calls,
     /// The session's processes, and the output named, if any.
     Processes(Option<ProcessOutputParams>),
     Inspect(SessionReport),
@@ -50,6 +52,7 @@ impl Read {
                 })
             }
             Self::Jobs => jobs.read(target, daemon, views).await,
+            Self::Calls => return jobs.recheck_calls().await,
             Self::Processes(output) => {
                 let answer = on_attachment(&mut target, |link, session| {
                     let output = output.clone();

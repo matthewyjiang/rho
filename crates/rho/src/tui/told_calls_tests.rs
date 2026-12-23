@@ -35,16 +35,18 @@ fn one_tui_claims_a_call() {
     let path = dir.path().join("tui/told-calls.json");
     let (a, b) = (asks("a", 1), failed("b", 7));
     let both = [a.clone(), b.clone()];
-    let claims = [
-        ("first", &a, &both[..], true),
-        ("another TUI", &a, &both[..], false),
-        ("another session", &b, &both[..], true),
-        ("a newer request", &asks("a", 2), &both[..], true),
-        ("its turn's end", &failed("a", 9), &both[..], true),
-        ("once b was seen", &asks("a", 3), &both[..1], true),
-        ("b again", &b, &both[..], true),
+    let (newer, ended, newest) = (asks("a", 2), failed("a", 9), asks("a", 3));
+    let claims: [(&str, &[&Calling], &[Calling], &[&Calling]); 6] = [
+        ("first", &[&a], &both, &[&a]),
+        ("another TUI, with one more", &[&a, &b], &both, &[&b]),
+        ("a newer request", &[&newer], &both, &[&newer]),
+        ("its turn's end", &[&ended], &both, &[&ended]),
+        ("once b was seen", &[&newest], &both[..1], &[&newest]),
+        ("b again", &[&b], &both, &[&b]),
     ];
-    for (case, call, calling, claimed) in claims {
-        assert_eq!(claim_in(&path, call, calling).unwrap(), claimed, "{case}");
+    for (case, due, calling, claimed) in claims {
+        let due: Vec<_> = due.iter().copied().cloned().collect();
+        let claimed: Vec<_> = claimed.iter().copied().cloned().collect();
+        assert_eq!(claim_in(&path, &due, calling).unwrap(), claimed, "{case}");
     }
 }

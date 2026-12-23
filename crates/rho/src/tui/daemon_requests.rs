@@ -64,6 +64,7 @@ use crate::config::Config;
 
 mod jobs_follow;
 mod reads;
+mod session_calls;
 
 enum Request {
     Configure(SessionChange, Asked, Option<Arc<Link>>),
@@ -716,6 +717,11 @@ impl DaemonRequests {
         self.control
             .send(Control::Read(Read::Jobs))
             .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn recheck_session_calls(&self) {
+        // Once the requests ended, nothing calls.
+        let _ = self.control.send(Control::Read(Read::Calls));
     }
 
     pub(super) fn request_processes(

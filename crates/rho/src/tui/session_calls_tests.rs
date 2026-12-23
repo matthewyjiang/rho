@@ -104,7 +104,7 @@ fn tells_each_new_call_once_while_it_stands() {
         Duration,
         Vec<Calling>,
     );
-    let cases: [Case; 10] = [
+    let cases: [Case; 11] = [
         (
             "stood before",
             vec![vec![asks("a", 1)]],
@@ -160,6 +160,18 @@ fn tells_each_new_call_once_while_it_stands() {
             false,
             late,
             vec![],
+        ),
+        (
+            "the newer was answered before either was told",
+            vec![
+                vec![],
+                vec![asks("a", 1)],
+                vec![asks("a", 2)],
+                vec![asks("a", 1)],
+            ],
+            false,
+            late,
+            vec![asks("a", 1)],
         ),
         (
             "a turn no person waits on",

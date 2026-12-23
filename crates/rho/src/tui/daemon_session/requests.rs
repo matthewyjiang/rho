@@ -103,6 +103,13 @@ impl DaemonSession {
             .request_jobs()
     }
 
+    /// Look again whether the sessions that call the person are still there.
+    pub(in crate::tui) fn recheck_session_calls(&self) {
+        if let Some(requests) = &self.requests {
+            requests.recheck_session_calls();
+        }
+    }
+
     /// Ask for the session's processes, and one's output from a cursor on,
     /// without waiting for the active turn; they arrive as
     /// `DaemonView::Processes`.

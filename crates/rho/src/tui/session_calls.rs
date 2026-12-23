@@ -14,10 +14,12 @@
 
 use std::time::{Duration, Instant};
 
+use crossterm::event::Event;
 use ratatui::style::Style;
 use rho_protocol::SessionId;
 
 use super::{
+    divider::DividerCaption,
     notifications::Notification,
     session_states::{Call, Calling},
     told_calls, App, Theme,
@@ -38,8 +40,8 @@ const ELSEWHERE: Duration = Duration::from_secs(1);
 pub(super) struct SessionCalls {
     /// `None` while nothing follows the daemon's jobs.
     calling: Option<Vec<Calling>>,
-    /// The calls that started since and were not told yet, and when they
-    /// did.
+    /// Those of them that started since and were not told yet, and when
+    /// they did.
     untold: Vec<(Calling, Instant)>,
 }
 
@@ -77,18 +79,24 @@ impl SessionCalls {
     }
 
     /// Takes what the daemon now says. What it says first is where the
-    /// sessions stand, not news.
+    /// sessions stand, not news. A call that was not told yet when its
+    /// session's changes, as when the newer of two requests was answered,
+    /// goes on waiting as the call that is left.
     fn update(&mut self, calling: Option<Vec<Calling>>, now: Instant) {
+        let untold = std::mem::take(&mut self.untold);
         if let (Some(before), Some(calling)) = (&self.calling, &calling) {
-            for new in calling {
+            let since = |new: &Calling| {
                 let known = before.iter().find(|known| known.session == new.session);
                 if known.is_none_or(|known| starts(known.call, new.call)) {
-                    self.untold.retain(|(old, _)| old.session != new.session);
-                    self.untold.push((new.clone(), now));
+                    return Some(now);
                 }
-            }
-        } else {
-            self.untold.clear();
+                let waits = untold.iter().find(|(old, _)| old.session == new.session);
+                waits.map(|(_, since)| *since)
+            };
+            self.untold = calling
+                .iter()
+                .filter_map(|new| Some((new.clone(), since(new)?)))
+                .collect();
         }
         self.calling = calling;
     }
@@ -123,15 +131,8 @@ impl SessionCalls {
     /// Takes the calls to tell at `now`, in a terminal that has the focus
     /// or not, whose TUI shows session `open`.
     fn take_due(&mut self, open: Option<&str>, focused: bool, now: Instant) -> Vec<Calling> {
-        let calling = self.calling.as_deref().unwrap_or_default();
         let mut due = Vec::new();
         self.untold.retain(|(untold, since)| {
-            let Some(stands) = calling
-                .iter()
-                .find(|calling| calling.session == untold.session && calling.call == untold.call)
-            else {
-                return false;
-            };
             if !focused && now < *since + wait_for(&untold.session, open) {
                 return true;
             }
@@ -143,7 +144,7 @@ impl SessionCalls {
                 }
             };
             if news {
-                due.push(stands.clone());
+                due.push(untold.clone());
             }
             false
         });
@@ -212,12 +213,11 @@ impl App {
         } else {
             self.notifies()
         };
-        if claims {
+        if claims && !due.is_empty() {
             let calling = self.session_calls.calling.as_deref().unwrap_or_default();
-            for call in due {
-                if told_calls::claim(&call, calling) && !focused {
-                    self.write_notification(Notification::of(call.call), &call.name);
-                }
+            for claimed in told_calls::claim(due, calling) {
+                // Says nothing in a focused terminal.
+                self.write_notification(Notification::of(claimed.call), &claimed.name);
             }
         }
         self.name_window();
@@ -236,17 +236,28 @@ impl App {
         }
     }
 
-    /// Names the window again, after a program that had the terminal.
-    pub(super) fn rename_window(&self) {
+    /// Tracks the terminal's focus. Both loops call it for every event.
+    pub(super) fn observe_focus(&mut self, event: &Event) {
+        self.notifier.observe_focus(event);
+        if *event == Event::FocusGained {
+            // The person may have deleted a session elsewhere meanwhile.
+            self.info.session.daemon.recheck_session_calls();
+        }
+    }
+
+    /// Says again what a program that had the terminal may have changed: the
+    /// window's title and, at the next report, the program status.
+    pub(super) fn terminal_returned(&mut self) {
+        self.program_status.invalidate();
         if let Some(bytes) = self.window_title.show_again() {
             super::notifications::write_to_terminal(&bytes);
         }
     }
 
-    /// The count of the other sessions for the message box's top rule,
-    /// longest first; empty when none calls, or while a request is open,
-    /// whose own hints that rule then carries.
-    pub(super) fn session_call_labels(&self) -> Option<(Vec<String>, Style)> {
+    /// The count of the other sessions for the message box's top rule;
+    /// `None` when none calls, or while a request is open, whose own keys
+    /// that rule then carries.
+    pub(super) fn session_calls_caption(&self) -> Option<DividerCaption> {
         if self.input_ui.request_or_composer().is_request() {
             return None;
         }
@@ -255,7 +266,7 @@ impl App {
             .count_but(self.info.session.daemon.id())?;
         let label = count.label();
         let with_key = self.sessions_key().map(|key| format!("{label} · {key}"));
-        Some((with_key.into_iter().chain([label]).collect(), count.style()))
+        DividerCaption::new(with_key.into_iter().chain([label]), count.style())
     }
 
     /// The key that opens the sessions list, as a person reads it. There is
