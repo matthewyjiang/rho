@@ -166,6 +166,11 @@ def require_update_note(document: dict) -> None:
     result["required"].append("note")
 
 
+def allow_null_stream(document: dict) -> None:
+    stream = defs(document)["HostStreamCloseParams"]["properties"]["stream"]
+    stream["anyOf"] = [{"$ref": stream.pop("$ref")}, {"type": "null"}]
+
+
 def stop_serving_refused(document: dict) -> None:
     document["x-rho-refused-methods"].remove("rho/daemon/restart")
 
@@ -503,9 +508,9 @@ class VersionTests(unittest.TestCase):
                 ],
             ),
             (
-                "a refused connection's method takes a new value",
-                add_value("UpdateRestart"),
-                ["method rho/daemon/update params.restart"],
+                "a refused connection's method takes a null param",
+                allow_null_stream,
+                ["method rho/host/stream/close params.stream"],
             ),
             (
                 "a refused connection stops serving a method",
