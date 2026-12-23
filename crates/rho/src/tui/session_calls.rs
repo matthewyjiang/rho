@@ -190,8 +190,10 @@ fn wait_for(session: &SessionId, open: Option<&str>) -> Duration {
 
 impl App {
     pub(super) fn show_session_calls(&mut self, calls: Option<Vec<Calling>>) {
-        if calls.is_none() {
-            // The connection ended; the next read follows the jobs again.
+        if calls.is_none() && self.info.session.daemon.id().is_some() {
+            // The next read follows the jobs again, once the session is
+            // attached again. Before it opened, a read would start the
+            // daemon someone just stopped.
             self.owe_daemon_jobs();
         }
         // A session that is not saved keeps to itself.

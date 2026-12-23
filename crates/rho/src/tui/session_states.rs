@@ -100,17 +100,22 @@ pub(super) enum Call {
     },
 }
 
-/// The sessions among `jobs` that call the person. A session that is not
+/// The sessions among `jobs` that call the person, who has `open` open: how
+/// its turns end is theirs to hear, though it be a child. A session that is not
 /// loaded and whose turn ended calls only while `saved` says its files are
 /// there: the daemon keeps the job of a deleted session.
 pub(super) fn calling(
     jobs: &[JobSummary],
+    open: Option<&SessionId>,
     mut saved: impl FnMut(&SessionId) -> bool,
 ) -> Vec<Calling> {
     newest_jobs(jobs)
         .filter_map(|(session, job)| {
             let call = call_of(job)?;
             let ended = !matches!(call, Call::NeedsYou { .. });
+            if ended && is_child(job) && open != Some(session) {
+                return None;
+            }
             if ended && job.live.is_none() && !saved(session) {
                 return None;
             }
@@ -139,10 +144,10 @@ fn call_of(job: &JobSummary) -> Option<Call> {
                 wait: newest.map_or(UserWait::Questionnaire, wait_of),
             })
         }
-        SessionState::Failed if !is_child(job) => Some(Call::Failed {
+        SessionState::Failed => Some(Call::Failed {
             ended_at_ms: ended_at_ms?,
         }),
-        SessionState::Done if !is_child(job) => Some(Call::Done {
+        SessionState::Done => Some(Call::Done {
             ended_at_ms: ended_at_ms?,
             for_person: match job.prompted_by {
                 Some(PromptedBy::Agent | PromptedBy::Rho) => false,
@@ -150,11 +155,7 @@ fn call_of(job: &JobSummary) -> Option<Call> {
                 Some(_) | None => true,
             },
         }),
-        SessionState::Failed
-        | SessionState::Done
-        | SessionState::Working
-        | SessionState::Queued
-        | SessionState::None => None,
+        SessionState::Working | SessionState::Queued | SessionState::None => None,
     }
 }
 

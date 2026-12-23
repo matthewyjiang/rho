@@ -78,7 +78,13 @@ impl JobsFollow {
                 return DaemonView::Jobs(Err(error.reason().to_owned()));
             }
         }
-        let answer = on_connection(&mut target, daemon, |link| ask(daemon, link, views)).await;
+        let answer = {
+            let open = target.clone();
+            on_connection(&mut target, daemon, |link| {
+                ask(daemon, link, open.clone(), views)
+            })
+            .await
+        };
         DaemonView::Jobs(match answer {
             Some(Ok(Listed::Followed(follow))) => {
                 let jobs = lock(&follow.list).jobs.clone();
@@ -90,9 +96,7 @@ impl JobsFollow {
             None => Err(LOST.to_owned()),
         })
     }
-}
 
-impl JobsFollow {
     /// Looks again whether the sessions that call are still saved, which
     /// nothing says when one is deleted.
     pub(super) async fn recheck_calls(&self) {
@@ -121,6 +125,7 @@ impl Drop for Followed {
 async fn ask(
     daemon: &Daemon,
     link: Arc<Link>,
+    target: watch::Receiver<Target>,
     views: &mpsc::UnboundedSender<DaemonView>,
 ) -> Result<Listed, ClientError> {
     if !link.follows_jobs() {
@@ -134,14 +139,16 @@ async fn ask(
         .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
         .await?;
     let list = Arc::new(Mutex::new(answer));
+    let mut calls = Calls::on(&link, target);
     let look_again = Arc::new(Notify::new());
     let applying = tokio::spawn({
         let list = Arc::clone(&list);
         let look_again = Arc::clone(&look_again);
         let views = views.clone();
         async move {
-            let mut calls = Calls::default();
-            calls.tell(&list, Look::Again, &views).await;
+            if let Some(calls) = &mut calls {
+                calls.tell(&list, Look::Again, &views).await;
+            }
             loop {
                 let look = tokio::select! {
                     changed = changes.recv() => {
@@ -154,7 +161,9 @@ async fn ask(
                     }
                     () = look_again.notified() => Look::Again,
                 };
-                calls.tell(&list, look, &views).await;
+                if let Some(calls) = &mut calls {
+                    calls.tell(&list, look, &views).await;
+                }
             }
             let _ = views.send(DaemonView::Calls(None));
         }

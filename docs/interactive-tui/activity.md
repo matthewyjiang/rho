@@ -43,8 +43,8 @@ For external runtime runs, attach also shows `runtime_session_id` when present; 
 The left end of the message box's top rule counts the daemon's other sessions that want you, the strongest reason only: `3 need you`, else `1 failed`, else `2 done`. `/jobs` and `/sessions` open them.
 
 - A session needs you while an approval or a question of its waits for a person.
-- It has failed or is done from the end of its turn until someone sees it, here or in another client. A turn you stop is neither.
+- It has failed or is done from the end of its turn until you open it, here, in another Rho terminal or in Rho UI. Watching it in `rho attach` or an ACP editor does not count as seen. A turn you stop is neither.
 - A session another session started counts only while it needs you: its starter reads how its turns end.
 - While the open session asks you something, the rule carries that request's keys instead.
 
-An unfocused terminal is [notified](/configuration) of the same, and the window's title carries the number that need you. Nothing is counted in a `--no-save` session, or with a daemon from before it could send job changes.
+An unfocused terminal is [notified](/configuration) of the same, and the window's title carries the number that need you. Nothing is counted in a `--no-save` session, or with a daemon that is stopped or from before 3.14.

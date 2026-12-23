@@ -7,6 +7,7 @@ use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTim
 
 const WAIT: WaitTimeout = WaitTimeout::secs(30, "the other session's call");
 const FOCUS_LOST: &[u8] = b"\x1b[O";
+const FOCUS_GAINED: &[u8] = b"\x1b[I";
 
 fn sent(message: &str) -> Vec<u8> {
     format!("\x1b]9;rho: {message} · Fixture session title\x07").into_bytes()
@@ -66,4 +67,40 @@ fn a_session_calls_in_every_tui_and_notifies_once() {
     assert_eq!(here.quit_with_exit_command().unwrap(), 0);
     here.assert_raw_contains(b"\x1b]2;\x07\x1b[23;2t").unwrap();
     assert_eq!(there.quit_with_exit_command().unwrap(), 0);
+}
+
+// Covers: a daemon that is stopped leaves no count behind, in a TUI with an
+// open session and in one that never sent a prompt, and neither starts the
+// daemon again to go on counting.
+// Owner: the job follow of an interactive TUI, as a daemon client.
+#[test]
+fn a_stopped_daemon_stays_stopped_and_nothing_calls() {
+    let home = IsolatedHome::new().unwrap();
+    let size = PtySize { rows: 24, cols: 80 };
+    let rho = env!("CARGO_BIN_EXE_rho");
+    let plan = RhoLaunchPlan::matrix(PathBuf::from(rho), &home, size);
+    let mut opened = PtyHarness::spawn_named(&plan, "session_calls_opened").unwrap();
+    opened.wait_for_text("gpt-5.5", WAIT).unwrap();
+    opened.submit_text("one").unwrap();
+    opened.wait_for_text("fixture response: one", WAIT).unwrap();
+    let mut draft = PtyHarness::spawn_named(&plan, "session_calls_draft").unwrap();
+    draft.wait_for_text("gpt-5.5", WAIT).unwrap();
+    let mut other = PtyHarness::spawn_named(&plan, "session_calls_other").unwrap();
+    other.wait_for_text("gpt-5.5", WAIT).unwrap();
+    other.inject_bytes(FOCUS_LOST).unwrap();
+    other.submit_text("two").unwrap();
+    for tui in [&mut opened, &mut draft] {
+        tui.wait_for_text("─ 1 done ─", WAIT).unwrap();
+    }
+    assert_eq!(other.quit_with_exit_command().unwrap(), 0);
+
+    let stopped = home.command(rho).args(["daemon", "stop"]).output().unwrap();
+    assert!(stopped.status.success(), "{stopped:?}");
+    for tui in [&mut opened, &mut draft] {
+        tui.wait_for_text_gone("1 done", WAIT).unwrap();
+        tui.inject_bytes(FOCUS_LOST).unwrap();
+        tui.inject_bytes(FOCUS_GAINED).unwrap();
+        assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+    }
+    assert_eq!(home.daemon_pid(), None);
 }

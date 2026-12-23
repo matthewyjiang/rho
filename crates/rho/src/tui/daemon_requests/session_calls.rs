@@ -4,11 +4,12 @@
 
 use std::{collections::HashSet, sync::Mutex};
 
-use rho_protocol::{JobListResponse, SessionId};
-use tokio::sync::mpsc;
+use rho_protocol::{DaemonFeature, JobListResponse, SessionId};
+use tokio::sync::{mpsc, watch};
 
-use super::jobs_follow::lock;
+use super::{jobs_follow::lock, Target};
 use crate::{
+    app::daemon_client::Link,
     session::Session,
     tui::{
         daemon_events::DaemonView,
@@ -17,8 +18,9 @@ use crate::{
 };
 
 /// Which sessions the follow last said call the person.
-#[derive(Default)]
 pub(super) struct Calls {
+    /// Says which session is open here.
+    target: watch::Receiver<Target>,
     told: Option<Vec<Calling>>,
     /// Sessions whose files were there at the last look, and those whose
     /// were not, which never come back.
@@ -36,6 +38,18 @@ pub(super) enum Look {
 }
 
 impl Calls {
+    /// `None` for a daemon that does not say when a turn ended and who saw
+    /// it since ([`DaemonFeature::SessionSeen`]): the TUI then notifies of
+    /// its own session as it did before.
+    pub(super) fn on(link: &Link, target: watch::Receiver<Target>) -> Option<Self> {
+        link.names(DaemonFeature::SessionSeen).then(|| Self {
+            target,
+            told: None,
+            saved: HashSet::new(),
+            deleted: HashSet::new(),
+        })
+    }
+
     /// Says which sessions of `list` call, if that changed.
     pub(super) async fn tell(
         &mut self,
@@ -46,8 +60,12 @@ impl Calls {
         if look == Look::Again {
             self.saved.clear();
         }
+        let open = match &*self.target.borrow() {
+            Target::Attached { session, .. } => Some(session.clone()),
+            Target::Unopened | Target::Reconnecting | Target::Ended => None,
+        };
         let mut unknown = Vec::new();
-        let mut now = calling(&lock(list).jobs, |session| {
+        let mut now = calling(&lock(list).jobs, open.as_ref(), |session| {
             if !self.saved.contains(session) && !self.deleted.contains(session) {
                 unknown.push(session.clone());
             }

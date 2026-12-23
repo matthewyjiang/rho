@@ -169,8 +169,20 @@ fn the_sessions_that_call_the_person() {
             },
         },
     ];
+    let saved = |session: &SessionId| session.as_str() != "deleted";
+    assert_eq!(calling(&jobs, /*open*/ None, saved), expected);
+    // The person who opened a child hears how its turns end.
+    let open = SessionId::new("child-failed");
+    let with_open: Vec<_> = calling(&jobs, Some(&open), saved)
+        .into_iter()
+        .filter(|calling| !expected.contains(calling))
+        .collect();
     assert_eq!(
-        calling(&jobs, |session| session.as_str() != "deleted"),
-        expected
+        with_open,
+        [Calling {
+            session: open,
+            name: "parcel".into(),
+            call: Call::Failed { ended_at_ms: 5 },
+        }]
     );
 }
