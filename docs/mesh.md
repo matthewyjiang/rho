@@ -25,7 +25,7 @@ linked mac and workstation
 change what workstation may do here with `rho machines allow workstation`
 ```
 
-ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. Give `--rho ~/.local/bin/rho` when `rho` isn't on the other machine's `PATH` over ssh, as a non-interactive ssh shell often lacks `~/.local/bin` and mise's shims.
+ssh is used only for this: rho on the other machine prints a one-time **link string**, which this machine redeems. Rho looks on the other machine's `PATH`, then in `~/.local/bin` and mise's shims. To skip the search, give the path there, for example `--rho /opt/rho/bin/rho`.
 
 Without ssh between the two, print a link string on one and paste it on the other. It works once, within 10 minutes:
 
@@ -50,7 +50,7 @@ Either machine reaches the other on its [bridge](/bridge), so linking turns the 
 
 ```console
 mac$ rho machines link workstation
-Error: could not link workstation: no Tailscale or NetBird address found on mac (Tailscale: not installed; NetBird: state Disconnected); connect mac to Tailscale or NetBird, or set its bridge up on an address of your choosing with `rho daemon bridge setup --http <address>`
+Error: could not link workstation: connect mac to Tailscale or NetBird (Tailscale: not installed; NetBird: state Disconnected), or run `rho daemon bridge setup --http <address>`
 ```
 
 The other reasons are another program on the bridge's port, a bridge service file you saved by hand, a bridge set up by a rho before 3.12, which did not record where it listens (run `rho daemon bridge setup` again, with the flags you set it up with), a bridge set up on an address the machine no longer has, as when Tailscale is down or gave it another address, and, on an OS rho can't run a service on, one with none of systemd, launchd and Task Scheduler, no bridge serving other machines. Rho never replaces a bridge it can't read. A bridge you set up yourself with `rho daemon bridge setup`, on any address, counts as listening. On Windows the bridge is a scheduled task that starts at your login, so a Windows machine listens once you've logged in ([On Windows](/bridge#on-windows)). On an OS rho can't run a service on, run the bridge [by hand](/bridge#by-hand) on the machine's Tailscale or NetBird address: once it serves there, it counts as listening too, and one on loopback alone doesn't, since other machines can't reach it.
@@ -76,13 +76,13 @@ Linking, unlinking, changing what a machine may do, turning its bridge on and re
 
 ### When linking hangs
 
-Linking never waits on the other machine for long. Each step of reaching its bridge has a limit: connecting waits at most 10 seconds (`CONNECT_TIMEOUT`), and each step after it, the WebSocket handshake and the first answer, at most 30 seconds (`ANSWER_TIMEOUT`). The ssh step of `rho machines link HOST` gives ssh the same 10 seconds to connect, over any `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds (`SSH_TIMEOUT`), long enough for a password prompt. A step that runs out says which step it was, its limit and how long it waited, and the two machines dial each other with the same limits once linked.
+Each machine waits up to 10 seconds to connect and up to 30 seconds for each answer. `rho machines link HOST` also gives ssh 10 seconds to connect, overriding `ConnectTimeout` in your ssh config, and stops ssh after 222 seconds to allow time for a password prompt. If a step times out, the message says what to check. The two machines use the same limits once linked.
 
 When the other machine takes no connection, it's off, asleep, or not on the network this one reaches it on:
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it took no connection within CONNECT_TIMEOUT (10s; waited 10.0s); check that the machine is on, awake and on this network
+Error: could not link workstation: can't connect; check that the other machine is awake and online
 ```
 
 A Windows machine whose firewall blocks its bridge looks the same, because Windows Firewall drops the connection without a word. `rho machines link` on that machine says whether it does, and what to allow ([Windows Firewall](/bridge#windows-firewall)). The two can still link if the Windows machine is the one that dials: run `rho machines link` there, with this machine's name or a string this machine prints.
@@ -91,7 +91,7 @@ When it takes the connection and then answers nothing, something on that machine
 
 ```console
 mac$ rho machines link rho_pair_2_eyJ1cmwiOi…
-Error: could not link workstation: workstation's bridge at ws://100.75.54.239:8766/ws: it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (30s; waited 30.0s); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow the rho on its PATH
+Error: could not link workstation: it connected but didn't answer the first request; check its firewall with `rho machines link` there; on a Mac, `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add "$(command -v rho)"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp "$(command -v rho)"` allow Rho
 ```
 
 Allow it, then link again with a new string.
@@ -328,7 +328,7 @@ nas lists what came of each machine:
 - **Needs update**: that machine runs a rho from before machines could vouch; update rho there, then try again.
 - **Asleep** or **not connected**: workstation couldn't reach it; try again once it's online.
 
-From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It exits with an error unless every machine ended up linked with this one. Here lab joins with workstation's link string:
+From the command line, on the new machine, `rho machines link <host or string> --all` links with workstation as `rho machines link` does, waits for the two to connect, then links with the rest. When the machine it names, or whose string it's given, is already linked with this one, it only links with the rest, so you can run the same command again once a machine that was asleep is online. It names each direct link that failed, says why and exits with an error if any failed. Here lab joins with workstation's link string:
 
 ```console
 lab$ rho machines link rho_pair_2_eyJ1cmwiOiJ3czovLzEwMC43NS41NC4yMzk6ODc2Ni93cyIsImNvZGUiOiJyaG9f… --all
@@ -336,11 +336,15 @@ linked lab and workstation
   workstation may start sessions here, up to bypass, in any folder
   lab may start sessions on workstation, up to bypass, in any folder (set on workstation)
 change what workstation may do here with `rho machines allow workstation`
+--all only checks workstation's direct links
 linked lab and mac
+to include mac's direct links, run `rho machines link mac --all`
 each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`
 ```
 
-It waits for workstation to connect at most 60 seconds (`JOIN_WAIT`), as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
+If mac is linked with nas but workstation isn't, workstation can't tell lab about nas. Running `rho machines link mac --all` on lab asks mac instead.
+
+It waits for workstation to connect at most 60 seconds, as long as one failed connection to it takes and a second try; if workstation isn't online by then, or is asleep, it says so and what to run once it's online.
 
 The vouch has limits of its own:
 

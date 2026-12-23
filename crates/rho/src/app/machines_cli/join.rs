@@ -313,7 +313,7 @@ pub(super) async fn link_all(
     client: &Client,
     reader: &Reader,
     target: &str,
-    rho: &str,
+    rho: Option<&str>,
 ) -> anyhow::Result<()> {
     need(client, DaemonFeature::JoinOnce, "link with every machine")?;
     let listed = machines(client, "link with every machine").await?;
@@ -344,11 +344,13 @@ pub(super) async fn link_all(
         .await
         .map_err(|error| could_not(&what, error))?;
     if joined.machines.is_empty() {
-        println!("{} is linked with no other machine", via.name);
+        println!("{} has no other direct links", via.name);
         return Ok(());
     }
+    eprintln!("--all only checks {}'s direct links", via.name);
     let mut linked_any = false;
     let mut not_linked = Vec::new();
+    let mut through = None;
     for JoinedMachine {
         machine, outcome, ..
     } in joined.machines
@@ -357,11 +359,20 @@ pub(super) async fn link_all(
             JoinOutcome::Linked { link } => {
                 println!("linked {this} and {}", link.name);
                 linked_any = true;
+                through.get_or_insert(link.name);
             }
             JoinOutcome::Refused {
                 refusal: VouchRefusal::AlreadyLinked,
                 ..
-            } => println!("{this} and {} were linked already", machine.name),
+            } => {
+                if let Some(local) = by_id(&listed.machines, &machine.id) {
+                    println!("{this} and {} were linked already", local.name);
+                    through.get_or_insert_with(|| local.name.clone());
+                } else {
+                    eprintln!("could not link {}: it already lists {this}; check `rho machines` on both machines", machine.name);
+                    not_linked.push(machine.name);
+                }
+            }
             // Each message names the machine, why, and what to do.
             JoinOutcome::Refused { message, .. } | JoinOutcome::Failed { message } => {
                 eprintln!("could not link with {}: {message}", machine.name);
@@ -377,6 +388,12 @@ pub(super) async fn link_all(
             }
         }
     }
+    if let Some(name) = through {
+        eprintln!(
+            "to include {name}'s direct links, run `rho machines link {} --all`",
+            shell_words::quote(&name)
+        );
+    }
     if linked_any {
         println!(
             "each new link may start sessions both ways, up to bypass, in any folder; change what one may do here with `rho machines allow <machine>`"
@@ -386,7 +403,7 @@ pub(super) async fn link_all(
         return Ok(());
     }
     anyhow::bail!(
-        "could not link with {}, as said above",
+        "could not link {}: see the reasons above",
         text::and_list(not_linked.into_iter())
     )
 }
@@ -419,11 +436,10 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
             // Just linked, or a connection that dropped as the two
             // connected: the supervisor dials again at once.
             LinkState::Connecting | LinkState::Unreachable { .. } if !waited => None,
-            LinkState::Connecting | LinkState::Unreachable { .. } => Some(format!(
-                "{name} did not come online within JOIN_WAIT ({JOIN_WAIT:?}; waited {:.1?}), as it is {}; once it is online, {again}",
-                started.elapsed(),
-                state()
-            )),
+            LinkState::Connecting | LinkState::Unreachable { .. } => {
+                tracing::warn!(%name, limit = ?JOIN_WAIT, waited = ?started.elapsed(), "timed out waiting for the link");
+                Some(format!("can't reach {name}; check that it's awake and online, then {again}"))
+            }
             LinkState::Asleep { .. } => Some(format!(
                 "{name} is not online ({}); once it is, {again}",
                 state()

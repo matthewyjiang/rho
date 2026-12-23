@@ -44,7 +44,7 @@ pub(super) async fn run(
     reader: &Reader,
     target: Option<String>,
     json: bool,
-    rho: &str,
+    rho: Option<&str>,
 ) -> anyhow::Result<()> {
     let Some(target) = target else {
         return offer(client, json).await;
@@ -64,7 +64,7 @@ pub(super) async fn run(
 pub(super) async fn link_string_for(
     client: &Client,
     target: &str,
-    rho: &str,
+    rho: Option<&str>,
 ) -> anyhow::Result<CodePairing> {
     if target.starts_with(PAIRING_PREFIX) {
         let pairing = link_string(target).map_err(|why| could_not_say("link", &why))?;
@@ -129,13 +129,13 @@ fn device_string(machine: &str) -> String {
 /// Runs `rho machines link --json` on `host` over the person's own ssh, as
 /// `rho`: the link string rho there minted once it listened. ssh connects
 /// within [`CONNECT_TIMEOUT`], and is killed past [`SSH_TIMEOUT`].
-async fn mint_over_ssh(host: &str, rho: &str) -> Result<MeshLinkCodeResponse, String> {
+async fn mint_over_ssh(host: &str, rho: Option<&str>) -> Result<MeshLinkCodeResponse, String> {
     let mut ssh = tokio::process::Command::new("ssh");
     ssh.arg("-o")
         .arg(format!("ConnectTimeout={}", CONNECT_TIMEOUT.as_secs()))
         .arg("--")
         .arg(host)
-        .arg(format!("{} machines link --json", remote_program(rho)))
+        .arg(remote_command(rho))
         // A password or host key prompt reads the terminal, not stdin.
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -143,11 +143,8 @@ async fn mint_over_ssh(host: &str, rho: &str) -> Result<MeshLinkCodeResponse, St
     let output = tokio::time::timeout(SSH_TIMEOUT, ssh.output())
         .await
         .map_err(|_| {
-            format!(
-                "ssh to {host} did not finish within SSH_TIMEOUT ({SSH_TIMEOUT:?}; waited {:.1?}); check that `ssh {host}` logs in and that `{} machines link --json` ends there",
-                started.elapsed(),
-                remote_program(rho)
-            )
+            tracing::warn!(%host, limit = ?SSH_TIMEOUT, waited = ?started.elapsed(), "timed out linking over ssh");
+            format!("ssh to {host} didn't finish; check that you can log in and run `rho machines link --json` there")
         })?
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => "no `ssh` on this machine's PATH".to_owned(),
@@ -164,26 +161,33 @@ async fn mint_over_ssh(host: &str, rho: &str) -> Result<MeshLinkCodeResponse, St
         }
     }
     serde_json::from_slice(&output.stdout).map_err(|error| {
-        format!(
-            "rho on {host} printed no link string ({error}): {}",
-            String::from_utf8_lossy(&output.stdout).trim()
-        )
+        tracing::warn!(%host, %error, "could not read the link string from ssh");
+        format!("could not read the link code from {host}; check that `rho machines link --json` prints only the code and its expiry")
     })
 }
 
-/// `rho` as the far shell runs it: quoted, except a leading `~/`, which
-/// that shell expands to the home there.
-fn remote_program(rho: &str) -> String {
-    match rho.strip_prefix("~/") {
+/// Run the search under sh even if sshd starts another shell. Don't
+/// change PATH for the daemon that rho may start.
+fn remote_command(rho: Option<&str>) -> String {
+    let Some(rho) = rho else {
+        return r#"sh -c 'set -- machines link --json
+if command -v rho >/dev/null 2>&1; then exec rho "$@"; fi
+for dir in "$HOME/.local/bin" "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"; do
+  if [ -f "$dir/rho" ] && [ -x "$dir/rho" ]; then exec "$dir/rho" "$@"; fi
+done
+exit 127'"#.to_owned();
+    };
+    let program = match rho.strip_prefix("~/") {
         Some(under) => format!("~/{}", shell_words::quote(under)),
         None => shell_words::quote(rho).into_owned(),
-    }
+    };
+    format!("{program} machines link --json")
 }
 
 /// Why `ssh host rho machines link --json` failed, as `output` says: ssh
 /// itself, no `rho` there, a rho there too old to link machines, or rho
 /// there refusing, in its own words.
-fn ssh_failure(host: &str, rho: &str, output: &Output) -> String {
+fn ssh_failure(host: &str, rho: Option<&str>, output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let said = stderr
         .lines()
@@ -193,17 +197,19 @@ fn ssh_failure(host: &str, rho: &str, output: &Output) -> String {
     // A remote shell exits 127 for a command it cannot find; ssh exits 255
     // for its own failures.
     match output.status.code() {
-        Some(127) => format!(
-            "no `{rho}` on {host}'s PATH over ssh; pass its full path there, such as --rho ~/.local/bin/rho"
-        ),
+        Some(127) => match rho {
+            Some(path) => format!("could not run `{path}` on {host}; check the path or omit --rho to search for Rho"),
+            None => format!("Rho isn't installed on {host}; run `curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh` there, then try again"),
+        },
         // As ssh says once its ConnectTimeout passed, connecting or in the
         // banner exchange.
-        Some(255) if said.contains("timed out") => format!(
-            "ssh to {host} failed: {said} (CONNECT_TIMEOUT {CONNECT_TIMEOUT:?}, as ssh's ConnectTimeout)"
-        ),
+        Some(255) if said.contains("timed out") => {
+            tracing::warn!(%host, limit = ?CONNECT_TIMEOUT, %said, "ssh connection timed out");
+            format!("can't reach {host}; check that it's awake and online")
+        }
         Some(255) => format!("ssh to {host} failed: {said}"),
         _ if stderr.contains("unrecognized subcommand 'machines'") => {
-            format!("the rho on {host} can't link machines; update Rho on {host}")
+            format!("Rho on {host} is too old to link machines; run `rho update` there")
         }
         _ => format!(
             "on {host}: {}",

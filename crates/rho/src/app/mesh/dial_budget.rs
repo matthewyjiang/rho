@@ -112,11 +112,17 @@ impl DialBudget {
         let limit = self.limit(stop);
         tokio::time::timeout(limit, step)
             .await
-            .map_err(|_| Stalled {
-                stop,
-                limit,
-                waited: started.elapsed(),
-            })
+            .map_err(|_| self.stalled(stop, started))
+    }
+
+    fn stalled(self, stop: DialStop, started: Instant) -> Stalled {
+        let stalled = Stalled {
+            stop,
+            limit: self.limit(stop),
+            waited: started.elapsed(),
+        };
+        tracing::debug!(?stop, limit = ?stalled.limit, waited = ?stalled.waited, "timed out reaching the other machine");
+        stalled
     }
 }
 
@@ -148,32 +154,21 @@ pub(crate) struct Stalled {
 
 impl fmt::Display for Stalled {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            stop,
-            limit,
-            waited,
-        } = self;
         let silent = |unanswered: &str| {
             format!(
-                "it accepted the connection, then didn't answer {unanswered} within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?}); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and {} allow the rho on its PATH",
+                "it connected but didn't answer {unanswered}; check its firewall with `rho machines link` there; on a Mac, {} allow Rho",
                 allow_path_rho_commands()
             )
         };
-        match stop {
-            DialStop::Connect => write!(
-                formatter,
-                "it took no connection within CONNECT_TIMEOUT ({limit:?}; waited {waited:.1?}); check that the machine is on, awake and on this network"
-            ),
+        match self.stop {
+            DialStop::Connect => formatter
+                .write_str("can't connect; check that the other machine is awake and online"),
             DialStop::Handshake => formatter.write_str(&silent("the WebSocket handshake")),
             DialStop::FirstAnswer => formatter.write_str(&silent("the first request")),
-            DialStop::NextAnswer => write!(
-                formatter,
-                "it answered a request, then didn't answer the next within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?})"
-            ),
-            DialStop::Hello => write!(
-                formatter,
-                "it didn't answer the link's hello within ANSWER_TIMEOUT ({limit:?}; waited {waited:.1?}), though the bridge before it answered; check that rho's daemon there runs, or restart it with `rho daemon restart`"
-            ),
+            DialStop::NextAnswer => formatter
+                .write_str("the other machine stopped answering; check that it's still online"),
+            DialStop::Hello => formatter
+                .write_str("the bridge answered but Rho didn't; check `rho daemon status` there"),
         }
     }
 }
@@ -250,11 +245,7 @@ impl FarBridge {
                 (false, Answer::First) => DialStop::FirstAnswer,
                 (false, Answer::Next) => DialStop::NextAnswer,
             };
-            Unsent::Stalled(Stalled {
-                stop,
-                limit: self.budget.limit(stop),
-                waited: started.elapsed(),
-            })
+            Unsent::Stalled(self.budget.stalled(stop, started))
         })
     }
 
@@ -271,15 +262,19 @@ impl FarBridge {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => return Ok(body),
                 Err(error) if error.is_timeout() => {
-                    return Err(format!(
-                        "its answer stopped partway, at ANSWER_TIMEOUT ({:?}), which bounds a request and its answer together",
-                        self.budget.answer
-                    ))
+                    tracing::debug!(limit = ?self.budget.answer, "timed out reading bridge response");
+                    return Err("the other machine stopped answering partway through".to_owned());
                 }
                 Err(error) => return Err(format!("its answer broke off: {error}")),
             };
             if body.len() + chunk.len() > limit {
-                return Err(format!("its answer ran past {name} ({limit})"));
+                tracing::warn!(
+                    name,
+                    limit,
+                    received = body.len() + chunk.len(),
+                    "bridge response too large"
+                );
+                return Err(format!("the other machine sent more than {limit} bytes"));
             }
             body.extend_from_slice(&chunk);
         }
