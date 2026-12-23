@@ -72,7 +72,18 @@ impl TextSelection {
         let mut selected = Vec::with_capacity(lines_range.len());
         for line_index in lines_range {
             let line = lines.get(line_index.checked_sub(first_line)?)?;
-            let columns = self.selected_columns(line_index)?;
+            let mut columns = self.selected_columns(line_index)?;
+            // The transcript puts the whole gutter in one span. Leave any
+            // indentation in the following content spans intact.
+            if self.leading_gutter > 0 {
+                if let Some(gutter) = line
+                    .spans
+                    .first()
+                    .filter(|span| span.content.trim_matches(' ').is_empty())
+                {
+                    columns.start = columns.start.max(gutter.content.len());
+                }
+            }
             selected.push(
                 selectable_text_for_display_columns(line, columns)
                     .trim_end_matches(' ')

@@ -123,7 +123,15 @@ pub(in crate::tui) fn render_entry_with_options(
             .unwrap_or_default(),
     };
     let mut padded = Vec::with_capacity(lines.len() + usize::from(trailing_blank.is_included()));
-    padded.extend(lines.into_iter().map(pad_display_line));
+    let gutter = match entry {
+        Entry::Surface(_) => crate::tui::surface::leading_gutter(inner_width),
+        _ => TRANSCRIPT_LEADING_GUTTER,
+    };
+    padded.extend(
+        lines
+            .into_iter()
+            .map(|line| pad_line_with_gutter(line, gutter)),
+    );
     if trailing_blank.is_included() {
         padded.push(styled_blank_line(width, spacer_style));
     }
@@ -133,11 +141,7 @@ pub(in crate::tui) fn render_entry_with_options(
         image_placement,
         image_sources,
         image_rows,
-        // `pad_display_line` put the gutter column before every row.
-        links: links
-            .iter()
-            .map(|link| link.shifted(0, TRANSCRIPT_LEADING_GUTTER))
-            .collect(),
+        links: links.iter().map(|link| link.shifted(0, gutter)).collect(),
     }
 }
 
