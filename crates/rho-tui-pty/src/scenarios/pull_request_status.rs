@@ -92,9 +92,9 @@ pub(super) const AT_LAUNCH: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-// Covers: in a terminal that never reports its focus, as tmux by default, a
-// ready pull request has the ready color after launch, before any input,
-// also when the daemon last read it before it was ready.
+// Covers: the TUI reads the pull request anew at launch, so one that became
+// ready since the daemon last read it has the ready color before any key or
+// focus event.
 // Owner: interactive TUI (PTY)
 pub(super) fn run_at_launch(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;

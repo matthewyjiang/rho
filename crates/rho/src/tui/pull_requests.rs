@@ -202,7 +202,8 @@ fn choose<'a>(set: &'a SessionPullRequests, branch: Option<&str>) -> Chosen<'a> 
     let Some(looked_up) = &set.branch else {
         return Chosen::Unknown;
     };
-    // A checkout `git` did not answer for in time reads as no repository.
+    // A checkout `git` could not read, as when it took too long, comes as no
+    // repository.
     let unread = looked_up.lookup == BranchLookup::NotGit && branch.is_some();
     let elsewhere = looked_up.branch.is_some() && looked_up.branch.as_deref() != branch;
     if unread || elsewhere {
@@ -234,9 +235,17 @@ fn is_current(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
         && read.updated_at == pr.updated_at
 }
 
+/// Whether what `detail` says of conflicts and reviews still stands for `pr`:
+/// it is current, or of the same head commit. An adapter may leave the commit
+/// out, and one not known is not the same.
+fn stands(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
+    let read = &detail.summary;
+    let same_commit = !pr.head_oid.is_empty() && read.head_oid == pr.head_oid;
+    is_current(detail, pr) || (read.id == pr.id && same_commit)
+}
+
 /// How `pr` stands. Only a `detail` says whether it conflicts or a reviewer
-/// objects, and it goes on saying so while the head commit is the same;
-/// without one, an open pull request with passing checks may not be ready,
+/// objects, for as long as it [`stands`]; without one, an open pull request with passing checks may not be ready,
 /// so it is not said to be.
 fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtraTone {
     match pr.state {
@@ -246,8 +255,7 @@ fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtra
         // `Unknown`, or a state a newer daemon sends.
         _ => return CwdExtraTone::Dim,
     }
-    let detail = detail
-        .filter(|detail| detail.summary.id == pr.id && detail.summary.head_oid == pr.head_oid);
+    let detail = detail.filter(|detail| stands(detail, pr));
     let objected = detail.is_some_and(|detail| {
         detail.review == PullRequestReview::ChangesRequested
             || detail.mergeable == PullRequestMergeable::Conflicting

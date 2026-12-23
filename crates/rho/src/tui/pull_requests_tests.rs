@@ -125,6 +125,11 @@ fn tone_says_only_what_was_read() {
     assert_eq!(tone(&listed, Some(&read)), Success, "a later summary");
     listed.head_oid = "1d7b".into();
     assert_eq!(tone(&listed, Some(&read)), Dim, "a new commit");
+    listed.head_oid = String::new();
+    read.summary.head_oid = String::new();
+    assert_eq!(tone(&listed, Some(&read)), Dim, "commits not known");
+    listed.updated_at = read.summary.updated_at.clone();
+    assert_eq!(tone(&listed, Some(&read)), Success, "nothing changed");
 }
 
 // Covers: the branch's pull request wins over linked ones, the newest link
