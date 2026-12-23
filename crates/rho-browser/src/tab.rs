@@ -42,6 +42,10 @@ pub enum LoadError {
     /// `net::ERR_NAME_NOT_RESOLVED`. The tab shows Chrome's error page.
     #[error("the page failed to load: {0}")]
     Failed(String),
+    /// The address is a download, which the browser saves or refuses as its
+    /// context says. The tab stays on the page it showed.
+    #[error("the address is a download, not a page")]
+    Download,
     /// The page was still loading at the caller's limit. Its loading was
     /// stopped, so the tab answers other commands again; it shows what it
     /// had drawn by then.
@@ -188,6 +192,9 @@ impl Tab {
                     url: url.to_owned(),
                 })
                 .await?;
+            if navigated.is_download {
+                return Err(LoadError::Download);
+            }
             if let Some(error) = navigated.error_text {
                 return Err(LoadError::Failed(error));
             }
