@@ -234,6 +234,8 @@ mod notices;
 
 #[path = "daemon_mcp_native_mesh_servers.rs"]
 mod servers;
+#[path = "daemon_mcp_native_mesh_switch.rs"]
+mod switch;
 
 /// The id on `b` of the session `qualified` names there.
 fn on_b(qualified: &SessionId) -> SessionId {
