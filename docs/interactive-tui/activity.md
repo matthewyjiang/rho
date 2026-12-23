@@ -24,7 +24,7 @@ The rail shows at most two agent rows and two process rows. An agent that needs 
 
 Process freshness is `running` while output is recent, then `quiet 4m 12s` after 60 seconds of silence. Past five minutes of silence the elapsed column tints as a warning.
 
-Finished rows show until their result reaches the transcript. The row leaves in the same repaint as the result card, so a verdict, including a failure, never vanishes before you can read it. A finished agent counts in the finished row, which says how many failed (`✗ N failed`) or were stopped (`N stopped`); while working agents fill the rail, it gives way to them. `/attach` shows each one's verdict (`✓ done`, `✗ error`, `✗ stopped`). A process row shows its own verdict: `✓ exit 0`, `✗ exit 101`, `✗ timed out`, `✗ terminated`, or `✗ failed to start`.
+Finished rows show until their result reaches the transcript. The row leaves in the same repaint as the result card, so a verdict, including a failure, never vanishes before you can read it. A finished agent counts in the finished row, which says how many failed (`✗ N failed`) or were stopped (`N stopped`); while working agents fill the rail, it gives way to them. `/attach` shows each one's verdict (`✓ done`, `✗ error`, `✗ stopped`). A process row shows its own verdict: `✓ exit 0`, `✗ exit 101`, `✗ timed out`, `✗ stopped`, or `✗ failed to start`.
 
 ## Background work
 

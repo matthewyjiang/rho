@@ -244,7 +244,7 @@ pub(super) fn process_activity_for(
             Some(code) => (format!("✗ exit {code}"), Theme::activity_rail_error()),
             None => ("✗ exited".into(), Theme::activity_rail_error()),
         },
-        State::Terminated => ("✗ terminated".into(), Theme::activity_rail_error()),
+        State::Terminated => ("✗ stopped".into(), Theme::activity_rail_error()),
         State::TimedOut => ("✗ timed out".into(), Theme::activity_rail_error()),
         State::FailedToStart => ("✗ failed to start".into(), Theme::activity_rail_error()),
     }

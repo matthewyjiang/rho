@@ -186,7 +186,7 @@ impl PanelBody for BackgroundView {
         if let Some(row) = &self.confirming {
             let title = truncate_one_line(work_title(row), width.saturating_sub(7));
             return vec![
-                Line::styled("─".repeat(width), Theme::dim()),
+                Line::default(),
                 Line::styled(format!(" Stop {title}?"), Theme::text()),
             ];
         }
