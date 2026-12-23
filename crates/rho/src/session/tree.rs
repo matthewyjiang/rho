@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fmt, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -564,9 +564,9 @@ impl SessionTree {
     pub(crate) fn path_to(&self, target_id: &NodeId) -> anyhow::Result<Vec<&RestoredNode>> {
         let mut id = target_id;
         let mut path = Vec::new();
-        let mut seen = HashSet::new();
         loop {
-            if !seen.insert(id.clone()) {
+            // Longer than every node once.
+            if path.len() == self.nodes.len() {
                 anyhow::bail!("session tree contains a cycle at node '{id}'");
             }
             let node = self

@@ -154,7 +154,7 @@ impl SessionTree {
         let active_path: HashSet<_> = self
             .active_path()?
             .into_iter()
-            .map(|node| node.id().clone())
+            .map(RestoredNode::id)
             .collect();
         let mut traversal = Vec::new();
         let roots = self

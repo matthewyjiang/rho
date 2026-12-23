@@ -83,6 +83,13 @@ impl SavedTree {
         let checkpoints = store.map_or_else(|| Ok(Vec::new()), |store| store.list())?;
         let rows = stored.with_session_tree(|tree| {
             let items = tree.turn_items()?;
+            if checkpoints.is_empty() {
+                let row = |item| TreeRow {
+                    item,
+                    checkpoints: Vec::new(),
+                };
+                return Ok(items.into_iter().map(row).collect());
+            }
             let row_of: HashMap<&NodeId, usize> = items
                 .iter()
                 .enumerate()
