@@ -52,6 +52,8 @@ $Cases = @(
     @{ Name = "Latest has no files"; Latest = "rho-coding-agent-v1.5.0"; Api = $List; Expected = "rho-coding-agent-v1.4.1" },
     @{ Name = "the limit is used up"; Latest = "rho-protocol-v9.0.0"; Api = $Limited; Expected = "GitHub's hourly limit for this network address is used up. Try again after $After" },
     @{ Name = "a proxy refuses"; Api = $Refused; Expected = "GitHub answered 403. Try again later" },
+    @{ Name = "the answer is cut off"; Api = $List.Replace("Length: ", "Length: 9"); Expected = "GitHub's answer could not be read (*). Try again later" },
+    @{ Name = "the answer is no JSON"; Api = "200 OK`r`nContent-Length: 6`r`n`r`n<html>"; Expected = "GitHub's answer could not be read (*). Try again later" },
     @{ Name = "a pinned version"; Version = "v1.5.0"; Expected = "rho-coding-agent-v1.5.0" }
 )
 $Failed = 0

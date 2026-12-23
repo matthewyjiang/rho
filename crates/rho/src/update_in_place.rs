@@ -32,8 +32,8 @@ pub(super) const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
 /// The executable in [`ARCHIVE`].
 const ARCHIVE_EXECUTABLE: &str = "rho.exe";
 
-/// How long connecting to GitHub may take: the 10 s the release lookup
-/// allows its whole request.
+/// How long connecting to GitHub may take: as long as the release
+/// lookup allows one request.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the download may go without receiving anything.
 //

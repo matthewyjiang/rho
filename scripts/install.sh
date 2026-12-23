@@ -57,13 +57,15 @@ platform() {
 }
 
 # Where GitHub's website redirects $1 to; nothing without a redirect. The website
-# does not count against the API's limit of 60 requests an hour per address.
+# does not count against the API's limit of 60 requests an hour per address. It
+# gets 10 s, as in rho, so a network that drops traffic does not take long to fail.
 redirect_target() {
   if command -v curl >/dev/null 2>&1; then
-    curl --head --proto '=https' --tlsv1.2 --silent --output /dev/null \
+    curl --head --max-time 10 --proto '=https' --tlsv1.2 --silent --output /dev/null \
       --write-out '%{redirect_url}' "$1"
   else
-    wget --spider --server-response --max-redirect=0 "$1" 2>&1 |
+    # It follows the redirect; the first one it prints is the answer.
+    wget --spider --server-response -T 10 -t 1 "$1" 2>&1 |
       sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | sed -n 1p
   fi
 }
@@ -71,9 +73,9 @@ redirect_target() {
 # Whether the release file $1 can be downloaded.
 file_exists() {
   if command -v curl >/dev/null 2>&1; then
-    curl --head --fail --location --proto '=https' --tlsv1.2 --silent --output /dev/null "$1"
+    curl --head --fail --max-time 10 --location --proto '=https' --tlsv1.2 --silent --output /dev/null "$1"
   else
-    wget -q --spider "$1"
+    wget -q --spider -T 10 -t 1 "$1"
   fi
 }
 
@@ -92,33 +94,53 @@ github_api() {
     cat "$api_errors" >"$api_headers"
   fi
   if [ "$api_status" -ne 0 ]; then
-    lookup_failure "$api_headers" "$(sed -e '/^[[:space:]]*$/d' -e 's/^curl: ([0-9]*) //' "$api_errors" | tail -n 1)" >&2
+    lookup_failure "$api_headers" "$(transfer_error "$api_errors")" >&2
   fi
   rm -f "$api_headers" "$api_errors"
   return "$api_status"
 }
 
+# What curl or wget says went wrong in its messages, file $1. Both put the cause
+# of a certificate failure before general advice.
+transfer_error() {
+  cause="$(sed -n -e 's/^curl: ([0-9]*) //p' -e 's/^ERROR: \(.*[^:]\):*$/\1/p' "$1" | sed -n 1p)"
+  [ -n "$cause" ] || cause="$(sed '/^ *$/d' "$1" | tail -n 1)"
+  printf '%s' "$cause"
+}
+
 # The value of header $2 in the headers file $1.
 header() {
-  tr -d '\r' <"$1" | tr '[:upper:]' '[:lower:]' | sed -n "s/^ *$2: *//p" | tail -n 1
+  tr -d '\r' <"$1" | tr 'A-Z' 'a-z' | sed -n "s/^ *$2: *//p" | tail -n 1
 }
 
 # Says why GitHub gave no release, as `rho update` does: from the answer's
-# headers in file $1, or, when there was no answer, from the error $2.
+# headers in file $1, and curl's or wget's own error $2.
 lookup_failure() {
   status="$(tr -d '\r' <"$1" | sed -n 's/^ *HTTP\/[0-9.]* \([0-9][0-9]*\).*/\1/p' | tail -n 1)"
   retry_after="$(header "$1" retry-after)"
-  remaining="$(header "$1" x-ratelimit-remaining)"
-  case "$status:$remaining:$retry_after" in
-    :*)
-      echo "error: Can't reach GitHub ($2). Check this machine's internet connection, proxy or firewall, then try again"
+  limited=no
+  until=""
+  case "$status" in
+    403 | 429)
+      if [ "$(header "$1" x-ratelimit-remaining)" = 0 ]; then
+        limited=yes
+        until="$(header "$1" x-ratelimit-reset)"
+      elif [ -n "$retry_after" ]; then
+        limited=yes
+      fi
       ;;
-    403:0:* | 429:0:*)
-      echo "error: GitHub's hourly limit for this network address is used up. Try again $(try_again "$(header "$1" x-ratelimit-reset)")"
-      ;;
-    403:*:[0-9]* | 429:*:[0-9]*)
-      echo "error: GitHub's hourly limit for this network address is used up. Try again $(try_again "$(($(date +%s) + retry_after))")"
-      ;;
+  esac
+  if [ "$limited" = yes ]; then
+    case "$until$retry_after" in
+      '' | *[!0-9]*) ;;
+      *) [ -n "$until" ] || until="$(expr "$(date +%s)" + "$retry_after")" ;;
+    esac
+    echo "error: GitHub's hourly limit for this network address is used up. Try again $(try_again "$until")"
+    return
+  fi
+  case "$status" in
+    '') echo "error: Can't reach GitHub ($2). Check this machine's internet connection, proxy or firewall, then try again" ;;
+    2*) echo "error: GitHub's answer could not be read ($2). Try again later" ;;
     *) echo "error: GitHub answered $status. Try again later" ;;
   esac
 }
@@ -138,7 +160,7 @@ try_again() {
 # The first published rho release in the API's list on stdin, newest first,
 # that has the files $1 and $2.
 first_complete_release() {
-  tr -d '[:space:]' |
+  tr -d ' \t\r\n' |
     sed 's/"tag_name":/\
 "tag_name":/g' |
     while IFS= read -r release || [ -n "$release" ]; do

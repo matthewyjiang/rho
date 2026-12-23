@@ -64,6 +64,9 @@ for row in \
   "403 0 1798060441 - after 02:45 (UTC+05:30)" \
   "429 0 - - in an hour" \
   "403 - - 60 after" \
+  "403 0 - 60 after" \
+  "429 - - Wed,23:00 in an hour" \
+  "200 - - - could not be read" \
   "403 - - - 403" \
   "502 - - - 502"; do
   # shellcheck disable=SC2086 # split the row into fields
@@ -75,11 +78,23 @@ for row in \
     [ "$4" = - ] || printf 'retry-after: %s\r\n' "$4"
   } >"$headers_file"
   shift 4
-  said="$(TZ=IST-5:30 lookup_failure "$headers_file" "")"
+  said="$(export TZ=IST-5:30; lookup_failure "$headers_file" "cut off")"
   case "$said" in
-    *"Try again $*"* | *"GitHub answered $*."*) ;;
+    *"Try again $*"* | *"GitHub answered $*."* | *"$* (cut off)"*) ;;
     *) echo "error: failure for $row: $said" >&2; exit 1 ;;
   esac
+done
+
+# Covers: the cause is what went wrong, not the advice curl and wget end with.
+for cause in \
+  "curl: (60) SSL certificate problem: self-signed certificate" \
+  "ERROR: cannot verify github.com's certificate, issued by 'CN=proxy':" \
+  "wget: bad address 'github.com'"; do
+  case "$cause" in wget*) advice="" ;; *) advice="To connect insecurely, turn verification off." ;; esac
+  printf '%s\n%s\n' "$cause" "$advice" >"$headers_file"
+  expected="${cause#curl: (60) }"
+  expected="${expected#ERROR: }"
+  assert_eq "${expected%:}" "$(transfer_error "$headers_file")" "cause in $cause"
 done
 rm -f "$headers_file"
 

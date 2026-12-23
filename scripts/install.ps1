@@ -25,13 +25,17 @@ function Invoke-Download($Uri, $OutFile, $Required) {
     }
 }
 
-# Asks GitHub for $Uri without following a redirect: the answer's status,
-# headers and body. Throws only when there is no answer.
+# Asks GitHub for $Uri: the answer's status, headers and body. Throws, saying
+# why, when there is no answer or it is cut off.
 function Invoke-GitHub($Uri, $Method) {
     $Request = [System.Net.HttpWebRequest]::Create($Uri)
     $Request.Method = $Method
     $Request.UserAgent = "rho-installer"
-    $Request.AllowAutoRedirect = $false
+    # A HEAD asks where a redirect leads.
+    $Request.AllowAutoRedirect = $Method -eq "GET"
+    # In milliseconds, as rho's own lookup: a network that drops traffic does
+    # not take long to fail.
+    $Request.Timeout = 10000
     try {
         $Response = $Request.GetResponse()
     } catch {
@@ -53,6 +57,8 @@ function Invoke-GitHub($Uri, $Method) {
             RetryAfter = $Response.Headers["retry-after"]
             Body = $Reader.ReadToEnd()
         }
+    } catch {
+        throw "GitHub's answer could not be read ($($_.Exception.GetBaseException().Message)). Try again later"
     } finally {
         $Response.Close()
     }
@@ -99,7 +105,11 @@ function Get-LatestTagFromWebsite {
 function Get-LatestTagFromApi {
     $Answer = Invoke-GitHub "$Api/releases?per_page=100" "GET"
     if ($Answer.Status -ne 200) { throw (Get-LookupFailure $Answer) }
-    $Releases = $Answer.Body | ConvertFrom-Json
+    try {
+        $Releases = $Answer.Body | ConvertFrom-Json
+    } catch {
+        throw "GitHub's answer could not be read (it is not JSON). Try again later"
+    }
     $Release = $Releases | Where-Object {
         $_.tag_name -like "rho-coding-agent-v*" -and -not $_.draft -and -not $_.prerelease -and
         $_.assets.name -contains $Asset -and $_.assets.name -contains "$Asset.sha256"
