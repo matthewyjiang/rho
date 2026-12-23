@@ -242,8 +242,9 @@ included, say how far it is and where it was saved.
   `report (1).pdf`. A download never replaces a file.
 - **Limits:** a file may have 2 GiB, and `downloads` may hold 4 GiB with what is
   still downloading. A download that passes either is cancelled, and the reply
-  names the limit. When several run at once, those that began first get the room. Delete files from `downloads` to make room. When 20 downloads
-  wait to be reported, further ones are cancelled.
+  names the limit. When several run at once, those that began first get the room.
+  Delete files from `downloads` to make room. When 20 downloads wait to be
+  reported, further ones are cancelled.
 - **Long downloads:** a running download keeps the browser open, however long
   it takes and whether or not the agent makes more calls. One that gets no new
   bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
