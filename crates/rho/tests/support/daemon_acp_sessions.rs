@@ -1109,7 +1109,7 @@ async fn a_person_answers_what_an_agents_session_asks() {
                     operation: Operation::AgentTool {
                         title: "`touch go`".into(),
                     },
-                    reason: "the agent asks before this tool call".into(),
+                    reason: String::new(),
                 }),
                 Some(ToolCallId::new("toolu_bash_1")),
             ),

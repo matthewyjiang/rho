@@ -7,7 +7,7 @@ use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTim
 use super::{acp_e2e, claude_e2e::FAKE_CLAUDE};
 
 /// The turn's approval prompt, which names the call the fake Claude asks for.
-const APPROVAL: &str = "wants to use its tool";
+const APPROVAL: &str = "Claude Code wants to use a tool";
 
 fn write_config_without_model(home: &IsolatedHome) {
     std::fs::write(

@@ -26,7 +26,7 @@ impl ApprovalPrompt {
         };
         let title = match &ask.operation {
             // An agent's own tool, which its details name.
-            Operation::AgentTool { .. } => title_doing(actor, "use its tool"),
+            Operation::AgentTool { .. } => title_doing(actor, "use a tool"),
             operation => title(actor, kind(operation)),
         };
         Self {

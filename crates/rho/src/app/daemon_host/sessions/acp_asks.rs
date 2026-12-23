@@ -294,7 +294,8 @@ impl TurnAsks {
                     operation: wire::Operation::AgentTool {
                         title: title.clone().unwrap_or_else(|| UNTITLED.to_owned()),
                     },
-                    reason: "the agent asks before this tool call".to_owned(),
+                    // The agent gives none; the source and title say it all.
+                    reason: String::new(),
                 };
                 let control = &self.control;
                 session.change_inputs(|inputs| {

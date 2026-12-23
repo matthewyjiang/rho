@@ -5,6 +5,7 @@ use rho_sdk::CapabilityKind;
 
 use super::{ApprovalChoice, ApprovalComposer};
 use crate::{
+    agent::AgentRuntime,
     control_chars::{escape_controls, LineBreaks},
     tui::{
         composer_pointer::ComposerHit,
@@ -200,7 +201,7 @@ pub(super) enum Actor<'a> {
     BuiltInTool(&'a str),
     HostTool(&'a str),
     Rho,
-    /// An agent on another runtime, by its runtime's name.
+    /// An agent on another runtime, by its runtime's id.
     ExternalAgent(&'a str),
 }
 
@@ -228,7 +229,11 @@ pub(super) fn title_doing(actor: Actor<'_>, verb: &str) -> String {
         Actor::BuiltInTool(name) => sanitize_controls(name),
         Actor::HostTool(name) => format!("host {}", sanitize_controls(name)),
         Actor::Rho => "rho".into(),
-        Actor::ExternalAgent(runtime) => format!("agent {}", sanitize_controls(runtime)),
+        // The program as people know it; one this rho does not know, by its id.
+        Actor::ExternalAgent(runtime) => runtime.parse::<AgentRuntime>().map_or_else(
+            |_| sanitize_controls(runtime),
+            |runtime| runtime.display_name().to_owned(),
+        ),
     };
     format!("{actor} wants to {verb}")
 }
