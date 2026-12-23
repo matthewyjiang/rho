@@ -55,10 +55,8 @@ fn a_stack_hides_a_secret_of_many_lines() {
         },
     }))
     .unwrap();
-    let stacks = Stacks {
-        thrown: vec![thrown],
-        ..Stacks::default()
-    };
+    let mut stacks = Stacks::default();
+    stacks.thrown.push(thrown);
     let text = stacks_text(&stacks, 10_000);
     assert!(!text.contains("MIIE"), "{text}");
     assert!(text.contains("at start (https://h/a.js:1:2)"), "{text}");
