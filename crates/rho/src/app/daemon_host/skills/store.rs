@@ -64,7 +64,7 @@ pub(super) fn set(
         Some(read) => edit(&root, &params.name, &params.text, &read)?,
     };
     Ok(SkillsFileSetResponse::new(
-        crate::paths::without_verbatim_prefix(path),
+        text_file::shown(&path),
         revision,
     ))
 }
@@ -193,9 +193,9 @@ pub(super) fn delete(
     Ok(SkillsDeleteResponse::new())
 }
 
-/// The skill of a user folder, or its `SKILL.md`, that links to the real
-/// folder `dir` or into it. `dir` may look like a spare copy of that skill,
-/// and be the only one.
+/// The user folder, or the skill of one or its `SKILL.md`, that is a link
+/// ending at the real folder `dir` or in it. `dir` may look like a spare
+/// copy of that skill, and be the only one.
 ///
 /// `dir` itself is none, by any path: one user folder may link to the other.
 /// Nor is a link that leads nowhere.
@@ -204,6 +204,10 @@ fn link_into(home: &Path, dir: &Path) -> Result<Option<PathBuf>, RpcError> {
     let leads_in = |path: &Path| path.canonicalize().is_ok_and(|to| to.starts_with(&real));
     for folder in UserFolder::ALL {
         let root = folder.path(home);
+        // Then its skills are real folders, and only it is the link.
+        if leads_in(&root) {
+            return Ok(Some(root));
+        }
         for name in entry_names(&root).map_err(|error| unreadable(&root, &error))? {
             let entry = root.join(name);
             let itself = !entry.is_symlink() && entry.canonicalize().is_ok_and(|to| to == real);

@@ -146,12 +146,12 @@ impl Snapshot {
     }
 
     /// How many files the folder holds, `SKILL.md` included; `None` when
-    /// some cannot be listed.
+    /// some cannot be listed, or are mounted there and not its own.
     pub(super) fn count(&self) -> Option<u64> {
         if self
             .entries
             .iter()
-            .any(|entry| entry.kind == Kind::Unreadable)
+            .any(|entry| matches!(entry.kind, Kind::Unreadable | Kind::Mount))
         {
             return None;
         }

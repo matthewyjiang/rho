@@ -213,7 +213,7 @@ fn source(origin: &Origin) -> wire::SkillSource {
             },
         },
         Origin::Project(directory) => wire::SkillSource::Project {
-            directory: without_verbatim_prefix(directory.clone()),
+            directory: shown(directory),
         },
         Origin::Plugin {
             plugin,

@@ -521,6 +521,11 @@ mod links {
                 fs::create_dir(rho.join("mine")).unwrap();
                 symlink(home.mine().join("SKILL.md"), rho.join("mine/SKILL.md")).unwrap();
             }),
+            ("a user folder inside it", |home, rho| {
+                write(&home.mine().join("pack/other/SKILL.md"), &text("other"));
+                fs::remove_dir(rho).unwrap();
+                symlink(home.mine().join("pack"), rho).unwrap();
+            }),
             ("one beside it", |home, _| {
                 symlink("mine", home.skills().join("other")).unwrap();
             }),
@@ -539,7 +544,11 @@ mod links {
             );
             assert_eq!(tree(&home.mine()), before, "{case}");
 
-            fs::remove_dir_all(&rho).unwrap();
+            if rho.is_symlink() {
+                fs::remove_file(&rho).unwrap();
+            } else {
+                fs::remove_dir_all(&rho).unwrap();
+            }
             let _ = fs::remove_file(home.skills().join("other"));
             assert_eq!(home.delete("mine", read), Ok(()), "{case}");
         }

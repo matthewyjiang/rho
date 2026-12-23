@@ -28,8 +28,8 @@ pub const SKILLS_FILE_GET: &str = "rho/skills/file/get";
 /// `answer`, since a skill tells every later session what to do.
 pub const SKILLS_FILE_SET: &str = "rho/skills/file/set";
 /// Delete one of the user's own skills for good: its folder with every file
-/// in it, or, for a linked one, only the link. A folder another of the
-/// user's skills links into is refused. The request is the
+/// in it, or, for a linked one, only the link. A folder that a link of
+/// another of the user's skills ends in is refused. The request is the
 /// confirmation, so a client asks its user first. Needs capability
 /// `answer`.
 pub const SKILLS_DELETE: &str = "rho/skills/delete";
