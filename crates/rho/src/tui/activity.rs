@@ -5,7 +5,7 @@ use ratatui::{
     text::{Line, Span},
 };
 use rho_protocol::RetryReason;
-use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, MAX_PROVIDER_RETRY_DELAY};
+use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason};
 
 use super::{
     render::{display_width, truncate_one_line},
@@ -226,6 +226,11 @@ impl ActivityPhase {
     }
 }
 
+/// The longest a run waits before a retry, whatever the provider asked for.
+/// Mirrors `MAX_DELAY` in rho-sdk's `orchestration/retry_delay.rs`, until the
+/// daemon sends how long the turn really waits.
+const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(5 * 60);
+
 /// Structured provider-retry context for spinner/status copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProviderRetryHint {
@@ -262,7 +267,7 @@ impl ProviderRetryHint {
     pub(super) fn wait(self) -> Option<Duration> {
         match self.reason {
             ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-                retry_after.map(|asked| asked.min(MAX_PROVIDER_RETRY_DELAY))
+                retry_after.map(|asked| asked.min(LONGEST_RETRY_WAIT))
             }
             _ => None,
         }
