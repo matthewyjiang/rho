@@ -8,7 +8,7 @@ use super::{Refusal, SecretAskComposer, SecretKey, SecretReply};
 fn composer() -> SecretAskComposer {
     let (reply, _) = oneshot::channel();
     let ask = SessionSecretAsk::new("TOKEN", None);
-    SecretAskComposer::new(ask, reply, /*restore_side*/ false)
+    SecretAskComposer::new(ask, reply)
 }
 
 fn key(code: KeyCode) -> KeyEvent {

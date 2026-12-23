@@ -21,6 +21,7 @@ use super::{
     picker::picker_overlay_frame,
     render::{pad_display_line, padded_content_width, truncate_one_line},
     render_copy_notice,
+    request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
     session_header_lines, styled_line, tool_card_hover,
     view_composer::ComposerFrame,

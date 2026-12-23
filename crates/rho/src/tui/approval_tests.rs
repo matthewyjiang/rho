@@ -129,12 +129,12 @@ fn every_rendered_line_respects_narrow_width() {
             bash(),
             write_path("src/a-very-long-directory/main.rs"),
             "a long reason that must wrap",
-            RequestKeys::Active,
         ),
         ApprovalChoice::AllowForSession,
         0,
         width,
         14,
+        RequestKeys::Active,
     )
     .lines;
 
