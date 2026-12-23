@@ -173,11 +173,11 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
 
     let mut remaining = input.budget;
     let message_floor = input.composer_lines.min(MESSAGE_FLOOR_ROWS);
-    let request = claim_rows(
-        &mut remaining,
-        input.desired_request,
-        message_floor + activity::ACTIVITY_RAIL_ROWS,
-    );
+    // Even the shortest screen shows some of it: a request nobody could see
+    // would hold the keyboard for good.
+    let request_floor =
+        (message_floor + activity::ACTIVITY_RAIL_ROWS).min(input.budget.saturating_sub(2));
+    let request = claim_rows(&mut remaining, input.desired_request, request_floor);
     let pending_reserve = claim_rows(&mut remaining, input.desired_pending.min(2), keep);
     let agents = claim_rows(&mut remaining, input.desired_agents, keep);
     let processes = claim_rows(&mut remaining, input.desired_processes, keep);
@@ -422,9 +422,11 @@ impl App {
                 StackedBand::PendingInput => pending_input = rect,
             }
         }
-        let request_divider = Rect::new(area.x, y, area.width, split.request.min(1) as u16);
+        // A single row is the request's own, not its divider's.
+        let request_divider_height = usize::from(split.request > 1);
+        let request_divider = Rect::new(area.x, y, area.width, request_divider_height as u16);
         y = y.saturating_add(request_divider.height);
-        let request_height = split.request.saturating_sub(1);
+        let request_height = split.request - request_divider_height;
         let request_start =
             request.map_or(0, |request| first_visible_line(request, request_height));
         let request = Rect::new(area.x, y, area.width, request_height as u16);

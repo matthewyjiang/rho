@@ -76,6 +76,10 @@ impl App {
 
     pub(super) fn request_divider_line(&self, width: usize) -> Line<'static> {
         let (caption, style) = match self.input_ui.request_keys(Instant::now()) {
+            // `Tab` completes paths in shell mode.
+            RequestKeys::InMessage if self.input_ui.shell_mode().is_some() => {
+                (Vec::new(), Theme::dim())
+            }
             RequestKeys::InMessage => (vec![TO_REQUEST.to_owned()], Theme::dim()),
             RequestKeys::Held => (Vec::new(), Theme::dim()),
             RequestKeys::Active => (Vec::new(), Theme::input_prompt()),
@@ -114,7 +118,6 @@ impl App {
             start,
             self.last_mouse_position,
         );
-        self.input_ui.mark_request_drawn(Instant::now());
     }
 
     /// Where the text cursor goes: in the request above a message while that

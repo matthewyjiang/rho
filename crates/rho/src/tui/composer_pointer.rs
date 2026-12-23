@@ -192,7 +192,7 @@ impl App {
             return false;
         };
         // A click on a choice of the request beside the message goes to it.
-        self.input_ui.focus_request();
+        self.go_to_request();
 
         self.history.clear_text_selection();
         self.screen_selection = None;

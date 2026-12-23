@@ -113,11 +113,15 @@ impl InputUi {
         self.buffer.expanded_text()
     }
 
+    /// Whether the message box holds something, or keys on their way into
+    /// whichever field has the keyboard.
     pub(in crate::tui) fn has_pending_draft(&self) -> bool {
-        !self.buffer.is_empty()
-            || self.shell_mode.is_some()
-            || !self.attachments.is_empty()
-            || self.paste_burst.has_pending()
+        self.message_has_content() || self.paste_burst.has_pending()
+    }
+
+    /// Whether the message box itself holds text, attachments or shell mode.
+    pub(in crate::tui) fn message_has_content(&self) -> bool {
+        !self.buffer.is_empty() || self.shell_mode.is_some() || !self.attachments.is_empty()
     }
 
     pub(in crate::tui) fn reset_history_navigation(&mut self) {

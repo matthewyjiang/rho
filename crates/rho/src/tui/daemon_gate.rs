@@ -86,6 +86,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
 pub(super) enum SlashWord {
     /// A command the session lists, which its daemon runs.
     Command,
+    /// `/skill:<name>`, for a skill the session may load.
+    Skill(String),
     /// Prose or a path: the message goes to the model as typed.
     Message,
     /// The session's commands are read again first, and the submit with
@@ -129,6 +131,11 @@ impl App {
     pub(super) fn slash_word(&mut self, name: &str) -> SlashWord {
         if self.daemon_prompt_command_available(name) {
             return SlashWord::Command;
+        }
+        if let Some(skill) = name.strip_prefix("skill:") {
+            if self.daemon_may_load_skill(skill) {
+                return SlashWord::Skill(skill.to_owned());
+            }
         }
         // No command is named like a path, so there is none to look for.
         if name.contains('/') && !name.contains(':') {

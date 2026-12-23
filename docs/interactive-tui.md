@@ -259,7 +259,7 @@ Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want i
 
 ## Requests while you write
 
-A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first.
+A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
 
 With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
 

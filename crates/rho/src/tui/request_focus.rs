@@ -45,9 +45,12 @@ impl KeyHold {
         }
     }
 
+    /// A frame begun at `now` shows the request.
     fn drawn(&mut self, now: Instant) {
-        if *self == Self::UntilDrawn {
-            *self = Self::Until(now + KEY_HOLD);
+        match *self {
+            Self::UntilDrawn => *self = Self::Until(now + KEY_HOLD),
+            Self::Until(end) if now >= end => *self = Self::Released,
+            Self::Until(_) | Self::Released => {}
         }
     }
 
@@ -103,9 +106,18 @@ impl RequestKeys {
     }
 }
 
+/// Where text goes that is typed or pasted while a request has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextTarget {
+    Request,
+    Message,
+    /// Nowhere: it was meant for the prompt the request interrupted.
+    Nowhere,
+}
+
 impl InputUi {
     fn open_request(&mut self, request: ComposerMode, interrupted: Interrupted) {
-        let beside_draft = interrupted == Interrupted::Message && self.has_pending_draft();
+        let beside_draft = interrupted == Interrupted::Message && self.message_has_content();
         let beside = if beside_draft {
             Some(request)
         } else {
@@ -140,17 +152,19 @@ impl InputUi {
     }
 
     /// The request to draw above the message box: one that waits beside it,
-    /// or one the person went to from a draft.
+    /// or one the person went to from a draft. Another prompt opened since
+    /// has the rows and the clicks to itself until it closes.
     pub(in crate::tui) fn request_above_message(&self) -> Option<&ComposerMode> {
-        self.request_focus().beside.as_ref().or_else(|| {
-            (self.composer().is_request() && self.has_pending_draft()).then(|| self.composer())
-        })
+        match self.composer() {
+            ComposerMode::Input => self.request_focus().beside.as_ref(),
+            composer => self.message_below_request().then_some(composer),
+        }
     }
 
     /// Whether the message box is on screen without the keyboard, which the
     /// request above it has.
     pub(in crate::tui) fn message_below_request(&self) -> bool {
-        self.composer().is_request() && self.has_pending_draft()
+        self.composer().is_request() && self.message_has_content()
     }
 
     pub(in crate::tui) fn request_keys(&self, now: Instant) -> RequestKeys {
@@ -163,14 +177,27 @@ impl InputUi {
         }
     }
 
-    /// Whether the open request still ignores keys, so a frame must follow
-    /// once it no longer does.
-    pub(in crate::tui) fn request_holds_keys(&self, now: Instant) -> bool {
-        self.request_or_composer().is_request() && self.request_keys(now) == RequestKeys::Held
+    /// Whether the open request still ignores keys.
+    fn request_holds_keys(&self, now: Instant) -> bool {
+        self.composer().is_request() && self.request_keys(now) == RequestKeys::Held
     }
 
+    /// Whether the request on screen still says it ignores keys, so a frame
+    /// must follow, also one drawn just before the pause ended.
+    pub(in crate::tui) fn request_awaits_keys(&self) -> bool {
+        self.request_on_screen() && matches!(self.request_focus().hold, KeyHold::Until(_))
+    }
+
+    /// Whether the session's screen shows the open request.
+    fn request_on_screen(&self) -> bool {
+        self.composer().is_request() || self.request_above_message().is_some()
+    }
+
+    /// The frame begun at `now` shows the open request, if one is on screen.
     pub(in crate::tui) fn mark_request_drawn(&mut self, now: Instant) {
-        self.request_focus_mut().hold.drawn(now);
+        if self.request_on_screen() {
+            self.request_focus_mut().hold.drawn(now);
+        }
     }
 
     /// Whether the open request reached the screen, so a click can mean it.
@@ -179,7 +206,7 @@ impl InputUi {
     }
 
     /// Moves the keyboard from the message box to the request beside it.
-    pub(in crate::tui) fn focus_request(&mut self) {
+    fn focus_request(&mut self) {
         if !matches!(self.composer(), ComposerMode::Input) {
             return;
         }
@@ -197,7 +224,7 @@ impl InputUi {
     }
 
     /// Moves the keyboard from the open request to the message box.
-    pub(in crate::tui) fn focus_message(&mut self) {
+    fn focus_message(&mut self) {
         if !self.composer().is_request() {
             return;
         }
@@ -251,20 +278,19 @@ impl App {
         if !self.input_ui.composer().is_request() {
             return false;
         }
-        let held = self.input_ui.request_holds_keys(now);
         if let Some(ReservedComposerKey::TextInput(ch)) = ReservedComposerKey::from_key(key) {
             let mut encoded = [0; 4];
-            if self.message_takes_text(ch.encode_utf8(&mut encoded), now) {
-                self.input_ui.focus_message();
+            if self.text_target(ch.encode_utf8(&mut encoded), now) == TextTarget::Message {
+                self.go_to_message();
                 return false;
             }
         }
-        if held {
+        if self.input_ui.request_holds_keys(now) {
             self.input_ui.request_focus_mut().hold.key_ignored(now);
             return true;
         }
-        if self.input_ui.has_pending_draft() && self.request_ends_at_tab(key) {
-            self.input_ui.focus_message();
+        if self.input_ui.message_has_content() && self.request_ends_at_tab(key) {
+            self.go_to_message();
             self.ctrl_c_streak = 0;
             return true;
         }
@@ -274,29 +300,66 @@ impl App {
         false
     }
 
-    /// Whether `text`, typed or pasted while a request has the keyboard, is
-    /// the message's instead: it came before the request could be read, or
-    /// the request has no field for it. A secret prompt keeps whatever is
-    /// pasted into it.
-    fn message_takes_text(&self, text: &str, now: Instant) -> bool {
-        if self.input_ui.request_focus().interrupted != Interrupted::Message {
-            return false;
+    /// Whose `text` is, typed or pasted while a request has the keyboard. It
+    /// is not the request's when it came before the request could be read,
+    /// or the request has no field for it.
+    fn text_target(&self, text: &str, now: Instant) -> TextTarget {
+        let meant_for_request = !self.input_ui.request_holds_keys(now)
+            && match self.input_ui.composer() {
+                ComposerMode::Approval(_) => false,
+                ComposerMode::Questionnaire(questionnaire) => questionnaire.takes_text(text),
+                _ => true,
+            };
+        if meant_for_request {
+            return TextTarget::Request;
         }
-        self.input_ui.request_holds_keys(now)
-            || match self.input_ui.composer() {
-                ComposerMode::Approval(_) => true,
-                ComposerMode::Questionnaire(questionnaire) => !questionnaire.takes_text(text),
-                _ => false,
-            }
+        match self.input_ui.request_focus().interrupted {
+            Interrupted::Message => TextTarget::Message,
+            Interrupted::Side | Interrupted::Other => TextTarget::Nowhere,
+        }
     }
 
-    /// Moves the keyboard to the message box when a paste of `text` is
-    /// meant for it.
-    pub(super) fn settle_request_paste(&mut self, text: &str) {
-        let secret = matches!(self.input_ui.composer(), ComposerMode::SecretAsk(_));
-        if !secret && self.message_takes_text(text, Instant::now()) {
-            self.input_ui.focus_message();
+    /// Settles whether a paste of `text` is meant for the open request that
+    /// has the keyboard, as [`Self::settle_request_key`] does a key. Returns
+    /// true when it is dropped.
+    pub(super) fn settle_request_paste(&mut self, text: &str) -> bool {
+        if !self.input_ui.composer().is_request() {
+            return false;
         }
+        match self.text_target(text, Instant::now()) {
+            TextTarget::Request => {
+                if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+                    questionnaire.pause_timeout();
+                }
+                false
+            }
+            // It may be the secret already, which is masked in its prompt
+            // and given only on `Enter`, and would be readable in the message.
+            TextTarget::Message
+                if matches!(self.input_ui.composer(), ComposerMode::SecretAsk(_)) =>
+            {
+                false
+            }
+            TextTarget::Message => {
+                self.go_to_message();
+                false
+            }
+            TextTarget::Nowhere => true,
+        }
+    }
+
+    /// Moves the keyboard to the message box. Keys still pending as a paste
+    /// burst go to the request they were typed into first.
+    pub(super) fn go_to_message(&mut self) {
+        self.flush_pending_paste_burst();
+        self.input_ui.focus_message();
+    }
+
+    /// Moves the keyboard to the request above the message box, as
+    /// [`Self::go_to_message`] does back.
+    pub(super) fn go_to_request(&mut self) {
+        self.flush_pending_paste_burst();
+        self.input_ui.focus_request();
     }
 
     /// Whether `key` leaves the request that has the keyboard: `Tab`, past
@@ -318,21 +381,22 @@ impl App {
     }
 
     /// `Tab` in the message box goes to the request above it. An open
-    /// palette keeps its `Tab`.
+    /// palette keeps its `Tab`, and so does `!` shell mode, which completes
+    /// paths with it: the `Enter` after that must not answer.
     pub(super) fn handle_request_tab(&mut self, key: KeyEvent) -> bool {
         let waits = matches!(self.input_ui.composer(), ComposerMode::Input)
             && self.input_ui.request_or_composer().is_request();
         if !waits
             || key.code != KeyCode::Tab
             || !key.modifiers.is_empty()
+            || self.input_ui.shell_mode().is_some()
             || self.active_palette().is_some()
         {
             return false;
         }
-        if !self.input_ui.request_holds_keys(Instant::now()) {
-            self.input_ui.focus_request();
+        if self.input_ui.request_keys(Instant::now()) != RequestKeys::Held {
+            self.go_to_request();
         }
-        self.input_ui.clear_paste_burst();
         self.ctrl_c_streak = 0;
         true
     }

@@ -3,7 +3,7 @@ use crate::tui::DefaultTerminal;
 use super::{
     command_palette::slash_command_args,
     daemon_gate::{command_route, CommandRoute},
-    App, ChatMedia, CommandId, CommandInvocation, Entry, PasteSegment, QueuedPrompt, TurnPrompt,
+    App, ChatMedia, CommandId, CommandInvocation, Entry, PasteSegment, TurnPrompt,
 };
 
 /// Fully-owned composer state transferred to a slash command.
@@ -73,12 +73,6 @@ impl App {
             CommandRoute::Prompt => {
                 if !self.daemon_offers_built_in(invocation.id) {
                     self.daemon_command_unavailable(&invocation.name);
-                    self.restore_pending_prompt(QueuedPrompt {
-                        prompt: turn.model,
-                        display_prompt: turn.display,
-                        paste_segments,
-                        media,
-                    });
                     return Ok(());
                 }
                 return self

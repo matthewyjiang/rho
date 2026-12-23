@@ -185,6 +185,7 @@ impl App {
         }
         self.draw_composer(frame, surface, ctx.composer, ctx.palette);
         self.draw_cursor(frame, surface);
+        self.input_ui.mark_request_drawn(now);
         if let Some(selection) = self.screen_selection {
             highlight_selection(frame.buffer_mut(), area, 0, selection);
         }
@@ -404,7 +405,6 @@ impl App {
         let DrawSurface {
             area,
             width,
-            now,
             layout,
             ..
         } = surface;
@@ -436,9 +436,6 @@ impl App {
         );
         if layout.composer.height > 0 {
             self.input_ui.mark_composer_painted();
-            if self.input_ui.request_above_message().is_none() {
-                self.input_ui.mark_request_drawn(now);
-            }
         }
         // Hover is one pass over the painted rows, from the same hits clicks
         // resolve against, so renderers never know where the pointer is.
@@ -610,7 +607,9 @@ impl App {
             lines.extend(self.stacked_band_lines(band, width, &layout));
         }
         if let Some(request) = ctx.request.filter(|_| layout.request.height > 0) {
-            lines.push(self.request_divider_line(width));
+            if layout.request_divider.height > 0 {
+                lines.push(self.request_divider_line(width));
+            }
             let height = layout.request.height as usize;
             lines.extend(
                 request

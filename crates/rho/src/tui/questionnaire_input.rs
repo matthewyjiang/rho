@@ -10,11 +10,14 @@ use super::{
 };
 
 impl App {
-    /// Pauses the open form's countdown on a paste or the pointer. Keys do
+    /// Pauses the open form's countdown on the pointer. Keys and pastes do
     /// once they are known to be the form's
-    /// ([`App::settle_request_key`]).
+    /// ([`App::settle_request_key`], [`App::settle_request_paste`]).
     pub(super) fn observe_questionnaire_input(&mut self, event: &crossterm::event::Event) {
-        if matches!(event, crossterm::event::Event::Key(_)) {
+        if matches!(
+            event,
+            crossterm::event::Event::Key(_) | crossterm::event::Event::Paste(_)
+        ) {
             return;
         }
         if let Some(questionnaire) = self.questionnaire_mut() {

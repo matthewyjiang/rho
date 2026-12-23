@@ -3,6 +3,7 @@ use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
 
 use super::*;
 use crate::tui::{
+    inline_shell::InlineShellMode,
     questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
     tests::test_app,
 };
@@ -11,6 +12,18 @@ fn confirm_form() -> ComposerMode {
     let (reply, _) = tokio::sync::oneshot::channel();
     let choices = ["yes", "no"].map(|name| HostChoice::new(name, name));
     let question = HostQuestion::new("ok", "Publish?", choices.into(), SelectionMode::One).unwrap();
+    ComposerMode::Questionnaire(QuestionnaireComposer::new(
+        HostInputRequest::questionnaire("", vec![question]).unwrap(),
+        QuestionnaireResponseChannel::new(reply),
+    ))
+}
+
+fn free_text_form() -> ComposerMode {
+    let (reply, _) = tokio::sync::oneshot::channel();
+    let choices = vec![HostChoice::new("cost", "cost")];
+    let question = HostQuestion::new("why", "Why?", choices, SelectionMode::One)
+        .unwrap()
+        .allow_other();
     ComposerMode::Questionnaire(QuestionnaireComposer::new(
         HostInputRequest::questionnaire("", vec![question]).unwrap(),
         QuestionnaireResponseChannel::new(reply),
@@ -71,5 +84,72 @@ fn text_a_request_cannot_mean_goes_to_the_message_and_never_from_a_prompt() {
             (ignored, in_message),
             "from a prompt: {from_prompt}, after {wait:?}"
         );
+    }
+}
+
+// Covers: a paste for a prompt that a request interrupted, which may be a
+// password, reaches neither the request nor the message; one for the message
+// reaches the message.
+// Owner: pure paste policy against an undrawn request, which a PTY cannot hit.
+#[test]
+fn a_paste_as_a_request_opens_never_answers_it() {
+    for (from_prompt, message) in [(true, ""), (false, "sk-123")] {
+        let mut app = test_app();
+        if from_prompt {
+            app.open_theme_picker().unwrap();
+        }
+        app.open_request(free_text_form());
+
+        app.apply_external_paste("sk-123");
+
+        assert_eq!(app.input_ui.text(), message, "from a prompt: {from_prompt}");
+        let ComposerMode::Questionnaire(form) = app.input_ui.request_or_composer() else {
+            panic!("the form stays open");
+        };
+        assert!(
+            !form.active_text_entry_active(),
+            "from a prompt: {from_prompt}"
+        );
+    }
+}
+
+// Covers: `Tab` right after a letter typed into a form, still pending as a
+// paste burst, is the form's: that letter is no draft to go to.
+// Owner: paste burst timing, which a PTY cannot hold open.
+#[test]
+fn an_answer_being_typed_is_no_draft() {
+    let mut app = test_app();
+    app.open_request(free_text_form());
+    let drawn = Instant::now();
+    app.input_ui.mark_request_drawn(drawn);
+    let now = drawn + KEY_HOLD;
+
+    assert!(!app.settle_request_key(key(KeyCode::Char('h')), now));
+    assert!(app.handle_paste_burst_key_at(key(KeyCode::Char('h')), now));
+
+    assert!(!app.input_ui.message_below_request());
+    assert!(!app.settle_request_key(key(KeyCode::Tab), now));
+    assert!(app.input_ui.composer().is_request());
+}
+
+// Covers: `Tab` in a `!` command completes its path, so the `Enter` after it
+// does not answer the request above.
+// Owner: pure key policy
+#[test]
+fn tab_in_shell_mode_stays_in_the_command() {
+    for (shell, in_message) in [
+        (Some(InlineShellMode::ExcludeFromContext), true),
+        (None, false),
+    ] {
+        let mut app = test_app();
+        app.input_ui.set_shell_mode(shell);
+        app.input_ui.set_text("cat src/ma".into());
+        app.open_request(confirm_form());
+        app.input_ui.mark_request_drawn(Instant::now() - KEY_HOLD);
+
+        app.handle_request_tab(key(KeyCode::Tab));
+
+        let message_has_keyboard = matches!(app.input_ui.composer(), ComposerMode::Input);
+        assert_eq!(message_has_keyboard, in_message, "shell mode: {shell:?}");
     }
 }

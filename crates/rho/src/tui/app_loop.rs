@@ -174,7 +174,7 @@ impl App {
                 || self.history.images().has_pending()
                 || self.loading_active()
                 || self.side_chat_busy()
-                || self.input_ui.request_holds_keys(Instant::now())
+                || self.input_ui.request_awaits_keys()
             {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
@@ -360,7 +360,7 @@ impl App {
 
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
-            || self.input_ui.request_holds_keys(now)
+            || self.input_ui.request_awaits_keys()
             || self.transcript_search_indexing()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()

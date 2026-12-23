@@ -252,14 +252,19 @@ impl App {
 
         match self.parse_input_command() {
             Ok(Some(invocation)) => {
-                // A command the daemon runs as a prompt needs credentials
-                // as any prompt does: held for `/login` the same way.
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
-                    && self.daemon_offers_built_in(invocation.id)
-                    && self.daemon_prompt_needs_login()
                 {
-                    return self.offer_login_instead_of_turn(turn);
+                    // The composer keeps what is not sent.
+                    if !self.daemon_offers_built_in(invocation.id) {
+                        self.daemon_command_unavailable(&invocation.name);
+                        return Ok(());
+                    }
+                    // It needs credentials as any prompt does: held for
+                    // `/login` the same way.
+                    if self.daemon_prompt_needs_login() {
+                        return self.offer_login_instead_of_turn(turn);
+                    }
                 }
                 let submission = self.take_command_submission(invocation, turn);
                 self.execute_command(submission, terminal).await?;
@@ -267,21 +272,16 @@ impl App {
             }
             Ok(None) => {}
             Err(commands::CommandParseError::Unknown(name)) => {
-                // `/skill:<name>` goes as the daemon's `/$<name>`, which
-                // loads the skill or says why the session cannot.
-                let word = match name.strip_prefix("skill:") {
-                    Some(skill) if self.daemon_may_load_skill(skill) => {
-                        turn = TurnPrompt::command(turn.model, turn.display)
-                            .with_skill(skill.to_owned());
-                        SlashWord::Command
-                    }
-                    _ => self.slash_word(&name),
-                };
-                match word {
+                match self.slash_word(&name) {
                     SlashWord::Unsettled => return Ok(()),
                     SlashWord::Refused(notice) => {
                         self.refuse_slash_word(notice);
                         return Ok(());
+                    }
+                    // `/skill:<name>` goes as the daemon's `/$<name>`,
+                    // which loads the skill or says why the session cannot.
+                    SlashWord::Skill(skill) => {
+                        turn = TurnPrompt::command(turn.model, turn.display).with_skill(skill);
                     }
                     SlashWord::Command | SlashWord::Message => {}
                 }

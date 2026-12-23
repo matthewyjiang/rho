@@ -227,6 +227,30 @@ fn interactive_split_follows_claim_priority() {
     assert_eq!(starved.history, 1);
 }
 
+// Covers: a request keeps a row on the shortest screens, as one that is never
+// drawn never takes a key, and leaves a long message its floor on others.
+// Owner: pure layout
+#[test]
+fn a_request_beside_a_message_always_has_a_row() {
+    for (budget, request, composer) in [(1, 1, 0), (3, 2, 0), (8, 4, 3), (20, 9, 5)] {
+        let split = split_interactive_budget(InteractiveBudget {
+            budget,
+            composer_lines: 5,
+            desired_request: 9,
+            desired_pending: 0,
+            desired_agents: 0,
+            desired_processes: 0,
+            desired_workflows: 0,
+            activity_floor: 1,
+        });
+        assert_eq!(
+            (split.request, split.composer),
+            (request, composer),
+            "budget {budget}"
+        );
+    }
+}
+
 // Covers: the activity tree must terminate at the last visible rail. Pending
 // input is queued text, not active work, so it never extends the `├`/`└` chain.
 // Owner: pure layout

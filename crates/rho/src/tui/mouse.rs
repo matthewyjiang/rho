@@ -116,7 +116,7 @@ impl App {
             && self.input_ui.message_below_request()
             && ctx.layout.composer.contains(Position { x: column, y: row })
         {
-            self.input_ui.focus_message();
+            self.go_to_message();
         }
         let request_beside_message =
             ctx.request.is_some() && matches!(self.input_ui.composer(), ComposerMode::Input);
