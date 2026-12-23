@@ -4,8 +4,8 @@
 use anyhow::{ensure, Result};
 
 use super::{
-    fixture_release::release_summary_fixture, pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP,
-    STREAM,
+    context_overlay::meter_agrees_with_context, fixture_release::release_summary_fixture,
+    pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP, STREAM,
 };
 use crate::{
     keys::Key,
@@ -16,7 +16,8 @@ use crate::{
 
 // Covers: a `/model` switch, once agreed to, hands off as a card that runs
 // while the summary is written, then shows what it did, and Ctrl+O opens the
-// summary; the next turn runs on the new model. `/handoff` starts the
+// summary; the context meter agrees with `/context` before the next turn,
+// which runs on the new model. `/handoff` starts the
 // session over on its own model as the same card, without its command row or
 // reply. A handoff that fails says why and which model the session is still
 // on. A switch sent during a turn says it hands off once the turn ends.
@@ -63,6 +64,12 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "deterministic compacted conversation summary",
             timeout: SETTLE,
         },
+        Step::Phase("meter_after_the_switch"),
+        Step::WaitText {
+            text: "· grok-4.6 ·",
+            timeout: SETTLE,
+        },
+        Step::Custom(meter_agrees_with_context),
         Step::Phase("next_turn_on_the_new_model"),
         Step::SubmitText("after the switch"),
         Step::WaitText {

@@ -92,8 +92,8 @@ pub(crate) struct LiveEvents {
     /// usage reports ahead of the one the provider reports.
     configured_window: Option<u64>,
     /// The window the latest usage reported, at first the configured one,
-    /// which a compaction's usage reports again: its outcome carries no
-    /// window.
+    /// which a compaction's usage reports again: a replaced history has no
+    /// provider's report of one.
     window: Option<u64>,
     /// The session's checklist, shared with its `todo` tool.
     todo: TodoState,
@@ -376,6 +376,20 @@ impl LiveEvents {
     /// turns, with no cost yet.
     pub(crate) fn context_usage(&mut self, estimate: ContextEstimate) -> WireEvent {
         self.usage(estimate)
+    }
+
+    /// Reports usage against `configured_window` from now on, the window of
+    /// the model the session switched to. The usage event for `estimate`,
+    /// the context as that model gets it, when clients were told a fill
+    /// before; a session with nothing said yet still reports none.
+    pub(crate) fn model_switched(
+        &mut self,
+        configured_window: Option<u64>,
+        estimate: ContextEstimate,
+    ) -> Option<WireEvent> {
+        self.configured_window = configured_window;
+        self.window = configured_window;
+        self.used_tokens.map(|_| self.usage(estimate))
     }
 
     /// The wire events for `event`, in order, each with what goes beside

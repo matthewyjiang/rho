@@ -149,6 +149,33 @@ fn assert_context_dismissed(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
+/// Opens `/context`, waits until the statusline's meter agrees with it, and
+/// closes it: the same token count, with a percent only when `/context`
+/// knows the model's window.
+pub(super) fn meter_agrees_with_context(harness: &mut PtyHarness) -> Result<()> {
+    harness.submit_text("/context")?;
+    harness.wait_for_screen("the meter to agree with /context", SETTLE, |screen| {
+        let rows = screen.rows_text();
+        let Some(summary) = rows
+            .iter()
+            .find_map(|row| Some(row.split_once('≈')?.1.to_owned()))
+        else {
+            return false;
+        };
+        let mut meter = rows
+            .iter()
+            .rev()
+            .find(|row| !row.trim().is_empty())
+            .into_iter()
+            .flat_map(|row| row.split_whitespace());
+        let shows_percent = |field: Option<&str>| field.is_some_and(|field| field.starts_with('('));
+        meter.next() == summary.split_whitespace().next()
+            && shows_percent(meter.next()) == summary.contains(" / ")
+    })?;
+    harness.inject_key(&Key::Esc)?;
+    harness.wait_for_text_gone("Tool schemas", SETTLE)
+}
+
 /// Drop overlay borders and the scrollbar so a row compares as plain text.
 fn panel_cell(row: &str) -> String {
     row.chars()

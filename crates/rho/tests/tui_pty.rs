@@ -69,8 +69,9 @@ fn daemon_handoff_gate() {
 }
 
 // Covers: a model switch and `/handoff` show as the handoff card, running,
-// done with its summary behind Ctrl+O, and failed; a switch during a turn
-// says it hands off after the turn.
+// done with its summary behind Ctrl+O, and failed; after a switch the
+// context meter agrees with `/context`; a switch during a turn says it hands
+// off after the turn.
 // Owner: interactive TUI (PTY).
 #[test]
 fn daemon_handoff() {
@@ -552,7 +553,8 @@ fn submit_during_compact() {
 }
 
 // Covers: a completed /compact shows its card with the token reduction and
-// nothing else, and says the context compacted.
+// nothing else, says the context compacted, and leaves the context meter
+// agreeing with `/context`.
 // Owner: interactive TUI
 #[test]
 fn compact_completes() {

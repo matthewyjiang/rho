@@ -39,7 +39,7 @@ Compaction transport and policy are host supplied:
 - A builder with automatic policy but no compactor is invalid.
 - Automatic compaction is checked before each provider step, emits started/completed events, commits the replacement immediately, updates compaction counters, and then continues.
 - Compaction accounting accumulates completed operations, removed messages, estimated removed context tokens, optional cost, and the latest before/after token estimates.
-- `Session::compact` is an exclusive manual operation and returns a typed `CompactionOutcome` with message counts, token estimates, optional cost, and the new revision. It does not create a streaming `Run` event sequence.
+- `Session::compact` is an exclusive manual operation and returns a typed `CompactionOutcome` with message counts, token estimates, optional cost, the new revision, and `context_estimate()`, the whole context's size once compacted. Its token estimates count history alone, without tool schemas or request-only context. It does not create a streaming `Run` event sequence.
 - A failed or cancelled compactor does not install its replacement history.
 
 A compactor must preserve valid conversation structure and all information the host requires for continuation. The SDK does not prescribe a summarization model. Repeated compaction must remain bounded and should be tested with the host's actual policy.

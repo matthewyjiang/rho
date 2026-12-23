@@ -14,7 +14,7 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use super::super::turn::UNSAVED_COMPACTION;
 use super::{model_selection, setting_error, Applied};
 use crate::app::{
-    daemon_host::sessions::LoadedSession,
+    daemon_host::sessions::{cost, LoadedSession},
     session_runtime::{ModelSwitch, SessionRuntime, UnplannedHandoff, UnsavedCompaction},
 };
 use crate::{config::Config, display_transcript::side_label};
@@ -71,14 +71,16 @@ async fn switch_to(
             ),
         })?;
     let Some(planned) = planned else {
-        return install(runtime, switch, setup);
+        let applied = install(runtime, switch, setup)?;
+        report_context(session, runtime).await;
+        return Ok(applied);
     };
     let handoff = planned.handoff().clone();
     let current = runtime.current_model();
     super::super::handoff::run_change(session, runtime, planned, config).await?;
     // The provider and prompt were built before the summary, so only the
     // session refusing them, or saving the settings, is left to fail here.
-    install(runtime, switch, setup).map_err(|mut error| {
+    let applied = install(runtime, switch, setup).map_err(|mut error| {
         // Only saving the settings fails once the session left `from`, and
         // that error already says the model changed.
         let now = runtime.current_model();
@@ -100,7 +102,20 @@ async fn switch_to(
             );
         }
         error
-    })
+    })?;
+    report_context(session, runtime).await;
+    Ok(applied)
+}
+
+/// Tells `session`'s clients how full the context of the model it switched
+/// to is: that model has its own window and may have its own system prompt.
+async fn report_context(session: &LoadedSession, runtime: &SessionRuntime) {
+    let usage = session.live().model_switched(
+        runtime.configured_context_window(),
+        runtime.context_estimate(),
+    );
+    let usage = cost::priced(usage.into_iter().collect(), &session.id).await;
+    session.feed.publish(usage);
 }
 
 /// Installs `switch` on `runtime`. Outside setup, report a switch to,
