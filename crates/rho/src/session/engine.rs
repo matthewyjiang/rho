@@ -24,7 +24,7 @@ use super::{
     persistence::{ENGINE_CHANGE_VERSION, SESSION_VERSION},
     session_root, unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
 };
-use crate::agent::AgentRuntime;
+use crate::{added_dirs::AddedDirs, agent::AgentRuntime};
 
 /// What runs a session's turns, as its header records it. A header with
 /// none is a session of Rho's own loop.
@@ -256,6 +256,18 @@ impl Session {
         model: ModelIdentity,
     ) -> anyhow::Result<()> {
         self.save_snapshot(&self.engine_snapshot(history, model)?, shown)
+    }
+
+    /// Saves `dirs` as the directories the session added, `history` as it
+    /// was, which each later save keeps ([`Self::engine_snapshot`]).
+    pub(crate) fn save_engine_dirs(
+        &self,
+        dirs: &AddedDirs,
+        history: &[Message],
+        model: ModelIdentity,
+    ) -> anyhow::Result<()> {
+        let snapshot = dirs.decorate(self.engine_snapshot(history, model)?);
+        self.save_snapshot(&snapshot, &[])
     }
 
     /// The session that started this one through session control, by id;

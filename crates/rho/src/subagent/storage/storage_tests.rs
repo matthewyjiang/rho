@@ -111,26 +111,29 @@ fn an_indexed_run_resolves_through_another_spelling_of_the_home() {
     );
 }
 
+// Covers: opening the index while others open and close it. The last to close
+// deletes the WAL and shared-memory files, which used to fail an open that had
+// just seen them with ENOENT, and with it the launch of an agent.
+// Owner: delegated-run index
 #[test]
-fn concurrent_index_initialization_is_idempotent() {
+fn concurrent_index_opens_and_closes_all_succeed() {
+    const THREADS: usize = 2;
+    // Enough to meet the race in every one of 40 runs, in a quarter second.
+    const OPENS: usize = 1000;
     let temp = TempDir::new().unwrap();
     let path = temp.path().join("subagents/index.sqlite3");
-    let barrier = Arc::new(Barrier::new(3));
-    let handles = (0..2)
-        .map(|_| {
-            let path = path.clone();
-            let barrier = Arc::clone(&barrier);
-            thread::spawn(move || {
-                barrier.wait();
-                initialize_index(&path).map(drop)
-            })
-        })
-        .collect::<Vec<_>>();
-    barrier.wait();
+    let barrier = Barrier::new(THREADS);
 
-    for handle in handles {
-        handle.join().unwrap().unwrap();
-    }
+    thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                barrier.wait();
+                for _ in 0..OPENS {
+                    initialize_index(&path).map(drop).unwrap();
+                }
+            });
+        }
+    });
 }
 
 // Covers: concurrent first reservations must both succeed while racing to

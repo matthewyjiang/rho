@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.30.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.29.0...rho-protocol-v1.30.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** say when Claude Code or Antigravity is signed out ([#2671](https://github.com/matthewyjiang/rho/issues/2671)) ([103dad7](https://github.com/matthewyjiang/rho/commit/103dad7b23a50223dc3ca07f3e635a07cb898c85))
+* **daemon:** sign Claude Code and Antigravity in for a client ([#2672](https://github.com/matthewyjiang/rho/issues/2672)) ([c898028](https://github.com/matthewyjiang/rho/commit/c898028a95e60a74f698fd43ffbe24fadc681b26))
+* **sessions:** let rho's agents on Claude Code report, ask and lead ([#2642](https://github.com/matthewyjiang/rho/issues/2642)) ([d3971b4](https://github.com/matthewyjiang/rho/commit/d3971b4b5e2bf5333df1f55d49e1342d168eb67e))
+* **sessions:** run rho's agents, such as lead, on Claude Code ([#2631](https://github.com/matthewyjiang/rho/issues/2631)) ([1ae95bd](https://github.com/matthewyjiang/rho/commit/1ae95bd5a7824a956c10f7a2c399894142a2027b))
+* **sessions:** switch on rho's agents on Claude Code ([#2645](https://github.com/matthewyjiang/rho/issues/2645)) ([bd72f86](https://github.com/matthewyjiang/rho/commit/bd72f864ebba272656ab51f68ec481772a44be79))
+
+
+### Bug Fixes
+
+* **daemon:** keep request handlers off the dispatcher's stack ([#2644](https://github.com/matthewyjiang/rho/issues/2644)) ([ad29551](https://github.com/matthewyjiang/rho/commit/ad29551d51cfb1e546168fff41d5ecaf275a4347))
+* **protocol:** require `answer` to change plugins ([#2673](https://github.com/matthewyjiang/rho/issues/2673)) ([c58b18d](https://github.com/matthewyjiang/rho/commit/c58b18de0aa33f2cad8dd823cad3d67413705d76))
+
 ## [1.29.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.28.0...rho-protocol-v1.29.0) (2026-12-22)
 
 

@@ -18,16 +18,15 @@
 //! way is refused as busy, or as in use when the run holds its file.
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
-use tokio::sync::OwnedMutexGuard;
 
 use super::{
+    keyed_locks::{KeyGuard, KeyedLocks},
     open::{config_for_saved, open_session, OpenWith, Opening, OpensUnder},
     open_failed,
     store::{store_blocking, store_failed},
@@ -137,6 +136,8 @@ impl Sessions {
             let _: Restored = self.restore_worktree(record, Restore::Turns).await?;
         }
         let stored = saved_session(id, SavedFor::Turns).await?;
+        // Until it is loaded: its folder may be another session's worktree.
+        let _opening = crate::worktree::opening(stored.cwd());
         let global = config_for_saved(&self.settings).await?;
         let (record, recorded): (_, fn(JobRecord) -> SessionJobRecord) = match last {
             Some(record) => (record, SessionJobRecord::Reuse),
@@ -194,74 +195,11 @@ pub(super) enum FirstTurn {
 /// One lock per saved session being reopened, so concurrent requests for a
 /// session reopen it once while different sessions reopen at the same time.
 /// The idle unload holds a session's through its teardown, so a reopen does
-/// not find the file still held by the old runtime. A session's lock is
-/// removed once nothing holds or waits on it.
-#[derive(Default)]
-pub(super) struct ReopenLocks(Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>);
-
-impl ReopenLocks {
-    /// Waits for `id`'s lock, held until the guard drops.
-    pub(super) async fn lock(&self, id: &SessionId) -> ReopenGuard<'_> {
-        let lock = Arc::clone(self.map().entry(id.clone()).or_default());
-        ReopenGuard {
-            locks: self,
-            id: id.clone(),
-            held: lock.lock_owned().await,
-        }
-    }
-
-    /// A download may abandon its request, so it never registers a waiter.
-    pub(super) fn try_lock(&self, id: &SessionId) -> Option<ReopenGuard<'_>> {
-        let mut map = self.map();
-        let held = Arc::clone(map.entry(id.clone()).or_default())
-            .try_lock_owned()
-            .ok()?;
-        Some(ReopenGuard {
-            locks: self,
-            id: id.clone(),
-            held,
-        })
-    }
-
-    fn map(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>> {
-        // Only inserted into and removed from whole.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        self.map().is_empty()
-    }
-}
+/// not find the file still held by the old runtime.
+pub(super) type ReopenLocks = KeyedLocks<SessionId>;
 
 /// A held [`ReopenLocks`] lock.
-pub(super) struct ReopenGuard<'a> {
-    locks: &'a ReopenLocks,
-    id: SessionId,
-    held: OwnedMutexGuard<()>,
-}
-
-impl ReopenGuard<'_> {
-    /// The session whose lock this holds.
-    pub(super) fn id(&self) -> &SessionId {
-        &self.id
-    }
-}
-
-impl Drop for ReopenGuard<'_> {
-    fn drop(&mut self) {
-        let mut map = self.locks.map();
-        // The map's and this guard's are the only clones unless a request
-        // waits on the lock, and clones are taken only under the map's lock,
-        // held here. Removing a lock someone waits on would let the next
-        // request reopen beside that waiter. Requests never give up: the
-        // transport runs every request to its end. The sweeper aborted at
-        // the daemon's exit can leave one entry, which nothing reads then.
-        if Arc::strong_count(OwnedMutexGuard::mutex(&self.held)) == 2 {
-            map.remove(&self.id);
-        }
-    }
-}
+pub(super) type ReopenGuard<'a> = KeyGuard<'a, SessionId>;
 
 /// The workspace of the session saved under `id`; `SessionNotFound` when
 /// nothing is.
@@ -428,7 +366,3 @@ pub(super) fn not_found(id: &SessionId) -> RpcError {
         format!("no session is saved under {id}"),
     )
 }
-
-#[cfg(test)]
-#[path = "reopen_tests.rs"]
-mod tests;

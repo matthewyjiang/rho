@@ -98,11 +98,16 @@ impl HeaderHints {
 
 /// Which step a launch opens the first-run setup screen at.
 ///
-/// A real first launch asks for [`SetupEntry::Auto`]. The named steps exist so
-/// the flow can be reviewed on a machine that is already configured, where
-/// `Auto` would skip sign-in because models are already available.
+/// A real first launch asks for [`SetupEntry::NoLaunchModel`]. The rest exist
+/// so the flow can be reviewed on a machine that is already configured; the
+/// named steps, because `Auto` would skip sign-in there, where models are
+/// already available.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SetupEntry {
+    /// [`Self::Auto`], unless the session the launch opened names a model.
+    /// The launch has none, but a resumed session runs on its own: another
+    /// runtime's, or the one it was saved with.
+    NoLaunchModel,
     /// Whichever step can do something.
     Auto,
     /// Sign-in, even when the session could already list models.

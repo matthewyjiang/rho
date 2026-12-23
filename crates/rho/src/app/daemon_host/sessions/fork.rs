@@ -94,6 +94,8 @@ impl Sessions {
         let with = OpenWith::under(opening, &environment, setup)?;
         let global = config_for_new(&self.settings).await?;
         let job = JobId::generate();
+        // Until its job names the folder.
+        let _opening = crate::worktree::opening(stored.cwd());
         let opened = open_session(
             Opening::Fork(stored),
             &with,

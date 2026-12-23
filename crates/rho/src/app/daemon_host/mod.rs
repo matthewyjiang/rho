@@ -89,6 +89,7 @@ mod runtimes;
 mod sessions;
 mod settings;
 mod settings_service;
+mod skills;
 mod store;
 mod subagents;
 mod sync;
@@ -135,6 +136,8 @@ pub(super) struct DaemonHost {
     hooks_store: hooks_store::HooksStore,
     /// The user's global instructions and prompt templates.
     global_files: Arc<global_files::GlobalFiles>,
+    /// The user's own skills.
+    skills: Arc<skills::Skills>,
     /// Shared with the machine's updates, which answer from a replacement
     /// the watch already probed.
     upgrades: Arc<Upgrades>,
@@ -223,6 +226,7 @@ impl DaemonHost {
             plugins: plugins::Plugins::new(rho_home.to_path_buf()),
             hooks_store: hooks_store::HooksStore::new(rho_home),
             global_files: Arc::new(global_files::GlobalFiles::new(rho_home)),
+            skills: Arc::new(skills::Skills::new()),
             upgrades,
             clients: AtomicU64::new(0),
             shutdown,
@@ -314,6 +318,12 @@ impl DaemonHost {
     /// merges, until the daemon starts stopping.
     pub(super) async fn poll_pull_requests(&self) {
         self.sessions.poll_pull_requests().await;
+    }
+
+    /// Finishes or undoes the deletes of worktrees the last daemon left
+    /// midway. Run it before serving, so no session opens before.
+    pub(super) async fn recover_worktree_deletes(&self) {
+        self.sessions.recover_worktree_deletes().await;
     }
 
     /// Prunes the worktrees soon after the daemon starts and once a day after

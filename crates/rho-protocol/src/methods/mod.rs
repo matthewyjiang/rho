@@ -98,6 +98,8 @@
 //! | [`SESSION_DELETE`] | [`SessionDeleteParams`] | [`SessionDeleteResponse`] |
 //! | [`JOB_LIST`] | [`JobListQuery`]: [`JobListParams`], with whether to follow beside it | [`JobListResponse`] |
 //! | [`WORKTREE_PRUNE`] | [`WorktreePruneParams`] | [`WorktreePruneResponse`] |
+//! | [`WORKTREE_LIST`] | [`WorktreeListParams`] | [`WorktreeListResponse`] |
+//! | [`WORKTREE_DELETE`] | [`WorktreeDeleteParams`] | [`WorktreeDeleteResponse`] |
 //! | [`RUNTIME_LIST`] | [`RuntimeListParams`] | [`RuntimeListResponse`] |
 //! | [`RUNTIME_INSTALL`] | [`RuntimeInstallParams`] | [`RuntimeInstallResponse`] |
 //! | [`RUNTIME_SIGN_IN_STATUS`] | [`RuntimeSignInStatusParams`] | [`RuntimeSignInStatusResponse`] |
@@ -137,9 +139,16 @@
 //! | [`HOOKS_CONFIG_SET`] | [`HooksConfigSetParams`] | [`HooksConfigSetResponse`] |
 //! | [`INSTRUCTIONS_FILE_GET`] | [`InstructionsFileGetParams`] | [`InstructionsFileGetResponse`] |
 //! | [`INSTRUCTIONS_FILE_SET`] | [`InstructionsFileSetParams`] | [`InstructionsFileSetResponse`] |
+//! | [`MODEL_PROMPTS_LIST`] | [`ModelPromptsListParams`] | [`ModelPromptsListResponse`] |
+//! | [`MODEL_PROMPTS_FILE_SET`] | [`ModelPromptsFileSetParams`] | [`ModelPromptsFileSetResponse`] |
+//! | [`MODEL_PROMPTS_FILE_DELETE`] | [`ModelPromptsFileDeleteParams`] | [`ModelPromptsFileDeleteResponse`] |
 //! | [`PROMPT_TEMPLATES_LIST`] | [`PromptTemplatesListParams`] | [`PromptTemplatesListResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_SET`] | [`PromptTemplatesFileSetParams`] | [`PromptTemplatesFileSetResponse`] |
 //! | [`PROMPT_TEMPLATES_FILE_DELETE`] | [`PromptTemplatesFileDeleteParams`] | [`PromptTemplatesFileDeleteResponse`] |
+//! | [`SKILLS_LIST`] | [`SkillsListParams`] | [`SkillsListResponse`] |
+//! | [`SKILLS_FILE_GET`] | [`SkillsFileGetParams`] | [`SkillsFileGetResponse`] |
+//! | [`SKILLS_FILE_SET`] | [`SkillsFileSetParams`] | [`SkillsFileSetResponse`] |
+//! | [`SKILLS_DELETE`] | [`SkillsDeleteParams`] | [`SkillsDeleteResponse`] |
 //! | [`AGENTS_LIST`] | [`AgentsListParams`] | [`AgentsListResponse`] |
 //! | [`AGENTS_MODEL_SET`] | [`AgentsModelSetParams`] | [`AgentsModelSetResponse`] |
 //! | [`AGENTS_FILE_GET`] | [`AgentsFileGetParams`] | [`AgentsFileGetResponse`] |
@@ -251,6 +260,7 @@ mod mesh_grant_update;
 mod mesh_join;
 mod mesh_live;
 mod mesh_notices;
+mod model_prompts;
 mod models;
 mod monitor;
 mod options;
@@ -273,6 +283,7 @@ mod session_control;
 mod session_hooks;
 mod setup;
 mod shell;
+mod skills;
 mod store;
 mod surface;
 mod sync;
@@ -332,6 +343,7 @@ pub use mesh_grant_update::*;
 pub use mesh_join::*;
 pub use mesh_live::*;
 pub use mesh_notices::*;
+pub use model_prompts::*;
 pub use models::*;
 pub use monitor::*;
 pub use options::*;
@@ -354,6 +366,7 @@ pub use session_control::*;
 pub use session_hooks::*;
 pub use setup::*;
 pub use shell::*;
+pub use skills::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
@@ -790,6 +803,8 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
+        WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
+        WorktreeDelete = WORKTREE_DELETE: WorktreeDeleteParams => WorktreeDeleteResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
         RuntimeInstallMethod = RUNTIME_INSTALL: RuntimeInstallParams => RuntimeInstallResponse,
         RuntimeSignInStatus = RUNTIME_SIGN_IN_STATUS: RuntimeSignInStatusParams => RuntimeSignInStatusResponse,
@@ -837,9 +852,16 @@ protocol! {
         HooksConfigSet = HOOKS_CONFIG_SET: HooksConfigSetParams => HooksConfigSetResponse,
         InstructionsFileGet = INSTRUCTIONS_FILE_GET: InstructionsFileGetParams => InstructionsFileGetResponse,
         InstructionsFileSet = INSTRUCTIONS_FILE_SET: InstructionsFileSetParams => InstructionsFileSetResponse,
+        ModelPromptsList = MODEL_PROMPTS_LIST: ModelPromptsListParams => ModelPromptsListResponse,
+        ModelPromptsFileSet = MODEL_PROMPTS_FILE_SET: ModelPromptsFileSetParams => ModelPromptsFileSetResponse,
+        ModelPromptsFileDelete = MODEL_PROMPTS_FILE_DELETE: ModelPromptsFileDeleteParams => ModelPromptsFileDeleteResponse,
         PromptTemplatesList = PROMPT_TEMPLATES_LIST: PromptTemplatesListParams => PromptTemplatesListResponse,
         PromptTemplatesFileSet = PROMPT_TEMPLATES_FILE_SET: PromptTemplatesFileSetParams => PromptTemplatesFileSetResponse,
         PromptTemplatesFileDelete = PROMPT_TEMPLATES_FILE_DELETE: PromptTemplatesFileDeleteParams => PromptTemplatesFileDeleteResponse,
+        SkillsList = SKILLS_LIST: SkillsListParams => SkillsListResponse,
+        SkillsFileGet = SKILLS_FILE_GET: SkillsFileGetParams => SkillsFileGetResponse,
+        SkillsFileSet = SKILLS_FILE_SET: SkillsFileSetParams => SkillsFileSetResponse,
+        SkillsDelete = SKILLS_DELETE: SkillsDeleteParams => SkillsDeleteResponse,
         AgentsList = AGENTS_LIST: AgentsListParams => AgentsListResponse,
         AgentsModelSet = AGENTS_MODEL_SET: AgentsModelSetParams => AgentsModelSetResponse,
         AgentsFileGet = AGENTS_FILE_GET: AgentsFileGetParams => AgentsFileGetResponse,

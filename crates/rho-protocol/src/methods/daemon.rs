@@ -676,6 +676,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     RuntimeSignIn,
+    /// It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to
+    /// a connection that declared [`ClientCapability::Answer`]. An earlier
+    /// daemon answers them with [`crate::ErrorCode::MethodNotFound`], so a
+    /// client offers to delete a worktree only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.
+    ///
+    /// A daemon of an earlier minor does not serve the methods, so a client
+    /// tells one that does by this name until then.
+    WorktreeDelete,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

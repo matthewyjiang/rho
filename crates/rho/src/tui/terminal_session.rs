@@ -22,7 +22,7 @@ pub(super) struct SuspendedRun<T> {
 pub(super) struct TerminalSession {
     screen: TerminalScreen,
     events: Option<TerminalEvents>,
-    /// Input read while resuming, which the event loop takes first.
+    /// Input held over while no reader runs, which the next one starts with.
     read_ahead: VecDeque<io::Result<Event>>,
     keyboard: Option<keyboard_modes::Enabled>,
     mouse_capture_enabled: bool,
@@ -55,9 +55,6 @@ impl TerminalSession {
     }
 
     pub(super) async fn next_event(&mut self) -> std::io::Result<Event> {
-        if let Some(event) = self.read_ahead.pop_front() {
-            return event;
-        }
         self.events
             .as_mut()
             .expect("terminal events active")
@@ -69,8 +66,9 @@ impl TerminalSession {
     ///
     /// Callers return to the event loop without waiting on anything slow:
     /// only the loop reads input, and input left unread piles up into one
-    /// read, where crossterm takes `ESC ESC` as a single Esc. An Esc followed
-    /// by a paste then types the rest of the paste's escape code as text.
+    /// read, where crossterm takes `ESC ESC` as a single Esc. A paste that
+    /// follows an Esc then loses its opening, and what `lost_paste` restores
+    /// of it misses its escape sequences.
     ///
     /// `handoff_status` is printed on the main screen after leaving the
     /// alternate buffer so the caller can show what the terminal is waiting on.
@@ -109,7 +107,9 @@ impl TerminalSession {
     }
 
     fn stop_events(&mut self) {
-        self.events = None;
+        if let Some(events) = self.events.take() {
+            self.read_ahead = events.into_read_ahead();
+        }
     }
 
     fn suspend(&mut self, handoff_status: &str) -> anyhow::Result<()> {
@@ -162,7 +162,7 @@ impl TerminalSession {
         self.mouse_capture_enabled = acquire_mouse_capture(self.screen);
         self.keyboard = Some(keyboard_modes::Enabled::acquire());
         self.focus_change_enabled = enable_focus_change().is_ok();
-        self.events = Some(TerminalEvents::new());
+        self.events = Some(TerminalEvents::after(std::mem::take(&mut self.read_ahead)));
         Ok(())
     }
 }

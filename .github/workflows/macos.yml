@@ -71,6 +71,14 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      - name: Build the workspace tests
+        # The same build flags as the test step, so that step rebuilds nothing.
+        # rust-cache saves after a failed job only if CACHE_ON_FAILURE is set.
+        # Setting it here keeps the cache when a test fails, but never saves a
+        # partial build: nothing replaces a cache until its key changes.
+        run: |
+          cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-run
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: Run workspace tests
         env:
           RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts

@@ -49,7 +49,7 @@ Most providers expose a refreshable API model list after authentication. The [da
 
 ## First run
 
-A launch with no conversation model set up opens a full-screen setup instead of a session. That covers a fresh machine, and a `config.toml` that never named a `[model]`, which earlier versions read as OpenAI's `gpt-5.5`. There is no model you chose yet, so the composer, hints, and statusline stay out of the way until you have one:
+A launch with no conversation model set up opens a full-screen setup instead of a session. That covers a fresh machine, and a `config.toml` that never named a `[model]`, which earlier versions read as OpenAI's `gpt-5.5`. There is no model you chose yet, so the composer, hints, and statusline stay out of the way until you have one. A resumed session that runs on a model of its own, such as one on Claude Code, opens without setup:
 
 ```mermaid
 flowchart LR

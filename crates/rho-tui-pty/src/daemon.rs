@@ -31,6 +31,8 @@ mod platform;
 #[cfg(windows)]
 #[path = "daemon/windows.rs"]
 mod platform;
+#[path = "daemon/threads.rs"]
+mod threads;
 
 /// How long [`stop`] waits for the daemon to release its lock after it was
 /// asked to stop, and again after it was killed.
@@ -144,7 +146,7 @@ pub(crate) fn stop(home: &IsolatedHome) {
             return;
         }
     }
-    platform::reap(pid);
+    platform::reap(home, pid);
 }
 
 /// Whether a daemon holds `lock`, probed as rho's own `is_held` does: with
@@ -180,6 +182,18 @@ fn poll<T>(limit: Duration, mut attempt: impl FnMut() -> Option<T>) -> Option<T>
 /// Whether `done` holds within `limit`, checked as [`poll`] does.
 fn poll_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     poll(limit, || done().then_some(())).is_some()
+}
+
+/// The failure of a daemon that released its lock but still runs, with what
+/// it is doing. Ask for it before killing the daemon.
+fn unfinished_exit(home: &IsolatedHome, pid: u32) -> String {
+    let threads = threads::describe(pid);
+    let log = home.daemon_log();
+    format!(
+        "rho daemon (pid {pid}) released its lock but had not exited DAEMON_TEARDOWN_TIMEOUT ({DAEMON_TEARDOWN_TIMEOUT:?}) later\n\
+         --- its threads then ---\n{threads}\n\
+         --- its log ---\n{log}"
+    )
 }
 
 /// Fails a sandbox teardown loudly, without turning a test that is already

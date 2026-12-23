@@ -1,6 +1,6 @@
 //! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
 //! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
-//! `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
+//! `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
 //! request to the module that owns it.
 
 use super::*;
@@ -211,6 +211,52 @@ impl SettingsService for DaemonHost {
         params: PromptTemplatesFileDeleteParams,
     ) -> Result<PromptTemplatesFileDeleteResponse, RpcError> {
         self.global_files.delete_template(params).await
+    }
+
+    async fn list_model_prompts(
+        &self,
+        _params: ModelPromptsListParams,
+    ) -> Result<ModelPromptsListResponse, RpcError> {
+        self.global_files.list_model_prompts().await
+    }
+
+    async fn write_model_prompt_file(
+        &self,
+        params: ModelPromptsFileSetParams,
+    ) -> Result<ModelPromptsFileSetResponse, RpcError> {
+        self.global_files.write_model_prompt(params).await
+    }
+
+    async fn delete_model_prompt_file(
+        &self,
+        params: ModelPromptsFileDeleteParams,
+    ) -> Result<ModelPromptsFileDeleteResponse, RpcError> {
+        self.global_files.delete_model_prompt(params).await
+    }
+
+    async fn list_skills(&self, params: SkillsListParams) -> Result<SkillsListResponse, RpcError> {
+        skills::Skills::list(params).await
+    }
+
+    async fn read_skill_file(
+        &self,
+        params: SkillsFileGetParams,
+    ) -> Result<SkillsFileGetResponse, RpcError> {
+        skills::Skills::read(params).await
+    }
+
+    async fn write_skill_file(
+        &self,
+        params: SkillsFileSetParams,
+    ) -> Result<SkillsFileSetResponse, RpcError> {
+        self.skills.write(params).await
+    }
+
+    async fn delete_skill(
+        &self,
+        params: SkillsDeleteParams,
+    ) -> Result<SkillsDeleteResponse, RpcError> {
+        self.skills.delete(params).await
     }
 
     async fn list_agents(&self, params: AgentsListParams) -> Result<AgentsListResponse, RpcError> {

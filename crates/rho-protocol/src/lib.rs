@@ -134,9 +134,11 @@ mod server_read;
 mod server_route;
 mod server_session_order;
 mod server_settings;
+mod server_skills;
 mod server_streams;
 mod server_sync;
 mod server_upload;
+mod server_worktrees;
 mod subscription;
 mod transport;
 mod version;
@@ -203,6 +205,7 @@ pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
 pub use server_upload::UploadService;
+pub use server_worktrees::WorktreeService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
 };

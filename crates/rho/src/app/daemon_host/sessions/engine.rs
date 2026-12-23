@@ -16,6 +16,7 @@ use rho_sdk::SessionId;
 use super::{acp_turns::AcpTurns, capabilities};
 use crate::app::daemon_host::jobs::JobAgent;
 use crate::{
+    added_dirs::AddedDirs,
     agent::AgentRuntime,
     app::{background_delivery::CountedWork, session_runtime::SessionRuntime},
     session::SessionPersistence,
@@ -38,6 +39,14 @@ impl Engine {
         match self {
             Self::Rho(runtime) => runtime.workspace_root(),
             Self::Acp(turns) => turns.workspace(),
+        }
+    }
+
+    /// The directories the session added beside its workspace.
+    pub(super) fn added_dirs(&self) -> &AddedDirs {
+        match self {
+            Self::Rho(runtime) => runtime.added_dirs(),
+            Self::Acp(turns) => turns.added_dirs(),
         }
     }
 

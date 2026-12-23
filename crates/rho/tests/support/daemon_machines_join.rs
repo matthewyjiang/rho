@@ -387,7 +387,8 @@ Error: could not add Tablet to mac, as said above
 // rho is stopped on lab, revokes the device there and on mac at once and
 // says it asked both; `rho machines` lists the revoke pending on lab,
 // stopped, until lab is back, which then revokes it too. `unlink MACHINE
-// --everywhere` then removes lab from workstation and from mac.
+// --everywhere` then removes lab from workstation and from mac, and lab,
+// connected to both, forgets them.
 // Owner: the machines CLI's everywhere, through three real daemons and
 // bridges.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -425,24 +426,39 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
         .await;
     let at_lab = phone.upgrade(&lab, &tokens[2]).await;
 
-    wait_state(&workstation, "lab", online).await;
+    // lab forgets each machine that is connected to it as that one unlinks
+    // it; it lists any other as having unlinked it, until a person there
+    // unlinks that one too.
+    for machine in [&workstation, &mac] {
+        wait_state(machine, "lab", online).await;
+    }
     let removed = said(
         &workstation,
         "workstation",
         &["unlink", "lab", "--everywhere", "--yes"],
     )
     .await;
+    let last = std::sync::Mutex::new(String::new());
+    let seen = || format!(", which last listed {}", last.lock().unwrap());
     workstation
         .sandbox
-        .poll_until("mac and lab to unlink each other, and say so", async || {
-            let (on_mac, on_lab) = (listed(&mac).await, listed(&lab).await);
-            let listed: serde_json::Value =
-                serde_json::from_str(&workstation.said(&["list", "--json"]).await).unwrap();
-            (on_mac.iter().all(|machine| machine.name != "lab")
-                && on_lab.is_empty()
-                && listed.get("removals").is_none())
-            .then_some(())
-        })
+        .poll_until_seeing(
+            "mac and lab to unlink each other, and say so",
+            seen,
+            async || {
+                let (on_mac, on_lab) = (listed(&mac).await, listed(&lab).await);
+                let listed: serde_json::Value =
+                    serde_json::from_str(&workstation.said(&["list", "--json"]).await).unwrap();
+                *last.lock().unwrap() = format!(
+                    "on mac: {on_mac:?}; on lab: {on_lab:?}; removals: {}",
+                    listed["removals"]
+                );
+                (on_mac.iter().all(|machine| machine.name != "lab")
+                    && on_lab.is_empty()
+                    && listed.get("removals").is_none())
+                .then_some(())
+            },
+        )
         .await;
 
     assert_eq!(

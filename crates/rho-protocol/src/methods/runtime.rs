@@ -454,9 +454,10 @@ impl RuntimeOptionValue {
 
 /// The models a session on one runtime may run, as far as the daemon knows
 /// them before such a session runs, tagged by `source`. A session opens on
-/// its runtime's default; a client that chose another sends it as a setup
-/// [`super::SessionChange::Model`] once the session opened, which a session
-/// on another runtime than rho's takes only while its
+/// its runtime's default, or on the one a client names in
+/// [`super::SessionSetup::model`], which rho 3.30 and earlier ignore on
+/// another runtime than rho's: there, a client sends it as a setup
+/// [`super::SessionChange::Model`] once the session opened, while its
 /// [`SessionCapability::SwitchModel`] is available. Protocol minors may add
 /// sources.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

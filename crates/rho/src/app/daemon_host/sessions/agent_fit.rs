@@ -1,14 +1,15 @@
-//! What Rho's loop alone takes, which a session an agent of another runtime
-//! runs is refused rather than left unused: its agent keeps its own tools,
-//! instructions and conversation. An open on such an agent and a switch to
-//! one refuse the same things in the same words.
+//! What a session holds that the runtime of its agent does not take, which
+//! is refused rather than left unused: an agent of another runtime keeps its
+//! own tools, instructions and conversation. Claude Code takes added
+//! directories; the rest only Rho's loop takes. An open on such an agent and
+//! a switch to one refuse the same things in the same words.
 
 use std::fmt;
 
 use super::setup::Setup;
-use crate::{app::session_runtime::LeftOut, session::SessionPersistence};
+use crate::{agent::AgentRuntime, app::session_runtime::LeftOut, session::SessionPersistence};
 
-/// What a session holds that only Rho's loop takes.
+/// What a session holds that not every runtime takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RhoOnly {
     /// Rho's tools, subagents or system prompt the session leaves out,
@@ -23,8 +24,8 @@ pub(super) struct RhoOnly {
     pub(super) persistence: SessionPersistence,
 }
 
-/// The first part of a session [`RhoOnly::refusal`] finds only Rho's loop
-/// takes, which names it for people.
+/// The first part of a session [`RhoOnly::refusal`] finds its runtime does
+/// not take, which names it for people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refused {
     LeftOut,
@@ -35,7 +36,7 @@ pub(super) enum Refused {
 }
 
 impl RhoOnly {
-    /// What of `setup`, a session's as it opens, only Rho's loop takes.
+    /// What of `setup`, a session's as it opens, not every runtime takes.
     pub(super) fn of(setup: &Setup) -> Self {
         Self {
             left_out: setup.left_out,
@@ -46,12 +47,17 @@ impl RhoOnly {
         }
     }
 
-    /// Why an agent of another runtime cannot run the session; `None`
-    /// when it holds nothing only Rho's loop takes.
-    pub(super) fn refusal(&self) -> Option<Refused> {
+    /// Why an agent on `runtime` cannot run the session; `None` when it
+    /// takes all the session holds, as Rho's loop does.
+    pub(super) fn refusal(&self, runtime: AgentRuntime) -> Option<Refused> {
+        let takes_added_dirs = match runtime {
+            AgentRuntime::Rho => return None,
+            AgentRuntime::ClaudeCli => true,
+            AgentRuntime::Antigravity | AgentRuntime::Devin => false,
+        };
         if self.left_out != LeftOut::default() {
             Some(Refused::LeftOut)
-        } else if self.added_dirs {
+        } else if self.added_dirs && !takes_added_dirs {
             Some(Refused::AddedDirs)
         } else if self.client_mcp {
             Some(Refused::ClientMcp)

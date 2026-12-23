@@ -4912,6 +4912,11 @@
           "type": "string"
         },
         {
+          "const": "worktree_delete",
+          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -13723,6 +13728,256 @@
       ],
       "type": "object"
     },
+    "ModelPrompt": {
+      "description": "One per-model prompt file, used or not.\n\n`provider` and `model` are present exactly when the file names a model:\nwhen both can be read from its frontmatter, even if the rest is wrong.\nSo an invalid prompt that has them keeps its model's sessions from\nstarting, and one that lacks them affects no session.",
+      "properties": {
+        "file": {
+          "description": "The file's name in [`ModelPromptsListResponse::directory`], which\nnames it to [`MODEL_PROMPTS_FILE_SET`] and\n[`MODEL_PROMPTS_FILE_DELETE`].",
+          "type": "string"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPromptMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the prompt joins rho's own; absent when it cannot be read."
+        },
+        "model": {
+          "description": "The id of the model the file names, as its provider spells it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The file's whole path, for showing.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider of the model the file names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it to change the file. Any byte of the file changes it."
+        },
+        "status": {
+          "$ref": "#/$defs/ModelPromptStatus",
+          "description": "Whether the model's sessions use it."
+        },
+        "text": {
+          "description": "The prompt without its frontmatter; the whole file when the\nfrontmatter cannot be told apart from it; absent when the file could\nnot be read as UTF-8 text, which its status then says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "file",
+        "path",
+        "revision",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ModelPromptFile": {
+      "description": "One per-model prompt file as a client read it.",
+      "properties": {
+        "file": {
+          "description": "Its name in [`ModelPromptsListResponse::directory`], never a path.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Its revision when read. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ModelPromptMode": {
+      "anyOf": [
+        {
+          "const": "append",
+          "description": "After them.",
+          "type": "string"
+        },
+        {
+          "const": "replace",
+          "description": "In their place.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How a per-model prompt joins rho's own instructions."
+    },
+    "ModelPromptStatus": {
+      "anyOf": [
+        {
+          "description": "They do: it is valid, and the only file that names the model.",
+          "properties": {
+            "type": {
+              "const": "used",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "None can; `message` says why, for people.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "invalid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether the sessions of its model use a listed per-model prompt."
+    },
+    "ModelPromptsFileDeleteParams": {
+      "description": "Params of [`MODEL_PROMPTS_FILE_DELETE`].",
+      "properties": {
+        "file": {
+          "description": "The file's name in [`ModelPromptsListResponse::directory`], never a\npath. Deleting a link leaves its target.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Its revision when read. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ModelPromptsFileDeleteResponse": {
+      "description": "Result of [`MODEL_PROMPTS_FILE_DELETE`].",
+      "type": "object"
+    },
+    "ModelPromptsFileSetParams": {
+      "description": "Params of [`MODEL_PROMPTS_FILE_SET`].",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/ModelPromptMode",
+          "description": "How the prompt joins rho's own."
+        },
+        "model": {
+          "description": "The model's id, as its provider spells it, never an alias.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The model's provider, such as `openai-codex`. With `model`, it must\nbe what an edited file that is valid says already; an invalid one\nmay be given another model. A model another file names is refused\nwith [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        },
+        "replaces": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelPromptFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file to edit; absent adds one, named after the model."
+        },
+        "text": {
+          "description": "The prompt, without frontmatter. One that is empty or only\nwhitespace is refused with [`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "mode",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ModelPromptsFileSetResponse": {
+      "description": "Result of [`MODEL_PROMPTS_FILE_SET`].",
+      "properties": {
+        "file": {
+          "description": "The file's name.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The file's revision with the new prompt."
+        }
+      },
+      "required": [
+        "file",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "ModelPromptsListParams": {
+      "description": "Params of [`MODEL_PROMPTS_LIST`].",
+      "type": "object"
+    },
+    "ModelPromptsListResponse": {
+      "description": "Result of [`MODEL_PROMPTS_LIST`].",
+      "properties": {
+        "directory": {
+          "description": "The folder of the files on the daemon's machine, which may not exist\nyet. A link there is not resolved.",
+          "type": "string"
+        },
+        "prompts": {
+          "description": "The files in file name order.",
+          "items": {
+            "$ref": "#/$defs/ModelPrompt"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "directory",
+        "prompts"
+      ],
+      "type": "object"
+    },
     "ModelRef": {
       "description": "A model, by its provider and the provider's model id.",
       "properties": {
@@ -18776,7 +19031,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "The models a session on one runtime may run, as far as the daemon knows\nthem before such a session runs, tagged by `source`. A session opens on\nits runtime's default; a client that chose another sends it as a setup\n[`super::SessionChange::Model`] once the session opened, which a session\non another runtime than rho's takes only while its\n[`SessionCapability::SwitchModel`] is available. Protocol minors may add\nsources."
+      "description": "The models a session on one runtime may run, as far as the daemon knows\nthem before such a session runs, tagged by `source`. A session opens on\nits runtime's default, or on the one a client names in\n[`super::SessionSetup::model`], which rho 3.30 and earlier ignore on\nanother runtime than rho's: there, a client sends it as a setup\n[`super::SessionChange::Model`] once the session opened, while its\n[`SessionCapability::SwitchModel`] is available. Protocol minors may add\nsources."
     },
     "RuntimeOption": {
       "description": "One option a runtime's agent offers a session, such as Devin's\n`platform`: an ACP select config option.",
@@ -23942,7 +24197,7 @@
               "type": "null"
             }
           ],
-          "description": "The model a new session opens on in place of the conversation model,\nas `rho --model` names one: the session opens as if a\n[`super::SessionChange::Model`] with `setup` had switched it to\n`model` as it opened, so it keeps that model as its own, and a\nmodel that change would refuse fails the open with\n[`crate::ErrorCode::InvalidParams`]. A session opens on it even while\n[`super::CONVERSATION_MODEL`] is unset, where one without it, on a\nsession that would run on the conversation model, fails with\n[`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,\na model whose auth has no usable credentials opens signed out, as\nthe conversation model would. Only a new session takes it: a fork\nkeeps the model of the session it forks, and a reopened session runs\non the model it saved, or the conversation model. A daemon applies it only when it names\n[`super::DaemonFeature::SetupModels`]; to another, send the change\nafter the open instead."
+          "description": "The model a new session opens on in place of the conversation model,\nas `rho --model` names one: the session opens as if a\n[`super::SessionChange::Model`] with `setup` had switched it to\n`model` as it opened, so it keeps that model as its own, and a\nmodel that change would refuse fails the open with\n[`crate::ErrorCode::InvalidParams`], while one that cannot be\napplied, as when its prompt file is broken, fails it with\n[`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even while\n[`super::CONVERSATION_MODEL`] is unset, where one without it, on a\nsession that would run on the conversation model, fails with\n[`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,\na model whose auth has no usable credentials opens signed out, as\nthe conversation model would. Only a new session takes it: a fork\nkeeps the model of the session it forks, and a reopened session runs\non the model it saved, or the conversation model. A daemon applies it only when it names\n[`super::DaemonFeature::SetupModels`]; to another, send the change\nafter the open instead. A session on another runtime than rho's takes\nonly that runtime's own models; rho 3.30 and earlier ignore the model\nthere and open on the runtime's default, as the response's options\nshow, so send the change after the open then too."
         },
         "secret_asks": {
           "$ref": "#/$defs/SecretAsks",
@@ -24713,6 +24968,485 @@
         "provider",
         "label",
         "kind"
+      ],
+      "type": "object"
+    },
+    "SkillAccess": {
+      "anyOf": [
+        {
+          "const": "editable",
+          "description": "A [`SkillSource::User`] skill whose folder and `SKILL.md` are no\nlinks, whose folder's name can be a skill's, and whose text\n[`SKILLS_FILE_GET`] gives: [`SKILLS_FILE_SET`].",
+          "type": "string"
+        },
+        {
+          "const": "read_only",
+          "description": "Any other. [`SKILLS_DELETE`] still deletes a\n[`SkillSource::User`] one.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a client may change a listed skill's `SKILL.md`."
+    },
+    "SkillFile": {
+      "description": "A file of a skill's folder other than its `SKILL.md`.",
+      "properties": {
+        "path": {
+          "description": "Its path from the skill's folder, with `/` between names on every\nplatform.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Its size in bytes; a link's own, not its target's.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size"
+      ],
+      "type": "object"
+    },
+    "SkillFolder": {
+      "anyOf": [
+        {
+          "const": "rho",
+          "description": "`~/.rho/skills`, which only rho reads.",
+          "type": "string"
+        },
+        {
+          "const": "agents",
+          "description": "`~/.agents/skills`, shared with other agents.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A folder of the user's own skills."
+    },
+    "SkillInfo": {
+      "description": "One skill, used or not.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/SkillAccess",
+          "description": "Whether [`SKILLS_FILE_SET`] may change it."
+        },
+        "description": {
+          "description": "What its `SKILL.md` says it is for; absent for a skipped one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "description": "How many files its folder holds, `SKILL.md` and those in folders\nbelow included, which is what [`SKILLS_DELETE`] would delete. Present\nonly for a [`SkillSource::User`] one whose folder is no link and whose\nfiles can all be listed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "link": {
+          "description": "Where the link leads, for showing; present whenever its folder or its\n`SKILL.md` is one. Characters that are not Unicode are replaced.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_invocation": {
+          "description": "Whether the model may load it itself; false when its `SKILL.md` says\n`disable-model-invocation`, so only a person can. Absent for a\nskipped one.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What follows `$` in a prompt. For a skipped one, its folder's name.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its `SKILL.md`, for showing; absent for a built-in one, which rho\nembeds, and for one whose path is not Unicode. A link there is not\nresolved. A skipped one may have none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource",
+          "description": "Where it comes from."
+        },
+        "status": {
+          "$ref": "#/$defs/SkillStatus",
+          "description": "Whether a session uses it."
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "access",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SkillOverride": {
+      "description": "The skill that wins over an overridden one.",
+      "properties": {
+        "path": {
+          "description": "Its [`SkillInfo::path`]; absent for a built-in one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "SkillSource": {
+      "anyOf": [
+        {
+          "description": "Ships with rho. Nothing overrides it.",
+          "properties": {
+            "type": {
+              "const": "built_in",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of the user's own, in one of the two user folders.",
+          "properties": {
+            "folder": {
+              "$ref": "#/$defs/SkillFolder"
+            },
+            "type": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "folder"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The workspace's project's.",
+          "properties": {
+            "directory": {
+              "description": "The `.agents/skills` it is in; a project has one for each\ndirectory from the workspace up to the repository's root.",
+              "type": "string"
+            },
+            "type": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "directory"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An enabled plugin's.",
+          "properties": {
+            "directory": {
+              "description": "The skill's folder in the plugin's `skills`, which may differ\nfrom the skill's name when it is a link.",
+              "type": "string"
+            },
+            "plugin": {
+              "description": "The plugin's name.",
+              "type": "string"
+            },
+            "scope": {
+              "$ref": "#/$defs/PluginScope",
+              "description": "Whose plugins root the plugin is in."
+            },
+            "type": {
+              "const": "plugin",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "plugin",
+            "scope",
+            "directory"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a listed skill comes from. With the skill's name it names one\nentry of [`SkillsListResponse::skills`]; send it back as listed."
+    },
+    "SkillStatus": {
+      "anyOf": [
+        {
+          "description": "`$<name>` loads it.",
+          "properties": {
+            "type": {
+              "const": "used",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Another skill of the same name wins over it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/SkillOverride"
+            },
+            "type": {
+              "const": "overridden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "rho cannot use it; `message` says why, for people.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "skipped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a session uses a listed skill."
+    },
+    "SkillsDeleteParams": {
+      "description": "Params of [`SKILLS_DELETE`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/SkillFolder",
+          "description": "The user folder the skill is in."
+        },
+        "name": {
+          "description": "The skill's [`SkillInfo::name`]: the name of an entry of the folder,\nnever a path.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The skill's revision when read. When its `SKILL.md`, the list of its\nfiles, or any file's size or modification time has changed since, or\nwhere its link leads, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and nothing is deleted."
+        }
+      },
+      "required": [
+        "folder",
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "SkillsDeleteResponse": {
+      "description": "Result of [`SKILLS_DELETE`].",
+      "type": "object"
+    },
+    "SkillsFileGetParams": {
+      "description": "Params of [`SKILLS_FILE_GET`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "As for [`SkillsListParams::environment`]."
+        },
+        "name": {
+          "description": "The skill's [`SkillInfo::name`]. One [`SKILLS_LIST`] would not list\nwith this `source`, `workspace` and `environment` is refused with\n[`crate::ErrorCode::InvalidParams`].",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource",
+          "description": "The skill's [`SkillInfo::source`]."
+        },
+        "workspace": {
+          "description": "As for [`SkillsListParams::workspace`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SkillsFileGetResponse": {
+      "description": "Result of [`SKILLS_FILE_GET`].",
+      "properties": {
+        "files": {
+          "description": "The other files of its folder and of the folders below, in path\norder. A link is listed as itself and never followed.",
+          "items": {
+            "$ref": "#/$defs/SkillFile"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "As [`SkillInfo::path`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "Send it to change or delete the skill."
+        },
+        "text": {
+          "description": "The whole `SKILL.md`, frontmatter included; absent when there is none\nthat can be read as UTF-8 text. Such a skill can still be deleted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "files"
+      ],
+      "type": "object"
+    },
+    "SkillsFileSetParams": {
+      "description": "Params of [`SKILLS_FILE_SET`].",
+      "properties": {
+        "folder": {
+          "$ref": "#/$defs/SkillFolder",
+          "description": "The user folder the skill is in, or is added to."
+        },
+        "name": {
+          "description": "The skill's name, which is its folder's and the one `text` gives it.",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigRevision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The skill's revision when read; only its `SKILL.md` is compared, and\na stale one is refused with [`crate::ErrorCode::ConfigConflict`].\nAbsent adds a skill, refused with\n[`crate::ErrorCode::InvalidParams`] when either user folder has one\nof the name."
+        },
+        "text": {
+          "description": "The whole new `SKILL.md`, written as sent. Text a session would skip\nis refused with [`crate::ErrorCode::InvalidParams`] and the reason.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SkillsFileSetResponse": {
+      "description": "Result of [`SKILLS_FILE_SET`].",
+      "properties": {
+        "path": {
+          "description": "The skill's `SKILL.md`, for showing.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/ConfigRevision",
+          "description": "The skill's revision with the new text. For an edit, it stands for\nthe other files as the params' revision did, so a\n[`SKILLS_DELETE`] with it still refuses one changed since that read."
+        }
+      },
+      "required": [
+        "path",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "SkillsListParams": {
+      "description": "Params of [`SKILLS_LIST`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_PLUGINS`\ndecides whether the project's plugins' skills are found, as for a\nsession that client opens. Absent, they are not. A project's own\nskills need no trust."
+        },
+        "workspace": {
+          "description": "The absolute path of a directory a session would open in, whose\nproject's skills are listed with the user's. Absent, the daemon\nuser's home directory, which has no project's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SkillsListResponse": {
+      "description": "Result of [`SKILLS_LIST`].",
+      "properties": {
+        "skills": {
+          "description": "Highest precedence first: built-in, `~/.rho/skills`,\n`~/.agents/skills`, the project's from the nearest folder up, the\nproject's plugins', the user's plugins'; by folder name within each.\nNo two have the same `source` and `name`.",
+          "items": {
+            "$ref": "#/$defs/SkillInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills"
       ],
       "type": "object"
     },
@@ -27849,6 +28583,471 @@
       ],
       "type": "object"
     },
+    "WorktreeContents": {
+      "anyOf": [
+        {
+          "description": "A git worktree.",
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/WorktreeHead"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "origin": {
+              "description": "The directory it was added from, as [`SessionWorktree::origin`]\nsays; for one no session owns, the repository's main checkout.",
+              "type": "string"
+            },
+            "stale": {
+              "description": "Whether it is stale, as [`super::JobSummary::worktree_stale`]\nsays.",
+              "type": "boolean"
+            },
+            "verdict": {
+              "$ref": "#/$defs/WorktreeVerdict",
+              "description": "What a [`WORKTREE_PRUNE`] dry run says of it."
+            }
+          },
+          "required": [
+            "kind",
+            "origin",
+            "head",
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Files left where a worktree was: no longer a git worktree.",
+          "properties": {
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a [`WorktreeFolder`] is."
+    },
+    "WorktreeDeleteOutcome": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "deleted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing is there: it was deleted already.",
+          "properties": {
+            "kind": {
+              "const": "gone",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not deleted: it is no longer as the person saw it. A client shows\n`now` and asks again.",
+          "properties": {
+            "kind": {
+              "const": "changed",
+              "type": "string"
+            },
+            "now": {
+              "$ref": "#/$defs/WorktreeFolder"
+            }
+          },
+          "required": [
+            "kind",
+            "now"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not deleted.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Deleting it failed, saying `error`. The folder is still there, unless\n`error` says otherwise.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "How deleting one folder went."
+    },
+    "WorktreeDeleteParams": {
+      "description": "Params of [`WORKTREE_DELETE`].",
+      "properties": {
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/WorktreeToDelete"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "worktrees"
+      ],
+      "type": "object"
+    },
+    "WorktreeDeleteResponse": {
+      "description": "Result of [`WORKTREE_DELETE`].",
+      "properties": {
+        "results": {
+          "description": "One for each folder asked for, in the order asked.",
+          "items": {
+            "$ref": "#/$defs/WorktreeDeleteResult"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "type": "object"
+    },
+    "WorktreeDeleteResult": {
+      "description": "What [`WORKTREE_DELETE`] did with one folder.",
+      "properties": {
+        "name": {
+          "description": "The [`WorktreeToDelete::name`] asked for.",
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/WorktreeDeleteOutcome"
+        }
+      },
+      "required": [
+        "name",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "WorktreeDeletion": {
+      "anyOf": [
+        {
+          "description": "It can, losing `loss`.",
+          "properties": {
+            "kind": {
+              "const": "allowed",
+              "type": "string"
+            },
+            "loss": {
+              "$ref": "#/$defs/WorktreeLoss"
+            },
+            "seen": {
+              "description": "Stands for exactly what the list found in the folder. Opaque: a\nclient sends it back as [`WorktreeToDelete::seen`].",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "loss",
+            "seen"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It can't.",
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Whether a [`WorktreeFolder`] can be deleted now."
+    },
+    "WorktreeFolder": {
+      "description": "One folder directly in the daemon's worktree directory.",
+      "properties": {
+        "bytes": {
+          "description": "The bytes of the files in it, each file linked more than once counted\nonce: about what deleting it frees. Only a list asked to\n[`WorktreeListParams::measure`] measures.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "contents": {
+          "$ref": "#/$defs/WorktreeContents"
+        },
+        "deletion": {
+          "$ref": "#/$defs/WorktreeDeletion",
+          "description": "What deleting it loses, or why it can't be deleted."
+        },
+        "name": {
+          "description": "Its name in the worktree directory, which names it to\n[`WORKTREE_DELETE`].",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its whole path, for showing.",
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session the worktree was added for; absent for one no daemon\nsession owns."
+        },
+        "used_at": {
+          "description": "When it was last used, in Unix seconds: when a job in it last\nchanged or its checkout last moved, whichever is later. Absent when\nthe daemon can't tell.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "contents",
+        "deletion"
+      ],
+      "type": "object"
+    },
+    "WorktreeHead": {
+      "anyOf": [
+        {
+          "description": "A branch, which a delete keeps with its commits.",
+          "properties": {
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A commit on no branch.",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "detached",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a worktree has checked out."
+    },
+    "WorktreeListParams": {
+      "description": "Params of [`WORKTREE_LIST`].",
+      "properties": {
+        "measure": {
+          "description": "Also measure the space each folder takes ([`WorktreeFolder::bytes`]),\nwhich walks every file in it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "WorktreeListResponse": {
+      "description": "Result of [`WORKTREE_LIST`].",
+      "properties": {
+        "folders": {
+          "description": "Every folder directly in the daemon's worktree directory, by name.",
+          "items": {
+            "$ref": "#/$defs/WorktreeFolder"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "folders"
+      ],
+      "type": "object"
+    },
+    "WorktreeLoss": {
+      "anyOf": [
+        {
+          "properties": {
+            "changed": {
+              "description": "Tracked files with uncommitted changes, deleted and renamed ones\nincluded.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "commits": {
+              "description": "Commits on no other branch, tag or remote branch. They stay on a\n[`WorktreeHead::Branch`], and are lost with a\n[`WorktreeHead::Detached`].",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "worktree",
+              "type": "string"
+            },
+            "untracked": {
+              "description": "Files git doesn't track and doesn't ignore.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "changed",
+            "untracked",
+            "commits"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every file in it.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "leftover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What deleting a [`WorktreeFolder`] loses, besides the files git ignores."
+    },
     "WorktreePruneParams": {
       "description": "Params of [`WORKTREE_PRUNE`].",
       "properties": {
@@ -27878,6 +29077,111 @@
         "worktrees"
       ],
       "type": "object"
+    },
+    "WorktreeRefusal": {
+      "anyOf": [
+        {
+          "description": "A session in it is loaded, running, or still opening.",
+          "properties": {
+            "kind": {
+              "const": "in_use",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A process works in it.",
+          "properties": {
+            "kind": {
+              "const": "occupied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`git worktree lock` locked it.",
+          "properties": {
+            "kind": {
+              "const": "locked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It holds another git repository, or a submodule's, whose commits\nwould go too.",
+          "properties": {
+            "kind": {
+              "const": "holds_repository",
+              "type": "string"
+            },
+            "path": {
+              "description": "Where, relative to the folder.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The name isn't a plain folder directly in the worktree directory: it\nis a path, `..`, a symlink, or a file.",
+          "properties": {
+            "kind": {
+              "const": "not_ours",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Git or rho couldn't read it, so rho can't say what would be lost.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Why a [`WorktreeFolder`] can't be deleted."
     },
     "WorktreeReport": {
       "description": "One worktree, and what [`WORKTREE_PRUNE`] did with it.",
@@ -27920,6 +29224,24 @@
       "required": [
         "worktree",
         "verdict"
+      ],
+      "type": "object"
+    },
+    "WorktreeToDelete": {
+      "description": "One folder a person confirmed deleting.",
+      "properties": {
+        "name": {
+          "description": "Its [`WorktreeFolder::name`], never a path.",
+          "type": "string"
+        },
+        "seen": {
+          "description": "The [`WorktreeDeletion::Allowed`] `seen` the person was shown the\nloss of.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "seen"
       ],
       "type": "object"
     },
@@ -29245,6 +30567,30 @@
         "$ref": "#/$defs/ModelRefreshResponse"
       }
     },
+    "rho/model_prompts/file/delete": {
+      "params": {
+        "$ref": "#/$defs/ModelPromptsFileDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelPromptsFileDeleteResponse"
+      }
+    },
+    "rho/model_prompts/file/set": {
+      "params": {
+        "$ref": "#/$defs/ModelPromptsFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelPromptsFileSetResponse"
+      }
+    },
+    "rho/model_prompts/list": {
+      "params": {
+        "$ref": "#/$defs/ModelPromptsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ModelPromptsListResponse"
+      }
+    },
     "rho/plugins/install": {
       "params": {
         "$ref": "#/$defs/PluginsInstallParams"
@@ -29765,6 +31111,38 @@
         "$ref": "#/$defs/SessionControlActResponse"
       }
     },
+    "rho/skills/delete": {
+      "params": {
+        "$ref": "#/$defs/SkillsDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsDeleteResponse"
+      }
+    },
+    "rho/skills/file/get": {
+      "params": {
+        "$ref": "#/$defs/SkillsFileGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsFileGetResponse"
+      }
+    },
+    "rho/skills/file/set": {
+      "params": {
+        "$ref": "#/$defs/SkillsFileSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsFileSetResponse"
+      }
+    },
+    "rho/skills/list": {
+      "params": {
+        "$ref": "#/$defs/SkillsListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SkillsListResponse"
+      }
+    },
     "rho/sync/compare": {
       "params": {
         "$ref": "#/$defs/SyncCompareParams"
@@ -29827,6 +31205,22 @@
       },
       "result": {
         "$ref": "#/$defs/UsageHistoryReadResponse"
+      }
+    },
+    "rho/worktree/delete": {
+      "params": {
+        "$ref": "#/$defs/WorktreeDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WorktreeDeleteResponse"
+      }
+    },
+    "rho/worktree/list": {
+      "params": {
+        "$ref": "#/$defs/WorktreeListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WorktreeListResponse"
       }
     },
     "rho/worktree/prune": {

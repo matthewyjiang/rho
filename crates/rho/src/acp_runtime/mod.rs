@@ -59,6 +59,9 @@ pub(crate) mod scripted_agent;
 mod test_support;
 
 #[cfg(test)]
+#[path = "added_dirs_tests.rs"]
+mod added_dirs_tests;
+#[cfg(test)]
 #[path = "attended_tests.rs"]
 mod attended_tests;
 #[cfg(all(test, unix))]

@@ -25,6 +25,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_setup_resume.rs"]
+mod setup_resume;
 
 use std::{fs, path::PathBuf, time::Duration};
 
@@ -308,6 +310,13 @@ fn unfocused_terminal_is_notified() {
 #[test]
 fn ctrl_r_recalls_prompt_from_history_search() {
     assert_pass("prompt_history_search");
+}
+
+// Covers: a paste in the same terminal read as Esc stays one paste.
+// Owner: interactive TUI terminal input.
+#[test]
+fn paste_in_the_same_read_as_esc_is_one_paste() {
+    assert_pass("paste_after_esc");
 }
 
 // Covers: vim editing mode, its mode indicator, and composer undo.

@@ -394,6 +394,15 @@ impl App {
         Ok(())
     }
 
+    /// Whether the session names the model it runs on. The protocol sends an
+    /// empty current model while none is set up.
+    pub(super) fn daemon_session_names_model(&self) -> bool {
+        self.daemon_options.as_ref().is_some_and(|options| {
+            let current = &options.model.current;
+            !current.provider.is_empty() && !current.model.is_empty()
+        })
+    }
+
     /// Whether a daemon session's first launch has a model to choose: one
     /// offered besides its own, or its own when it names one, signed in.
     pub(super) fn daemon_setup_can_choose_model(&self) -> bool {
@@ -401,14 +410,12 @@ impl App {
             return self.setup_state().signed_in;
         };
         let current = &options.model.current;
-        // The protocol sends an empty current model while none is set up.
-        let names_one = !current.provider.is_empty() && !current.model.is_empty();
         options
             .model
             .available
             .iter()
             .any(|choice| choice.model != *current)
-            || (names_one && self.setup_state().signed_in)
+            || (self.daemon_session_names_model() && self.setup_state().signed_in)
     }
 
     /// The model picker over the models the daemon offers: pins, scope and

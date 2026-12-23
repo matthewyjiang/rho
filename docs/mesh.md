@@ -191,7 +191,7 @@ unlinked mac; mac shows this machine as unlinked once the two connect, until you
 
 ## Staying connected
 
-Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened, and close the other.
+Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened. What already runs on the other finishes there first, for up to 2 minutes, then it closes.
 
 The connection is one direction's two WebSockets: the machine that dials opens the other's `/ws`, where it calls the other, and its `/peer`, where the other calls it. So it reaches as far as one connection does, as when only one of the two can reach the other.
 
@@ -346,7 +346,7 @@ The vouch has limits of its own:
 
 ## Removing a machine from every machine
 
-Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink.
+Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink. Any other refuses the removed machine once it has unlinked it. The removed machine then lists that one as `unlinked by …` the next time it dials it, until you unlink it there too.
 
 A machine that's asleep or unreachable unlinks it once the two are connected again. Until then the removal shows as pending on that machine (`removals` in `rho/mesh/list`), and a machine whose rho is too old to take it shows it pending until rho is updated there. If the two are unlinked first, the removal is dropped: that machine keeps its own link with the machine removed.
 

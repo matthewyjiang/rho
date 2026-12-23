@@ -772,7 +772,7 @@ mod handoff;
 #[path = "configure_new_session.rs"]
 mod new_session;
 pub(super) use new_session::{
-    set_up_new_session, set_up_started_agent_session, AgentModel, NewModel,
+    check_agent_model, set_up_new_session, set_up_started_agent_session, AgentModel, NewModel,
 };
 
 #[cfg(test)]

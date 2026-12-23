@@ -257,10 +257,10 @@ fn waiting(
         LinkState::Online { .. } => {}
         _ => return PendingRevokeState::Waiting { link },
     }
-    let Ok(client) = links.client(machine) else {
+    let Ok(connected) = links.link(machine) else {
         return PendingRevokeState::Waiting { link };
     };
-    if !command.taken_by(client.daemon_features()) {
+    if !command.taken_by(connected.client.daemon_features()) {
         return PendingRevokeState::NeedsUpdate;
     }
     match outbox.stall(machine, command) {

@@ -45,8 +45,8 @@ use rho_sdk::SessionId;
 use super::{
     acp_turns::{self, StartedAs},
     configure::{
-        parse_permission_mode, set_up_new_session, set_up_started_agent_session, AgentModel,
-        NewModel,
+        check_agent_model, parse_permission_mode, set_up_new_session, set_up_started_agent_session,
+        AgentModel, NewModel,
     },
     engine::Engine,
     grant, mode_cap,
@@ -423,6 +423,9 @@ impl Sessions {
         }
         runtimes::check_runtime_options(engine, &runtime_options)
             .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
+        if let Some(asked) = &with.setup.model {
+            check_agent_model(engine, asked)?;
+        }
         let global = config_for_new(&self.settings).await?;
         if let (Some(started), Some(choosing)) = (&started_agent, &choosing) {
             started.check_runs_on(engine, &choosing.id, &global.internal_agents)?;
@@ -439,8 +442,8 @@ impl Sessions {
         };
         // Added last, once the request is otherwise sound, since a failed
         // open leaves it behind.
-        let (workspace, worktree) = match worktree {
-            false => (workspace, None),
+        let (workspace, worktree, opening_worktree) = match worktree {
+            false => (workspace, None, None),
             true => {
                 if engine != AgentRuntime::Rho {
                     let agent = agent.as_deref();
@@ -457,9 +460,9 @@ impl Sessions {
                     .await?;
                 }
                 let start = crate::worktree::Start::of(&global);
-                let (workspace, added) =
-                    worktree::add_for_session(&self.worktrees, &workspace, start).await?;
-                (workspace, Some(added))
+                let (workspace, added, opening) =
+                    worktree::add_for_session(&self.worktrees.root, &workspace, start).await?;
+                (workspace, Some(added), Some(opening))
             }
         };
         // The model its starter runs on, for an agent that opens on it.
@@ -469,8 +472,8 @@ impl Sessions {
         // A model the client names, else its starter's for an agent that
         // opens on it, else the one the starting session chose for rho's
         // loop, which the session switches to once it opens all the same
-        // (below). An agent on another runtime takes its chosen model once
-        // it opened.
+        // (below). An agent on another runtime takes the model its client
+        // named, or else its chosen one, once it opened.
         let opens_on = match (engine, &with.setup.model, starters, chosen) {
             (AgentRuntime::Rho, Some(asked), ..) => Some(OpensOn::Asked(asked.clone())),
             (AgentRuntime::Rho, None, Some(StartersModel::Rho(model)), _) => {
@@ -543,29 +546,33 @@ impl Sessions {
             }
             Ok(started)
         });
-        let set_up =
-            match (started, &mut opened.engine) {
-                (Err(error), _) => Err(error),
-                (Ok(started), Engine::Rho(runtime)) => {
-                    set_up_new_session(runtime, &opened.config, started, new_model, opens_in)
-                        .await
-                        .and_then(|()| runtime.check_model_prompt().map_err(open_failed))
-                }
-                (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
-                    let model = match starters {
-                        Some(StartersModel::ClaudeCode(model)) => AgentModel::Starters(model),
-                        Some(StartersModel::Rho(_)) | None => AgentModel::Chosen,
-                    };
-                    set_up_started_agent_session(turns, engine, choosing, chosen, model, opens_in)
-                        .and_then(|()| open_with(turns, runtime_options, opens_in))
-                }
-                (Ok(None), Engine::Acp(turns)) => open_with(turns, runtime_options, opens_in)
-                    .and_then(|()| match (&opener, with.grant.is_root()) {
+        let asked_model = with.setup.model.as_ref().map(|asked| &asked.model);
+        let set_up = match (started, &mut opened.engine) {
+            (Err(error), _) => Err(error),
+            (Ok(started), Engine::Rho(runtime)) => {
+                set_up_new_session(runtime, &opened.config, started, new_model, opens_in)
+                    .await
+                    .and_then(|()| runtime.check_model_prompt().map_err(open_failed))
+            }
+            (Ok(Some((choosing, chosen))), Engine::Acp(turns)) => {
+                let model = match (asked_model, starters) {
+                    (Some(_), _) => AgentModel::Asked,
+                    (None, Some(StartersModel::ClaudeCode(model))) => AgentModel::Starters(model),
+                    (None, Some(StartersModel::Rho(_)) | None) => AgentModel::Chosen,
+                };
+                set_up_started_agent_session(turns, engine, choosing, chosen, model, opens_in)
+                    .and_then(|()| open_with(turns, asked_model, runtime_options, opens_in))
+            }
+            (Ok(None), Engine::Acp(turns)) => {
+                open_with(turns, asked_model, runtime_options, opens_in).and_then(|()| {
+                    match (&opener, with.grant.is_root()) {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false) | (Opener::LinkedMachine(_), _) => Ok(()),
-                    }),
-            };
+                    }
+                })
+            }
+        };
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
             opened.engine.discard_new().await;
@@ -602,7 +609,7 @@ impl Sessions {
             .await
             .map_err(|error| worktree::kept(error, worktree.as_ref()))?;
         // The session's job names its workspace now.
-        drop(opening_in);
+        drop((opening_in, opening_worktree));
         tracing::info!(%session, %job, "opened session");
         let mut opened = SessionNewResponse {
             session: session_to_wire(session),
@@ -748,21 +755,26 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
     }
 }
 
-/// Opens the new session `turns` runs with `options`, checked already, and
-/// in the mode its client `asked` for, which it opened in: each kept with
-/// it, so a reopen runs with them. With neither, it keeps the agent's
-/// defaults and writes nothing.
+/// Opens the new session `turns` runs on the `model` its client named and
+/// with `options`, both checked already, and in the mode its client `asked`
+/// for, which it opened in: each kept with it, so a reopen runs with them.
+/// With none, it keeps what it has and writes nothing.
 fn open_with(
     turns: &mut super::acp_turns::AcpTurns,
+    model: Option<&wire::ModelRef>,
     options: crate::runtime_options::RuntimeOptions,
     asked: Option<crate::permission::PermissionMode>,
 ) -> Result<(), RpcError> {
-    let kept = match (options.is_empty(), asked) {
-        (true, None) => return Ok(()),
+    let on_model = match model {
+        Some(model) => turns.set_model(model.model.clone()),
+        None => Ok(()),
+    };
+    let kept = on_model.and_then(|()| match (options.is_empty(), asked) {
+        (true, None) => Ok(()),
         // Keeps the mode it runs in with them.
         (false, _) => turns.set_runtime_options(options),
         (true, Some(_)) => turns.keep_settings(),
-    };
+    });
     kept.map_err(|error| {
         RpcError::new(
             ErrorCode::InternalError,

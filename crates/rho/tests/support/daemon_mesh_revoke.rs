@@ -14,11 +14,11 @@ use rho_protocol::{
         DeviceList, DevicePair, DeviceRevokeEverywhere, DeviceRevokes, DeviceRevokesDismiss,
         DeviceVouch, MeshLink, MeshLinkCode, MeshList, MeshUnlink,
     },
-    AnyPairing, AwayReason, Client, ClientError, CodePairing, DaemonId, DaemonIdentity,
-    DeviceClientId, DeviceListParams, DevicePairParams, DeviceRevokeEverywhereParams,
-    DeviceRevokesDismissParams, DeviceRevokesParams, DeviceVouchParams, LinkState, LinkedMachine,
-    MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest,
-    PairResponse, PendingRevoke, PendingRevokeState, VouchRefusal, VouchedPairing,
+    AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceClientId,
+    DeviceListParams, DevicePairParams, DeviceRevokeEverywhereParams, DeviceRevokesDismissParams,
+    DeviceRevokesParams, DeviceVouchParams, LinkState, LinkedMachine, MeshLinkCodeParams,
+    MeshLinkParams, MeshListParams, MeshUnlinkParams, PairRequest, PairResponse, PendingRevoke,
+    PendingRevokeState, VouchedPairing,
 };
 
 use super::{
@@ -219,46 +219,12 @@ async fn linked() -> (Machine, Machine) {
 }
 
 /// What `app`, connected to `a` as `app_on_a`, gets as it asks `a` to
-/// vouch for it to `machine`: asked again while the two machines are not
-/// connected though linked, as a client does, since a pair just linked
-/// may still close a second connection after each listed the other
-/// online, likely one both dialed at once, and the link may be listed
-/// online as the connection the vouch went over closes.
-async fn vouch(
-    a: &Machine,
-    app_on_a: &Client,
-    machine: &DaemonIdentity,
-    app: &App,
-) -> VouchedPairing {
-    let params = DeviceVouchParams::new(machine.id.as_str(), app.id.clone());
-    a.sandbox
-        .poll_until("a to vouch for the device", async || {
-            match app_on_a.request::<DeviceVouch>(&params).await {
-                Ok(vouched) => Some(vouched),
-                Err(ClientError::Rpc { error, .. })
-                    if matches!(
-                        VouchRefusal::of(&error),
-                        Some(VouchRefusal::Unavailable {
-                            state: LinkState::Online { .. }
-                                | LinkState::Connecting
-                                | LinkState::Unreachable { .. },
-                        })
-                    ) =>
-                {
-                    // Shown should the wait run out.
-                    eprintln!("asking a to vouch again: {error}");
-                    None
-                }
-                Err(error) => panic!(
-                    "vouching failed: {error} ({:?})",
-                    match &error {
-                        ClientError::Rpc { error, .. } => VouchRefusal::of(error),
-                        _ => None,
-                    }
-                ),
-            }
-        })
+/// vouch for it to `machine`.
+async fn vouch(app_on_a: &Client, machine: &DaemonIdentity, app: &App) -> VouchedPairing {
+    app_on_a
+        .request::<DeviceVouch>(&DeviceVouchParams::new(machine.id.as_str(), app.id.clone()))
         .await
+        .unwrap()
 }
 
 fn online(machine: &LinkedMachine) -> bool {
@@ -318,7 +284,7 @@ async fn a_device_revoked_everywhere_is_revoked_on_a_stopped_machine_once_it_is_
     let app = App::new("phone-app");
     let on_a = app.pair(&a.device_code().await).await;
     let (app_on_a, _) = connect_over_bridge(&a.address, &on_a.token, "").await;
-    let vouched = vouch(&a, &app_on_a, &b_id, &app).await;
+    let vouched = vouch(&app_on_a, &b_id, &app).await;
     let on_b = app.pair(&code_pairing(&vouched.pairing)).await;
     let before = [
         app.upgrade(&a.address, &on_a.token).await,
@@ -481,7 +447,7 @@ async fn a_code_vouched_before_a_revoke_everywhere_pairs_the_device_no_more() {
     let app = App::new("phone-app");
     let on_a = app.pair(&a.device_code().await).await;
     let (app_on_a, _) = connect_over_bridge(&a.address, &on_a.token, "").await;
-    let vouched = vouch(&a, &app_on_a, &b.identity(), &app).await;
+    let vouched = vouch(&app_on_a, &b.identity(), &app).await;
     a.client
         .request::<DeviceRevokeEverywhere>(&app.revoke())
         .await

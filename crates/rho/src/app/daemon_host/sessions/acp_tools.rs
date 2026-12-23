@@ -157,6 +157,9 @@ pub(super) struct ToolsSetup<'a> {
     pub(super) services: RunServices<'a>,
     /// The host tools the session's config leaves it.
     pub(super) available: AgentCapabilities,
+    /// The directories the session added beside its workspace, which its
+    /// tools and the agents they start reach as a Rho session's do.
+    pub(super) added_dirs: AddedDirs,
     pub(super) questions: QuestionSupport,
     /// The session's A2UI surfaces, when its clients draw them.
     pub(super) surfaces: Option<SurfaceHost>,
@@ -204,6 +207,7 @@ impl ToolsSetup<'_> {
             subagent_pool,
             services,
             available,
+            added_dirs,
             questions,
             surfaces,
             idle,
@@ -271,6 +275,7 @@ impl ToolsSetup<'_> {
         }
         if let Some(manager) = set.subagents() {
             manager.bind_parent_session(id.to_string(), Some(file), SessionPersistence::Saved);
+            manager.update_added_dirs(added_dirs.clone());
         }
         // The session asks a person its subagents' questions, as a Rho
         // session does, when its clients show questions.
@@ -308,7 +313,7 @@ impl ToolsSetup<'_> {
             .map(|tool| (tool.spec().name, Arc::clone(tool)))
             .collect();
         let workspace = WorkspaceOptions { root: cwd.clone() }
-            .build_workspace(&AddedDirs::default())
+            .build_workspace(&added_dirs)
             .map_err(|error| format!("could not open the session's workspace: {error}"));
         let cards = CardScope {
             cwd: cwd.clone(),

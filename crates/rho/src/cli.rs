@@ -589,11 +589,30 @@ pub enum WorktreesCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// List each worktree, largest first, with the space it takes and
-    /// whether `rho worktrees prune` would remove it, then the totals.
+    /// List each worktree, and each folder left there that is no longer one,
+    /// largest first, with the space it takes and whether `rho worktrees
+    /// prune` would remove it, then the totals.
     ///
     /// Changes nothing, and needs the daemon running.
     Status,
+    /// Delete worktrees, uncommitted work included, after saying exactly
+    /// what each loses.
+    ///
+    /// A worktree's branch stays, with its commits, and reopening its
+    /// session adds the worktree back on it without the uncommitted
+    /// changes. Files git ignores go too. A worktree whose session is open,
+    /// that a process works in, that `git worktree lock` locked, or that
+    /// holds another git repository stays. Starts the daemon when none is
+    /// running.
+    Delete {
+        /// The worktrees, by name or path, as `rho worktrees status` lists
+        /// them.
+        #[arg(required = true, value_name = "WORKTREE")]
+        worktrees: Vec<String>,
+        /// Delete them without asking, as is needed without a terminal.
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Clone, Debug)]

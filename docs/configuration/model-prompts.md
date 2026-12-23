@@ -21,7 +21,11 @@ The command uses `$VISUAL`, then `$EDITOR`. Editor arguments work, for example `
 
 Rho finds an existing file by its frontmatter, even if you renamed it or it is [broken](#broken-files). If none matches, it creates a draft with the resolved provider and model and `mode: append`. A valid save writes `<provider>_<model>.md`. Filename characters other than ASCII letters, numbers, `.`, `-`, and `_` become `-`, with consecutive replacements collapsed. A leading `.` gets an `_` prefix. Occupied names get `-2.md`, `-3.md`, and so on.
 
-Edits use a private draft and an atomic save. An unchanged draft cancels creation or leaves the existing file alone. Invalid edits, a changed provider or model, and editor failures keep the draft and report its recovery path. Rho refuses to overwrite a file changed during editing, and refuses read-only or symlink targets. A running session keeps its loaded instructions until the next reload. There is no TUI command for this.
+Edits use a private draft and an atomic save. An unchanged draft cancels creation or leaves the existing file alone. Invalid edits, a changed provider or model, and editor failures keep the draft and report its recovery path. Rho refuses to overwrite a file changed during editing, and refuses read-only files. A symlink stays, and its target is written. A running session keeps its loaded instructions until the next reload. There is no TUI command for this.
+
+## Edit from a frontend
+
+A frontend can list, add, edit and delete these files through the daemon with [`rho/model_prompts/*`](/protocol#per-model-prompts). It sends the provider, model, mode and prompt, and the daemon writes the frontmatter. It takes the same lock as `rho model-prompt edit`, so the two don't overwrite each other.
 
 ## File format
 

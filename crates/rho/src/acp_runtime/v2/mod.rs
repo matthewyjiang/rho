@@ -83,6 +83,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
         prompt,
         cwd,
         resume,
+        added_dirs,
         cancellation,
         inbox,
         renderer,
@@ -151,7 +152,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                 initialized = setup::initialize(&cx, Attendance::of(person)) => initialized?,
             };
-            let (mcp_over_acp, image) = match initialized {
+            let (mcp_over_acp, image, takes_dirs) = match initialized {
                 Initialized::SpeaksV1 { version, image } => {
                     if let Some(adapter) = adapter {
                         adapter.initialized(AcpProtocol::V2, AcpProtocol::V1, version, image);
@@ -162,11 +163,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     version,
                     mcp_over_acp,
                     image,
+                    added_dirs,
                 } => {
                     if let Some(adapter) = adapter {
                         adapter.initialized(AcpProtocol::V2, AcpProtocol::V2, Some(version), image);
                     }
-                    (mcp_over_acp, image)
+                    (mcp_over_acp, image, added_dirs)
                 }
             };
             if prompt.has_images() && !image {
@@ -174,6 +176,12 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     "acp: the agent does not take image prompts: it does not advertise session.prompt.image",
                 ));
             }
+            let added_dirs = connection::added_dirs(
+                added_dirs,
+                takes_dirs,
+                "session.additionalDirectories",
+                &policy,
+            )?;
             // A child the agent starts is seen only through a host that
             // records it.
             let nested = match runtime_children {
@@ -190,6 +198,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                 None => {
                     let request = v2::NewSessionRequest::new(cwd.to_path_buf())
                         .meta(session_meta)
+                        .additional_directories(added_dirs)
                         .mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;
@@ -210,6 +219,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                     // Rho keeps its own transcript, so nothing replays.
                     let request = v2::ResumeSessionRequest::new(id.to_owned(), cwd.to_path_buf())
                         .meta(session_meta)
+                        .additional_directories(added_dirs)
                         .mcp_servers(mcp_servers);
                     let SessionSetup { session, response, .. } = tokio::select! {
                         biased;

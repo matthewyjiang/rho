@@ -1,5 +1,5 @@
-//! Decoding and running `rho/instructions/*` and `rho/prompt_templates/*`
-//! calls for [`crate::Service`]. Kept apart from [`crate::server_calls`] so
+//! Decoding and running `rho/instructions/*`, `rho/model_prompts/*` and
+//! `rho/prompt_templates/*` calls for [`crate::Service`]. Kept apart from [`crate::server_calls`] so
 //! the global files' methods sit behind one
 //! [`crate::server_calls::ServiceCall`] variant.
 
@@ -13,11 +13,14 @@ use crate::{
     ErrorCode, RpcError,
 };
 
-/// A `rho/instructions/*` or `rho/prompt_templates/*` request whose params
-/// decoded.
+/// A `rho/instructions/*`, `rho/model_prompts/*` or `rho/prompt_templates/*`
+/// request whose params decoded.
 pub(crate) enum GlobalFilesCall {
     ReadInstructions(InstructionsFileGetParams),
     WriteInstructions(InstructionsFileSetParams),
+    ListModelPrompts(ModelPromptsListParams),
+    WriteModelPrompt(ModelPromptsFileSetParams),
+    DeleteModelPrompt(ModelPromptsFileDeleteParams),
     ListTemplates(PromptTemplatesListParams),
     WriteTemplate(PromptTemplatesFileSetParams),
     DeleteTemplate(PromptTemplatesFileDeleteParams),
@@ -26,12 +29,20 @@ pub(crate) enum GlobalFilesCall {
 impl GlobalFilesCall {
     /// What the global instructions' methods' names start with.
     pub(crate) const INSTRUCTIONS: &str = "rho/instructions/";
+    /// What the per-model prompts' methods' names start with.
+    pub(crate) const MODEL_PROMPTS: &str = "rho/model_prompts/";
     /// What the prompt templates' methods' names start with.
     pub(crate) const PROMPT_TEMPLATES: &str = "rho/prompt_templates/";
 
     /// Whether `method` is named under one of the prefixes.
     pub(crate) fn handles(method: &str) -> bool {
-        method.starts_with(Self::INSTRUCTIONS) || method.starts_with(Self::PROMPT_TEMPLATES)
+        [
+            Self::INSTRUCTIONS,
+            Self::MODEL_PROMPTS,
+            Self::PROMPT_TEMPLATES,
+        ]
+        .iter()
+        .any(|prefix| method.starts_with(prefix))
     }
 
     /// Decodes a request for a method [`Self::handles`] accepts, or refuses
@@ -43,6 +54,15 @@ impl GlobalFilesCall {
             }
             INSTRUCTIONS_FILE_SET => {
                 decode_params::<InstructionsFileSet>(params).map(Self::WriteInstructions)
+            }
+            MODEL_PROMPTS_LIST => {
+                decode_params::<ModelPromptsList>(params).map(Self::ListModelPrompts)
+            }
+            MODEL_PROMPTS_FILE_SET => {
+                decode_params::<ModelPromptsFileSet>(params).map(Self::WriteModelPrompt)
+            }
+            MODEL_PROMPTS_FILE_DELETE => {
+                decode_params::<ModelPromptsFileDelete>(params).map(Self::DeleteModelPrompt)
             }
             PROMPT_TEMPLATES_LIST => {
                 decode_params::<PromptTemplatesList>(params).map(Self::ListTemplates)
@@ -68,6 +88,15 @@ impl GlobalFilesCall {
             }
             Self::WriteInstructions(params) => {
                 answer::<InstructionsFileSet, _>(|| service.write_instructions_file(params))
+            }
+            Self::ListModelPrompts(params) => {
+                answer::<ModelPromptsList, _>(|| service.list_model_prompts(params))
+            }
+            Self::WriteModelPrompt(params) => {
+                answer::<ModelPromptsFileSet, _>(|| service.write_model_prompt_file(params))
+            }
+            Self::DeleteModelPrompt(params) => {
+                answer::<ModelPromptsFileDelete, _>(|| service.delete_model_prompt_file(params))
             }
             Self::ListTemplates(params) => {
                 answer::<PromptTemplatesList, _>(|| service.list_prompt_templates(params))

@@ -1,0 +1,55 @@
+name: prune caches
+
+# Deletes main's Rust caches that a newer one for the same job replaces. A
+# change to Cargo.lock or a Cargo.toml saves a second copy of every job's cache.
+# GitHub evicts the least recently used caches above 10 GB, and the macOS tests
+# restore theirs only about every 8th merge. Without it their build took 53 min
+# (run 51180043554) against 15 to 45.
+#
+# Runs after CI, Windows and macOS on main. Replaced release caches wait for
+# the next of these. It must never check out or run code: the token can delete
+# caches.
+on:
+  workflow_run:
+    workflows: [CI, Windows, macOS]
+    types: [completed]
+    branches: [main]
+
+# One at a time, so two runs never delete the same cache.
+concurrency:
+  group: prune-caches
+
+permissions: {}
+
+jobs:
+  prune:
+    name: delete replaced caches
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # list and delete caches
+    steps:
+      - name: Delete replaced caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # rust-cache keys end in a hash of Cargo.lock and the Cargo.tomls;
+          # what comes before it names the job. The newest of a job stays, and
+          # a run with another hash restores it by prefix. An older one stays
+          # too while
+          # - the newest is under 80% of its size, so maybe incomplete, or
+          # - it was used in the last 2 minutes: a job may be downloading it.
+          REPLACED: >-
+            [.actions_caches[] | select(.key | test("^v0-rust-.+-[0-9a-f]{8}$"))]
+            | group_by([.key[:-9], .version])[]
+            | sort_by(.created_at) | last as $newest | .[:-1][]
+            | select($newest.size_in_bytes >= 0.8 * .size_in_bytes)
+            | select(.last_accessed_at | sub("\\.[0-9]+"; "") | fromdate < now - 120)
+            | "\(.id) \(.size_in_bytes / 1e6 | floor) MB \(.key)"
+        run: |
+          replaced=$(gh api --method GET "repos/$GH_REPO/actions/caches" \
+            -f ref=refs/heads/main -F per_page=100 --jq "$REPLACED")
+          while read -r id cache; do
+            [[ -n "$id" ]] || continue
+            gh api --method DELETE "repos/$GH_REPO/actions/caches/$id"
+            echo "Deleted $cache" | tee -a "$GITHUB_STEP_SUMMARY"
+          done <<< "$replaced"
