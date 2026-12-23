@@ -87,8 +87,8 @@ impl TextSelection {
     /// The transcript puts the entire gutter in one span. Indentation in
     /// the following content spans belongs to the text.
     pub(super) fn row_gutter(self, line: &Line<'_>) -> usize {
-        if self.leading_gutter == 0 {
-            return 0;
+        if self.leading_gutter == 0 || line.spans.len() < 2 {
+            return self.leading_gutter;
         }
         line.spans
             .first()
