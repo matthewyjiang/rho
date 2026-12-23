@@ -69,9 +69,6 @@ pub struct Lost {
     pub lagged: u64,
     /// How many events were not as the protocol describes them.
     pub unreadable: u64,
-    /// Whether the browser refused to turn `Network` back on after a restart,
-    /// so that newer requests of a page, frame or worker are missing.
-    pub network_stopped: bool,
 }
 
 #[derive(Debug)]
@@ -108,10 +105,6 @@ impl Store {
     pub(super) fn lagged(&mut self, session: &PageSession) {
         self.lost.lagged += 1;
         self.requests.gap(session, Gap::Lag);
-    }
-
-    pub(super) fn network_stopped(&mut self) {
-        self.lost.network_stopped = true;
     }
 
     /// Takes in `event` from `session`, whose page script's reports start

@@ -19,6 +19,7 @@ fn reading_on_gets_past_entries_of_any_length() {
         kept: 0,
         lost: Lost::default(),
         restarts: 0,
+        stopped: None,
         next: 5,
     };
     let limit = NOTES_BYTES + 200;
@@ -77,4 +78,25 @@ fn a_body_cut_inside_a_tag_hides_its_value() {
         let shown = redacted_for(&page(filler), limit, redact::text).text;
         assert!(!shown.contains("hunter2"), "{end}: {shown}");
     }
+}
+
+// Covers: a header cut to nothing, as a long value without a space is, left
+// out, so that the note on the cut stands under the header before it.
+// Owner: browser capture tools
+#[test]
+fn a_header_cut_to_nothing_keeps_its_name() {
+    let header = |name: &str, value: &str, cut_from| Header {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        cut_from,
+    };
+    let mut text = String::new();
+    let sent = [
+        header("accept", "*/*", None),
+        header("x-trace", "", Some(20_000)),
+    ];
+    headers(&mut text, "Request headers", &sent);
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    assert_eq!(lines[1..3], ["accept: */*", "x-trace:"]);
+    assert!(lines[3].starts_with("[cut: 20000 bytes"), "{text}");
 }

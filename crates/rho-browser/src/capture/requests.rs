@@ -262,6 +262,9 @@ pub struct Network {
     /// How many times capture restarted. A request that began just then may
     /// be missing.
     pub restarts: u64,
+    /// Where the browser refused to turn `Network` back on after a restart,
+    /// so that newer requests are missing.
+    pub stopped: Option<Origin>,
     pub next: u64,
 }
 
@@ -405,6 +408,8 @@ pub(super) struct Requests {
     changes: u64,
     /// How many restarts there were.
     restarted: u64,
+    /// The last place where one failed.
+    stopped: Option<Origin>,
     restarts: Restarts,
     hops: HashMap<String, Hops>,
     early: VecDeque<Early>,
@@ -450,6 +455,11 @@ impl Requests {
         }
     }
 
+    /// `Network` could not be turned back on in the session of `origin`.
+    pub(super) fn stopped(&mut self, origin: &Origin) {
+        self.stopped = Some(origin.clone());
+    }
+
     /// `session` ended.
     pub(super) fn target_gone(&mut self, session: &PageSession) {
         self.restarts.restarted(session.session_id());
@@ -491,6 +501,7 @@ impl Requests {
             dropped: self.dropped,
             lost,
             restarts: self.restarted,
+            stopped: self.stopped.clone(),
             next: self.changes,
         }
     }

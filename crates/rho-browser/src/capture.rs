@@ -227,7 +227,7 @@ impl Capture {
                     Err(StreamEnd::Closed) => break,
                 },
                 Some(restarted) = restarting.join_next() => {
-                    listener.restart_ended(restarted);
+                    listener.restart_ended(restarted, events.waiting());
                 }
             }
             if restarting.is_empty() && listener.wants_restart() {
@@ -281,6 +281,9 @@ enum Restart {
     Answered,
     /// Events were lost since it was sent, maybe the answer too.
     SentThenLagged,
+    /// As that, and it is answered: if not lost, the answer is among this
+    /// many events.
+    AnsweredWithin(usize),
 }
 
 /// Stores what one session of a tab says.
@@ -296,6 +299,16 @@ struct Listener {
 
 impl Listener {
     fn take(&mut self, event: &Event) {
+        self.store(event);
+        if let Restart::AnsweredWithin(waiting) = &mut self.restart {
+            *waiting -= 1;
+            if *waiting == 0 {
+                self.restarted();
+            }
+        }
+    }
+
+    fn store(&mut self, event: &Event) {
         if let Some(Ok(dialog)) = event.parse::<JavascriptDialogOpening>() {
             let accept = dialog.kind == DialogKind::Beforeunload;
             self.capture.answer_dialog(&self.session, accept);
@@ -319,7 +332,7 @@ impl Listener {
             Restart::None | Restart::SentThenLagged => {}
             Restart::Sent => self.restart = Restart::SentThenLagged,
             // Every event before the lag was read, so the answer was lost.
-            Restart::Answered => self.restarted(),
+            Restart::Answered | Restart::AnsweredWithin(_) => self.restarted(),
         }
         self.tab.lock().store.lagged(&self.session);
         // A dialog may be among what was lost.
@@ -339,11 +352,13 @@ impl Listener {
         }
     }
 
-    fn restart_ended(&mut self, result: Result<Result<(), CdpError>, JoinError>) {
+    /// The restart is answered, with `waiting` events not read yet.
+    fn restart_ended(&mut self, result: Result<Result<(), CdpError>, JoinError>, waiting: usize) {
         match self.restart {
-            Restart::None | Restart::Answered => {}
+            Restart::None | Restart::Answered | Restart::AnsweredWithin(_) => {}
             Restart::Sent => self.restart = Restart::Answered,
-            Restart::SentThenLagged => self.restarted(),
+            Restart::SentThenLagged if waiting == 0 => self.restarted(),
+            Restart::SentThenLagged => self.restart = Restart::AnsweredWithin(waiting),
         }
         let error = match result {
             // Without its session there is nothing to turn on.
@@ -352,7 +367,7 @@ impl Listener {
             Err(error) => error.to_string(),
         };
         tracing::warn!(%error, "could not turn a tab's network capture back on");
-        self.tab.lock().store.network_stopped();
+        self.tab.lock().store.requests.stopped(&self.origin);
     }
 }
 

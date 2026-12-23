@@ -116,6 +116,8 @@ struct Listed<'a> {
     lost: Lost,
     /// How many times capture restarted, which can lose requests.
     restarts: u64,
+    /// Where it did not start again, if it failed to.
+    stopped: Option<&'a Origin>,
     /// Where the next read goes on when this one shows everything.
     next: u64,
 }
@@ -179,8 +181,11 @@ fn list(items: impl Iterator<Item = Item>, listed: &Listed, limit: usize) -> Str
             rho_browser::EVENT_BUFFER
         ));
     }
-    if listed.lost.network_stopped {
-        text.push_str("[The browser did not turn network capture back on after a restart, so newer requests are missing. Open a new tab to see them.]\n");
+    if let Some(stopped) = listed.stopped {
+        text.push_str(&format!(
+            "[The browser did not turn network capture back on after a restart, so newer requests{} are missing. Open a new tab to see them.]\n",
+            origin(stopped)
+        ));
     }
     if listed.lost.unreadable > 0 {
         text.push_str(&format!(
@@ -237,11 +242,9 @@ fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> Stri
         documents: &console.documents,
         dropped: console.dropped,
         kept: CONSOLE_BYTES,
-        lost: Lost {
-            network_stopped: false,
-            ..console.lost
-        },
+        lost: console.lost,
         restarts: 0,
+        stopped: None,
         next: console.next,
     };
     list(items, &listed, limit)
@@ -267,6 +270,7 @@ fn network_text(network: &Network, filter: &NetworkFilter, limit: usize) -> Stri
         kept: NETWORK_BYTES,
         lost: network.lost,
         restarts: network.restarts,
+        stopped: network.stopped.as_ref(),
         next: network.next,
     };
     list(items, &listed, limit)
@@ -508,7 +512,9 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
         Some(length) if length > BODY_BYTES => text.push_str(&format!(
             "Request body: {length} bytes, not shown: over the {BODY_BYTES} rho reads of one.\n"
         )),
-        _ => {
+        // A page can send any amount to where it never arrives.
+        None => text.push_str("Request body: not shown. Its length comes with the headers really sent, which were not seen, so rho does not know that it is small enough to read.\n"),
+        Some(_) => {
             let body = answer(capture.request_body(request)).await;
             let body = body.map(|body| (body.post_data, body.base64_encoded));
             // Leaves the response at least half of what is left.
@@ -579,7 +585,7 @@ fn headers(text: &mut String, title: &str, headers: &[Header]) {
     }
     text.push_str(&format!("{title}:\n"));
     for header in headers {
-        for value in redact::header(&header.name, &header.value).lines() {
+        for value in redact::header(&header.name, &header.value).split('\n') {
             text.push_str(&format!(
                 "  {}: {}\n",
                 one_line(&header.name, LISTED_URL),

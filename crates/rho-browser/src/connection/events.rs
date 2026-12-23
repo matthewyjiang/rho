@@ -48,6 +48,11 @@ impl EventStream {
 }
 
 impl EventStream {
+    /// How many events are queued.
+    pub(crate) fn waiting(&self) -> usize {
+        self.receiver.len()
+    }
+
     /// The next event already queued, if any, without waiting for one.
     pub(crate) fn queued(&mut self) -> Result<Option<Arc<Event>>, StreamEnd> {
         match self.receiver.try_recv() {
