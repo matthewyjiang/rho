@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use pretty_assertions::assert_eq;
 use rho_sdk::{
     model::{Message, ToolResult},
@@ -43,9 +41,14 @@ fn an_output_is_written_once_and_never_before_its_result() {
         written.push(unsaved.of(&rows));
         unsaved.mark_written(&rows);
     }
-    let expected = [vec!["with"], vec!["saved-first"], vec!["held-back"], vec![]]
-        .map(|calls| calls.into_iter().map(|call| Arc::new(diff(call))).collect());
-    assert_eq!(written, Vec::from(expected));
+    let calls: Vec<Vec<_>> = written
+        .iter()
+        .map(|outputs| outputs.iter().map(|output| output.call.as_str()).collect())
+        .collect();
+    assert_eq!(
+        calls,
+        [vec!["with"], vec!["saved-first"], vec!["held-back"], vec![]]
+    );
 }
 
 // Covers: what a finished call showed is its diff and, for a script alone,
@@ -82,7 +85,7 @@ fn only_a_scripts_call_count_is_taken() {
             shown("mcp_tool", counted()),
             shown(
                 "write",
-                counted().with_presentation(ToolMetadata::default().diff("+a"))
+                counted().metadata(ToolMetadata::default().diff("+a"))
             ),
         ],
         [output(None, Some(3)), None, output(Some("+a"), None)]
