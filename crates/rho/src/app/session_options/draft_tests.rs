@@ -116,6 +116,52 @@ fn a_draft_follows_config_but_for_what_was_chosen() {
     );
 }
 
+// Covers: a config change never drops a choice the draft could not make
+// again: Auto once the classifier model is gone, which would leave the
+// session on the config's Bypass, and fast mode on a model without it.
+// Owner: session options
+#[test]
+fn a_draft_keeps_choices_the_new_config_would_refuse() {
+    let mut draft = draft("xai", "grok-4.7", "xai-oauth");
+    let file = Arc::new(Config::default());
+    let mut classifier = Config::default();
+    classifier.internal_agents.insert(
+        PERMISSION_CLASSIFIER_AGENT_ID.into(),
+        InternalAgentModelConfig::new("openai-codex".into(), "gpt-5.5".into(), "codex".into()),
+    );
+    let auto = wire::SessionChange::PermissionMode {
+        mode: wire::PermissionMode::Auto,
+    };
+    let fast = wire::SessionChange::FastMode { enabled: true };
+    draft
+        .set_permission_mode(wire::PermissionMode::Auto, &classifier)
+        .unwrap();
+    draft.chose(&auto, Arc::clone(&file));
+    draft.set_fast_mode(true).unwrap();
+    draft.chose(&fast, file);
+
+    let mut without = Config::with_model("xai", "grok-4.5", "xai-oauth");
+    without.permission_mode = PermissionMode::Bypass;
+    draft.follow_config(without);
+    let mode = draft.options().permission_mode.current;
+    draft.follow_config(Config::with_model("xai", "grok-4.7", "xai-oauth"));
+
+    assert_eq!(
+        (
+            mode,
+            draft.origins().of(&auto),
+            draft.options().fast_mode,
+            draft.origins().of(&fast),
+        ),
+        (
+            wire::PermissionMode::Auto,
+            SettingOrigin::Chosen,
+            Some(wire::FastModeOptions { enabled: true }),
+            SettingOrigin::Chosen,
+        )
+    );
+}
+
 // Covers: a draft whose config chose no auth shows the provider's auth
 // with credentials, as the daemon starts the session, and moves with a
 // sign-in or sign-out while it is open; one whose config chose the auth,

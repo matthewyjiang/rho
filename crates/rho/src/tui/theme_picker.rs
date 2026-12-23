@@ -21,34 +21,42 @@ pub(super) fn theme_picker(current_id: &str) -> UiPicker {
     let items = entries
         .into_iter()
         .map(|entry| {
-            let broken = matches!(entry, ThemeEntry::Broken { .. });
-            let badge = if entry.id() == current && !broken {
-                Some(PickerBadge {
-                    text: "current".into(),
-                    tone: PickerBadgeTone::Selected,
-                })
-            } else {
-                Some(PickerBadge {
-                    text: entry.source_label().into(),
-                    tone: match &entry {
-                        ThemeEntry::Terminal => PickerBadgeTone::Healthy,
-                        ThemeEntry::Fixed(_) if entry.is_custom() => PickerBadgeTone::Editable,
-                        ThemeEntry::Fixed(_) => PickerBadgeTone::Internal,
-                        ThemeEntry::Broken { .. } => PickerBadgeTone::Error,
+            let (tone, detail, verb) = match &entry {
+                ThemeEntry::Terminal => (PickerBadgeTone::Healthy, entry.detail().into(), "apply"),
+                ThemeEntry::Fixed(_) => (
+                    if entry.is_custom() {
+                        PickerBadgeTone::Editable
+                    } else {
+                        PickerBadgeTone::Internal
                     },
-                })
-            };
-            PickerItem {
-                detail: Some(if broken {
+                    entry.detail().into(),
+                    "apply",
+                ),
+                ThemeEntry::Broken { .. } => (
+                    PickerBadgeTone::Error,
                     DetailSheet {
                         blocks: vec![DetailBlock::Error(entry.detail())],
                     }
-                    .into()
-                } else {
-                    entry.detail().into()
-                }),
-                badge,
-                selection_verb: Some(if broken { "unavailable" } else { "apply" }),
+                    .into(),
+                    "unavailable",
+                ),
+            };
+            let applies = !matches!(entry, ThemeEntry::Broken { .. });
+            let badge = if applies && entry.id() == current {
+                PickerBadge {
+                    text: "current".into(),
+                    tone: PickerBadgeTone::Selected,
+                }
+            } else {
+                PickerBadge {
+                    text: entry.source_label().into(),
+                    tone,
+                }
+            };
+            PickerItem {
+                detail: Some(detail),
+                badge: Some(badge),
+                selection_verb: Some(verb),
                 // Configured, and named in the docs, by id.
                 search_terms: vec![entry.id().to_owned()],
                 ..PickerItem::new(entry.name().to_string(), entry.id().to_string())

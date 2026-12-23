@@ -303,19 +303,20 @@ impl SettingsWords {
                 if error.code == ErrorCode::ConfigInvalid.code() {
                     let file = match &params.namespace {
                         ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
-                        _ => "config.toml".to_owned(),
+                        ConfigNamespace::Agent => "config.toml".to_owned(),
+                        // Non-exhaustive, and the TUI writes no other.
+                        _ => "the settings file".to_owned(),
                     };
                     format!("{file}: {}", error.message)
                 } else {
-                    // The label names the setting already.
-                    params
-                        .changes
-                        .iter()
-                        .find_map(|change| {
-                            error.message.strip_prefix(&format!("`{}`: ", change.key()))
-                        })
-                        .unwrap_or(&error.message)
-                        .to_owned()
+                    // The label names the setting of a single change; of
+                    // several, the message says which was refused.
+                    match params.changes.as_slice() {
+                        [change] => error.message.strip_prefix(&format!("`{}`: ", change.key())),
+                        _ => None,
+                    }
+                    .unwrap_or(&error.message)
+                    .to_owned()
                 }
             }
             Some(Err(error)) => error.to_string(),

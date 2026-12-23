@@ -72,9 +72,12 @@ impl App {
                 let label = theme_picker::label_for_theme_id(&id);
                 self.set_status(format!("theme: {label}"));
             }
-            Err(error) => self.show_settings_error(format!(
-                "could not save the theme, so it lasts for this run: {error:#}"
-            )),
+            Err(error) => {
+                self.set_status("theme applies to this run only");
+                self.show_settings_error(format!(
+                    "could not save the theme, so it lasts for this run: {error:#}"
+                ));
+            }
         }
     }
 }

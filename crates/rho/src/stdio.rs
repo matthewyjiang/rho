@@ -8,7 +8,8 @@ use std::{
     },
 };
 
-/// Whether a TUI draws on the terminal now.
+/// Whether a TUI holds the terminal, also while it lends it to an editor or
+/// a login.
 static TUI_DRAWS: AtomicBool = AtomicBool::new(false);
 
 /// Says whether a TUI draws on the terminal from now on, as it takes the

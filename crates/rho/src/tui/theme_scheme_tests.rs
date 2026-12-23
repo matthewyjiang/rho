@@ -147,8 +147,10 @@ fn lists_custom_themes_from_injected_dir() {
     .unwrap();
     // Reserved built-in id must not be overridden by a file.
     fs::write(themes.join("one-half-dark.json"), "{}").unwrap();
-    // A malformed custom file is listed as broken, not dropped.
+    // A malformed custom file is listed as broken, not dropped, and so is
+    // an entry that is no file.
     fs::write(themes.join("broken.json"), "{not json").unwrap();
+    fs::create_dir(themes.join("folder.json")).unwrap();
 
     let items = list_themes_in(Some(&themes));
     let forest = items
@@ -160,10 +162,12 @@ fn lists_custom_themes_from_injected_dir() {
 
     assert!(items.iter().any(|item| item.id() == "one-half-dark"));
     assert!(items.iter().any(|item| item.id() == TERMINAL_THEME_ID));
-    assert!(items
-        .iter()
-        .any(|item| matches!(item, ThemeEntry::Broken { id, .. } if id == "broken")));
-    assert!(resolve_fixed_scheme_in("broken", Some(&themes)).is_err());
+    for broken in ["broken", "folder"] {
+        assert!(items
+            .iter()
+            .any(|item| matches!(item, ThemeEntry::Broken { id, .. } if id == broken)));
+        assert!(resolve_fixed_scheme_in(broken, Some(&themes)).is_err());
+    }
     // Alphabetical by name
     let names: Vec<_> = items.iter().map(|item| item.name()).collect();
     let mut sorted = names.clone();

@@ -27,6 +27,7 @@ use super::{
     text_input::TextInput,
     App, ComposerMode, Entry, PickerItem, TuiSettings, UiPicker,
 };
+use crate::config::SearchBackend;
 
 /// A settings page, rebuilt from the cached settings whenever they change,
 /// so returning to it shows what a child page saved.
@@ -695,15 +696,15 @@ fn lowered_prompt_history_limit(
     }
 }
 
-/// The names a setting's label starts with that no inner capital tells from
-/// a plain word.
-const LABEL_NAMES: [&str; 3] = ["Exa", "Brave", "Firecrawl"];
-
 /// `label` as status text names it: lowercase, unless its first word is a
-/// name such as `OpenAI`, `RTK`, or one of [`LABEL_NAMES`].
+/// name: a search backend, or a word with an inner capital such as `RTK`.
 fn status_label(label: &str) -> String {
     let first = label.split_whitespace().next().unwrap_or_default();
-    if first.chars().skip(1).any(char::is_uppercase) || LABEL_NAMES.contains(&first) {
+    if first.chars().skip(1).any(char::is_uppercase)
+        || SearchBackend::ALL
+            .iter()
+            .any(|backend| backend.label() == first)
+    {
         return label.to_owned();
     }
     let mut chars = label.chars();

@@ -430,7 +430,9 @@ fn load_custom_scheme_in(
         return Ok(None);
     };
     let path = dir.join(format!("{id}.json"));
-    if !path.is_file() {
+    // Anything of that name is what `scan_custom_theme_dir` lists, so a dead
+    // link or a directory is a broken theme here too, not an unknown one.
+    if path.symlink_metadata().is_err() {
         return Ok(None);
     }
     load_custom_scheme_from_path(id, &path).map(Some)

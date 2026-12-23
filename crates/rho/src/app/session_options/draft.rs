@@ -345,45 +345,47 @@ impl DraftOptions {
     /// counted as carried. One the draft refuses stays its own, as the
     /// daemon keeps its own when it refuses a carried setting.
     pub(crate) fn carry(&mut self, options: &wire::SessionOptions, settings: &SettingOrigins) {
-        self.take_chosen(options, settings, |origin| Origin {
-            from: SettingOrigin::Carried,
-            made_on: origin.made_on.clone(),
-        });
-    }
-
-    /// Takes `config`, `config.toml` as it is now settled for the draft's
-    /// agent, for the settings that come from config, which the daemon will
-    /// open the session on. The ones someone chose stay, as they do when it
-    /// opens.
-    pub(crate) fn follow_config(&mut self, config: Config) {
-        let mut next = Self::new(
-            config,
-            self.available_auths.clone(),
-            self.commands.clone(),
-            self.added_dirs.clone(),
-        );
-        next.take_chosen(&self.options(), &self.origins, Origin::clone);
-        next.switched_model = self.switched_model;
-        *self = next;
-    }
-
-    /// Sets each setting `settings` says someone chose as `options` have
-    /// it, counted as `origin_of` its origin; one the draft refuses stays
-    /// its own.
-    fn take_chosen(
-        &mut self,
-        options: &wire::SessionOptions,
-        settings: &SettingOrigins,
-        origin_of: impl Fn(&Origin) -> Origin,
-    ) {
         let switched_model = self.switched_model;
         for setting in Setting::ALL {
             let origin = settings.origin(setting);
             if origin.from != SettingOrigin::Config && self.take(setting, options) {
-                *self.origins.origin_mut(setting) = origin_of(origin);
+                *self.origins.origin_mut(setting) = Origin {
+                    from: SettingOrigin::Carried,
+                    made_on: origin.made_on.clone(),
+                };
             }
         }
         self.switched_model = switched_model;
+    }
+
+    /// Takes `config`, `config.toml` as it is now settled for the draft's
+    /// agent, for the settings that come from config, which the daemon will
+    /// open the session on. The ones someone chose stay, unchecked: the
+    /// daemon judges them as the session opens, so none is dropped without
+    /// a word. Only the reasoning level is rounded to one a new default
+    /// model takes, as a switch to that model rounds it.
+    pub(crate) fn follow_config(&mut self, config: Config) {
+        let fresh = Self::new(config, self.available_auths.clone(), Vec::new(), Vec::new());
+        for setting in Setting::ALL {
+            if self.origins.origin(setting).from != SettingOrigin::Config {
+                continue;
+            }
+            match setting {
+                Setting::Model => self.current.clone_from(&fresh.current),
+                Setting::Reasoning => self.reasoning = fresh.reasoning,
+                Setting::FastMode => self.fast_mode = fresh.fast_mode,
+                Setting::PermissionMode => self.permission_mode = fresh.permission_mode,
+            }
+        }
+        self.process_config = fresh.process_config;
+        if let Some(level) = self.current.as_ref().and_then(|current| {
+            let kept = AuthPick::AnyOf(&self.available_auths);
+            let selection =
+                resolve_model(&current.provider, &current.model, Some(current), kept).ok()?;
+            resolve_switch_reasoning(&selection, self.reasoning).ok()
+        }) {
+            self.reasoning = level;
+        }
     }
 
     /// Sets `setting` as `options` have it; whether the draft took it.
