@@ -25,6 +25,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_seen.rs"]
+mod seen;
 #[path = "support/tui_pty_setup_resume.rs"]
 mod setup_resume;
 
@@ -298,8 +300,8 @@ fn streaming_controls_persist_during_turn() {
     assert_pass("streaming_controls");
 }
 
-// Covers: an unfocused terminal gets OSC 9 for an approval and the finished
-// turn. Owner: interactive TUI event loop.
+// Covers: an unfocused terminal gets OSC 9, naming the session, for an approval
+// and for how a turn ended, unless the user stopped it. Owner: interactive TUI event loop.
 #[test]
 fn unfocused_terminal_is_notified() {
     assert_pass("turn_notifications");
@@ -1677,6 +1679,22 @@ fn daemon_jobs_view_starts_a_session_in_a_worktree() {
 #[test]
 fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
     assert_pass("daemon_jobs_view_child");
+}
+
+// Covers: `/jobs` says a session failed and why, keeps what was typed for a
+// start the daemon refused, and never cuts a key hint (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_shows_failures_and_keeps_a_refused_start() {
+    assert_pass("daemon_jobs_view_failures");
+}
+
+// Covers: `/jobs` says that the daemon stopped, and lists jobs again once one
+// runs (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_says_when_the_daemon_stopped() {
+    assert_pass("daemon_jobs_view_stopped");
 }
 
 // Covers: a prompt sent while a restarted daemon connects the session's MCP

@@ -12,6 +12,7 @@ use super::{
     daemon_events::{DaemonView, Moved, Rest, TurnState},
     event_adapter::{compact_finished_event, compact_started_event, ViewModelEvent},
     handoff_display,
+    notifications::Notification,
     program_status::ProgramStatus,
     settings_screen::SettingsUpdate,
     App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
@@ -379,6 +380,12 @@ impl App {
                     .await;
             }
             TurnState::Resting(rest) => {
+                match rest {
+                    Rest::Ready | Rest::Interrupted | Rest::Failed { .. } => {
+                        self.notifier.session_rested();
+                    }
+                    Rest::Unfollowed => {}
+                }
                 self.end_daemon_turn(rest).await;
                 // The turn may have moved the conversation or written the
                 // files an open rewind preview planned against.
@@ -487,7 +494,7 @@ impl App {
             self.preserve_unapplied_steering_as_follow_ups();
         }
         self.clear_accepted_steering();
-        let (status, settled) = match rest {
+        let (status, settled, notification) = match rest {
             Rest::Ready => {
                 self.end_provider_turn_ui();
                 // A `/compact` turn shows no footer.
@@ -503,16 +510,23 @@ impl App {
                 } else {
                     "ready".to_owned()
                 };
-                (Some(status), ProgramStatus::Done)
+                (
+                    Some(status),
+                    ProgramStatus::Done,
+                    Some(Notification::TurnFinished),
+                )
             }
             Rest::Interrupted => {
                 self.end_busy_ui();
+                // Said only here, after queued work is back in the composer:
+                // a person told sooner could clear or type into it first
+                // (#2712).
                 let status = if questions_cancelled {
                     "questionnaire cancelled"
                 } else {
                     "model interrupted"
                 };
-                (Some(status.to_owned()), ProgramStatus::Idle)
+                (Some(status.to_owned()), ProgramStatus::Idle, None)
             }
             Rest::Failed { error } => {
                 self.end_busy_ui();
@@ -524,12 +538,13 @@ impl App {
                 (
                     Some("error".to_owned()),
                     ProgramStatus::Error { message: error },
+                    Some(Notification::TurnFailed),
                 )
             }
             // The error row says why; the turn may run on in the daemon.
             Rest::Unfollowed => {
                 self.end_busy_ui();
-                (None, ProgramStatus::Idle)
+                (None, ProgramStatus::Idle, None)
             }
         };
         self.turn.stop_loading();
@@ -543,7 +558,7 @@ impl App {
             self.set_background_status(status);
         }
         self.settled_program_status = settled;
-        self.notifier.turn_finished();
+        self.notifier.turn_ended(notification);
         self.report_resting_herdr_state().await;
     }
 }
