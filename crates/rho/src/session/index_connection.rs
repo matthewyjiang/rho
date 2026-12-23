@@ -114,7 +114,8 @@ fn wal_path(connection: &Connection) -> anyhow::Result<PathBuf> {
     Ok(wal)
 }
 
-/// The index's connection, for callers that read and write no paths.
+/// The index's connection, for callers that use no paths, or want them as the
+/// rows spell them.
 pub(in crate::session) fn open_index(
     session_root: &Path,
 ) -> anyhow::Result<Arc<Mutex<Connection>>> {

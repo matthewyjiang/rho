@@ -15,7 +15,7 @@ use super::super::{SessionIndexRecord, SessionOrigin, SessionProvenance, Session
 use super::{
     list_all_sessions, list_workspace_sessions, migrate_index, open_index,
     reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
-    sync_workspace, RootSpelling,
+    sync_workspace,
 };
 
 #[test]
@@ -264,15 +264,13 @@ fn workspace_updates_apply_atomically() {
         )
         .unwrap();
 
-    let spelling = RootSpelling::of(Path::new("/tmp"));
     let first = test_index_record("atomic-a", "/tmp/a.jsonl", "first");
     let second = test_index_record("atomic-b", "/tmp/b.jsonl", "second");
     let records = vec![
         (("ws".into(), "atomic-a".into()), first),
         (("ws".into(), "atomic-b".into()), second),
     ];
-    let error =
-        apply_reconciliation_updates(&mut connection, &spelling, &records, &[]).unwrap_err();
+    let error = apply_reconciliation_updates(&mut connection, &records, &[]).unwrap_err();
     assert!(error.to_string().contains("forced failure"));
 
     let count: i64 = connection
@@ -285,19 +283,17 @@ fn workspace_updates_apply_atomically() {
 fn workspace_updates_delete_stale_ids_in_same_transaction() {
     let mut connection = Connection::open_in_memory().unwrap();
     migrate_index(&mut connection).unwrap();
-    let spelling = RootSpelling::of(Path::new("/tmp"));
     let keep = test_index_record("keep", "/tmp/keep.jsonl", "keep");
     let drop = test_index_record("drop", "/tmp/drop.jsonl", "drop");
     let records = vec![
         (("ws".into(), "keep".into()), keep),
         (("ws".into(), "drop".into()), drop),
     ];
-    apply_reconciliation_updates(&mut connection, &spelling, &records, &[]).unwrap();
+    apply_reconciliation_updates(&mut connection, &records, &[]).unwrap();
 
     let refreshed = test_index_record("keep", "/tmp/keep.jsonl", "kept fresh");
     apply_reconciliation_updates(
         &mut connection,
-        &spelling,
         &[(("ws".into(), "keep".into()), refreshed)],
         &[("ws".into(), "drop".into())],
     )

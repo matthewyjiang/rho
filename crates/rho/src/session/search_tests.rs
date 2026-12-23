@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::row_locations,
-    session::{search_evidence, search_page, tree, Session, SessionOrigin},
+    session::{search_evidence, tree, Session, SessionOrigin},
 };
 
 fn run(root: &Path, cwd: &Path, current: &str, args: Value) -> Value {
@@ -743,16 +743,28 @@ fn symlinked_transcripts_cannot_disclose_files_outside_session_storage() {
 #[cfg(unix)]
 #[test]
 fn a_session_is_found_once_through_either_name_of_the_home() {
+    use crate::session::{search_page, session_root_in};
+
     let base = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
     let home = base.path().canonicalize().unwrap().join("home");
     fs::create_dir(&home).unwrap();
     let link = home.with_file_name("link");
     std::os::unix::fs::symlink(&home, &link).unwrap();
-    let roots = [&link, &home].map(|home| crate::session::session_root_in(home));
+    let roots = [&link, &home].map(|home| session_root_in(home));
     let session = Session::create_in_root(&roots[0], cwd.path()).unwrap();
+    // The agent's tool, which does not list first, then the daemon's search.
     let found = |word: &str| {
-        roots.each_ref().map(|root| {
+        let tool = roots.each_ref().map(|root| {
+            let found = run(
+                root,
+                cwd.path(),
+                "current",
+                json!({"action":"search","query":word,"scope":"all"}),
+            );
+            ids(&found).len()
+        });
+        let daemon = roots.each_ref().map(|root| {
             let request = search_page::SearchRequest {
                 query: word,
                 cwd: None,
@@ -760,35 +772,63 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
                 limit: std::num::NonZeroUsize::MIN,
             };
             let listed = search_page::listed(root, None).unwrap();
-            let tool = run(
-                root,
-                cwd.path(),
-                "current",
-                json!({"action":"search","query":word,"scope":"all"}),
-            );
             let index = search_index::open(root).unwrap();
-            let page =
-                search_page::search(&index, listed, search_page::check(request).unwrap()).unwrap();
-            (ids(&tool).len(), page.total)
-        })
+            search_page::search(&index, listed, search_page::check(request).unwrap())
+                .unwrap()
+                .total
+        });
+        (tool, daemon)
     };
 
     for word in ["firstneedle", "secondneedle"] {
         session.append_message(&Message::user_text(word)).unwrap();
-        assert_eq!(found(word), [(1, 1); 2], "{word}");
+        crate::session::index::sync_session_file(&roots[0], cwd.path(), session.path()).unwrap();
+        assert_eq!(found(word), ([1, 1], [1, 1]), "{word}");
     }
 
-    let as_older_rho = |database: &str, table: &str| {
-        let changed = Connection::open(roots[1].join(database))
-            .unwrap()
-            .execute(
-                &format!("update {table} set path=replace(path,?1,?2)"),
-                [&roots[1], &roots[0]].map(|root| root.to_str().unwrap()),
-            )
-            .unwrap();
-        assert_eq!(changed, 1, "{table}");
-    };
-    as_older_rho("search.sqlite3", "files");
-    as_older_rho("index.sqlite3", "sessions");
-    assert_eq!(found("secondneedle"), [(1, 1); 2], "after an older rho");
+    // An older Rho's search left the session under the link too, and no
+    // journal entry names it any more.
+    let [linked, stored] = roots
+        .each_ref()
+        .map(|root| root.join(session.path().strip_prefix(&roots[0]).unwrap()));
+    let [linked, stored] = [&linked, &stored].map(|path| path.to_str().unwrap());
+    let search = search_index::open(&roots[1]).unwrap();
+    for copy in [
+        "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp, omitted,
+             person_facing from files where path=?2",
+        "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
+             select 'older', anchor, role, text, omitted, at_kind, at_id, saved_at
+             from evidence join files on files.key=session where files.path in (?1,?2)
+             and files.key<>'older'",
+    ] {
+        assert!(search.execute(copy, [linked, stored]).unwrap() > 0);
+    }
+    assert_eq!(
+        found("secondneedle"),
+        ([1, 1], [1, 1]),
+        "left by an older rho"
+    );
+
+    // An older Rho saved it under the link, and nothing listed it since.
+    let index = crate::session::index::open_index(&roots[1]).unwrap();
+    let index = index.lock().unwrap();
+    let updated = index
+        .execute(
+            "update sessions set path=?1 where path=?2",
+            [linked, stored],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+    index
+        .execute("delete from search_changes where path=?1", [stored])
+        .unwrap();
+    drop(index);
+    search
+        .execute("delete from files where path=?1", [stored])
+        .unwrap();
+    assert_eq!(
+        found("secondneedle"),
+        ([1, 1], [1, 1]),
+        "saved by an older rho"
+    );
 }

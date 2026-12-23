@@ -14,8 +14,8 @@ use super::{
 
 #[path = "index_connection.rs"]
 mod connection;
-use connection::open_spelled;
 pub(super) use connection::{open_index, sync_committed_writes};
+use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
 pub(super) use list::{child_summaries, list_all_sessions, summaries_matching_id_prefix};
@@ -218,7 +218,7 @@ pub(super) fn sync_session_file(
             file_mtime,
         )?;
         if stale {
-            upsert_record(&connection, &index.spelling, &workspace_key, &record)?;
+            upsert_record(&connection, &stored_path, &workspace_key, &record)?;
         }
     }
     Ok(())
@@ -264,7 +264,7 @@ pub(super) fn record_created(
     };
     upsert_record(
         &connection,
-        &index.spelling,
+        &index.spelling.to_stored(&session.path),
         &session.workspace_key,
         &record,
     )
@@ -358,7 +358,12 @@ pub(super) fn record_snapshot_record(
 ) -> anyhow::Result<()> {
     let index = open_spelled(&session.session_root)?;
     let connection = index.db.lock().expect("session index connection poisoned");
-    upsert_record(&connection, &index.spelling, &session.workspace_key, record)
+    upsert_record(
+        &connection,
+        &index.spelling.to_stored(&session.path),
+        &session.workspace_key,
+        record,
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -544,15 +549,15 @@ fn indexed_file_is_current(
     )
 }
 
+/// Writes `record`'s row, whose transcript the index names `stored_path`.
 fn upsert_record(
     connection: &Connection,
-    spelling: &RootSpelling,
+    stored_path: &Path,
     workspace_key: &str,
     record: &SessionIndexRecord,
 ) -> anyhow::Result<()> {
     let cwd = record.summary.cwd.to_string_lossy().to_string();
-    let path = spelling.to_stored(&record.summary.path);
-    let path = path.to_string_lossy();
+    let path = stored_path.to_string_lossy();
     let parent_workspace_key = record
         .parent_session
         .as_ref()

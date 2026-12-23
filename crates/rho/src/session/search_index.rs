@@ -209,13 +209,13 @@ pub(crate) fn refresh(
     cancellation: &CancellationToken,
 ) -> anyhow::Result<Refresh> {
     let spelling = RootSpelling::of(root);
-    let root = spelling.stored_root();
     let cursor = connection
         .query_row("select identity,seq from cursor", [], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })
         .optional()?;
     let changes = super::search_journal::since(root, cursor.as_ref().map_or(0, |(_, seq)| *seq))?;
+    let root = spelling.stored_root();
     let reconcile = reconcile
         || cursor
             .as_ref()
@@ -225,21 +225,29 @@ pub(crate) fn refresh(
     } else {
         changes.paths.into_iter().collect()
     };
-    if reconcile {
-        // Include absent cached paths so out-of-band deletes are reconciled too.
-        paths.extend(
-            connection
-                .prepare("select path from files")?
-                .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
-                .collect::<rusqlite::Result<Vec<_>>>()?,
-        );
-    }
+    // Include absent cached paths so out-of-band deletes are reconciled too,
+    // and always those an older Rho indexed under another name of the root,
+    // which the journal may name no more.
+    paths.extend(
+        connection
+            .prepare("select path from files")?
+            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|path| reconcile || !path.starts_with(root)),
+    );
     paths.extend(
         connection
             .prepare("select path from pending")?
             .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
             .collect::<rusqlite::Result<Vec<_>>>()?,
     );
+    // A transcript an older Rho saved under this process's name of the root.
+    let stored: Vec<_> = paths
+        .iter()
+        .map(|path| spelling.to_stored(path).into_owned())
+        .collect();
+    paths.extend(stored);
     let mut report = Refresh {
         reconciled: reconcile,
         ..Refresh::default()
