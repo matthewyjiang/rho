@@ -168,14 +168,15 @@ result = files[:20]
 A failure the tool itself reports is a value: the script goes on, `"is_error"` is
 `True` and `"content"` says what went wrong. That covers a shell command that
 exited nonzero, an MCP `isError` response, a missing file, a request that timed
-out, a click on an element that is gone, and arguments the tool rejects. A script
-that ignores `"is_error"` therefore runs to its end, so check it before a call
-that depends on the last one.
+out, a click on an element that is gone, arguments the tool rejects, and an action
+the tool itself refuses, such as `sessions` for a workspace outside the session's
+scope. A script that ignores `"is_error"` therefore runs to its end, so check it
+before a call that depends on the last one.
 
 These stop the script instead:
 
-- a call that a person, the permission mode or a hook denied, or that names a
-  file outside the folders the session may use;
+- a permission denial: a call that a person, the permission mode or a hook
+  denied, or that names a file outside the folders the session may use;
 - a call that ends in an error after a person declined or dismissed a question
   it asked, such as a `questionnaire` (an MCP server that asked may answer with
   a result of its own, which is a value);
