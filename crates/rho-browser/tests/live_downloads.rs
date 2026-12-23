@@ -40,8 +40,12 @@ const PAGE: &str = r##"<title>links</title>
 /// How long the browser goes unused before it closes, and a download may
 /// stall, where a test needs either short: `/slow` outlasts both.
 const SHORT: Duration = Duration::from_secs(1);
-/// How many bytes `/slow` sends, one each tenth of [`SHORT`].
-const SLOW_BYTES: u64 = 30;
+/// What `/slow` sends each tenth of [`SHORT`], and `/stalled` once. The
+/// browser starts no download before it has read enough to tell the type of
+/// the file, which one byte is not.
+const CHUNK: [u8; 1024] = [b'x'; 1024];
+/// How many bytes `/slow` sends: thirty of [`CHUNK`].
+const SLOW_BYTES: u64 = 30 * CHUNK.len() as u64;
 
 /// Serves [`PAGE`], and files at `/file/`, `/redirect/file/`, `/endless`,
 /// which sends until its reader goes, `/slow`, and `/stalled`, which stops
@@ -81,12 +85,12 @@ async fn answer(mut stream: TcpStream) {
             "HTTP/1.1 {attachment}\r\ncontent-length: {SLOW_BYTES}\r\nconnection: close\r\n\r\n"
         );
         let _ = stream.write_all(head.as_bytes()).await;
-        let bytes = match path {
-            "/slow" => SLOW_BYTES,
+        let chunks = match path {
+            "/slow" => SLOW_BYTES / CHUNK.len() as u64,
             _ => 1,
         };
-        for _ in 0..bytes {
-            let _ = stream.write_all(b"x").await;
+        for _ in 0..chunks {
+            let _ = stream.write_all(&CHUNK).await;
             tokio::time::sleep(SHORT / 10).await;
         }
         // Open until the browser lets go.

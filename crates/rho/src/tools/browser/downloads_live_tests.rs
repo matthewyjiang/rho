@@ -17,6 +17,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// that would leave the directory and hide in it.
 const PAGE: &str = r##"<title>start</title><a href="/file" style="position: absolute; left: 0; top: 0; width: 200px; height: 100px">get</a>"##;
 
+/// What each file starts with. The browser starts no download before it has
+/// read enough to tell the type of the file, which a few bytes are not.
+const START: [u8; 1024] = [b'x'; 1024];
+
 /// Serves [`PAGE`], a file at `/file`, at `/slow` one that takes longer than
 /// a call waits for, and at `/hangs` one that never ends.
 async fn serve() -> std::net::SocketAddr {
@@ -39,10 +43,11 @@ async fn serve() -> std::net::SocketAddr {
                     return;
                 }
                 let start = format!(
-                    "{}{attachment}\r\n\r\nab",
-                    head("application/octet-stream", 4)
+                    "{}{attachment}\r\n\r\n",
+                    head("application/octet-stream", START.len() + 3)
                 );
                 let _ = stream.write_all(start.as_bytes()).await;
+                let _ = stream.write_all(&START).await;
                 if path == "/slow" {
                     tokio::time::sleep(super::GRACE * 3).await;
                 }
@@ -51,7 +56,7 @@ async fn serve() -> std::net::SocketAddr {
                     let _ = stream.read(&mut [0]).await;
                     return;
                 }
-                let _ = stream.write_all(b"cd").await;
+                let _ = stream.write_all(b"end").await;
             });
         }
     });
@@ -133,7 +138,7 @@ async fn replies_say_where_downloads_were_saved() {
     let dir = SessionTempDir::downloads(&temp_root(), &session).unwrap();
     let saved = |name: &str, path: &str| {
         format!(
-            "- saved {} (4 bytes), from \"{site}{path}\"",
+            "- saved {} (1027 bytes), from \"{site}{path}\"",
             dir.join(name).display()
         )
     };
@@ -160,8 +165,8 @@ async fn replies_say_where_downloads_were_saved() {
     assert!(!told_once.contains(lost), "{told_once}");
     assert_eq!(left, 0);
     assert_eq!(
-        std::fs::read_to_string(dir.join("profile (2)")).unwrap(),
-        "abcd"
+        std::fs::read(dir.join("profile (2)")).unwrap(),
+        [&START[..], b"end"].concat()
     );
     SessionTempDir::delete_downloads(&temp_root(), &session).unwrap();
     assert!(!dir.exists());
