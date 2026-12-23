@@ -223,7 +223,41 @@ the browser gives up after 10 seconds.
 
 The tab answers dialogs a page opens: it dismisses `alert`, `confirm` and
 `prompt`, and accepts a leave-page prompt, then tells the model what each
-said. Downloads are refused.
+said.
+
+## Downloads
+
+What a page downloads is saved in `downloads` in the session's
+[temp directory](/daemon), which only you can read. A click on a link that
+downloads and `navigate` to a file's address both work. The reply says each
+file's path, size and source. A file that takes longer than half a second is
+reported as still downloading, and the replies to later browser calls, `wait`
+included, say how far it is and where it was saved.
+
+- **Names** come from the site, so rho makes them safe: no directories,
+  control or invisible characters, leading dots or dashes, Windows device names,
+  or characters a shell or Windows gives a meaning. A long name is cut and keeps
+  its extension. When a name is taken, the new file gets a number, as in
+  `report (1).pdf`. A download never replaces a file.
+- **Limits:** a file may have 2 GiB, and `downloads` may hold 4 GiB with what is
+  still downloading. A download that passes either is cancelled, and the reply
+  names the limit. Delete files from `downloads` to make room. When 20 downloads
+  wait to be reported, further ones are cancelled.
+- **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
+  when it fails, when its tab is closed, and when the session closes or unloads.
+  What a crashed daemon left is deleted before the next one opens a page.
+- **Network:** downloads follow the same address rules as pages, described under
+  [Permissions](#permissions), so none comes from a link-local or metadata
+  address.
+
+rho never opens or runs a downloaded file, and saves it without execute
+permission. It doesn't check what is in it: treat it as you would any file from
+the web. A page can start a download without being asked, and the agent can then
+read the file, so its text is as untrusted as the page's.
+
+Deleting the session deletes its downloads. Otherwise they stay until the system
+clears its temp files: Linux and macOS do so on a schedule or at a restart, and
+Windows only when you or Storage Sense clean up.
 
 ## Permissions
 

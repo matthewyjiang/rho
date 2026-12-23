@@ -559,9 +559,14 @@ async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<String
         Err(LoadError::Closed) => Err(execution(format!(
             "{done} Then the tab closed, or the browser exited."
         ))),
-        Err(error @ (LoadError::Cdp(_) | LoadError::Failed(_) | LoadError::NoHistory(_))) => Err(
-            execution(format!("{done} Then the browser could not tell what it did: {error}")),
-        ),
+        Err(
+            error @ (LoadError::Cdp(_)
+            | LoadError::Failed(_)
+            | LoadError::Download
+            | LoadError::NoHistory(_)),
+        ) => Err(execution(format!(
+            "{done} Then the browser could not tell what it did: {error}"
+        ))),
     }
 }
 

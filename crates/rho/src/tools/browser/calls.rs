@@ -2,6 +2,7 @@
 //! starts, then one function per tool on the session's tabs.
 
 use super::actions::{self, Done};
+use super::downloads::Started;
 use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
@@ -82,7 +83,10 @@ impl Tool for BrowserTool {
             let upload_dir = self.offer.upload_dir.as_deref();
             let request = match Request::parse(self.action, arguments, upload_dir)? {
                 Request::Wait { seconds } => {
-                    return wait(seconds, &context).await.map(Reply::into_output)
+                    let downloads = Started::watch(self.tabs.browser().downloads());
+                    let waited = wait(seconds, &context).await?;
+                    return with_downloads(Ok(waited), downloads.told().await)
+                        .map(Reply::into_output);
                 }
                 Request::Tabs(request) => request,
             };
@@ -102,11 +106,15 @@ impl Tool for BrowserTool {
             let card_tab = request.card_tab();
             let mut held = self.tabs.hold().await?;
             let before = held.tabs.current().map(str::to_owned);
-            let reply = self.run(&mut held, request, &context).await;
+            let downloads = Started::watch(self.tabs.browser().downloads());
+            let reply = self.run(&mut held, request, &downloads, &context).await;
             let placed = reply.as_ref().ok().and_then(|reply| reply.placed.clone());
             let tabs = &held.tabs;
             let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
             held.show_tabs().await;
+            // Last to wait, so a call that is dropped before takes no report
+            // with it.
+            let reply = with_downloads(reply, downloads.told().await);
             after_notices(reply, held.person_drove, held.lost_tabs).map(|output| match card_tab {
                 Some(tab) => {
                     let metadata = acted_on(output.presentation().clone(), &tab, placed.as_ref());
@@ -123,6 +131,7 @@ impl BrowserTool {
         &self,
         held: &mut Held<'_>,
         request: TabsRequest,
+        downloads: &Started<'_>,
         context: &ToolContext,
     ) -> Result<Reply, ToolError> {
         let tabs = &mut held.tabs;
@@ -131,7 +140,7 @@ impl BrowserTool {
             TabsRequest::Navigate {
                 destination,
                 tab_id,
-            } => navigate(held, &destination, tab_id.as_deref()).await,
+            } => navigate(held, &destination, tab_id.as_deref(), downloads).await,
             TabsRequest::ReadPage {
                 filter,
                 depth,
@@ -289,10 +298,32 @@ fn after_notices(
     }
 }
 
+/// `reply` followed by what became of the session's downloads, if anything
+/// did since the last call.
+fn with_downloads(
+    reply: Result<Reply, ToolError>,
+    downloads: Option<String>,
+) -> Result<Reply, ToolError> {
+    let Some(downloads) = downloads else {
+        return reply;
+    };
+    match reply {
+        Ok(reply) => Ok(Reply {
+            text: format!("{}\n\n{downloads}", reply.text),
+            ..reply
+        }),
+        Err(error) => Err(ToolError::new(
+            error.kind(),
+            format!("{}\n\n{downloads}", error.message()),
+        )),
+    }
+}
+
 async fn navigate(
     held: &mut Held<'_>,
     destination: &Destination,
     tab_id: Option<&str>,
+    downloads: &Started<'_>,
 ) -> Result<Reply, ToolError> {
     let browser = held.browser;
     let tabs = &mut held.tabs;
@@ -322,6 +353,16 @@ async fn navigate(
         }
         _ => None,
     };
+    if let Err(LoadError::Download) = loaded {
+        downloads.expected().await;
+        let id = open.id.clone();
+        let mut text = format!(
+            "{} is a download, not a page, so tab {id} stays on the page it showed.",
+            text::url(&target)
+        );
+        with_tab_context(tabs, &held.context, &id, &mut text).await;
+        return Ok(Reply::text(text));
+    }
     loaded.map_err(|error| navigation_failed(&target, error, unconnected, dialogs.as_deref()))?;
     let id = open.id.clone();
     let url = match open.url().await {
@@ -410,7 +451,10 @@ fn navigation_failed(
             None => format!("Navigation to {target} failed: the browser could not connect."),
         },
         LoadError::Failed(reason) => format!("Navigation to {target} failed: {reason}."),
-        LoadError::NoHistory(_) | LoadError::Closed | LoadError::Cdp(_) => {
+        LoadError::NoHistory(_)
+        | LoadError::Closed
+        | LoadError::Download
+        | LoadError::Cdp(_) => {
             format!("Navigation to {target} failed: {error}.")
         }
     };
