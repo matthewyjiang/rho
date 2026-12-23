@@ -533,6 +533,7 @@ async fn linking_with_a_silent_machine_fails_within_the_budget_naming_the_step()
             (false, format!("Error: could not link lab: {stopped}\n")),
             "{address}"
         );
+        // timing-ok: the dial must not give up before its configured deadline, even under load.
         assert!(
             waited_secs >= limit_secs,
             "{address}: waited {waited_secs}s"

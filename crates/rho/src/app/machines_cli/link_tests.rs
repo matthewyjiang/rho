@@ -87,15 +87,19 @@ fn the_far_shell_finds_rho_unless_given_a_path() {
             (Some(0), format!("{} machines link --json\n", rho.display()))
         );
     }
-    symlink("/bin/echo", home.path().join("my rho")).unwrap();
+    let explicit = home.path().join("my rho");
+    fs::copy(home.path().join(".local/bin/rho"), &explicit).unwrap();
     assert_eq!(
         run(&remote_command("~/my rho")),
-        (Some(0), "machines link --json\n".to_owned())
+        (
+            Some(0),
+            format!("{} machines link --json\n", explicit.display())
+        )
     );
     assert_eq!(
         run(&remote_command("~/missing")),
         (Some(127), String::new())
     );
-    symlink("/bin/echo", bin.join("rho")).unwrap();
+    symlink(explicit, bin.join("rho")).unwrap();
     assert_eq!(run(FIND_RHO), (Some(127), String::new()));
 }
