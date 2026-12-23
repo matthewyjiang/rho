@@ -295,7 +295,7 @@ An app using workstation's socket need not have a device row there. You can stil
 
 Revoking on one machine only (`rho/device/revoke`) still works as before.
 
-From the command line, `rho machines unpair <device> --everywhere` revokes it, by the name `rho machines` lists or its client id, after asking (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
+From the command line, run `rho machines unpair <device> --everywhere` on a machine that lists the device, such as mac. The command needs a local device row even if you give its client id instead of its name. It asks first (`--yes` doesn't ask). `rho machines` then lists the machines that haven't revoked it yet:
 
 ```console
 workstation$ rho machines unpair Phone --everywhere --yes

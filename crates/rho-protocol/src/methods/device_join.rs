@@ -1,9 +1,10 @@
 //! Joining once (`docs/mesh.md`, "Vouching for a device"): machine A
 //! vouches for a person's client to the machines linked with A. On A's
 //! own socket, including over ssh, the client needs no pairing with A.
-//! Older daemons return [`VouchRefusal::UnknownClient`] for an unpaired
-//! client there. Through A's bridge the client must have paired with A
-//! directly, not by vouch.
+//! Through A's bridge the client must have paired with A directly, not by
+//! vouch. Older daemons check the bridge even on the socket: an unpaired
+//! id gets [`VouchRefusal::UnknownClient`] with a running bridge, or
+//! [`crate::ErrorCode::BridgeNotSetUp`] without one.
 //!
 //! The client drives it, one machine at a time. Connected to A, it
 //! calls [`DEVICE_VOUCH`] on A for each machine A's [`super::MESH_LIST`]
