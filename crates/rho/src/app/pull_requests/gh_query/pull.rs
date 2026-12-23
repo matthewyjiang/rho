@@ -444,6 +444,7 @@ impl GhSummary {
             change: ChangeKey {
                 updated_at: self.updated_at,
                 head_oid: self.head_ref_oid,
+                repos: Vec::new(),
                 rollup,
             },
             opened_at: self.created_at.as_deref().and_then(unix_seconds),

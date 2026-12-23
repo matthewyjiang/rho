@@ -290,7 +290,7 @@ impl Shared {
                 };
                 let snapshot = state.snapshots.entry(pr).or_default();
                 match read {
-                    Read::Summary(summary) => snapshot.saw_summary(summary, now),
+                    Read::Summary(summary) => snapshot.saw_summary(*summary, now),
                     Read::Detail(detail) => snapshot.saw_unjudged(*detail, now),
                     Read::Refused(why) => snapshot.show_failed(Trouble::Refused(why), now),
                     Read::Failed(error) => snapshot.show_failed(Trouble::Failed(error), now),

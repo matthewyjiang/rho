@@ -87,6 +87,7 @@ impl ScriptedForge {
                 change: ChangeKey {
                     updated_at: format!("2026-11-22T00:{:02}:00Z", failed.len()),
                     head_oid: "1a2b3c4d5e6f".into(),
+                    repos: Vec::new(),
                     rollup,
                 },
                 opened_at: None,

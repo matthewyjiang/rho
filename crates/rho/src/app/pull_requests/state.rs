@@ -20,6 +20,11 @@ pub(crate) struct WatchState {
     pub(crate) baseline: Baseline,
     /// The head commit last read; checks belong to it.
     pub(crate) head_oid: Option<String>,
+    /// For a pull request that changes several repositories, what the last
+    /// read saw of every head ([`super::model::ChangeKey::seen`]): a push
+    /// to any of them is a new head too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) seen: Option<String>,
     /// Names of the checks failing at the last read.
     pub(crate) failed: Vec<String>,
     /// Whether the gate passed at the last read.
@@ -50,6 +55,7 @@ impl WatchState {
             started_at,
             baseline: Baseline::Pending,
             head_oid: None,
+            seen: None,
             failed: Vec::new(),
             gate_passed: false,
             gate: Vec::new(),

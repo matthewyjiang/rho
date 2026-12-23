@@ -107,6 +107,7 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: HEAD.into(),
+                repos: Vec::new(),
                 rollup,
             },
             opened_at: None,
