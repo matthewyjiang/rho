@@ -6,14 +6,17 @@ use std::future::Future;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 
 use rho_protocol::{
-    methods::{SessionInspect, SessionMcp, SessionProcesses},
-    ProcessOutputParams, SessionInspectParams, SessionMcpParams, SessionProcessesParams,
-    SessionReport,
+    methods::{SessionBackgroundEnded, SessionInspect, SessionMcp, SessionProcesses},
+    ProcessOutputParams, SessionBackgroundEndedParams, SessionInspectParams, SessionMcpParams,
+    SessionProcessesParams, SessionReport,
 };
 use tokio::sync::{mpsc, watch};
 
 use super::{jobs_follow::JobsFollow, on_attachment, report_answer, Change, Control, Target, LOST};
-use crate::{app::daemon_client::Daemon, tui::daemon_events::DaemonView};
+use crate::{
+    app::daemon_client::Daemon,
+    tui::{daemon_background::BackgroundUpdate, daemon_events::DaemonView},
+};
 
 /// A control request that only reads; its answer arrives as a view.
 #[derive(Debug, PartialEq)]
@@ -24,6 +27,8 @@ pub(super) enum Read {
     SessionCalls,
     /// The session's processes, and the output named, if any.
     Processes(Option<ProcessOutputParams>),
+    /// The session's ended background work.
+    BackgroundEnded,
     Inspect(SessionReport),
 }
 
@@ -72,6 +77,19 @@ impl Read {
                         None => Err(LOST.to_owned()),
                     },
                 }
+            }
+            Self::BackgroundEnded => {
+                let answer = on_attachment(&mut target, |link, session| async move {
+                    link.request::<SessionBackgroundEnded>(&SessionBackgroundEndedParams::new(
+                        session,
+                    ))
+                    .await
+                })
+                .await;
+                DaemonView::Background(BackgroundUpdate::Ended(match answer {
+                    Some((_, answer)) => answer.map_err(|error| error.to_string()),
+                    None => Err(LOST.to_owned()),
+                }))
             }
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {

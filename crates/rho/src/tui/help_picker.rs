@@ -24,6 +24,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
     let jump = keybindings.jump_to_bottom.chrome_label();
     let toggle_tools = keybindings.toggle_tool_output.chrome_label();
     let cycle_streaming = keybindings.cycle_streaming_mode.chrome_label();
+    let background = keybindings.open_background.chrome_label();
     let newline = keybindings.insert_newline.chrome_label();
     let queue_prompt = keybindings.queue_prompt.chrome_label();
     let paste_image = keybindings.paste_image.chrome_label();
@@ -148,6 +149,11 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             cycle_streaming,
             "Cycle streaming",
             "Cycle live → paragraph → off → live text display for this TUI, including during a turn; set the saved default in /config → Display → Output streaming. Switching reveals held text. Only assistant and reasoning text display changes, not generation or tools.",
+        ),
+        entry(
+            background,
+            "Background",
+            "List the processes, agents and workflows this session runs in the background, and those that ended. Enter opens one; s stops it. Same as /background.",
         ),
         entry(
             edit_pending,

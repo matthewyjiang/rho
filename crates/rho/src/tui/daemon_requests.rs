@@ -36,15 +36,17 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
-        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
+        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionDelete, SessionHooksReload,
+        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
+        SessionRewindPreview,
     },
-    ClientEnvironment, ClientError, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
-    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams,
-    PromptAuthor, SessionChange, SessionConfigureParams, SessionDeleteParams,
-    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
-    SessionMcpReloadParams, SessionPromptParams, SessionRenameParams, SessionReport,
-    SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse, TreeNodeId,
+    BackgroundItem, ClientEnvironment, ClientError, ConfigNamespace, ConfigSetParams,
+    ConfigSetResponse, ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey,
+    ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
+    SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
+    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
+    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
+    SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -53,6 +55,7 @@ use self::{
     reads::{Read, Reads},
 };
 use super::{
+    daemon_background::BackgroundUpdate,
     daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
     daemon_options::change_failure,
 };
@@ -259,6 +262,8 @@ enum Control {
 enum Change {
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
+    /// Stops a piece of the session's background work.
+    StopBackground(BackgroundItem),
     Rename(String),
     /// Reloads the session's hooks, then reads its hooks report, for
     /// `/hooks`.
@@ -411,6 +416,35 @@ impl DaemonRequests {
                                 None => Err(LOST.to_owned()),
                             };
                             let _ = views.send(DaemonView::McpReloaded(result));
+                        });
+                    }
+                    // A process has a grace to end in, so the stop runs
+                    // beside the other control requests.
+                    Change::StopBackground(item) => {
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        tokio::spawn(async move {
+                            let answer = on_attachment(&mut target, |link, session| {
+                                let work = item.clone();
+                                async move {
+                                    link.request::<SessionBackgroundStop>(
+                                        &SessionBackgroundStopParams { session, work },
+                                    )
+                                    .await
+                                }
+                            })
+                            .await;
+                            let error = match answer {
+                                Some((_, Ok(_))) => return,
+                                Some((_, Err(ClientError::Rpc { error, .. }))) => error.message,
+                                Some((_, Err(error))) => error.to_string(),
+                                None => LOST.to_owned(),
+                            };
+                            let _ =
+                                views.send(DaemonView::Background(BackgroundUpdate::NotStopped {
+                                    item,
+                                    error,
+                                }));
                         });
                     }
                     Change::ReloadHooks => {
@@ -730,6 +764,18 @@ impl DaemonRequests {
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Read(Read::Processes(output)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn request_background_ended(&self) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Read(Read::BackgroundEnded))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn stop_background(&self, item: BackgroundItem) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::StopBackground(item)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

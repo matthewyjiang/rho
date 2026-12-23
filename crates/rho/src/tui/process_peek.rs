@@ -1,4 +1,5 @@
-//! In-place read-only peek view for activity-rail process rows.
+//! In-place read-only view of a background process's output, opened from
+//! its activity-rail row or from `/background`.
 
 use std::time::Instant;
 
@@ -16,6 +17,7 @@ use super::{
     process_panel::{self, ProcessPeekTarget},
     render::{truncate_one_line, wrap_line_hard},
     scrollbar::{HistoryScrollChrome, HistoryScrollbar, ScrollbarMouseInput},
+    text_selection::render_copy_notice,
     theme::Theme,
     App, HistoryScroll, HISTORY_MOUSE_SCROLL_LINES, HISTORY_SCROLLBAR_REVEAL_DURATION,
 };
@@ -24,8 +26,11 @@ use crate::{
     tools::process::{Chunk, HostProcessView, LiveProcessSummary, Snapshot, Stream},
 };
 
-const FOOTER_HINT: &str = "read-only · scroll · q back · ctrl+c back/again quit";
+const FOOTER_HINT: &str = "↑↓ scroll · c copy · Esc back";
 const EVICTED_NOTICE: &str = "earlier output evicted";
+/// Shown when the daemon keeps no output of the process, as for one that ran
+/// before the daemon last started.
+const NO_OUTPUT_KEPT: &str = "output no longer kept";
 const STDERR_TAG: &str = "stderr ";
 
 /// Result of routing one terminal event through the peek view.
@@ -34,6 +39,7 @@ enum PeekInput {
     Stay,
     Leave,
     Quit,
+    Copy,
 }
 
 /// One logical output line before wrap, or the eviction notice.
@@ -41,6 +47,16 @@ enum PeekInput {
 enum PeekBodyLine {
     Evicted,
     Output { stream: Stream, text: String },
+}
+
+/// Whether the daemon may still have output the view does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    Following,
+    /// The process ended and the view holds all its output.
+    Complete,
+    /// The daemon keeps none of its output.
+    Gone,
 }
 
 /// The peeked process runs in the daemon, which is asked for its output
@@ -51,6 +67,7 @@ pub(super) struct ProcessPeekView {
     view: HostProcessView,
     /// Set until a refresh has shown the last answer.
     fresh: bool,
+    reading: Reading,
     scroll: HistoryScrollChrome,
     last_drawn_elapsed_secs: Option<u64>,
     viewport_height: usize,
@@ -84,6 +101,7 @@ impl ProcessPeekView {
             process_id: view.snapshot.process_id.clone(),
             view,
             fresh: false,
+            reading: Reading::Following,
             scroll: HistoryScrollChrome::default(),
             last_drawn_elapsed_secs: None,
             viewport_height: 0,
@@ -98,10 +116,24 @@ impl ProcessPeekView {
         (&self.process_id, self.view.snapshot.next_cursor)
     }
 
+    /// Whether more output may come, so it is read again.
+    pub(super) fn reads_on(&self) -> bool {
+        self.reading == Reading::Following
+    }
+
+    /// Takes the daemon's answer that it knows no such process.
+    pub(super) fn output_gone(&mut self) {
+        self.reading = Reading::Gone;
+        self.fresh = true;
+    }
+
     /// Takes the daemon's answer to a read from [`Self::daemon_cursor`]:
     /// `next` holds the chunks from that cursor on, which follow the ones
     /// held that the daemon still retains.
     pub(super) fn extend(&mut self, mut next: HostProcessView) {
+        if !next.snapshot.state.is_live() && next.snapshot.chunks.is_empty() {
+            self.reading = Reading::Complete;
+        }
         let mut chunks = std::mem::take(&mut self.view.snapshot.chunks);
         chunks.retain(|chunk| chunk.cursor >= next.snapshot.first_cursor);
         chunks.append(&mut next.snapshot.chunks);
@@ -141,6 +173,7 @@ impl ProcessPeekView {
                     PeekInput::Quit
                 }
                 KeyCode::Char('q') | KeyCode::Esc => PeekInput::Leave,
+                KeyCode::Char('c') => PeekInput::Copy,
                 KeyCode::Up => {
                     self.scroll_lines(now, -1);
                     PeekInput::Stay
@@ -192,6 +225,18 @@ impl ProcessPeekView {
         }
     }
 
+    /// The output held, as plain text.
+    fn output_text(&self) -> String {
+        peek_body_model(&self.view.snapshot.chunks, /*truncated*/ false)
+            .into_iter()
+            .filter_map(|line| match line {
+                PeekBodyLine::Output { text, .. } => Some(text),
+                PeekBodyLine::Evicted => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn scroll_lines(&mut self, now: Instant, delta: isize) {
         self.scroll
             .scroll_by(self.content_len, self.viewport_height, delta);
@@ -221,11 +266,17 @@ impl ProcessPeekView {
         let header = peek_header_lines(&self.view, width);
         frame.render_widget(Paragraph::new(header), chunks[0]);
 
-        let body = peek_output_lines(
-            &self.view.snapshot.chunks,
-            self.view.snapshot.truncated,
-            width,
-        );
+        let body = match self.reading {
+            Reading::Gone => vec![Line::styled(
+                truncate_one_line(NO_OUTPUT_KEPT, width),
+                Theme::dim(),
+            )],
+            Reading::Following | Reading::Complete => peek_output_lines(
+                &self.view.snapshot.chunks,
+                self.view.snapshot.truncated,
+                width,
+            ),
+        };
         self.history_area = chunks[1];
         self.viewport_height = chunks[1].height as usize;
         self.content_len = body.len();
@@ -259,29 +310,28 @@ impl App {
         };
         view.draw(frame);
         view.note_drawn();
+        if let Some(notice) = self.history.copy_notice() {
+            render_copy_notice(frame, frame.area(), notice, Instant::now());
+        }
         true
     }
 
     pub(super) fn activate_process_row(&mut self, target: &ProcessPeekTarget) {
-        if let Err(error) = self.enter_peek_view(&target.process_id) {
-            self.notify_status(format!("could not peek process: {error}"));
+        // The row may have left since the press.
+        if let Some(process) = self.process_panel.process(&target.process_id).cloned() {
+            self.open_peek_view(&process);
         }
     }
 
-    pub(super) fn enter_peek_view(&mut self, process_id: &str) -> anyhow::Result<()> {
-        let process = self
-            .process_panel
-            .process(process_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown process_id"))?;
+    /// Shows the output of `process`, as last heard of, over the session.
+    pub(super) fn open_peek_view(&mut self, process: &LiveProcessSummary) {
         // Its output is read with the rail's next refresh: now.
         self.daemon_rail.processes.owe();
-        let view = ProcessPeekView::of_daemon(process);
-        let command = process_panel::command_identity(&view.view.snapshot.command).to_owned();
         self.exclusive = ExclusiveOccupant::Peek {
-            view: Box::new(view),
+            view: Box::new(ProcessPeekView::of_daemon(process)),
         };
+        let command = process_panel::command_identity(&process.command);
         self.notify_status(format!("peeking {command}"));
-        Ok(())
     }
 
     pub(super) fn leave_peek_view(&mut self) {
@@ -301,6 +351,12 @@ impl App {
                 self.leave_peek_view();
                 self.notify_status("left peek view; press ctrl-c again to quit");
                 self.ctrl_c_streak = 1;
+            }
+            PeekInput::Copy => {
+                let text = view.output_text();
+                if !text.is_empty() {
+                    self.copy_text(&text, Instant::now());
+                }
             }
             PeekInput::Stay => {}
         }

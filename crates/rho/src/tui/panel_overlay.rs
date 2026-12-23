@@ -35,6 +35,7 @@ impl PanelOverlay {
             Self::Spend(overlay) => overlay.as_ref(),
             Self::Todo(overlay) => overlay,
             Self::Jobs(overlay) => overlay.as_ref(),
+            Self::Background(overlay) => overlay.as_ref(),
         }
     }
 
@@ -49,6 +50,7 @@ impl PanelOverlay {
             Self::Spend(overlay) => overlay.as_mut(),
             Self::Todo(overlay) => overlay,
             Self::Jobs(overlay) => overlay.as_mut(),
+            Self::Background(overlay) => overlay.as_mut(),
         }
     }
 
@@ -64,6 +66,7 @@ impl PanelOverlay {
             Self::Spend(overlay) => overlay,
             Self::Todo(overlay) => Box::new(overlay),
             Self::Jobs(overlay) => overlay,
+            Self::Background(overlay) => overlay,
         }
     }
 

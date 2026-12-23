@@ -92,6 +92,7 @@ impl App {
                 let handled = self.handle_panel_overlay_key(key, terminal);
                 self.attach_from_jobs_view(AttachPhase::Idle { terminal })
                     .await;
+                self.act_on_background_view();
                 Ok(handled)
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),

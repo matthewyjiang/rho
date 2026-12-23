@@ -24,6 +24,9 @@ pub struct Keybindings {
     pub toggle_tool_output: KeyBinding,
     /// Cycles cosmetic text streaming while idle or during a turn.
     pub cycle_streaming_mode: KeyBinding,
+    /// Opens the session's background work. Any other binding of the same key
+    /// wins, so existing configs keep loading.
+    pub open_background: KeyBinding,
     /// Cycles permission modes until Rho exits, queueing during a turn.
     /// Unbound when omitted and the Alt+M default is already taken by
     /// another binding, so existing configs keep loading.
@@ -71,6 +74,7 @@ impl Default for Keybindings {
             jump_to_bottom: KeyBinding::control_code(KeyCode::End),
             toggle_tool_output: KeyBinding::control('o'),
             cycle_streaming_mode: KeyBinding::alt(KeyCode::Char('s')),
+            open_background: KeyBinding::alt(KeyCode::Char('j')),
             cycle_permission_mode: Some(KeyBinding::alt(KeyCode::Char('m'))),
             insert_newline: KeyBinding::control('j'),
             queue_prompt: KeyBinding::alt(KeyCode::Enter),
@@ -120,6 +124,7 @@ struct PartialKeybindings {
     jump_to_bottom: Option<KeyBinding>,
     toggle_tool_output: Option<KeyBinding>,
     cycle_streaming_mode: Option<KeyBinding>,
+    open_background: Option<KeyBinding>,
     cycle_permission_mode: Option<KeyBinding>,
     insert_newline: Option<KeyBinding>,
     queue_prompt: Option<KeyBinding>,
@@ -170,6 +175,7 @@ impl<'de> Deserialize<'de> for Keybindings {
             cycle_streaming_mode: partial
                 .cycle_streaming_mode
                 .unwrap_or(defaults.cycle_streaming_mode),
+            open_background: partial.open_background.unwrap_or(defaults.open_background),
             cycle_permission_mode: partial
                 .cycle_permission_mode
                 .or(defaults.cycle_permission_mode),

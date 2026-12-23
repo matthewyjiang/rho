@@ -10,7 +10,7 @@ use super::notifications::Notification;
 use super::program_status::{BlockedKind, ProgramStatus};
 use super::questionnaire::Attention;
 use super::{
-    media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReceipt,
+    media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReport,
     HerdrState, PanelOverlay, UserWait,
 };
 
@@ -61,8 +61,7 @@ impl App {
     pub(super) fn run<'a>(
         mut self,
         terminal: &'a mut DefaultTerminal,
-    ) -> impl std::future::Future<Output = (anyhow::Result<Option<ExitReceipt>>, Vec<u8>)> + 'a
-    {
+    ) -> impl std::future::Future<Output = (anyhow::Result<ExitReport>, Vec<u8>)> + 'a {
         // Keep the event-loop future and its construction temporary off the
         // enclosing startup poll frames, which must fit Windows' main stack.
         Box::pin(async move {
@@ -79,10 +78,7 @@ impl App {
         })
     }
 
-    async fn run_inner(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<Option<ExitReceipt>> {
+    async fn run_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<ExitReport> {
         self.show_taken_daemon_views(terminal).await?;
         // After the replay the attach already delivered, so the note follows
         // a resumed conversation rather than opening it.
@@ -241,7 +237,7 @@ impl App {
         self.prompt_history.flush();
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_receipt())
+        Ok(self.exit_report())
     }
 
     fn poll_background<'a>(
@@ -632,7 +628,7 @@ impl App {
             self.loading_active().then_some((phase, retry)),
             BackgroundCounts {
                 agents: self.agent_rail.counts(),
-                job_count: self.process_panel.live_count(),
+                process_count: self.process_panel.live_count(),
                 workflow_count: self.workflow_panel.live_count(),
             },
             self.agent_rail.is_active()
@@ -668,6 +664,7 @@ impl App {
         // The daemon's jobs and processes feed the rails as they arrive
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
+        self.refresh_background_view();
         self.refresh_pull_requests();
         self.tell_session_calls();
         changed |= self.apply_finished_ui_tasks();
@@ -698,17 +695,5 @@ impl App {
         self.usage.model_performance.clear();
         self.usage.cache_stats.reset();
         self.usage.daemon_cache_warm = None;
-    }
-
-    fn exit_receipt(&self) -> Option<ExitReceipt> {
-        self.current_session_id().map(|session_id| {
-            ExitReceipt::capture(
-                session_id,
-                self.session_title(),
-                self.usage.cumulative_usage.as_ref(),
-                self.model_metadata.as_ref(),
-                self.usage.extra_cost_usd_micros(),
-            )
-        })
     }
 }
