@@ -2,7 +2,10 @@
 //! through a forge adapter: a script that prints what the scenario put in
 //! its files.
 
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{ensure, Context, Result};
 
@@ -23,8 +26,8 @@ const TOUCH: &str = "!!true gh pr";
 
 // Covers: the number comes through `[forges]`; its color follows checks and
 // conflicts, and a merged one says so; a new session shows it before its
-// first prompt; and a branch without one shows the pull request the agent
-// links, from the daemon's event.
+// first prompt; a branch without one shows the pull request the agent
+// links, from the daemon's event, until it gets one of its own.
 // Owner: interactive TUI (PTY)
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "pull_request_status",
@@ -69,6 +72,8 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
                 number_after(screen, "(other)").is_some_and(|(text, _)| text == "#15")
             })
         }),
+        Step::Phase("the_branch_gets_its_own"),
+        Step::Custom(open_one_for_the_branch),
         Step::ExitCommand,
     ],
     /*smoke*/ false,
@@ -76,11 +81,8 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 .with_setup(setup);
 
 fn follow_the_branch(harness: &mut PtyHarness) -> Result<()> {
-    let forge = harness
-        .working_directory()
-        .and_then(Path::parent)
-        .context("the workspace has a parent")?
-        .join(FORGE);
+    let forge = forge_of(harness)?;
+
     // Its checks run, so nothing is decided.
     harness.wait_for_screen("the branch's number", STREAM, |screen| {
         number_after(screen, "(fix)").is_some_and(|(text, _)| text == "#12")
@@ -101,6 +103,28 @@ fn follow_the_branch(harness: &mut PtyHarness) -> Result<()> {
     write_pull_request(&forge, "merged", "passing", "undetermined")?;
     harness.submit_text(TOUCH)?;
     harness.wait_for_text("#12 merged", STREAM)
+}
+
+/// A pull request opened for the branch takes the linked one's place at once.
+fn open_one_for_the_branch(harness: &mut PtyHarness) -> Result<()> {
+    let forge = forge_of(harness)?;
+    std::fs::write(
+        forge.join("20.json"),
+        pull_request(20, "open", "pending", "clean"),
+    )?;
+    harness.submit_text(TOUCH)?;
+    harness.wait_for_screen("the branch's own pull request", STREAM, |screen| {
+        number_after(screen, "(other)").is_some_and(|(text, _)| text == "#20")
+    })
+}
+
+/// The adapter's folder, beside the workspace.
+fn forge_of(harness: &PtyHarness) -> Result<PathBuf> {
+    let home = harness
+        .working_directory()
+        .and_then(Path::parent)
+        .context("the workspace has a parent")?;
+    Ok(home.join(FORGE))
 }
 
 /// The pull request number painted after `branch` on the status line, and
@@ -136,8 +160,9 @@ fn setup(home: &IsolatedHome) -> Result<()> {
 case "$1 $request" in
 describe*) echo '{{"protocol":1,"name":"Fixture","verbs":["detail"]}}' ;;
 branch*'"fix"'*) cat '{dir}/12.json' ;;
-branch*) echo null ;;
+branch*) cat '{dir}/20.json' 2>/dev/null || echo null ;;
 *'"number":15'*) cat '{dir}/15.json' ;;
+*'"number":20'*) cat '{dir}/20.json' ;;
 *) cat '{dir}/12.json' ;;
 esac
 "#

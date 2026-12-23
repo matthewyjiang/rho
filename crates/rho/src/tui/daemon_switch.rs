@@ -101,8 +101,10 @@ impl App {
 
     /// Points what this TUI resolves against its workspace at `workspace`,
     /// the followed session's, keeping `info.runtime.cwd` equal to
-    /// `DaemonSession::workspace`: the files and skills it looks up.
+    /// `DaemonSession::workspace`: the files and skills it looks up, and
+    /// the status line's directory and branch.
     fn move_to_workspace(&mut self, workspace: PathBuf) {
+        self.statusline.move_to(workspace.clone());
         self.info.runtime.cwd = workspace;
         self.palette_caches = PaletteCaches::default();
     }

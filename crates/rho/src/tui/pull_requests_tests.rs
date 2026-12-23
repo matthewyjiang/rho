@@ -7,14 +7,14 @@ use crossterm::event::Event;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestDetail, PullRequestId,
-    PullRequestLinkOrigin, PullRequestMergeable, PullRequestReview, PullRequestRollup,
-    PullRequestState, PullRequestSummary, PullRequestTarget, PullRequestTrouble,
+    PullRequestLinkOrigin, PullRequestMergeable, PullRequestRead, PullRequestReview,
+    PullRequestRollup, PullRequestState, PullRequestSummary, PullRequestTrouble,
     SessionPullRequests,
 };
 
 use super::{
-    command_may_change_pr, tone, Answer, Ask, Asked, Interest, Mark, PullRequests, Subject,
-    LIST_EVERY, LOOKING_EVERY, SHOW_EVERY,
+    command_may_change_pr, tone, Answer, Ask, Asked, Interest, Mark, Outcome, PullRequests,
+    Subject, LIST_EVERY, LOOKING_EVERY, SHOW_EVERY,
 };
 use crate::tui::statusline::{CwdExtra, CwdExtraTone};
 
@@ -40,6 +40,12 @@ fn summary(number: u32, state: PullRequestState, rollup: PullRequestRollup) -> P
 
 fn looked_up(lookup: BranchLookup) -> Option<BranchPullRequest> {
     Some(BranchPullRequest::new(Some("fix".into()), lookup, None))
+}
+
+fn looking(trouble: PullRequestTrouble) -> Option<BranchPullRequest> {
+    let mut branch = looked_up(BranchLookup::Looking);
+    branch.as_mut().unwrap().trouble = Some(trouble);
+    branch
 }
 
 fn found(number: u32) -> Option<BranchPullRequest> {
@@ -144,6 +150,35 @@ fn marks_the_branch_then_the_newest_link() {
             Some("fix"),
             Mark::Keep,
         ),
+        (
+            looking(PullRequestTrouble::NotInstalled),
+            links(),
+            Some("fix"),
+            shows(15),
+        ),
+        (
+            looking(PullRequestTrouble::NotInstalled),
+            Vec::new(),
+            Some("fix"),
+            Mark::Keep,
+        ),
+        (
+            looking(PullRequestTrouble::Paused {
+                host: "git.example.com".into(),
+                remaining: 50,
+                floor: 50,
+                resets_at: 0,
+            }),
+            links(),
+            Some("fix"),
+            Mark::Keep,
+        ),
+        (
+            Some(BranchPullRequest::new(None, BranchLookup::NotGit, None)),
+            links(),
+            Some("fix"),
+            Mark::Keep,
+        ),
         (None, links(), Some("fix"), Mark::Keep),
         (found(12), links(), Some("other"), Mark::Keep),
         (
@@ -168,38 +203,22 @@ fn marks_the_branch_then_the_newest_link() {
 }
 
 // Covers: only a terminal that said it has the focus gets the frequent
-// read, of the pull request shown, and each ask comes round at its own pace.
+// read, and each ask comes round at its own pace.
 // Owner: pull request ask policy
 #[test]
 fn asks_closely_only_with_the_focus() {
-    let subject = || Subject::Folder(PathBuf::from("/work"));
-    let shown = |target| Ask {
-        subject: subject(),
-        interest: Interest::Shown(target),
+    let ask = |interest| Ask {
+        subject: Subject::Folder(PathBuf::from("/work")),
+        interest,
     };
-    let listed = Ask {
-        subject: subject(),
-        interest: Interest::Listed,
-    };
+    let (listed, shown) = (ask(Interest::Listed), ask(Interest::Shown));
     let mut pull_requests = PullRequests::default();
-    assert_eq!(pull_requests.ask(subject(), Some("fix")), listed);
-
+    let asks = |pull_requests: &PullRequests| pull_requests.ask(listed.subject.clone());
+    assert_eq!(asks(&pull_requests), listed);
     pull_requests.observe_focus(&Event::FocusGained);
-    let branch = shown(PullRequestTarget::Branch);
-    assert_eq!(pull_requests.ask(subject(), Some("fix")), branch);
-    pull_requests.replaced(SessionPullRequests::new(
-        looked_up(BranchLookup::None),
-        vec![link(15, 20)],
-    ));
-    assert_eq!(
-        pull_requests.ask(subject(), Some("fix")),
-        shown(PullRequestTarget::Linked {
-            pull_request: url(15)
-        })
-    );
-
+    assert_eq!(asks(&pull_requests), shown);
     pull_requests.observe_focus(&Event::FocusLost);
-    assert_eq!(pull_requests.ask(subject(), Some("fix")), listed);
+    assert_eq!(asks(&pull_requests), listed);
 
     let now = Instant::now();
     let after = |pull_requests: &mut PullRequests, ask: &Ask| {
@@ -207,31 +226,36 @@ fn asks_closely_only_with_the_focus() {
         pull_requests.due_in(ask, now)
     };
     assert_eq!(after(&mut pull_requests, &listed), LIST_EVERY);
-    assert_eq!(pull_requests.due_in(&branch, now), Duration::ZERO);
-    assert_eq!(after(&mut pull_requests, &branch), SHOW_EVERY);
+    assert_eq!(pull_requests.due_in(&shown, now), Duration::ZERO);
+    assert_eq!(after(&mut pull_requests, &shown), SHOW_EVERY);
     pull_requests.set.branch = looked_up(BranchLookup::Looking);
     assert_eq!(after(&mut pull_requests, &listed), LOOKING_EVERY);
     // Paused or failing reads are not asked for faster.
-    pull_requests.set.branch.as_mut().unwrap().trouble = Some(PullRequestTrouble::NotInstalled);
+    pull_requests.set.branch = looking(PullRequestTrouble::NotInstalled);
     assert_eq!(after(&mut pull_requests, &listed), LIST_EVERY);
 }
 
-// Covers: an answer asked for before an event does not undo it.
+// Covers: an answer asked for before an event does not undo it, and the
+// detail the event outdated is asked for again.
 // Owner: pull request state
 #[test]
 fn an_event_outlives_an_earlier_ask() {
     let event = SessionPullRequests::new(found(12), Vec::new());
     let mut pull_requests = PullRequests::default();
+    pull_requests.observe_focus(&Event::FocusGained);
     let stale = Asked {
         events: pull_requests.events,
-        answer: Some(Answer {
+        outcome: Outcome::Answered(Answer {
             set: SessionPullRequests::default(),
             detail: None,
         }),
     };
     pull_requests.replaced(event.clone());
-    pull_requests.answered(stale);
-    assert_eq!(pull_requests.set, event);
+    pull_requests.ended(stale, Some("fix"));
+    assert_eq!(
+        (pull_requests.set, pull_requests.owed),
+        (event, Some(PullRequestRead::Cached))
+    );
 }
 
 #[test]

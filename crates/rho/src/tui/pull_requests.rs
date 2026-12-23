@@ -17,16 +17,17 @@
 
 use std::{
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
 use crossterm::event::Event;
 use rho_protocol::{
     methods::{SessionPullRequestList, SessionPullRequestShow},
-    BranchLookup, LinkedPullRequest, PullRequestDetail, PullRequestMergeable, PullRequestRead,
-    PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary, PullRequestTarget,
-    SessionId, SessionPullRequestListParams, SessionPullRequestShowParams, SessionPullRequests,
+    BranchLookup, ClientError, ErrorCode, LinkedPullRequest, PullRequestDetail,
+    PullRequestMergeable, PullRequestRead, PullRequestReview, PullRequestRollup, PullRequestState,
+    PullRequestSummary, PullRequestTarget, PullRequestTrouble, SessionId,
+    SessionPullRequestListParams, SessionPullRequestShowParams, SessionPullRequests,
 };
 
 use super::{
@@ -34,7 +35,10 @@ use super::{
     statusline::{CwdExtra, CwdExtraTone},
     App,
 };
-use crate::{app::daemon_client::Daemon, session::catalog};
+use crate::{
+    app::daemon_client::{Daemon, Link},
+    session::catalog,
+};
 
 /// How often a pull request is shown again: the protocol's cadence, half
 /// the 60 seconds its lease lasts.
@@ -63,10 +67,12 @@ enum Subject {
 }
 
 /// How closely the daemon should read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Interest {
     Listed,
-    Shown(PullRequestTarget),
+    /// The branch's pull request, and the linked one that stands in for it
+    /// when it has none.
+    Shown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,14 +88,23 @@ struct Answer {
     detail: Option<Box<PullRequestDetail>>,
 }
 
+/// How an ask ended.
+#[derive(Debug)]
+enum Outcome {
+    Answered(Answer),
+    /// The daemon on this connection is from before pull requests, so
+    /// nothing more is asked on it.
+    Unserved(Weak<Link>),
+    /// It could not answer now, or there was nothing to ask about.
+    Unanswered,
+}
+
 /// A finished ask.
 #[derive(Debug)]
 pub(super) struct Asked {
     /// [`PullRequests::events`] when it was sent.
     events: u64,
-    /// `None` when the daemon did not answer, as one from before pull
-    /// requests, or had nothing to ask about.
-    answer: Option<Answer>,
+    outcome: Outcome,
 }
 
 /// The session's pull requests, and what the TUI last asked of them.
@@ -99,7 +114,7 @@ pub(super) struct PullRequests {
     /// the whole set.
     set: SessionPullRequests,
     /// The last detail read of the one shown. It counts only while it is
-    /// of the same summary ([`tone`]).
+    /// of the pull request as it is now ([`is_current`]).
     detail: Option<Box<PullRequestDetail>>,
     /// Whether the terminal said it has the focus. One that never reports
     /// focus stays without it, so the daemon never reads a forge often for
@@ -111,6 +126,8 @@ pub(super) struct PullRequests {
     owed: Option<PullRequestRead>,
     /// How many events replaced the set, to tell an answer sent before one.
     events: u64,
+    /// The last connection whose daemon serves no pull requests.
+    unserved: Weak<Link>,
 }
 
 /// What the status line shows.
@@ -138,21 +155,39 @@ fn choose<'a>(set: &'a SessionPullRequests, branch: Option<&str>) -> Chosen<'a> 
     let Some(looked_up) = &set.branch else {
         return Chosen::Unknown;
     };
-    if looked_up.lookup == BranchLookup::Looking
-        || (looked_up.branch.is_some() && looked_up.branch.as_deref() != branch)
-    {
+    // A checkout `git` did not answer for in time reads as no repository.
+    let unread = looked_up.lookup == BranchLookup::NotGit && branch.is_some();
+    let elsewhere = looked_up.branch.is_some() && looked_up.branch.as_deref() != branch;
+    if unread || elsewhere {
         return Chosen::Unknown;
+    }
+    let newest = set.linked.iter().max_by_key(|link| link.linked_at);
+    if looked_up.lookup == BranchLookup::Looking {
+        // A lookup that fails may never end: a linked one still shows. One
+        // that waits for the budget does end.
+        return match (&looked_up.trouble, newest) {
+            (None | Some(PullRequestTrouble::Paused { .. }), _) | (_, None) => Chosen::Unknown,
+            (Some(_), Some(link)) => Chosen::Linked(link),
+        };
     }
     if let Some(pr) = set.branch_pull_request() {
         return Chosen::Branch(pr);
     }
-    set.linked
-        .iter()
-        .max_by_key(|link| link.linked_at)
-        .map_or(Chosen::Neither, Chosen::Linked)
+    newest.map_or(Chosen::Neither, Chosen::Linked)
 }
 
-/// How `pr` stands. Only a `detail` of this very summary says whether it
+/// Whether `detail` is of `pr` as it is now, by what the daemon reads a new
+/// detail for. A title alone moves none of it.
+fn is_current(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
+    let read = &detail.summary;
+    read.id == pr.id
+        && read.state == pr.state
+        && read.rollup == pr.rollup
+        && read.head_oid == pr.head_oid
+        && read.updated_at == pr.updated_at
+}
+
+/// How `pr` stands. Only a `detail` of it as it is now says whether it
 /// conflicts or a reviewer objects; without one, an open pull request with
 /// passing checks may not be ready, so it is not said to be.
 fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtraTone {
@@ -163,7 +198,7 @@ fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtra
         // `Unknown`, or a state a newer daemon sends.
         _ => return CwdExtraTone::Dim,
     }
-    let detail = detail.filter(|detail| detail.summary == *pr);
+    let detail = detail.filter(|detail| is_current(detail, pr));
     let objected = detail.is_some_and(|detail| {
         detail.review == PullRequestReview::ChangesRequested
             || detail.mergeable == PullRequestMergeable::Conflicting
@@ -212,16 +247,12 @@ impl PullRequests {
         }
     }
 
-    /// What to ask about `subject`, with `branch` checked out.
-    fn ask(&self, subject: Subject, branch: Option<&str>) -> Ask {
-        let interest = if !self.focused {
-            Interest::Listed
-        } else if let Chosen::Linked(link) = choose(&self.set, branch) {
-            Interest::Shown(PullRequestTarget::Linked {
-                pull_request: link.url.clone(),
-            })
+    /// What to ask about `subject`.
+    fn ask(&self, subject: Subject) -> Ask {
+        let interest = if self.focused {
+            Interest::Shown
         } else {
-            Interest::Shown(PullRequestTarget::Branch)
+            Interest::Listed
         };
         Ask { subject, interest }
     }
@@ -241,7 +272,7 @@ impl PullRequests {
         let every = match (&ask.subject, &ask.interest) {
             (Subject::Folder(_), _) if looking => LOOKING_EVERY,
             (_, Interest::Listed) => LIST_EVERY,
-            (_, Interest::Shown(_)) => SHOW_EVERY,
+            (_, Interest::Shown) => SHOW_EVERY,
         };
         (*at + every).saturating_duration_since(now)
     }
@@ -252,17 +283,33 @@ impl PullRequests {
         self.set = set;
     }
 
-    /// Takes an answer. An event that came since it was asked for is at
-    /// least as new, so its set stands.
-    fn answered(&mut self, asked: Asked) {
-        let Some(answer) = asked.answer else {
-            return;
+    /// Takes how an ask ended. An event that came since it was sent is at
+    /// least as new, so its set stands; the detail may then be of the one
+    /// before, so another is owed.
+    fn ended(&mut self, asked: Asked, branch: Option<&str>) {
+        let answer = match asked.outcome {
+            Outcome::Answered(answer) => answer,
+            Outcome::Unserved(link) => {
+                self.unserved = link;
+                return;
+            }
+            Outcome::Unanswered => return,
         };
-        if asked.events == self.events {
-            self.set = answer.set;
-        }
         if answer.detail.is_some() {
             self.detail = answer.detail;
+        }
+        if asked.events == self.events {
+            self.set = answer.set;
+        } else {
+            self.owe_detail(branch);
+        }
+    }
+
+    /// Owes a show when the terminal has the focus and the one shown moved
+    /// on from the detail held.
+    fn owe_detail(&mut self, branch: Option<&str>) {
+        if self.focused && self.owed.is_none() && self.wants_detail(branch) {
+            self.owed = Some(PullRequestRead::Cached);
         }
     }
 
@@ -291,52 +338,95 @@ impl PullRequests {
         };
         self.detail
             .as_ref()
-            .is_none_or(|detail| detail.summary != *pr)
+            .is_none_or(|detail| !is_current(detail, pr))
     }
 }
 
-/// Sends `ask`, reading as `read` says; `None` when the daemon did not
-/// answer. Never connects.
-async fn send(daemon: Arc<Daemon>, ask: Ask, read: PullRequestRead) -> Option<Answer> {
-    let link = daemon.current().await?;
+/// Sends `ask`, reading as `read` says, with `branch` checked out. Never
+/// connects, and asks nothing on the connection `unserved`.
+async fn send(
+    daemon: Arc<Daemon>,
+    ask: Ask,
+    read: PullRequestRead,
+    branch: Option<String>,
+    unserved: Weak<Link>,
+) -> Outcome {
+    let Some(link) = daemon.current().await else {
+        return Outcome::Unanswered;
+    };
+    if unserved.ptr_eq(&Arc::downgrade(&link)) {
+        return Outcome::Unanswered;
+    }
+    match request(&link, ask, read, branch.as_deref()).await {
+        Ok(Some(answer)) => Outcome::Answered(answer),
+        Ok(None) => Outcome::Unanswered,
+        Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
+            Outcome::Unserved(Arc::downgrade(&link))
+        }
+        Err(_) => Outcome::Unanswered,
+    }
+}
+
+/// [`send`] on `link`; `None` when there is no session to ask about.
+async fn request(
+    link: &Link,
+    ask: Ask,
+    read: PullRequestRead,
+    branch: Option<&str>,
+) -> Result<Option<Answer>, ClientError> {
     let (session, followed) = match ask.subject {
         Subject::Session(session) => (session, true),
         Subject::Folder(folder) => {
-            let newest = tokio::task::spawn_blocking(move || catalog::newest(&folder));
-            (SessionId::new(newest.await.ok()?.ok()??), false)
+            let newest = tokio::task::spawn_blocking(move || catalog::newest(&folder)).await;
+            let Ok(Ok(Some(newest))) = newest else {
+                return Ok(None);
+            };
+            (SessionId::new(newest), false)
         }
     };
-    // Showing a linked one leases only it: the list keeps the branch looked
-    // up too, for when it gets a pull request of its own.
-    let listed = match &ask.interest {
-        Interest::Shown(PullRequestTarget::Branch) => None,
-        Interest::Listed | Interest::Shown(_) => {
+    let mut answer = match ask.interest {
+        Interest::Listed => {
             let params = SessionPullRequestListParams::new(vec![session.clone()]);
-            let answer = link.request::<SessionPullRequestList>(&params).await.ok()?;
-            answer.sessions.into_iter().next().map(|listed| Answer {
+            let answer = link.request::<SessionPullRequestList>(&params).await?;
+            let Some(listed) = answer.sessions.into_iter().next() else {
+                return Ok(None);
+            };
+            Answer {
                 set: listed.pull_requests,
                 detail: None,
-            })
+            }
         }
+        Interest::Shown => show(link, &session, PullRequestTarget::Branch, read).await?,
     };
-    let shown = match ask.interest {
-        Interest::Listed => None,
-        Interest::Shown(target) => {
-            let mut params = SessionPullRequestShowParams::new(session, target);
-            params.read = read;
-            let answer = link.request::<SessionPullRequestShow>(&params).await.ok();
-            answer.map(|answer| Answer {
-                set: answer.pull_requests,
-                detail: answer.detail,
-            })
-        }
-    };
-    let mut answer = shown.or(listed)?;
     if !followed {
         // Another session's links are not the new one's.
         answer.set.linked.clear();
     }
-    Some(answer)
+    if let (Interest::Shown, Chosen::Linked(linked)) = (ask.interest, choose(&answer.set, branch)) {
+        let target = PullRequestTarget::Linked {
+            pull_request: linked.url.clone(),
+        };
+        // Unlinked meanwhile, or not readable: the branch's answer stands.
+        if let Ok(shown) = show(link, &session, target, read).await {
+            answer = shown;
+        }
+    }
+    Ok(Some(answer))
+}
+
+async fn show(
+    link: &Link,
+    session: &SessionId,
+    target: PullRequestTarget,
+    read: PullRequestRead,
+) -> Result<Answer, ClientError> {
+    let mut params = SessionPullRequestShowParams::new(session.clone(), target);
+    params.read = read;
+    let answer = link.request::<SessionPullRequestShow>(&params).await?;
+    Ok(Answer {
+        set: answer.pull_requests,
+        detail: answer.detail,
+    })
 }
 
 /// True when a finished shell command likely created, closed, or retargeted
@@ -390,7 +480,7 @@ impl App {
             Some(id) => Subject::Session(SessionId::new(id)),
             None => Subject::Folder(session.workspace().to_path_buf()),
         };
-        Some(self.pull_requests.ask(subject, self.statusline.branch()))
+        Some(self.pull_requests.ask(subject))
     }
 
     fn asking_pull_requests(&self) -> bool {
@@ -423,12 +513,14 @@ impl App {
         self.pull_requests.asked = Some((ask.clone(), now));
         let events = self.pull_requests.events;
         let daemon = self.info.session.daemon.daemon();
+        let branch = self.statusline.branch().map(str::to_owned);
+        let unserved = self.pull_requests.unserved.clone();
         self.tasks.spawn(
             TaskId::PullRequests,
             async move {
                 Asked {
                     events,
-                    answer: send(daemon, ask, read).await,
+                    outcome: send(daemon, ask, read, branch, unserved).await,
                 }
             },
             |result| UiOutput::PullRequests(result).into(),
@@ -449,11 +541,10 @@ impl App {
         }
     }
 
-    /// The TUI follows another session, in `info.runtime.cwd`: the branch
-    /// and pull requests shown are that session's.
+    /// The TUI follows another session, whose pull requests are its own.
     pub(super) fn reset_pull_requests(&mut self) {
-        self.statusline.move_to(self.info.runtime.cwd.clone());
         self.tasks.abort(|id| *id == TaskId::PullRequests);
+        self.statusline.update_cwd_extra(None);
         self.pull_requests = PullRequests {
             focused: self.pull_requests.focused,
             ..PullRequests::default()
@@ -476,12 +567,8 @@ impl App {
     pub(super) fn show_daemon_pull_requests(&mut self, set: SessionPullRequests) {
         self.pull_requests.replaced(set);
         self.mark_pull_request();
-        if self.pull_requests.focused
-            && self.pull_requests.owed.is_none()
-            && !self.asking_pull_requests()
-            && self.pull_requests.wants_detail(self.statusline.branch())
-        {
-            self.pull_requests.owed = Some(PullRequestRead::Cached);
+        if !self.asking_pull_requests() {
+            self.pull_requests.owe_detail(self.statusline.branch());
         }
     }
 
@@ -491,7 +578,7 @@ impl App {
         result: Result<Asked, tokio::task::JoinError>,
     ) -> bool {
         if let Ok(asked) = result {
-            self.pull_requests.answered(asked);
+            self.pull_requests.ended(asked, self.statusline.branch());
             self.mark_pull_request();
         }
         true

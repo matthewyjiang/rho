@@ -255,7 +255,7 @@ Next to the path and branch, the status line shows the number of the branch's pu
 | Accent, with `merged` | Merged |
 | Plain, with `closed` | Closed without merging |
 
-While the terminal has the focus, the daemon reads the pull request every 30 seconds. Without it, and in a terminal that doesn't report focus, it reads every 5 minutes and doesn't look for conflicts and reviews, so a pull request that changed since turns dim or red but not green. Before the first message of a folder's first session, no number shows.
+While the terminal has the focus, the daemon reads the pull request every 30 seconds. Without it, and in a terminal that doesn't report focus, it reads every 5 minutes and doesn't look for conflicts and reviews, so a pull request that changed since turns dim or red but not green. Before the first message of a folder's first session, no number shows. A pull request opened from a fork shows only once it is linked to the session.
 
 While Rho keeps an idle session's prompt cache warm for a long process, the status line shows `warming cache · n/max`: the pings sent so far, of the most it sends before it lets the cache expire. A terminal too narrow for every field drops this one first.
 
