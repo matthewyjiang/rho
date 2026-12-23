@@ -21,6 +21,8 @@ struct Gated {
     got: Mutex<Vec<String>>,
     dispatching: Notify,
     gate: Semaphore,
+    /// Held by an agent's call that holds the tabs.
+    tabs: tokio::sync::Mutex<()>,
 }
 
 impl Gated {
@@ -29,6 +31,7 @@ impl Gated {
             got: Mutex::default(),
             dispatching: Notify::new(),
             gate: Semaphore::new(0),
+            tabs: tokio::sync::Mutex::default(),
         }
     }
 }
@@ -41,11 +44,11 @@ async fn soon<F: std::future::Future>(future: F) -> Result<F::Output, tokio::tim
 impl PersonTabs for Gated {
     fn input(
         &self,
-        _: String,
+        tab: String,
         input: BrowserInput,
     ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move {
-            self.got.lock().unwrap().push(name(&input));
+            self.got.lock().unwrap().push(name(&tab, &input));
             self.dispatching.notify_one();
             self.gate.acquire().await.unwrap().forget();
             Ok(Some(BrowserCursor::Pointer))
@@ -71,7 +74,7 @@ impl PersonTabs for Gated {
     }
 
     fn fit(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
+        Box::pin(async { drop(self.tabs.lock().await) })
     }
 
     fn follow(&self) -> BoxFuture<'_, ()> {
@@ -79,11 +82,11 @@ impl PersonTabs for Gated {
     }
 }
 
-fn name(input: &BrowserInput) -> String {
+fn name(tab: &str, input: &BrowserInput) -> String {
     match input {
         BrowserInput::Mouse { action, x, .. } => format!("{action:?} {x}"),
         BrowserInput::Key { action, key, .. } => format!("{action:?} {key}"),
-        BrowserInput::Wheel { x, dx, dy, .. } => format!("Wheel {x} by {dx},{dy}"),
+        BrowserInput::Wheel { x, dx, dy, .. } => format!("{tab} wheel {x} by {dx},{dy}"),
         _ => "other".to_owned(),
     }
 }
@@ -244,12 +247,12 @@ async fn wheel_events_of_one_scroll_add_up() {
                 to("tab-1", wheel(4.0, 0.5, 2.5)),
                 to("tab-1", moved(3.0)),
             ],
-            vec!["Wheel 1 by 0.5,3.75", "Moved 3"],
+            vec!["tab-1 wheel 1 by 0.5,3.75", "Moved 3"],
         ),
         (
             "a move before the scroll",
             vec![to("tab-1", moved(1.0)), to("tab-1", wheel(1.0, 0.0, 2.0))],
-            vec!["Moved 1", "Wheel 1 by 0,2"],
+            vec!["Moved 1", "tab-1 wheel 1 by 0,2"],
         ),
         (
             "a press",
@@ -257,7 +260,7 @@ async fn wheel_events_of_one_scroll_add_up() {
                 to("tab-1", wheel(0.0, 0.0, 2.0)),
                 to("tab-1", mouse(BrowserMouseAction::Pressed, 0.0)),
             ],
-            vec!["Wheel 0 by 0,2", "Pressed 0"],
+            vec!["tab-1 wheel 0 by 0,2", "Pressed 0"],
         ),
         (
             "a reversal",
@@ -265,7 +268,7 @@ async fn wheel_events_of_one_scroll_add_up() {
                 to("tab-1", wheel(0.0, 0.0, 2.0)),
                 to("tab-1", wheel(0.0, 0.0, -2.0)),
             ],
-            vec!["Wheel 0 by 0,2", "Wheel 0 by 0,-2"],
+            vec!["tab-1 wheel 0 by 0,2", "tab-1 wheel 0 by 0,-2"],
         ),
         (
             "a sideways reversal",
@@ -273,7 +276,7 @@ async fn wheel_events_of_one_scroll_add_up() {
                 to("tab-1", wheel(0.0, 1.0, 2.0)),
                 to("tab-1", wheel(0.0, -1.0, 2.0)),
             ],
-            vec!["Wheel 0 by 1,2", "Wheel 0 by -1,2"],
+            vec!["tab-1 wheel 0 by 1,2", "tab-1 wheel 0 by -1,2"],
         ),
         (
             "another place",
@@ -281,12 +284,12 @@ async fn wheel_events_of_one_scroll_add_up() {
                 to("tab-1", wheel(0.0, 0.0, 2.0)),
                 to("tab-1", wheel(10.0, 0.0, 2.0)),
             ],
-            vec!["Wheel 0 by 0,2", "Wheel 10 by 0,2"],
+            vec!["tab-1 wheel 0 by 0,2", "tab-1 wheel 10 by 0,2"],
         ),
         (
             "another modifier",
             vec![to("tab-1", wheel(0.0, 0.0, 2.0)), to("tab-1", zoom)],
-            vec!["Wheel 0 by 0,2", "Wheel 0 by 0,1"],
+            vec!["tab-1 wheel 0 by 0,2", "tab-1 wheel 0 by 0,1"],
         ),
         (
             "another tab",
@@ -294,7 +297,7 @@ async fn wheel_events_of_one_scroll_add_up() {
                 to("tab-1", wheel(0.0, 0.0, 2.0)),
                 to("tab-2", wheel(0.0, 0.0, 3.0)),
             ],
-            vec!["Wheel 0 by 0,2", "Wheel 0 by 0,3"],
+            vec!["tab-1 wheel 0 by 0,2", "tab-2 wheel 0 by 0,3"],
         ),
     ];
     for (case, inputs, then) in cases {
@@ -315,7 +318,7 @@ async fn wheel_events_of_one_scroll_add_up() {
             .unwrap();
         drained(&session).await;
 
-        let mut expected = vec!["Wheel 0 by 0,1"];
+        let mut expected = vec!["tab-1 wheel 0 by 0,1"];
         expected.extend(then);
         assert_eq!(*gated.got.lock().unwrap(), expected, "{case}");
     }
@@ -340,8 +343,8 @@ enum Next {
 #[tokio::test]
 async fn a_waiting_wheel_event_never_outlasts_what_it_was_for() {
     for (next, then) in [
-        (Next::Navigate, vec!["Wheel 0 by 0,2", "navigate"]),
-        (Next::SwitchTab, vec!["Wheel 0 by 0,2", "tab"]),
+        (Next::Navigate, vec!["tab-1 wheel 0 by 0,2", "navigate"]),
+        (Next::SwitchTab, vec!["tab-1 wheel 0 by 0,2", "tab"]),
         (Next::Close, vec!["close"]),
         (Next::HandBack, vec![]),
         (Next::TakenOver, vec![]),
@@ -379,10 +382,36 @@ async fn a_waiting_wheel_event_never_outlasts_what_it_was_for() {
             .expect("the action is done");
         drained(&session).await;
 
-        let mut expected = vec!["Wheel 0 by 0,1"];
+        let mut expected = vec!["tab-1 wheel 0 by 0,1"];
         expected.extend(then);
         assert_eq!(*gated.got.lock().unwrap(), expected, "{next:?}");
     }
+}
+
+// Covers: a wheel event the person sent while a call of the agent's still
+// held the tabs is dropped if they hand the browser back before that call
+// ends. Otherwise the page scrolls under the agent once its call is done.
+// Owner: daemon browser service (person input)
+#[tokio::test]
+async fn a_wheel_event_behind_the_agents_call_goes_with_the_persons_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let gated = Arc::new(Gated::closed());
+    let tabs: Arc<dyn PersonTabs> = gated.clone();
+    let session = driven(&home, &tabs);
+    gated.gate.add_permits(10);
+
+    let call = gated.tabs.lock().await;
+    session
+        .person_input("tab-1".into(), wheel(0.0, 0.0, 1.0))
+        .await
+        .unwrap();
+    // The task that sends it runs until it waits for the call.
+    tokio::task::yield_now().await;
+    session.hand_back();
+    drop(call);
+    drained(&session).await;
+
+    assert_eq!(*gated.got.lock().unwrap(), Vec::<String>::new());
 }
 
 /// Resolves once no task sends the session's waiting input.

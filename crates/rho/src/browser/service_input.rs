@@ -14,10 +14,12 @@
 //! [join](joined) it. The two wait together, as a hand on a wheel moves the
 //! mouse too: the move goes after a wheel event that came before it, even
 //! one that others joined since. At most these two wait for the session's
-//! tabs, as one person drives them with one pointer.
+//! tabs, as one person drives them with one pointer. They go together too:
+//! were each to go alone, a move would find a new wheel event to go after
+//! every time, and reach the page only once the scrolling stops.
 //!
-//! Anything else keeps its place. Other input, a wheel event that joins
-//! none, a navigation and a tab action send what waits first, so a press
+//! Anything else keeps its place. Other input, a wheel event that cannot
+//! join the one waiting, a navigation and a tab action send what waits first, so a press
 //! lands on the page as the person scrolled it and no wheel event reaches
 //! the page after. What still waits when the person's turn ends, as they
 //! hand the browser back, another takes it over or their client leaves, is
@@ -33,6 +35,7 @@ use crate::browser::drive::{PersonTabs, Refused};
 use crate::browser::watch::Pointer;
 use rho_protocol::{BrowserCursor, BrowserInput, BrowserMouseAction};
 use std::sync::{Arc, Mutex};
+use tokio::sync::MutexGuard;
 
 /// How far from a waiting wheel event, in CSS pixels, another may be and
 /// still join it: Chrome's own bound for wheel events of one scroll
@@ -104,7 +107,7 @@ impl SessionBrowser {
         tab: String,
         input: BrowserInput,
     ) -> Result<(), Refused> {
-        let tabs = self.driven_by_person()?;
+        self.driven_by_person()?;
         let merges = is_move(&input) || matches!(input, BrowserInput::Wheel { .. });
         let taken = Taken {
             tab,
@@ -122,13 +125,8 @@ impl SessionBrowser {
         let sent = match alone {
             None => Ok(()),
             Some(taken) => {
-                let _sending = self.input.sending.lock().await;
-                self.send_waiting(tabs.as_ref()).await;
-                if self.turn_lasts(taken.takeover) {
-                    self.send(tabs.as_ref(), taken).await
-                } else {
-                    Err(Refused::NotDriver)
-                }
+                let (_sending, tabs) = self.after_input().await?;
+                self.send(tabs.as_ref(), taken).await
             }
         };
         self.follow_person();
@@ -136,13 +134,17 @@ impl SessionBrowser {
     }
 
     /// The session's tabs for an action of the person driving, once they
-    /// have taken the input that came before it.
-    pub(super) async fn tabs_after_input(&self) -> Result<Arc<dyn PersonTabs>, Refused> {
+    /// have taken the input that came before it. No other input goes to
+    /// them while the caller keeps the guard.
+    pub(super) async fn after_input(
+        &self,
+    ) -> Result<(MutexGuard<'_, ()>, Arc<dyn PersonTabs>), Refused> {
         let tabs = self.driven_by_person()?;
-        let _sending = self.input.sending.lock().await;
-        self.send_waiting(tabs.as_ref()).await;
+        let sending = self.input.sending.lock().await;
+        let waiting = std::mem::take(&mut lock(&self.input.waiting).inputs);
+        self.send_merged(tabs.as_ref(), waiting).await;
         // Again, as another client may have handed the browser back.
-        self.driven_by_person()
+        Ok((sending, self.driven_by_person()?))
     }
 
     /// Closes `tabs`, dropping the input that waits for them. None is on
@@ -169,25 +171,31 @@ impl SessionBrowser {
     async fn drain(&self) {
         loop {
             let _sending = self.input.sending.lock().await;
-            {
+            let inputs = {
                 let mut waiting = lock(&self.input.waiting);
-                if waiting.inputs.is_empty() {
-                    waiting.draining = false;
-                    return;
-                }
+                waiting.draining = !waiting.inputs.is_empty();
+                std::mem::take(&mut waiting.inputs)
+            };
+            if inputs.is_empty() {
+                return;
             }
-            match self.driven_by_person() {
-                Ok(tabs) => self.send_waiting(tabs.as_ref()).await,
-                Err(_) => lock(&self.input.waiting).inputs.clear(),
+            if let Ok(tabs) = self.driven_by_person() {
+                self.send_merged(tabs.as_ref(), inputs).await;
             }
         }
     }
 
-    /// Sends what waits, but for input that waited past the takeover it
-    /// came in. It was answered when taken, so a failure has no one to
+    /// Sends `inputs`, taken from what waits, but for those whose turn
+    /// ended. They were answered when they came, so a failure has no one to
     /// tell. The caller holds [`PersonInput::sending`].
-    async fn send_waiting(&self, tabs: &dyn PersonTabs) {
-        let inputs = std::mem::take(&mut lock(&self.input.waiting).inputs);
+    async fn send_merged(&self, tabs: &dyn PersonTabs, inputs: Vec<Taken>) {
+        if inputs.is_empty() {
+            return;
+        }
+        // An agent's call may hold the tabs from before the person took
+        // over until after they hand back: waited for here, so that input
+        // behind it finds its turn ended. None holds them later in the turn.
+        tabs.fit().await;
         for taken in inputs {
             if !self.turn_lasts(taken.takeover) {
                 continue;

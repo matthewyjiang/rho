@@ -327,7 +327,7 @@ impl SessionBrowser {
         tab: String,
         to: BrowserDestination,
     ) -> Result<(), Refused> {
-        let tabs = self.tabs_after_input().await?;
+        let (_, tabs) = self.after_input().await?;
         tabs.navigate(tab, to).await?;
         self.follow_person();
         Ok(())
@@ -339,7 +339,7 @@ impl SessionBrowser {
         &self,
         action: BrowserTabAction,
     ) -> Result<Option<String>, Refused> {
-        let tabs = self.tabs_after_input().await?;
+        let (_, tabs) = self.after_input().await?;
         let opened = tabs.tab(action).await?;
         self.follow_person();
         Ok(opened)
