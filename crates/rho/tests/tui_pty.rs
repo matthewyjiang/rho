@@ -25,6 +25,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_seen.rs"]
+mod seen;
 #[path = "support/tui_pty_setup_resume.rs"]
 mod setup_resume;
 
@@ -298,8 +300,8 @@ fn streaming_controls_persist_during_turn() {
     assert_pass("streaming_controls");
 }
 
-// Covers: an unfocused terminal gets OSC 9 for an approval and the finished
-// turn. Owner: interactive TUI event loop.
+// Covers: an unfocused terminal gets OSC 9, naming the session, for an approval
+// and for how a turn ended, unless the user stopped it. Owner: interactive TUI event loop.
 #[test]
 fn unfocused_terminal_is_notified() {
     assert_pass("turn_notifications");

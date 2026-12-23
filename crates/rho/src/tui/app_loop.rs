@@ -6,6 +6,7 @@ use crossterm::event::{Event, KeyEventKind};
 use crate::herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
+use super::notifications::Notification;
 use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
 use super::questionnaire::Attention;
 use super::{
@@ -191,8 +192,12 @@ impl App {
             // About to wait for the user: a turn that finished since the
             // last wait notifies now, once per batch of turns, and the
             // terminal hears the resting status at the same moment.
-            let notification = self.notifier.take_ready();
-            self.send_notification(notification);
+            if let Some(notification) = self.notifier.take_ready() {
+                self.send_notification(notification);
+            }
+            if self.notifier.take_seen(self.exclusive.shows_session()) {
+                self.info.session.daemon.mark_seen();
+            }
             let resting = self.resting_program_status();
             self.report_program_status(resting);
             let redraw_on_timeout = self.animation_active(Instant::now());
@@ -406,11 +411,14 @@ impl App {
         self.confirm_herdr_claim(key, session.as_ref(), delivery);
     }
 
-    /// Writes a notification unless config turned them off or Herdr, which
-    /// already shows pane state, owns them.
-    fn send_notification(&self, bytes: Option<Vec<u8>>) {
-        let enabled = self.info.runtime.notifications && !self.info.services.herdr.is_enabled();
-        if let Some(bytes) = bytes.filter(|_| enabled) {
+    /// Notifies an unfocused terminal, naming the session, unless config
+    /// turned notifications off or Herdr, which already shows pane state,
+    /// owns them.
+    fn send_notification(&self, notification: Notification) {
+        if !self.info.runtime.notifications || self.info.services.herdr.is_enabled() {
+            return;
+        }
+        if let Some(bytes) = self.notifier.encode(notification, &self.session_name()) {
             super::notifications::write_to_terminal(&bytes);
         }
     }
@@ -496,8 +504,7 @@ impl App {
     /// A prompt now blocks the agent on the user: notify an unfocused
     /// terminal and show the wait in Herdr and the terminal's program status.
     pub(super) async fn wait_for_user(&mut self, wait: UserWait) {
-        let notification = self.notifier.user_wait(wait);
-        self.send_notification(notification);
+        self.send_notification(Notification::Wait(wait));
         let block = UserBlock::Prompt(wait);
         self.report_program_status(block.program_status());
         self.report_herdr_state(HerdrState::Blocked, Some(block.message()))
