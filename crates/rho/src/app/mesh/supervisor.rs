@@ -495,7 +495,7 @@ impl Links {
     /// Takes a reverse channel this machine's bridge opened for `peer`,
     /// which dialed it: once `peer`'s daemon answers on it as `peer`, it is
     /// this daemon's connection to `peer`, unless one opened by a lower
-    /// daemon id is up.
+    /// daemon id is up and not given up.
     pub(crate) fn accept_reverse(&self, peer: DaemonIdentity, stream: ReverseStream) {
         let links = self.clone();
         tokio::spawn(async move {
@@ -612,8 +612,9 @@ impl Links {
     }
 
     /// Dials linked machine `id` at `url` with `token` whenever the two
-    /// keep no connection, backing off between failures: a dial after which
-    /// the two stayed connected for less than [`MIN_HELD`] counts as one.
+    /// keep no connection, or one the other gave up, backing off between
+    /// failures: a dial after which the two kept a connection for less than
+    /// [`MIN_HELD`] counts as one.
     async fn dial_loop(self, id: DaemonId, url: String, token: DialToken) {
         let Some(mut up) = self.peers().by_id.get(&id).map(|peer| peer.up.subscribe()) else {
             return;
@@ -659,7 +660,8 @@ impl Links {
     }
 
     /// Dials linked machine `id` once and keeps the connection as the
-    /// link, unless one opened by a lower daemon id is up by then.
+    /// link, unless one opened by a lower daemon id is up by then and not
+    /// given up.
     async fn dial(
         &self,
         id: &DaemonId,

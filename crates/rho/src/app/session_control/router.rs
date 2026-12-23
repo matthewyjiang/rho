@@ -53,8 +53,9 @@ use crate::{
 // sessions), plus a relayed round trip of a few hundred. A `new`, which
 // may fetch a worktree's branch for 30 s first, and a prompt, which may
 // reopen its session first, wait for the link instead, whose pings take a
-// dead one down within 90 s. A read of a linked machine's session waits
-// as long for another reader of it to let go (`mesh::routes`): a `read`
+// dead one down within 90 s; one no longer the link has no pings, and ends
+// within 2 min (`supervisor/connection.rs`, `REPLACED_LIMIT`). A read of a
+// linked machine's session waits as long for another reader of it to let go (`mesh::routes`): a `read`
 // does within an answer's time; a call behind a `wait` is told it is busy.
 pub(super) const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 

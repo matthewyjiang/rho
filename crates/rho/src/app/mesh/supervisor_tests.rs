@@ -247,9 +247,9 @@ async fn linked_with_the_higher(state_dir: &Path) -> Links {
 }
 
 // Covers: a daemon whose peer stopped asking on their connection, as one
-// that woke from sleep and dials again, dials again itself at once and takes
-// whichever connection comes up next, though the peer has the higher id,
-// while what runs on the one given up still finishes.
+// that woke from sleep and dials again, tells its dial loop at once to dial
+// too and takes whichever connection comes up next, though the peer has the
+// higher id, while what runs on the one given up still finishes.
 // Owner: mesh::supervisor.
 #[tokio::test]
 async fn a_connection_the_other_daemon_gave_up_gives_way_to_any() {
