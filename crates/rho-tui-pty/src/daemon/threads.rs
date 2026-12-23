@@ -101,15 +101,19 @@ fn sample(pid: u32) -> std::io::Result<String> {
     let report = fs::read(&report).unwrap_or_default();
     let report = String::from_utf8_lossy(&report);
     // Hundreds of lines of loaded libraries follow the stacks.
-    let stacks = report.split("\nBinary Images:").next().unwrap_or_default();
+    let stacks = report
+        .split("\nBinary Images:")
+        .next()
+        .unwrap_or_default()
+        .trim();
     if problem.is_none() && !stacks.is_empty() {
-        return Ok(stacks.trim().to_owned());
+        return Ok(stacks.to_owned());
     }
     // What there is of the report may be cut short, so say what went wrong.
     let problem = problem.unwrap_or_else(|| "`sample` wrote no report".to_owned());
     let messages = fs::read(&messages).unwrap_or_default();
     let messages = String::from_utf8_lossy(&messages);
-    Ok(format!("{problem}\n{}\n{}", messages.trim(), stacks.trim()))
+    Ok(format!("{problem}\n{}\n{}", messages.trim(), stacks))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
