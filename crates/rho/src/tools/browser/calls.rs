@@ -216,7 +216,7 @@ impl BrowserTool {
                 Ok(Reply::text(format!("Switched to tab {tab_id}")))
             }
             TabsRequest::CloseTab { tab_id } => {
-                tabs.close(&tab_id).await?;
+                tabs.close(&tab_id, held.browser.downloads()).await?;
                 let mut text = format!("Closed tab {tab_id}");
                 if let Some(current) = tabs.current().map(str::to_owned) {
                     with_tab_context(tabs, &held.context, &current, &mut text).await;

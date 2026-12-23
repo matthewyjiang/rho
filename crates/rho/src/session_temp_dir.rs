@@ -121,6 +121,22 @@ pub(crate) fn temp_root() -> PathBuf {
     }
 }
 
+/// The temp roots the daemon may use, seen from any process of the user's:
+/// this one's, and for a command a session runs, whose temp dir is the
+/// session's own, the one that is in.
+pub(crate) fn possible_roots() -> Vec<PathBuf> {
+    roots_from(temp_root())
+}
+
+fn roots_from(root: PathBuf) -> Vec<PathBuf> {
+    let outer = root
+        .parent()
+        .filter(|parent| parent.ends_with(parent_name()))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    std::iter::once(root).chain(outer).collect()
+}
+
 /// The name of `session`'s directory: the first 16 hex digits of the
 /// SHA-256 of its id. Short, and a plain file name whatever the id holds.
 fn session_key(session: &SessionId) -> String {

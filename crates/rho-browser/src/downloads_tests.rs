@@ -251,6 +251,59 @@ async fn a_download_past_a_limit_is_cancelled() {
     );
 }
 
+// Covers: downloads that run together share the directory's room in the
+// order they began, so one a page starts later, whatever its size, does not
+// end one that fits; and one whose beginning was missed is still limited,
+// saved and told, though its name is lost.
+// Owner: browser downloads
+#[tokio::test]
+async fn a_later_download_does_not_end_an_earlier_one() {
+    let fixture = Fixture::new();
+    let saved = fixture.root.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    std::fs::write(saved.join("kept"), body(100)).unwrap();
+
+    fixture.begin("early", "early", 90);
+    while fixture.downloads.begun() < 1 {
+        tokio::task::yield_now().await;
+    }
+    fixture.begin("late", "late", 90);
+    fixture.begin("huge", "huge", FILE + 1);
+    while fixture.downloads.begun() < 3 {
+        tokio::task::yield_now().await;
+    }
+    fixture.complete("early", 90);
+    let mut together = fixture.reports(3).await;
+    together.sort_by(|one, other| one.0.cmp(&other.0));
+    fixture.complete("missed", 5);
+    let missed = fixture.reports(4).await;
+
+    let early = Ended::Saved("early".to_owned(), 90);
+    let too_large = Failure::FileTooLarge {
+        limit: FILE,
+        bytes: FILE + 1,
+    };
+    let full = Failure::DirectoryFull {
+        limit: TOTAL,
+        held: 100,
+        bytes: 180,
+    };
+    assert_eq!(
+        (together, missed),
+        (
+            vec![
+                ("early".to_owned(), early),
+                ("huge".to_owned(), Ended::Failed(too_large)),
+                ("late".to_owned(), Ended::Failed(full)),
+            ],
+            vec![(
+                "download".to_owned(),
+                Ended::Saved("download".to_owned(), 5)
+            )],
+        )
+    );
+}
+
 // Covers: a download that fails, whose tab closes, or whose context goes
 // ends as such, leaving nothing in the user's directory nor, once the
 // context is gone, anywhere.

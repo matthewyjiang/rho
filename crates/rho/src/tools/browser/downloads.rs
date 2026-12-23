@@ -35,11 +35,11 @@ impl<'a> Started<'a> {
         self.downloads.settled(self.before + 1, GRACE).await;
     }
 
-    /// Waits up to [`GRACE`] for downloads the call started or cancelled, if
-    /// any, and says what became of every one not told of yet.
+    /// Waits up to [`GRACE`] for downloads the call started, if any, and
+    /// says what became of every one not told of yet.
     pub(super) async fn told(&self) -> Option<String> {
-        if self.downloads.begun() > self.before || self.downloads.cancelling() {
-            self.downloads.settled(self.before, GRACE).await;
+        if self.downloads.begun() > self.before {
+            self.expected().await;
         }
         tell(&self.downloads.take_reports())
     }
@@ -82,9 +82,9 @@ fn line(report: &Report) -> String {
             };
             format!("still downloading {name}, {size} so far, from {source}")
         }
-        // The daemon closes a session's context only as the session closes.
+        // By a person, or as the session closes.
         Outcome::Failed(Failure::Released) => format!(
-            "did not save {name}, from {source}: the session closed or was unloaded before it finished"
+            "did not save {name}, from {source}: the session's browser was closed, or the session closed or was unloaded, before it finished"
         ),
         Outcome::Failed(failure) => {
             format!("did not save {name}, from {source}: {failure}")

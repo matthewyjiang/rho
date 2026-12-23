@@ -662,8 +662,10 @@ fn delete_downloads(id: &str) {
     let Ok(id) = rho_sdk::SessionId::from_string(id) else {
         return;
     };
-    if let Err(error) = SessionTempDir::delete_downloads(&session_temp_dir::temp_root(), &id) {
-        tracing::warn!(session = %id, error = %format!("{error:#}"), "could not delete the session's downloads");
+    for root in session_temp_dir::possible_roots() {
+        if let Err(error) = SessionTempDir::delete_downloads(&root, &id) {
+            tracing::warn!(session = %id, error = %format!("{error:#}"), "could not delete the session's downloads");
+        }
     }
 }
 

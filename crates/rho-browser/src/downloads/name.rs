@@ -30,12 +30,13 @@ pub(super) fn safe_name(suggested: &str) -> String {
         .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '~'))
         .trim_end_matches(|c: char| c.is_whitespace() || c == '.');
     let name = if trimmed.is_empty() { UNNAMED } else { trimmed };
-    let name = if is_windows_device(name) {
-        format!("_{name}")
+    // Cut first: a cut can leave a device's name.
+    let name = cut(name);
+    if is_windows_device(&name) {
+        cut(&format!("_{name}"))
     } else {
-        name.to_owned()
-    };
-    cut(&name)
+        name
+    }
 }
 
 /// `name` with `number` before its extension, for a name that is taken.
@@ -76,7 +77,22 @@ fn split(name: &str) -> (&str, &str) {
 fn has_meaning(c: char) -> bool {
     matches!(
         c,
-        '<' | '>' | ':' | '"' | '|' | '?' | '*' | '$' | '`' | '\'' | ';' | '&' | '!'
+        '<' | '>'
+            | ':'
+            | '"'
+            | '|'
+            | '?'
+            | '*'
+            | '$'
+            | '`'
+            | '\''
+            | ';'
+            | '&'
+            | '!'
+            | '%'
+            // PowerShell takes these for quotes.
+            | '\u{2018}'..='\u{201b}'
+            | '\u{201c}'..='\u{201e}'
     )
 }
 

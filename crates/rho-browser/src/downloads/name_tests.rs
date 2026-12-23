@@ -27,6 +27,10 @@ fn a_sites_name_becomes_a_plain_file_name() {
         ("con .txt", "_con .txt"),
         ("lpt¹.log", "_lpt¹.log"),
         ("console.log", "console.log"),
+        (
+            "a\u{201d} (calc) \u{2019}%PATH%.txt",
+            "a_ (calc) __PATH_.txt",
+        ),
         ("$(id)`id`\";id&'.sh", "_(id)_id___id__.sh"),
     ];
     let named: Vec<_> = cases
@@ -47,12 +51,14 @@ fn a_sites_name_becomes_a_plain_file_name() {
 #[test]
 fn a_long_name_keeps_its_extension() {
     let long = safe_name(&format!("{}.pdf", "é".repeat(200)));
+    let device = safe_name(&format!("CON{}x.txt", " ".repeat(200)));
     let all_extension = safe_name(&format!("a.{}", "x".repeat(400)));
     assert_eq!(
         (
             long.len() <= NAME_LIMIT,
             long.ends_with("é.pdf"),
             all_extension.len(),
+            device,
             numbered("a.tar.gz", 2),
             numbered("Makefile", 1),
         ),
@@ -60,6 +66,7 @@ fn a_long_name_keeps_its_extension() {
             true,
             true,
             NAME_LIMIT,
+            "_CON.txt".to_owned(),
             "a.tar (2).gz".to_owned(),
             "Makefile (1)".to_owned(),
         )

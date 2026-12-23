@@ -242,7 +242,7 @@ included, say how far it is and where it was saved.
   `report (1).pdf`. A download never replaces a file.
 - **Limits:** a file may have 2 GiB, and `downloads` may hold 4 GiB with what is
   still downloading. A download that passes either is cancelled, and the reply
-  names the limit. Delete files from `downloads` to make room. When 20 downloads
+  names the limit. When several run at once, those that began first get the room. Delete files from `downloads` to make room. When 20 downloads
   wait to be reported, further ones are cancelled.
 - **Long downloads:** a running download keeps the browser open, however long
   it takes and whether or not the agent makes more calls. One that gets no new
@@ -255,7 +255,10 @@ included, say how far it is and where it was saved.
   goes unreported.
 - **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
   when it fails, when its tab is closed, and when the session closes or unloads.
-  What a crashed daemon left is deleted before the next one opens a page.
+  A frame that is gone from the page by then, or that a full Chrome runs apart
+  from it because it is another site's, isn't counted as the tab's, so its
+  download goes on within the limits and is reported. What a crashed daemon left
+  is deleted when the next one opens its first page.
 - **Network:** downloads follow the same address rules as pages, described under
   [Permissions](#permissions), so none comes from a link-local or metadata
   address.

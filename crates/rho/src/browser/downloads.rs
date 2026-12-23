@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The daemon's directory for unfinished downloads. What a daemon that
-/// crashed left there is deleted before this one first uses it: a daemon has
+/// crashed left there is deleted when this one first uses it: a daemon has
 /// its rho home, which names the directory, to itself.
 pub(super) struct Unfinished {
     rho_home: PathBuf,
@@ -31,20 +31,27 @@ impl Unfinished {
     }
 
     fn prepare(&self) -> io::Result<PathBuf> {
-        // Held throughout, so no context's directory is made before the
-        // rest is deleted.
+        // Held throughout, so no context's directory is among those listed.
         let mut cleared = self.cleared.lock().unwrap_or_else(PoisonError::into_inner);
-        let prepare = || {
-            SessionTempDir::unfinished_downloads(&temp_root(), &self.rho_home)
-                .map_err(io::Error::other)
-        };
-        let dir = prepare()?;
-        if *cleared {
-            return Ok(dir);
+        let dir = SessionTempDir::unfinished_downloads(&temp_root(), &self.rho_home)
+            .map_err(io::Error::other)?;
+        if !*cleared {
+            let left: Vec<PathBuf> = std::fs::read_dir(&dir)?
+                .filter_map(|entry| Some(entry.ok()?.path()))
+                .collect();
+            // No context waits for it: there may be gigabytes, and one that
+            // cannot be deleted, as while a browser that outlived its daemon
+            // has it open on Windows, is in nobody's way.
+            std::thread::spawn(move || {
+                for left in left {
+                    if let Err(error) = std::fs::remove_dir_all(&left) {
+                        tracing::warn!(path = %left.display(), %error, "could not delete unfinished downloads of an earlier daemon");
+                    }
+                }
+            });
+            *cleared = true;
         }
-        std::fs::remove_dir_all(&dir)?;
-        *cleared = true;
-        prepare()
+        Ok(dir)
     }
 
     /// Session `session`'s downloads, unfinished here: those it had when it

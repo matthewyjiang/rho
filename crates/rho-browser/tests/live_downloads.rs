@@ -288,7 +288,6 @@ async fn every_download_goes_through_the_proxy() {
         fixture.ended(before).await;
     }
     let saved = fixture.files();
-    let begun = fixture.downloads.begun();
 
     let mut refused = Vec::new();
     for id in [
@@ -316,6 +315,7 @@ async fn every_download_goes_through_the_proxy() {
     }
     // One more that is saved, so any the refused links started came first.
     fixture.tab.load("http://site.test/", LIMIT).await.unwrap();
+    let begun = fixture.downloads.begun();
     fixture.click("data").await;
     fixture.ended(begun).await;
     let after = fixture.files();
@@ -365,15 +365,31 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     .await;
     fixture.click("endless").await;
     let too_large = outcomes(fixture.ended(0).await);
+    let mut left = fixture.unfinished();
+    fixture.manager.close().await;
 
+    // With room for the rest to be ended before they reach the limit.
+    let fixture = Fixture::new(Limits {
+        file: u64::MAX,
+        ..Limits::default()
+    })
+    .await;
     fixture.click("endless").await;
-    fixture.running(1).await;
+    fixture.running(0).await;
     fixture
         .downloads
         .close_tab(std::slice::from_ref(fixture.tab.frame()));
     fixture.tab.close().await.unwrap();
-    let tab_closed = outcomes(fixture.ended(1).await);
-    let left = fixture.unfinished();
+    let tab_closed = outcomes(fixture.ended(0).await);
+    // The browser deletes it once told to cancel it.
+    tokio::time::timeout(LIMIT, async {
+        while !fixture.unfinished().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the unfinished file should go");
+    left.extend(fixture.files().into_iter().map(|(name, _)| name.into()));
 
     let context = fixture.context.as_ref().unwrap();
     let tab = Tab::open(
@@ -387,11 +403,11 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     .await
     .unwrap();
     let downloading = tab.load("http://site.test/endless", LIMIT).await;
-    fixture.running(2).await;
+    fixture.running(1).await;
     fixture.manager.release(&"me").await;
-    let released = outcomes(fixture.ended(2).await);
-    let after = (fixture.files(), fixture.unfinished());
+    let released = outcomes(fixture.ended(1).await);
     fixture.manager.close().await;
+    let after = fixture.files();
 
     let [Outcome::Failed(Failure::FileTooLarge { limit, bytes })] = too_large.as_slice() else {
         panic!("{too_large:?}");
@@ -401,7 +417,7 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     assert_eq!(left, Vec::<PathBuf>::new());
     assert_eq!(downloading, Err(LoadError::Download));
     assert_eq!(released, [Outcome::Failed(Failure::Released)]);
-    assert_eq!(after, (Vec::new(), Vec::new()));
+    assert_eq!(after, Vec::new());
 }
 
 // Covers: with no call using the browser, a download longer than both the

@@ -16,6 +16,7 @@ mod name;
 
 use crate::cdp::browser::DownloadWillBegin;
 use crate::cdp::FrameId;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -98,19 +99,19 @@ struct Ledger {
     begun: u64,
     /// How many were cancelled for want of room among the reports.
     unlisted: usize,
+    /// The frames of tabs that closed, whose downloads may still come to
+    /// light. The browser uses no frame id twice.
+    closed: HashSet<FrameId>,
 }
 
 struct Entry {
     key: Key,
     frame: FrameId,
-    /// Why it may not go on, for the monitor to cancel it: its tab closed,
-    /// or its user was released.
-    ended: Option<Failure>,
     report: Report,
 }
 
-/// Names a download in its ledger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Names a download in its ledger; those that began earlier come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key(u64);
 
 /// A download and where it stands.
@@ -143,12 +144,12 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Failure {
     /// The browser does not say more.
-    #[error("the connection failed, or the site or its page cancelled it")]
+    #[error("the connection failed, the disk is full, or the site or its page cancelled it")]
     Interrupted,
     #[error("a file may be at most {limit} bytes (FILE_LIMIT), and it has at least {bytes}")]
     FileTooLarge { limit: u64, bytes: u64 },
     #[error(
-        "the downloads directory may hold at most {limit} bytes (TOTAL_LIMIT); it has {held}, and the files still downloading have at least {bytes}"
+        "the downloads directory may hold at most {limit} bytes (TOTAL_LIMIT); it has {held}, and this file and those still downloading that began before it have at least {bytes}"
     )]
     DirectoryFull { limit: u64, held: u64, bytes: u64 },
     #[error("no new bytes came for {limit:?} (STALL_LIMIT)")]
@@ -233,18 +234,16 @@ impl Downloads {
         let _ = tokio::time::timeout(limit, settled).await;
     }
 
+    /// Whether a download runs.
+    pub fn is_running(&self) -> bool {
+        self.ledger().entries.iter().any(Entry::runs)
+    }
+
     /// Cancels the downloads `frames` caused, those of a tab that closes:
     /// the browser itself would finish them.
     pub fn close_tab(&self, frames: &[FrameId]) {
+        self.ledger().closed.extend(frames.iter().cloned());
         self.end(&Failure::TabClosed, |entry| frames.contains(&entry.frame));
-    }
-
-    /// Whether a download that still runs is being cancelled, as by
-    /// [`Downloads::close_tab`].
-    pub fn cancelling(&self) -> bool {
-        let ledger = self.ledger();
-        let mut entries = ledger.entries.iter();
-        entries.any(|entry| entry.runs() && entry.ended.is_some())
     }
 
     /// Whether nothing holds these downloads but this handle, none runs and
@@ -254,18 +253,21 @@ impl Downloads {
         Arc::strong_count(&self.inner) == 1 && ledger.entries.is_empty() && ledger.unlisted == 0
     }
 
-    /// Marks those that run as ended by the release of their user, which
-    /// the browser would report as any other failure.
+    /// Ends those that run as their user is released, which the browser
+    /// would report as any other failure.
     fn release(&self) {
         self.end(&Failure::Released, |_| true);
     }
 
+    /// Fails the running downloads `which` picks. The monitor cancels what
+    /// the ledger no longer has running.
     fn end(&self, why: &Failure, which: impl Fn(&Entry) -> bool) {
         for entry in &mut self.ledger().entries {
-            if entry.ended.is_none() && entry.runs() && which(entry) {
-                entry.ended = Some(why.clone());
+            if entry.runs() && which(entry) {
+                entry.report.outcome = Outcome::Failed(why.clone());
             }
         }
+        self.changed();
     }
 
     /// Records that `download` began, unless [`REPORTS_KEPT`] others wait
@@ -276,17 +278,21 @@ impl Downloads {
             ledger.begun += 1;
             let key = Key(ledger.begun);
             if ledger.entries.len() < REPORTS_KEPT {
+                let outcome = if ledger.closed.contains(&download.frame_id) {
+                    Outcome::Failed(Failure::TabClosed)
+                } else {
+                    Outcome::Running {
+                        received: 0,
+                        total: None,
+                    }
+                };
                 ledger.entries.push(Entry {
                     key,
                     frame: download.frame_id.clone(),
-                    ended: None,
                     report: Report {
                         name: name::safe_name(&download.suggested_filename),
                         url: download.url.clone(),
-                        outcome: Outcome::Running {
-                            received: 0,
-                            total: None,
-                        },
+                        outcome,
                     },
                 });
                 Some(key)
@@ -299,17 +305,19 @@ impl Downloads {
         key
     }
 
-    /// Sets where download `key` stands.
-    fn set(&self, key: Key, outcome: Outcome) {
-        if let Some(entry) = self
-            .ledger()
-            .entries
-            .iter_mut()
-            .find(|entry| entry.key == key)
-        {
-            entry.report.outcome = outcome;
-        }
+    /// Sets where download `key` stands, if it still runs: how one ended
+    /// stays as first set. Whether it was set.
+    fn set(&self, key: Key, outcome: Outcome) -> bool {
+        let running = {
+            let mut ledger = self.ledger();
+            let mut entries = ledger.entries.iter_mut();
+            entries
+                .find(|entry| entry.key == key && entry.runs())
+                .map(|entry| entry.report.outcome = outcome)
+                .is_some()
+        };
         self.changed();
+        running
     }
 
     /// The name download `key` is to be saved under.
@@ -319,11 +327,11 @@ impl Downloads {
         Some(entry.report.name.clone())
     }
 
-    /// Why download `key` may not go on, if [`Downloads::end`] said so.
-    fn ended(&self, key: Key) -> Option<Failure> {
+    /// Whether download `key` still runs, as far as the ledger knows.
+    fn runs(&self, key: Key) -> bool {
         let ledger = self.ledger();
-        let entry = ledger.entries.iter().find(|entry| entry.key == key)?;
-        entry.ended.clone()
+        let mut entries = ledger.entries.iter();
+        entries.any(|entry| entry.key == key && entry.runs())
     }
 
     fn options(&self) -> &DownloadOptions {
