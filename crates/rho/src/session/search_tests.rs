@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::row_locations,
-    session::{search_evidence, tree, Session, SessionOrigin},
+    session::{search_evidence, search_page, tree, Session, SessionOrigin},
 };
 
 fn run(root: &Path, cwd: &Path, current: &str, args: Value) -> Value {
@@ -734,4 +734,61 @@ fn symlinked_transcripts_cannot_disclose_files_outside_session_storage() {
         (ids(&result), result["index"]["skipped_files"].clone()),
         (vec![], json!(1))
     );
+}
+
+// Covers: searches through two names of one home must find a session once,
+// with what was saved through the other name, also when an older Rho indexed
+// it under the name it was given (#2660).
+// Owner: session search index.
+#[cfg(unix)]
+#[test]
+fn a_session_is_found_once_through_either_name_of_the_home() {
+    let base = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let home = base.path().canonicalize().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    let link = home.with_file_name("link");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let roots = [&link, &home].map(|home| crate::session::session_root_in(home));
+    let session = Session::create_in_root(&roots[0], cwd.path()).unwrap();
+    let found = |word: &str| {
+        roots.each_ref().map(|root| {
+            let request = search_page::SearchRequest {
+                query: word,
+                cwd: None,
+                cursor: None,
+                limit: std::num::NonZeroUsize::MIN,
+            };
+            let listed = search_page::listed(root, None).unwrap();
+            let tool = run(
+                root,
+                cwd.path(),
+                "current",
+                json!({"action":"search","query":word,"scope":"all"}),
+            );
+            let index = search_index::open(root).unwrap();
+            let page =
+                search_page::search(&index, listed, search_page::check(request).unwrap()).unwrap();
+            (ids(&tool).len(), page.total)
+        })
+    };
+
+    for word in ["firstneedle", "secondneedle"] {
+        session.append_message(&Message::user_text(word)).unwrap();
+        assert_eq!(found(word), [(1, 1); 2], "{word}");
+    }
+
+    let as_older_rho = |database: &str, table: &str| {
+        let changed = Connection::open(roots[1].join(database))
+            .unwrap()
+            .execute(
+                &format!("update {table} set path=replace(path,?1,?2)"),
+                [&roots[1], &roots[0]].map(|root| root.to_str().unwrap()),
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "{table}");
+    };
+    as_older_rho("search.sqlite3", "files");
+    as_older_rho("index.sqlite3", "sessions");
+    assert_eq!(found("secondneedle"), [(1, 1); 2], "after an older rho");
 }

@@ -20,7 +20,9 @@ use super::super::{
     },
     SessionIndexRecord,
 };
-use super::{indexed_file, indexed_file_from_row, open_index, upsert_record, IndexedFile};
+use super::{
+    indexed_file, indexed_file_from_row, open_spelled, upsert_record, IndexedFile, RootSpelling,
+};
 
 pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
     reconcile_sessions(
@@ -61,11 +63,10 @@ pub(super) fn reconcile_sessions_with_hook<F>(
 where
     F: FnOnce() -> anyhow::Result<()>,
 {
-    let connection = open_index(session_root)?;
+    let index = open_spelled(session_root)?;
+    let spelling = &*index.spelling;
     let indexed_files = {
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
+        let connection = index.db.lock().expect("session index connection poisoned");
         indexed_files_for_scope(&connection, &scope)?
     };
 
@@ -79,8 +80,12 @@ where
         let (file_size, file_mtime) = session_file_stats(&session.transcript);
         let current = indexed_files.get(&session.key).is_some_and(|indexed| {
             indexed.cwd == session.cwd.to_string_lossy()
-                && indexed_record_belongs_to_workspace(session_root, &session.key, indexed)
-                && indexed.is_current(&session.transcript, file_size, file_mtime)
+                && indexed_record_belongs_to_workspace(spelling, &session.key, indexed)
+                && indexed.is_current(
+                    &spelling.to_stored(&session.transcript),
+                    file_size,
+                    file_mtime,
+                )
         });
         if current {
             continue;
@@ -97,7 +102,7 @@ where
         .filter(|(key, indexed)| {
             !refreshed.contains(key)
                 && (!seen.contains(*key)
-                    || !indexed_record_belongs_to_workspace(session_root, key, indexed))
+                    || !indexed_record_belongs_to_workspace(spelling, key, indexed))
         })
         .map(|(key, _)| key.clone())
         .collect::<HashSet<_>>();
@@ -109,9 +114,7 @@ where
     }
 
     before_transaction()?;
-    let mut connection = connection
-        .lock()
-        .expect("session index connection poisoned");
+    let mut connection = index.db.lock().expect("session index connection poisoned");
     // IMMEDIATE excludes writers from other Rho processes too. Check again
     // under it, so a stale scan cannot undo a concurrent sync, but only the
     // sessions about to be written: whatever else changed since the scan is
@@ -126,8 +129,8 @@ where
             && transcript_matches_workspace(session_root, &key, path, &record.summary.cwd);
         let already_synced = indexed_file(&transaction, &key.0, &key.1)?.is_some_and(|indexed| {
             indexed.cwd == record.summary.cwd.to_string_lossy()
-                && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
-                && indexed.is_current(path, file_size, file_mtime)
+                && indexed_record_belongs_to_workspace(spelling, &key, &indexed)
+                && indexed.is_current(&spelling.to_stored(path), file_size, file_mtime)
         });
         if unchanged && !already_synced {
             upserts.push((key, record));
@@ -138,14 +141,14 @@ where
     for key in stale_keys {
         let scanned_row = &indexed_files[&key];
         let still_stale = !on_disk.contains(&key)
-            || !indexed_record_belongs_to_workspace(session_root, &key, scanned_row);
+            || !indexed_record_belongs_to_workspace(spelling, &key, scanned_row);
         if still_stale && indexed_file(&transaction, &key.0, &key.1)?.as_ref() == Some(scanned_row)
         {
             deletes.push(key);
         }
     }
 
-    apply_reconciliation_transaction(transaction, &upserts, &deletes)
+    apply_reconciliation_transaction(transaction, spelling, &upserts, &deletes)
 }
 
 fn scan_sessions(
@@ -268,12 +271,13 @@ fn indexed_files_for_scope(
 }
 
 fn indexed_record_belongs_to_workspace(
-    session_root: &Path,
+    spelling: &RootSpelling,
     key: &IndexKey,
     indexed: &IndexedFile,
 ) -> bool {
-    let expected_dir = session_root.join(&key.0);
-    session_dir_in_root(session_root, Path::new(&indexed.cwd)) == expected_dir
+    let stored_root = spelling.stored_root();
+    let expected_dir = stored_root.join(&key.0);
+    session_dir_in_root(stored_root, Path::new(&indexed.cwd)) == expected_dir
         && Path::new(&indexed.path).starts_with(expected_dir)
 }
 
@@ -293,6 +297,7 @@ fn transcript_matches_workspace(
 #[cfg(test)]
 pub(super) fn apply_reconciliation_updates(
     connection: &mut Connection,
+    spelling: &RootSpelling,
     records: &[(IndexKey, SessionIndexRecord)],
     stale_keys: &[IndexKey],
 ) -> anyhow::Result<()> {
@@ -300,16 +305,17 @@ pub(super) fn apply_reconciliation_updates(
         return Ok(());
     }
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    apply_reconciliation_transaction(transaction, records, stale_keys)
+    apply_reconciliation_transaction(transaction, spelling, records, stale_keys)
 }
 
 fn apply_reconciliation_transaction(
     transaction: Transaction<'_>,
+    spelling: &RootSpelling,
     records: &[(IndexKey, SessionIndexRecord)],
     stale_keys: &[IndexKey],
 ) -> anyhow::Result<()> {
     for ((workspace_key, _), record) in records {
-        upsert_record(&transaction, workspace_key, record)?;
+        upsert_record(&transaction, spelling, workspace_key, record)?;
     }
     for (workspace_key, id) in stale_keys {
         transaction.execute(

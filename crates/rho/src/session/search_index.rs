@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 use super::{
+    index::RootSpelling,
     layout::{self, SessionUnit},
     loaded_history::active_display_from_tree,
     search_evidence,
@@ -197,6 +198,9 @@ fn resolve_workspace(cwd: &Path, indexed: Option<&IndexedFile>) -> Workspace {
 /// has, so an interrupted refresh resumes where it stopped: files it
 /// indexed keep their stamps and are not read again. After the last
 /// commit, a best-effort `VACUUM` reclaims space left by deletes.
+///
+/// Paths are indexed as the catalog's rows spell them, whichever name of the
+/// root this process was given.
 pub(crate) fn refresh(
     connection: &mut Connection,
     root: &Path,
@@ -204,6 +208,8 @@ pub(crate) fn refresh(
     locate: Locate,
     cancellation: &CancellationToken,
 ) -> anyhow::Result<Refresh> {
+    let spelling = RootSpelling::of(root);
+    let root = spelling.stored_root();
     let cursor = connection
         .query_row("select identity,seq from cursor", [], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -307,9 +313,9 @@ pub(crate) fn complete(connection: &Connection) -> rusqlite::Result<bool> {
 }
 
 /// Brings one transcript's evidence up to date, or drops it when the file is
-/// gone. A file whose read failed, or that changed while it was read, is
-/// left out and retried next refresh (`pending`); a path that is no session
-/// transcript is left out for good.
+/// gone or outside `root`. A file whose read failed, or that changed while it
+/// was read, is left out and retried next refresh (`pending`); a path that is
+/// no session transcript is left out for good.
 fn refresh_file(
     transaction: &Transaction<'_>,
     root: &Path,
@@ -329,7 +335,9 @@ fn refresh_file(
         .unwrap_or(0);
     transaction.execute("delete from pending where path=?1", [&path_string])?;
     report.files_checked += 1;
-    if !path.try_exists()? {
+    // One under another name of the root, as an older Rho wrote it, would list
+    // its session twice.
+    if !path.starts_with(root) || !path.try_exists()? {
         transaction.execute("delete from files where path=?1", [&path_string])?;
         return Ok(());
     }

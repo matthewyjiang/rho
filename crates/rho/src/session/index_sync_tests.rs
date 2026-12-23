@@ -15,7 +15,7 @@ use super::super::{SessionIndexRecord, SessionOrigin, SessionProvenance, Session
 use super::{
     list_all_sessions, list_workspace_sessions, migrate_index, open_index,
     reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
-    sync_workspace,
+    sync_workspace, RootSpelling,
 };
 
 #[test]
@@ -264,13 +264,15 @@ fn workspace_updates_apply_atomically() {
         )
         .unwrap();
 
+    let spelling = RootSpelling::of(Path::new("/tmp"));
     let first = test_index_record("atomic-a", "/tmp/a.jsonl", "first");
     let second = test_index_record("atomic-b", "/tmp/b.jsonl", "second");
     let records = vec![
         (("ws".into(), "atomic-a".into()), first),
         (("ws".into(), "atomic-b".into()), second),
     ];
-    let error = apply_reconciliation_updates(&mut connection, &records, &[]).unwrap_err();
+    let error =
+        apply_reconciliation_updates(&mut connection, &spelling, &records, &[]).unwrap_err();
     assert!(error.to_string().contains("forced failure"));
 
     let count: i64 = connection
@@ -283,17 +285,19 @@ fn workspace_updates_apply_atomically() {
 fn workspace_updates_delete_stale_ids_in_same_transaction() {
     let mut connection = Connection::open_in_memory().unwrap();
     migrate_index(&mut connection).unwrap();
+    let spelling = RootSpelling::of(Path::new("/tmp"));
     let keep = test_index_record("keep", "/tmp/keep.jsonl", "keep");
     let drop = test_index_record("drop", "/tmp/drop.jsonl", "drop");
     let records = vec![
         (("ws".into(), "keep".into()), keep),
         (("ws".into(), "drop".into()), drop),
     ];
-    apply_reconciliation_updates(&mut connection, &records, &[]).unwrap();
+    apply_reconciliation_updates(&mut connection, &spelling, &records, &[]).unwrap();
 
     let refreshed = test_index_record("keep", "/tmp/keep.jsonl", "kept fresh");
     apply_reconciliation_updates(
         &mut connection,
+        &spelling,
         &[(("ws".into(), "keep".into()), refreshed)],
         &[("ws".into(), "drop".into())],
     )
@@ -565,6 +569,56 @@ fn an_unchanged_list_does_not_need_the_write_lock() {
         list_workspace_sessions(root.path(), cwd.path()).unwrap(),
         listed
     );
+}
+
+// Covers: a list through another name of the same home wrote every row again,
+// as each process compared rows with its own spelling of the path (#2660).
+// The daemon uses the canonical one, and other commands the one they are
+// given. Each still gets paths back in its own, also from a home that did not
+// exist when it was named.
+// Owner: session index reconciliation
+#[test]
+fn a_list_through_another_name_of_the_home_writes_nothing() {
+    let base = TempDir::new().unwrap();
+    let base = base.path();
+    fs::create_dir(base.join("other")).unwrap();
+    let cwd = TempDir::new().unwrap();
+    let mut roots = vec![
+        base.join("home/sessions"),
+        base.join("other/../home/sessions"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base, base.join("link")).unwrap();
+        roots.push(base.join("link/home/sessions"));
+    }
+    // Each saves a session, the first of them the one that makes the home.
+    for root in roots.iter().rev() {
+        crate::session::Session::create_in_root(root, cwd.path())
+            .unwrap()
+            .append_message(&Message::user_text("prompt"))
+            .unwrap();
+    }
+    roots.push(base.join("home/sessions").canonicalize().unwrap());
+    list_all_sessions(&roots[0]).unwrap();
+
+    let other_process = Connection::open(roots[0].join("index.sqlite3")).unwrap();
+    other_process.execute_batch("begin immediate").unwrap();
+
+    let saved = roots.len() - 1;
+    for root in &roots {
+        let listed = list_all_sessions(root).unwrap();
+        assert_eq!(
+            listed
+                .iter()
+                .filter(|session| session.path.starts_with(root))
+                .count(),
+            saved,
+            "{}",
+            root.display()
+        );
+        assert_eq!(list_workspace_sessions(root, cwd.path()).unwrap(), listed);
+    }
 }
 
 // Covers: cross-project list must index never-synced workspace dirs

@@ -13,6 +13,7 @@ use rusqlite::{params, Connection};
 
 use super::{
     catalog::{self, CatalogError},
+    index::RootSpelling,
     search::{fts_query, LastTerm},
     search_window::window,
     SessionSummary,
@@ -40,7 +41,8 @@ pub(crate) struct CheckedSearch {
     limit: NonZeroUsize,
 }
 
-/// The sessions a search may find, by transcript path: the catalog's.
+/// The sessions a search may find, by transcript path as the search index
+/// spells it: the catalog's.
 pub(crate) struct Listed(HashMap<String, SessionSummary>);
 
 /// One page of matching sessions, newest first.
@@ -118,10 +120,12 @@ pub(crate) fn listed(root: &Path, cwd: Option<&Path>) -> Result<Listed, SearchEr
         CatalogError::RelativeCwd => SearchError::RelativeCwd,
         CatalogError::UnknownCursor(_) | CatalogError::Store(_) => SearchError::Store(error.into()),
     })?;
+    let spelling = RootSpelling::of(root);
+    let key = |path: &Path| spelling.to_stored(path).to_string_lossy().into_owned();
     Ok(Listed(
         summaries
             .into_iter()
-            .map(|summary| (summary.path.to_string_lossy().into_owned(), summary))
+            .map(|summary| (key(&summary.path), summary))
             .collect(),
     ))
 }
