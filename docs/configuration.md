@@ -70,6 +70,7 @@ show_reasoning_output = true
 output_streaming = "live"
 show_header_hints = true
 notifications = true
+window_title = true
 cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
@@ -135,7 +136,7 @@ A program that stops halfway through a save for longer than this wait, usually a
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
 | Notifications | How long a request waits before its push notification goes |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
 
 A change the daemon refuses shows why under the list, and nothing is saved.
 
@@ -156,7 +157,9 @@ When `cache_miss_notices` is on, a completed turn that re-billed a large uncache
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
-`notifications` defaults to on. While the terminal is unfocused, Rho notifies when an approval or questionnaire opens or a turn finishes or fails, naming the session by its title, or by its folder until it has one; a turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+`notifications` defaults to on. While the terminal is unfocused, Rho notifies when a session needs you, for an approval or a question, and when its turn finishes or fails, naming the session by its title, or by its folder until it has one. That is the open session and [every other one](/interactive-tui/activity#other-sessions) the daemon runs; for another session, a finished turn notifies only if you prompted it. A turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. With several Rho terminals open, one notifies, the one that shows the session if there is one, and none does while you look at any of them. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+
+`window_title` defaults to on. Rho names the terminal window after the session, with the number of sessions that need you in front, as `(2) Fix login`. On exit the window gets its own title back, in terminals that keep it. The Linux console gets none.
 
 Separately from `notifications`, Rho reports its state to terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), such as Ghostty, so tabs and agent dashboards can show it:
 
