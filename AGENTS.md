@@ -86,6 +86,7 @@ Short defaults:
 - Split files that accumulate unrelated responsibilities along ownership boundaries: shared types and mechanics together, feature setup and policy in focused modules.
 - If a file is subject to a custom legacy line budget, refactor cohesive behavior into appropriate modules to reduce the legacy file size. Do not satisfy the budget with formatting tricks, shortened names, compressed code, or other line-count workarounds.
 - Design reusable components around stable concepts rather than current UI text or provider names, so new features provide data instead of adding component conditionals.
+- A new daemon method, notification or session event needs a line in `scripts/protocol_in_terminal.txt` saying what the terminal does with it; CI checks. Change the line when the terminal changes.
 - Avoid broad abstractions before boundaries are clear. Once a pattern repeats, extract shared mechanics and leave differing policy at call sites.
 
 ## Rust tests

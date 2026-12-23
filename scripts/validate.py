@@ -106,6 +106,10 @@ def full_plan() -> tuple[Step, ...]:
             ("python3", "scripts/check_protocol_compat.py"),
         ),
         Step(
+            "Check the terminal's decisions on the protocol",
+            ("python3", "scripts/check_protocol_in_terminal.py"),
+        ),
+        Step(
             "Run Clippy",
             (
                 "cargo",

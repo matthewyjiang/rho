@@ -1,0 +1,258 @@
+# What rho's terminal does with each request method, notification and session
+# event (`event/<type>`) of the daemon's protocol. CI fails on a name without a
+# line (`scripts/check_protocol_in_terminal.py`). One line per name, in name
+# order:
+#
+#   tui                the TUI uses it
+#   cli: <command>     not in the TUI; this command does it
+#   no: <reason>       the terminal needs none of it, or does it another way
+#   gap: <what>        what a person can't do or see in the terminal
+#
+# The gaps are the backlog: grep ' gap:' scripts/protocol_in_terminal.txt
+
+event/activity no: the turn's state and the process rail say it
+event/agent gap: seeing which agent the open session runs as
+event/agent_message_chunk tui
+event/background no: the process rail reads rho/session/processes
+event/browser no: a terminal can't show the browser
+event/cache_warm tui
+event/card tui
+event/compaction tui
+event/engine gap: seeing what a session on another runtime can't do
+event/handoff tui
+event/input_held tui
+event/input_holder_changed tui
+event/input_requested tui
+event/input_resolved tui
+event/input_timeout_started tui
+event/mark_changed gap: seeing a session was pinned, snoozed or settled
+event/notice tui
+event/options_changed tui
+event/persistent_reasoning tui
+event/plan tui
+event/provider_request tui
+event/provider_retry tui
+event/pull_requests gap: seeing a session's pull requests as they change
+event/response_discarded tui
+event/runtime_options gap: seeing and changing a runtime's own options
+event/started_session_defaults gap: choosing what a session's child sessions run with
+event/state tui
+event/steering_delivered tui
+event/thought_chunk tui
+event/title_changed tui
+event/tool_call tui
+event/turn_ended tui
+event/usage tui
+event/user_message tui
+rho/agents/file/delete no: /agents reads and writes the files
+rho/agents/file/get no: /agents reads and writes the files
+rho/agents/file/set no: /agents reads and writes the files
+rho/agents/list no: /agents reads and writes the files
+rho/agents/model/set no: /agents reads and writes the files
+rho/auth/choose_store tui
+rho/auth/cliproxyapi/get no: /login sets it up another way
+rho/auth/cliproxyapi/set no: /login sets it up another way
+rho/auth/key tui
+rho/auth/list no: the TUI reads the credential store
+rho/auth/login tui
+rho/auth/login_cancel tui
+rho/auth/login_finished tui
+rho/auth/login_prompt tui
+rho/auth/logout tui
+rho/browser/close no: a terminal can't show the browser
+rho/browser/control no: a terminal can't show the browser
+rho/browser/cursor no: a terminal can't show the browser
+rho/browser/frame no: a terminal can't show the browser
+rho/browser/frame_ack no: a terminal can't show the browser
+rho/browser/input no: a terminal can't show the browser
+rho/browser/navigate no: a terminal can't show the browser
+rho/browser/tab no: a terminal can't show the browser
+rho/browser/unwatch no: a terminal can't show the browser
+rho/browser/viewport no: a terminal can't show the browser
+rho/browser/watch no: a terminal can't show the browser
+rho/config/changed tui
+rho/config/get tui
+rho/config/register tui
+rho/config/schema tui
+rho/config/set tui
+rho/config/table/get gap: editing model aliases and forges
+rho/config/table/set gap: editing model aliases and forges
+rho/daemon/replace no: rho update and rho daemon restart use it
+rho/daemon/restart cli: rho daemon restart
+rho/daemon/status tui
+rho/daemon/stop cli: rho daemon stop
+rho/daemon/stopping no: the detach that follows says it
+rho/daemon/update cli: rho update
+rho/daemon/update/check cli: rho update
+rho/daemon/update/result cli: rho update
+rho/device/list cli: rho machines
+rho/device/pair cli: rho machines pair
+rho/device/push/register no: a phone registers itself
+rho/device/push/reload no: rho daemon push uses it
+rho/device/push/unregister no: a phone registers itself
+rho/device/revoke cli: rho machines unpair
+rho/device/revoke_everywhere cli: rho machines unpair --everywhere
+rho/device/revokes cli: rho machines
+rho/device/revokes/dismiss cli: rho machines dismiss
+rho/device/vouch cli: rho machines pair --all
+rho/forge/act gap: commenting on and merging a pull request
+rho/forge/fetch no: pictures from a forge
+rho/forge/list gap: seeing which forges and accounts rho uses
+rho/forge/pull_request/act no: rho/forge/act replaced it
+rho/forge/status no: rho/forge/list replaced it
+rho/fs/files no: the TUI runs on the machine itself
+rho/fs/is_file no: the TUI runs on the machine itself
+rho/fs/look no: the TUI runs on the machine itself
+rho/fs/make_folder no: the TUI runs on the machine itself
+rho/fs/read no: the TUI runs on the machine itself
+rho/fs/remove_empty_folder no: the TUI runs on the machine itself
+rho/git/clone no: the TUI runs git itself
+rho/git/diff no: the TUI runs git itself
+rho/git/repos no: the TUI runs git itself
+rho/hello tui
+rho/hooks/config/get gap: adding, editing and removing hooks
+rho/hooks/config/set gap: adding, editing and removing hooks
+rho/hooks/file/get no: a file for your own editor
+rho/hooks/file/set no: a file for your own editor
+rho/hooks/list no: /hooks shows the open session's hooks
+rho/host/guest/create gap: sharing a session by a guest link
+rho/host/guest/revoke gap: sharing a session by a guest link
+rho/host/guest/status gap: sharing a session by a guest link
+rho/host/info no: the TUI runs on the machine itself
+rho/host/shell/foreground no: the TUI runs on the machine itself
+rho/host/shell/input no: the TUI runs on the machine itself
+rho/host/shell/open no: the TUI runs on the machine itself
+rho/host/shell/resize no: the TUI runs on the machine itself
+rho/host/stream/close no: the TUI runs on the machine itself
+rho/host/stream/read no: the TUI runs on the machine itself
+rho/host/upload/abort no: the TUI runs on the machine itself
+rho/host/upload/begin no: the TUI runs on the machine itself
+rho/host/upload/finish no: the TUI runs on the machine itself
+rho/host/upload/write no: the TUI runs on the machine itself
+rho/instructions/file/get no: a file for your own editor, or /remember global
+rho/instructions/file/set no: a file for your own editor, or /remember global
+rho/job/changed tui
+rho/job/list tui
+rho/limits/cliproxyapi/enable tui
+rho/limits/cliproxyapi/get tui
+rho/limits/cliproxyapi/validate tui
+rho/limits/read tui
+rho/mcp/config/get gap: adding, editing and removing MCP servers
+rho/mcp/config/set gap: adding, editing and removing MCP servers
+rho/mcp/get gap: seeing which rho mcp servers run and who uses them
+rho/mcp/list no: /mcp shows the open session's servers
+rho/mcp/login tui
+rho/mcp/login/complete no: for a client on another machine
+rho/mcp/probe gap: testing an MCP server before saving it
+rho/mcp/secret/delete cli: rho mcp secret delete
+rho/mcp/secret/set cli: rho mcp secret set
+rho/mesh/accept_vouched cli: rho machines allow-vouched
+rho/mesh/away no: between machines
+rho/mesh/device/mint no: between machines
+rho/mesh/device/revoke no: between machines
+rho/mesh/grant/get no: rho/mesh/list carries it
+rho/mesh/grant/report no: between machines
+rho/mesh/grant/set no: rho/mesh/grant/update does it
+rho/mesh/grant/update cli: rho machines allow
+rho/mesh/link cli: rho machines link
+rho/mesh/link/mint no: between machines
+rho/mesh/link_all cli: rho machines link --all
+rho/mesh/link_code cli: rho machines link
+rho/mesh/list cli: rho machines
+rho/mesh/listen cli: rho machines link
+rho/mesh/notices no: between machines
+rho/mesh/ping no: between machines
+rho/mesh/remove_everywhere cli: rho machines unlink --everywhere
+rho/mesh/rename cli: rho machines rename
+rho/mesh/unlink cli: rho machines unlink
+rho/mesh/unlink_peer no: between machines
+rho/mesh/unlinked no: between machines
+rho/mesh/vouch_link no: between machines
+rho/model/changed tui
+rho/model/list tui
+rho/model/refresh tui
+rho/model_prompts/file/delete no: a file for your own editor
+rho/model_prompts/file/set cli: rho model-prompt edit
+rho/model_prompts/list no: a file for your own editor
+rho/plugins/install cli: rho plugins install
+rho/plugins/list cli: rho plugins list
+rho/plugins/remove cli: rho plugins remove
+rho/plugins/set_enabled cli: rho plugins enable, rho plugins disable
+rho/plugins/update cli: rho plugins update
+rho/prompt_templates/file/delete no: files for your own editor
+rho/prompt_templates/file/set no: files for your own editor
+rho/prompt_templates/list no: files for your own editor
+rho/provider/list no: built into the TUI
+rho/runtime/install gap: installing a runtime's program
+rho/runtime/list gap: starting a session on Claude Code, Antigravity or Devin
+rho/runtime/login no: /login runs the runtime's own sign-in
+rho/runtime/login_code no: /login runs the runtime's own sign-in
+rho/runtime/sign_in_status no: /login asks the runtime itself
+rho/session/answer tui
+rho/session/answer_question no: for agents
+rho/session/answer_question_by_agent no: for agents
+rho/session/attach tui
+rho/session/background/ended gap: seeing how background processes ended
+rho/session/background/hold no: for ACP
+rho/session/background/list no: the process rail reads rho/session/processes
+rho/session/background/stop gap: stopping one process or subagent
+rho/session/cancel tui
+rho/session/commands/refresh tui
+rho/session/configure tui
+rho/session/delete tui
+rho/session/detach no: the TUI closes its connection
+rho/session/detached tui
+rho/session/event tui
+rho/session/export/begin no: /export reads the session file
+rho/session/export/close no: /export reads the session file
+rho/session/export/read no: /export reads the session file
+rho/session/fork tui
+rho/session/history no: attaching replays the whole session
+rho/session/hold tui
+rho/session/hooks/reload tui
+rho/session/inspect tui
+rho/session/list no: /sessions and /resume read the session files
+rho/session/list_detailed gap: seeing marks, unseen turns and errors in /sessions and /resume
+rho/session/mark gap: pinning, snoozing and settling a session
+rho/session/mcp tui
+rho/session/mcp/catalog tui
+rho/session/mcp/complete tui
+rho/session/mcp/reload tui
+rho/session/mcp/resource tui
+rho/session/new tui
+rho/session/observe no: the TUI attaches instead
+rho/session/owned no: /attach and the agent rail list a session's subagents
+rho/session/processes tui
+rho/session/prompt tui
+rho/session/prompt_sent no: checks on an upload; the TUI attaches local files
+rho/session/pull_request/link gap: linking a pull request by hand
+rho/session/pull_request/list gap: seeing a session's pull requests, their state and checks
+rho/session/pull_request/show gap: reading a pull request, its checks and comments
+rho/session/pull_request/unlink gap: unlinking a pull request
+rho/session/rename tui
+rho/session/report no: the TUI reads rho/session/inspect
+rho/session/rewind tui
+rho/session/rewind/preview tui
+rho/session/search gap: searching in every conversation
+rho/session/seen gap: a session read here still counts as unseen elsewhere
+rho/session/steer tui
+rho/session/surface_action tui
+rho/session/tool_output no: the TUI gets output whole
+rho/session/tree no: /tree reads the session file
+rho/session/unsteer tui
+rho/session_control/act no: for agents
+rho/skills/delete no: files for your own editor; /skills lists them
+rho/skills/file/get no: files for your own editor; /skills lists them
+rho/skills/file/set no: files for your own editor; /skills lists them
+rho/skills/list no: files for your own editor; /skills lists them
+rho/sync/compare gap: copying keys and MCP servers to another machine
+rho/sync/discard gap: undoing a copy of keys and MCP servers
+rho/sync/export gap: copying keys and MCP servers to another machine
+rho/sync/import_keys gap: copying keys and MCP servers to another machine
+rho/sync/recipient gap: copying keys and MCP servers to another machine
+rho/sync/revert gap: undoing a copy of keys and MCP servers
+rho/sync/status gap: undoing a copy of keys and MCP servers
+rho/usage/history/read no: /spend reads the usage files
+rho/worktree/delete cli: rho worktrees delete
+rho/worktree/list cli: rho worktrees status
+rho/worktree/prune cli: rho worktrees prune

@@ -43,6 +43,8 @@ jobs:
         run: python3 scripts/check_architecture.py
       - name: Test architecture guardrails
         run: python3 scripts/check_architecture.py --self-test
+      - name: Check that the terminal has a decision for all the daemon offers
+        run: python3 scripts/check_protocol_in_terminal.py
       - name: Check release version consistency
         run: python3 scripts/check_release_versions.py
       - name: Check SDK compatibility metadata
