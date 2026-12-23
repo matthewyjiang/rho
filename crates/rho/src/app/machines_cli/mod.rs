@@ -73,7 +73,7 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
         } => {
             if all {
                 let target = target.expect("clap requires a target with --all");
-                join::link_all(client, &reader, &target, rho.as_deref()).await?;
+                join::link_all(client, &reader, &target, json, rho.as_deref()).await?;
             } else {
                 link::run(client, &reader, target, json, rho.as_deref()).await?;
             }

@@ -42,7 +42,7 @@ linked mac and workstation
 …
 ```
 
-`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait.
+`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait. With `--all`, `--json` instead prints one document: the machine linked, then what came of each machine it's linked with.
 
 ### Both machines listen
 
