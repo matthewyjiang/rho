@@ -165,8 +165,7 @@ pub(super) fn delete(
     let folder = directory(home);
     let path = path_of(&folder, &params.file)?;
     let _locked = lock(&folder)?;
-    text_file::current(&path, &params.revision)?;
-    text_file::remove(&path).map_err(|error| text_file::not_deleted(&path, &error))?;
+    text_file::delete(&path, &params.revision)?;
     Ok(ModelPromptsFileDeleteResponse::new())
 }
 

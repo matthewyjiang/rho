@@ -144,8 +144,7 @@ pub(super) fn delete(
     let folder = crate::paths::user_prompts_dir(home);
     let _locked = lock(&folder)?;
     let path = folder.join(&file.0);
-    text_file::current(&path, &params.revision)?;
-    text_file::remove(&path).map_err(|error| text_file::not_deleted(&path, &error))?;
+    text_file::delete(&path, &params.revision)?;
     Ok(PromptTemplatesFileDeleteResponse::new())
 }
 

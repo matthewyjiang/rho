@@ -41,13 +41,10 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>, RpcError> {
 }
 
 /// What the file at `path` holds, while it is there and still at `expected`;
-/// `None` for a link that leads nowhere, or to what cannot be read, which a
-/// list gives an absent file's revision.
+/// `None` for a link that leads nowhere, which has an absent file's
+/// revision.
 pub(super) fn current(path: &Path, expected: &ConfigRevision) -> Result<Option<Vec<u8>>, RpcError> {
-    let bytes = match read(path) {
-        Err(_) if path.is_symlink() => None,
-        bytes => bytes?,
-    };
+    let bytes = read(path)?;
     let there = bytes.is_some() || path.is_symlink();
     if !there || revision(bytes.as_deref()) != *expected {
         return Err(changed(path));
@@ -122,14 +119,6 @@ pub(super) fn not_written(path: &Path, error: &io::Error) -> RpcError {
     )
 }
 
-/// The file or link at `path` was not deleted.
-pub(super) fn not_deleted(path: &Path, error: &io::Error) -> RpcError {
-    RpcError::new(
-        ErrorCode::InternalError,
-        format!("could not delete {}: {error}", path.display()),
-    )
-}
-
 /// Replaces the file at `path` atomically, or the one it links to, keeping
 /// the link and the file's mode. A file its user may not write is refused.
 pub(super) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -148,6 +137,22 @@ pub(super) fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
     fs::File::create_new(&target)?;
     replace(&target, contents).inspect_err(|_| {
         let _ = fs::remove_file(&target);
+    })
+}
+
+/// Deletes the file at `path`, or the link there and not its target, while it
+/// is still at `expected`. A link that cannot be read through goes too, at the
+/// absent file's revision a list gives it.
+pub(super) fn delete(path: &Path, expected: &ConfigRevision) -> Result<(), RpcError> {
+    let unreadable_link = path.is_symlink() && fs::read(path).is_err();
+    if !(unreadable_link && revision(None) == *expected) {
+        current(path, expected)?;
+    }
+    remove(path).map_err(|error| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not delete {}: {error}", path.display()),
+        )
     })
 }
 
