@@ -32,7 +32,7 @@ event/persistent_reasoning tui
 event/plan tui
 event/provider_request tui
 event/provider_retry tui
-event/pull_requests gap: seeing a session's pull requests as they change
+event/pull_requests gap: seeing all of a session's pull requests, not just the branch's
 event/response_discarded tui
 event/runtime_options gap: seeing and changing a runtime's own options
 event/started_session_defaults gap: choosing what a session's child sessions run with
@@ -49,7 +49,7 @@ rho/agents/file/get no: /agents reads and writes the files
 rho/agents/file/set no: /agents reads and writes the files
 rho/agents/list no: /agents reads and writes the files
 rho/agents/model/set no: /agents reads and writes the files
-rho/auth/choose_store tui
+rho/auth/choose_store no: /login sets the store itself
 rho/auth/cliproxyapi/get no: /login sets it up another way
 rho/auth/cliproxyapi/set no: /login sets it up another way
 rho/auth/key tui
@@ -106,7 +106,7 @@ rho/fs/look no: the TUI runs on the machine itself
 rho/fs/make_folder no: the TUI runs on the machine itself
 rho/fs/read no: the TUI runs on the machine itself
 rho/fs/remove_empty_folder no: the TUI runs on the machine itself
-rho/git/clone no: the TUI runs git itself
+rho/git/clone no: run git clone in your shell
 rho/git/diff no: the TUI runs git itself
 rho/git/repos no: the TUI runs git itself
 rho/hello tui
@@ -192,7 +192,7 @@ rho/session/answer tui
 rho/session/answer_question no: for agents
 rho/session/answer_question_by_agent no: for agents
 rho/session/attach tui
-rho/session/background/ended gap: seeing how background processes ended
+rho/session/background/ended gap: listing a session's past background work
 rho/session/background/hold no: for ACP
 rho/session/background/list no: the process rail reads rho/session/processes
 rho/session/background/stop gap: stopping one process or subagent
@@ -212,7 +212,7 @@ rho/session/hold tui
 rho/session/hooks/reload tui
 rho/session/inspect tui
 rho/session/list no: /sessions and /resume read the session files
-rho/session/list_detailed gap: seeing marks, unseen turns and errors in /sessions and /resume
+rho/session/list_detailed gap: seeing marks and unseen turns in /sessions and /resume
 rho/session/mark gap: pinning, snoozing and settling a session
 rho/session/mcp tui
 rho/session/mcp/catalog tui
@@ -224,9 +224,9 @@ rho/session/observe no: the TUI attaches instead
 rho/session/owned no: /attach and the agent rail list a session's subagents
 rho/session/processes tui
 rho/session/prompt tui
-rho/session/prompt_sent no: checks on an upload; the TUI attaches local files
+rho/session/prompt_sent no: the TUI sends the prompt again with its key
 rho/session/pull_request/link gap: linking a pull request by hand
-rho/session/pull_request/list gap: seeing a session's pull requests, their state and checks
+rho/session/pull_request/list gap: seeing all of a session's pull requests, not just the branch's
 rho/session/pull_request/show gap: reading a pull request, its checks and comments
 rho/session/pull_request/unlink gap: unlinking a pull request
 rho/session/rename tui
