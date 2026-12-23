@@ -22,9 +22,9 @@ fn repo(owner: &str, name: &str) -> RepoId {
 
 // Covers: the URLs the forges people connect show name a pull request, on
 // any of its tabs and with an owner that holds `/`, and keep their form less
-// a user, query or fragment, which may hold a token; so does the form a
-// shorthand's link has. An issue's URL, or a repository named as such a
-// word, names none, and neither does one no client may open.
+// a user, query or fragment, which may hold a token. An issue's URL, a
+// file's line, or a repository named as such a word, names none, and neither
+// does one no client may open.
 // Owner: PR service
 #[test]
 fn an_adapter_host_url_names_a_pull_request() {
@@ -61,21 +61,16 @@ fn an_adapter_host_url_names_a_pull_request() {
             "https://git.example.com/team/pull/pull/12",
             Some(("team", "pull", "https://git.example.com/team/pull/pull/12")),
         ),
-        (
-            "https://git.example.com/a/b/app#12",
-            Some(("a/b", "app", "https://git.example.com/a/b/app#12")),
-        ),
+        ("https://git.example.com/a/b/app#12", None),
         ("https://git.example.com/team/app/issues/12", None),
         ("https://git.example.com/team/pull/12", None),
         ("https://git.example.com/team/app/pulls", None),
         ("https://git.example.com/team/app/pulls/0", None),
-        ("https://git.example.com/app#12", None),
         (
             "javascript://git.example.com/%0aalert(1)/app/pulls/12",
             None,
         ),
         ("https://git.example.com/team/a\npp/pulls/12", None),
-        ("https://git.example.com/team/a\npp#12", None),
     ];
     for (text, expected) in cases {
         let expected = expected.map(|(owner, name, url)| named(owner, name, 12, url));
@@ -100,8 +95,10 @@ fn a_shorthand_is_read_on_the_workspaces_host() {
         ("c/d/lib", None),
         ("#0", None),
         ("c/li\nb#12", None),
+        ("see c/my lib#12", None),
     ];
     for (text, expected) in cases {
         assert_eq!(shorthand(text, &origin), expected, "{text}");
     }
+    assert_eq!(shorthand("#12", &repo("a\nb", "app")), None);
 }

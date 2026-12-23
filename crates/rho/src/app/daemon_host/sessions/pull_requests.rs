@@ -192,16 +192,19 @@ impl Sessions {
     ) -> Result<wire::SessionPullRequestLinkResponse, RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
-        // Held from the lookup through the save, as a delete holds it until
-        // the session's files are gone: a link never saves a record for a
-        // session deleted meanwhile.
-        let _reopening = self.reopening.lock(&id).await;
         let workspace = self.required_workspace(&id).await?;
-        let linked = self
-            .pull_requests
-            .inbox(&id, &workspace)
-            .link(&params.pull_request, LinkOrigin::User, now)
-            .await
+        let inbox = self.pull_requests.inbox(&id, &workspace);
+        // May wait minutes for a forge adapter, so before the lock, which
+        // opening, forking and deleting the session wait for.
+        let named = inbox.resolve(&params.pull_request).await;
+        let named = named.map_err(refusal)?;
+        // Held from the second lookup through the save, as a delete holds it
+        // until the session's files are gone: a link never saves a record
+        // for a session deleted meanwhile.
+        let _reopening = self.reopening.lock(&id).await;
+        self.required_workspace(&id).await?;
+        let linked = inbox
+            .link_named(named, LinkOrigin::User, now)
             .map_err(refusal)?;
         Ok(wire::SessionPullRequestLinkResponse::new(
             wire::PullRequestId::from(&linked.pr),
@@ -218,14 +221,14 @@ impl Sessions {
     ) -> Result<wire::SessionPullRequestUnlinkResponse, RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
-        // As for a link.
-        let _reopening = self.reopening.lock(&id).await;
         let workspace = self.required_workspace(&id).await?;
-        self.pull_requests
-            .inbox(&id, &workspace)
-            .unlink(&params.pull_request)
-            .await
-            .map_err(refusal)?;
+        let inbox = self.pull_requests.inbox(&id, &workspace);
+        let named = inbox.resolve(&params.pull_request).await;
+        let named = named.map_err(refusal)?;
+        // After the adapter, as for a link.
+        let _reopening = self.reopening.lock(&id).await;
+        self.required_workspace(&id).await?;
+        inbox.unlink_named(named).map_err(refusal)?;
         Ok(wire::SessionPullRequestUnlinkResponse::new(
             self.tell_pull_requests(&id, now),
         ))

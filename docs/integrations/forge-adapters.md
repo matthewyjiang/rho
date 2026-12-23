@@ -350,7 +350,7 @@ The actions come from the adapter in your own `config.toml`, never from a reposi
 
 ### Groups
 
-A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions. It keeps those in `merge` when the adapter lists `merge`, with each `reason`, because the merge control shows anyway.
+A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions. It keeps those in `merge`, with each `reason`, while the adapter can merge the pull request, because the merge control shows anyway: when the adapter lists `merge` and `detail`, and the pull request is `open` or `draft`.
 
 The group `merge` is the merge control: its actions show in one menu with the methods of `merge_methods`. It needs no entry in `groups`, and an entry names its button. rho's own methods are at `order` 0, so they come first unless an action's `order` is below 0. In the example, the Merge menu holds the repository's merge methods, then "Merge when the pipeline succeeds" and "Merge without approvals".
 
@@ -496,6 +496,7 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 ## What rho does with it
 
 - **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
+- **rho's own URL.** For a pull request named by `#12`, `owner/name#12`, an id, or a link that `resolve` reads and that has a query or fragment, rho makes up a URL, `https://git.example.com/owner/name#12`, until it has read the one your adapter gives. In the owner and the name it percent-encodes all but ASCII letters, digits, `-`, `.`, `_`, `~` and the owner's `/`. That URL names the pull request in any session on the machine while one of them has it linked. Otherwise rho reads it as any other URL, and it is refused or, when `resolve` answers `null`, not found: it may as well be line 12 of a file.
 - **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
 - **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
