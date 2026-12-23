@@ -1,3 +1,4 @@
+use crate::capture::Capture;
 use crate::cdp::{self, Command, EventKind, SessionId, TargetId};
 use crate::{CdpError, CloseReason};
 use serde_json::{json, Value};
@@ -5,7 +6,8 @@ use shared::{Reply, Shared};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use tokio::sync::oneshot;
+use tokio::sync::mpsc as mpsc_async;
+use tokio::sync::{oneshot, OnceCell};
 
 pub use events::{EventStream, StreamEnd, EVENT_BUFFER};
 
@@ -33,6 +35,8 @@ struct Inner {
     next_id: AtomicU64,
     frames: mpsc::Sender<Vec<u8>>,
     shared: Arc<Shared>,
+    /// The capture of the browser's tabs, once something asked for it.
+    capture: OnceCell<Capture>,
 }
 
 /// Where a call goes and whose events a subscriber gets: the browser itself,
@@ -60,6 +64,11 @@ impl Event {
             params,
             session: None,
         }
+    }
+
+    /// The session the event came on; `None` for the browser's own.
+    pub(crate) fn session(&self) -> Option<&SessionId> {
+        self.session.as_ref()
     }
 
     /// Decodes the event as `E`, or returns `None` when it is another event.
@@ -118,6 +127,7 @@ impl Connection {
                 next_id: AtomicU64::new(1),
                 frames,
                 shared,
+                capture: OnceCell::new(),
             }),
         })
     }
@@ -159,11 +169,28 @@ impl Connection {
                 target_id: target_id.clone(),
             })
             .await?;
-        Ok(PageSession {
+        Ok(self.session(target_id, &attached.session_id))
+    }
+
+    /// The session `session_id`, which the browser attached to `target_id`.
+    pub(crate) fn session(&self, target_id: &TargetId, session_id: &SessionId) -> PageSession {
+        PageSession {
             connection: self.clone(),
             target_id: target_id.clone(),
-            session_id: attached.session_id,
-        })
+            session_id: session_id.clone(),
+        }
+    }
+
+    pub(crate) fn capture_cell(&self) -> &OnceCell<Capture> {
+        &self.inner.capture
+    }
+
+    /// The `Target.attachedToTarget` event of each target the browser pauses
+    /// from now on, whichever session it comes on. It never lags, as an
+    /// [`EventStream`] does: a target whose event was lost would stay paused,
+    /// and hold up the page that opened it.
+    pub(crate) fn paused_targets(&self) -> mpsc_async::UnboundedReceiver<Event> {
+        self.inner.shared.paused_targets()
     }
 
     /// A handle that can close this connection without keeping its pipe

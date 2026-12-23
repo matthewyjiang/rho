@@ -6,7 +6,7 @@ use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
-use super::{reads, view};
+use super::{captured, reads, view};
 use crate::browser::config::BrowserConfig;
 use crate::browser::view::{acted_on, Placed};
 use crate::browser::{connect, navigation};
@@ -164,6 +164,12 @@ impl BrowserTool {
             } => view::scroll(tabs.get(tab_id.as_deref())?, x, y, direction, notches).await,
             TabsRequest::ScrollTo { element, tab_id } => {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
+            }
+            TabsRequest::ReadConsole { filter, tab_id } => {
+                captured::console(tabs.get(tab_id.as_deref())?, &filter, limit).await
+            }
+            TabsRequest::ReadNetwork { query, tab_id } => {
+                captured::network(tabs.get(tab_id.as_deref())?, &query, limit).await
             }
             TabsRequest::Act { act, tab_id } => {
                 let open = tabs.get(tab_id.as_deref())?;

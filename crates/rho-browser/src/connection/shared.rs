@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 /// What a waiting call receives.
 pub(super) enum Reply {
@@ -52,6 +52,8 @@ struct State {
     /// arrive on the reader thread in order, so a session's events never
     /// race its route.
     routes: HashMap<Scope, Vec<Subscriber>>,
+    /// Told of each target the browser pauses as it opens.
+    paused: Option<mpsc::UnboundedSender<Event>>,
     /// The process watcher that owns the browser, if rho launched it.
     watcher: Watcher,
 }
@@ -130,6 +132,15 @@ impl Shared {
         stream
     }
 
+    pub(super) fn paused_targets(&self) -> mpsc::UnboundedReceiver<Event> {
+        let (paused, targets) = mpsc::unbounded_channel();
+        let mut state = self.lock();
+        if state.closed.is_none() {
+            state.paused = Some(paused);
+        }
+        targets
+    }
+
     /// How many subscribers `scope`'s route holds.
     #[cfg(test)]
     pub(super) fn subscribers(&self, scope: &Scope) -> usize {
@@ -162,6 +173,7 @@ impl Shared {
             let _ = pending.reply.send(Reply::Closed(reason.clone()));
         }
         state.routes.clear();
+        state.paused = None;
         state.closed = Some(reason.clone());
         drop(state);
         self.ended.send_replace(Some(reason));
@@ -210,6 +222,13 @@ impl Shared {
             }
             Incoming::Event(event) => {
                 track_session(&mut state, &event);
+                if event.method == AttachedToTarget::METHOD
+                    && event.params["waitingForDebugger"] == true
+                {
+                    if let Some(paused) = &state.paused {
+                        let _ = paused.send(event.clone());
+                    }
+                }
                 let scope = event.session.clone().map_or(Scope::Browser, Scope::Session);
                 if let Some(route) = state.routes.get_mut(&scope) {
                     let event = Arc::new(event);

@@ -47,6 +47,13 @@ impl EventStream {
     }
 }
 
+impl EventStream {
+    /// The next event already queued, without waiting for one.
+    pub(crate) fn queued(&mut self) -> Option<Arc<Event>> {
+        self.receiver.try_recv().ok()
+    }
+}
+
 /// The connection's side of one [`EventStream`].
 pub(super) struct Subscriber {
     events: mpsc::Sender<Arc<Event>>,

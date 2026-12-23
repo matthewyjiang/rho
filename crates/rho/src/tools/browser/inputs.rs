@@ -2,12 +2,14 @@
 //! so a bad call costs nothing.
 
 use super::actions::{Act, Pointer, Target};
+use super::captured::{ConsoleFilter, NetworkQuery};
 use super::keys;
 use super::opt_in;
 use super::schema::{Action, DEFAULT_NOTCHES, KEY_REPEAT, SCROLL_NOTCHES, WAIT_SECONDS};
 use super::snapshot::Filter;
 use super::text::{self, Destination};
 use crate::browser::VIEWPORT;
+use rho_browser::capture::{Level, RequestId};
 use rho_browser::cdp::input::Modifiers;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde::Deserialize;
@@ -56,6 +58,14 @@ pub(super) enum TabsRequest {
     },
     ScrollTo {
         element: String,
+        tab_id: Option<String>,
+    },
+    ReadConsole {
+        filter: ConsoleFilter,
+        tab_id: Option<String>,
+    },
+    ReadNetwork {
+        query: NetworkQuery,
         tab_id: Option<String>,
     },
     /// An action on the page: a click, typing, a key or a form field.
@@ -119,6 +129,8 @@ impl TabsRequest {
             | Self::Zoom { tab_id, .. }
             | Self::Scroll { tab_id, .. }
             | Self::ScrollTo { tab_id, .. }
+            | Self::ReadConsole { tab_id, .. }
+            | Self::ReadNetwork { tab_id, .. }
             | Self::Act { tab_id, .. } => tab_id.clone().map_or(CardTab::ActedOn, CardTab::Named),
             Self::NewTab | Self::SwitchTab { .. } => CardTab::Current,
             Self::ListTabs | Self::CloseTab { .. } => CardTab::Nothing,
@@ -162,6 +174,16 @@ impl Direction {
 enum ReadFilter {
     Interactive,
     All,
+}
+
+/// `read_console`'s `level` as the model writes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LevelName {
+    Debug,
+    Info,
+    Warning,
+    Error,
 }
 
 #[derive(Deserialize)]
@@ -452,6 +474,58 @@ impl Request {
                     act: Act::FormInput {
                         element,
                         value: input.value,
+                    },
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::ReadConsole => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    level: Option<LevelName>,
+                    text: Option<String>,
+                    after: Option<u64>,
+                    stacks: Option<bool>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::ReadConsole {
+                    filter: ConsoleFilter {
+                        level: match input.level {
+                            None | Some(LevelName::Debug) => Level::Debug,
+                            Some(LevelName::Info) => Level::Info,
+                            Some(LevelName::Warning) => Level::Warning,
+                            Some(LevelName::Error) => Level::Error,
+                        },
+                        text: input.text,
+                        after: input.after.unwrap_or(0),
+                        stacks: input.stacks.unwrap_or(false),
+                    },
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::ReadNetwork => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    request_id: Option<u64>,
+                    failed: Option<bool>,
+                    #[serde(rename = "type")]
+                    kind: Option<String>,
+                    text: Option<String>,
+                    after: Option<u64>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::ReadNetwork {
+                    query: match input.request_id {
+                        Some(id) => NetworkQuery::One(RequestId(id)),
+                        None => NetworkQuery::List {
+                            failed: input.failed.unwrap_or(false),
+                            kind: input.kind,
+                            text: input.text,
+                            after: input.after.unwrap_or(0),
+                        },
                     },
                     tab_id: input.tab_id,
                 }

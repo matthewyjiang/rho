@@ -47,7 +47,7 @@ impl Fixture {
             browser,
             _profile: profile,
             page: tab.page().clone(),
-            open: OpenTab::new("tab-1".to_owned(), tab, VIEWPORT),
+            open: OpenTab::new("tab-1".to_owned(), tab, VIEWPORT, None),
             start: format!("http://{server}/"),
         }
     }
