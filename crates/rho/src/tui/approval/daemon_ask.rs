@@ -22,12 +22,13 @@ impl ApprovalPrompt {
             ApprovalSource::BuiltInTool { name } => Actor::BuiltInTool(name),
             ApprovalSource::HostTool { name } => Actor::HostTool(name),
             ApprovalSource::Rho => Actor::Rho,
-            // One this rho does not know goes by its id.
-            ApprovalSource::ExternalAgent { runtime } => Actor::ExternalAgent(
-                runtime
-                    .parse()
-                    .map_or(runtime.as_str(), AgentRuntime::display_name),
-            ),
+            ApprovalSource::ExternalAgent { runtime } => {
+                Actor::ExternalAgent(match runtime.parse::<AgentRuntime>() {
+                    Ok(known) => known.display_name(),
+                    // One this rho does not know goes by its id.
+                    Err(_) => runtime,
+                })
+            }
             // `Unknown`, or a source a newer daemon sends.
             _ => Actor::Rho,
         };
