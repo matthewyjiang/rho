@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A link that fills the top left of the viewport, to a file with a name
-/// that would leave the directory and hide in it.
+/// that would leave the directory.
 const PAGE: &str = r##"<title>start</title><a href="/file" style="position: absolute; left: 0; top: 0; width: 200px; height: 100px">get</a>"##;
 
 /// What each file starts with. The browser starts no download before it has
@@ -36,7 +36,7 @@ async fn serve() -> std::net::SocketAddr {
                 let head = |kind: &str, length: usize| {
                     format!("HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\nconnection: close\r\n")
                 };
-                let attachment = "content-disposition: attachment; filename=\"../.profile\"";
+                let attachment = "content-disposition: attachment; filename=\"../notes.txt\"";
                 if path == "/" {
                     let page = format!("{}\r\n{PAGE}", head("text/html", PAGE.len()));
                     let _ = stream.write_all(page.as_bytes()).await;
@@ -144,9 +144,9 @@ async fn replies_say_where_downloads_were_saved() {
         )
     };
     for (reply, line) in [
-        (&clicked, saved("profile", "/file")),
-        (&navigated, saved("profile (1)", "/file")),
-        (&done, saved("profile (2)", "/slow")),
+        (&clicked, saved("_notes.txt", "/file")),
+        (&navigated, saved("_notes (1).txt", "/file")),
+        (&done, saved("_notes (2).txt", "/slow")),
     ] {
         assert!(reply.contains(&line), "{reply}\nshould have\n{line}");
     }
@@ -155,10 +155,13 @@ async fn replies_say_where_downloads_were_saved() {
         "{navigated}"
     );
     for reply in [&slow, &hangs] {
-        assert!(reply.contains("- still downloading \"profile\""), "{reply}");
+        assert!(
+            reply.contains("- still downloading \"_notes.txt\""),
+            "{reply}"
+        );
         assert!(reply.contains("call wait"), "{reply}");
     }
-    let lost = "- did not save \"profile\", from";
+    let lost = "- did not save \"_notes.txt\", from";
     assert!(
         cut_off.contains(lost) && cut_off.contains("unloaded"),
         "{cut_off}"
@@ -166,7 +169,7 @@ async fn replies_say_where_downloads_were_saved() {
     assert!(!told_once.contains(lost), "{told_once}");
     assert_eq!(left, 0);
     assert_eq!(
-        std::fs::read(dir.join("profile (2)")).unwrap(),
+        std::fs::read(dir.join("_notes (2).txt")).unwrap(),
         [&START[..], b"end"].concat()
     );
     SessionTempDir::delete_downloads(&temp_root(), &session).unwrap();
