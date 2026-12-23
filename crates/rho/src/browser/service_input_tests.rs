@@ -52,16 +52,22 @@ impl PersonTabs for Gated {
         })
     }
 
-    fn navigate(&self, tab: String, _: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>> {
-        Box::pin(async move { Err(Refused::NoTab(tab)) })
+    fn navigate(&self, _: String, _: BrowserDestination) -> BoxFuture<'_, Result<(), Refused>> {
+        Box::pin(async {
+            self.got.lock().unwrap().push("navigate".to_owned());
+            Ok(())
+        })
     }
 
     fn tab(&self, _: BrowserTabAction) -> BoxFuture<'_, Result<Option<String>, Refused>> {
-        Box::pin(async { Ok(None) })
+        Box::pin(async {
+            self.got.lock().unwrap().push("tab".to_owned());
+            Ok(None)
+        })
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async {})
+        Box::pin(async { self.got.lock().unwrap().push("close".to_owned()) })
     }
 
     fn fit(&self) -> BoxFuture<'_, ()> {
@@ -77,6 +83,7 @@ fn name(input: &BrowserInput) -> String {
     match input {
         BrowserInput::Mouse { action, x, .. } => format!("{action:?} {x}"),
         BrowserInput::Key { action, key, .. } => format!("{action:?} {key}"),
+        BrowserInput::Wheel { x, dx, dy, .. } => format!("Wheel {x} by {dx},{dy}"),
         _ => "other".to_owned(),
     }
 }
@@ -93,7 +100,17 @@ fn mouse(action: BrowserMouseAction, x: f64) -> BrowserInput {
     }
 }
 
-/// A session browser showing tab `tab-1`, a person driving it through
+fn wheel(x: f64, dx: f64, dy: f64) -> BrowserInput {
+    BrowserInput::Wheel {
+        x,
+        y: 0.0,
+        dx,
+        dy,
+        modifiers: BrowserModifiers::NONE,
+    }
+}
+
+/// A session browser showing tabs `tab-1` and `tab-2`, a person driving it through
 /// `tabs`, whose browser never starts.
 fn driven(home: &tempfile::TempDir, tabs: &Arc<dyn PersonTabs>) -> SessionBrowser {
     let config = BrowserConfig {
@@ -104,13 +121,15 @@ fn driven(home: &tempfile::TempDir, tabs: &Arc<dyn PersonTabs>) -> SessionBrowse
     let session = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
     session.drive_with(Arc::downgrade(tabs));
     session.show(|view| {
-        view.tabs.push(ViewTab {
-            id: "tab-1".into(),
-            target: TargetId::from("tab-1"),
-            title: String::new(),
-            url: String::new(),
-            loading: false,
-        });
+        view.tabs = ["tab-1", "tab-2"]
+            .map(|id| ViewTab {
+                id: id.into(),
+                target: TargetId::from(id),
+                title: String::new(),
+                url: String::new(),
+                loading: false,
+            })
+            .into();
     });
     session.drive_unheld(ConnectionId::new(1));
     session
@@ -181,15 +200,200 @@ async fn moves_merge_and_other_input_keeps_its_place() {
     );
 }
 
-/// Resolves once no task sends the session's waiting moves.
+/// A session whose tab is taking a wheel event at 0 by 0,1 that the person
+/// sent, so what they send next waits.
+async fn scrolling(home: &tempfile::TempDir) -> (SessionBrowser, Arc<Gated>, Arc<dyn PersonTabs>) {
+    let gated = Arc::new(Gated::closed());
+    let tabs: Arc<dyn PersonTabs> = gated.clone();
+    let session = driven(home, &tabs);
+    session
+        .person_input("tab-1".into(), wheel(0.0, 0.0, 1.0))
+        .await
+        .unwrap();
+    soon(gated.dispatching.notified())
+        .await
+        .expect("the first wheel event reaches the tab");
+    (session, gated, tabs)
+}
+
+// Covers: wheel events that come while the tab takes one reach it as one
+// that scrolls as far, mouse moves between them after it; one that is not
+// of the same scroll keeps its place and its own event, and so does a
+// press. Otherwise scrolling queues seconds of wheel events, scrolls a
+// neighbouring element, tab or the wrong way, or a click lands before the
+// scroll it was aimed after.
+// Owner: daemon browser service (person input)
+#[tokio::test]
+async fn wheel_events_of_one_scroll_add_up() {
+    let zoom = BrowserInput::Wheel {
+        x: 0.0,
+        y: 0.0,
+        dx: 0.0,
+        dy: 1.0,
+        modifiers: BrowserModifiers::NONE.with_ctrl(),
+    };
+    let moved = |x| mouse(BrowserMouseAction::Moved, x);
+    let to = |tab: &'static str, input| (tab, input);
+    let cases = [
+        (
+            "one scroll by a hand that moves the mouse",
+            vec![
+                to("tab-1", moved(1.0)),
+                to("tab-1", wheel(1.0, 0.0, 1.25)),
+                to("tab-1", moved(2.0)),
+                to("tab-1", wheel(4.0, 0.5, 2.5)),
+                to("tab-1", moved(3.0)),
+            ],
+            vec!["Wheel 1 by 0.5,3.75", "Moved 3"],
+        ),
+        (
+            "a move before the scroll",
+            vec![to("tab-1", moved(1.0)), to("tab-1", wheel(1.0, 0.0, 2.0))],
+            vec!["Moved 1", "Wheel 1 by 0,2"],
+        ),
+        (
+            "a press",
+            vec![
+                to("tab-1", wheel(0.0, 0.0, 2.0)),
+                to("tab-1", mouse(BrowserMouseAction::Pressed, 0.0)),
+            ],
+            vec!["Wheel 0 by 0,2", "Pressed 0"],
+        ),
+        (
+            "a reversal",
+            vec![
+                to("tab-1", wheel(0.0, 0.0, 2.0)),
+                to("tab-1", wheel(0.0, 0.0, -2.0)),
+            ],
+            vec!["Wheel 0 by 0,2", "Wheel 0 by 0,-2"],
+        ),
+        (
+            "a sideways reversal",
+            vec![
+                to("tab-1", wheel(0.0, 1.0, 2.0)),
+                to("tab-1", wheel(0.0, -1.0, 2.0)),
+            ],
+            vec!["Wheel 0 by 1,2", "Wheel 0 by -1,2"],
+        ),
+        (
+            "another place",
+            vec![
+                to("tab-1", wheel(0.0, 0.0, 2.0)),
+                to("tab-1", wheel(10.0, 0.0, 2.0)),
+            ],
+            vec!["Wheel 0 by 0,2", "Wheel 10 by 0,2"],
+        ),
+        (
+            "another modifier",
+            vec![to("tab-1", wheel(0.0, 0.0, 2.0)), to("tab-1", zoom)],
+            vec!["Wheel 0 by 0,2", "Wheel 0 by 0,1"],
+        ),
+        (
+            "another tab",
+            vec![
+                to("tab-1", wheel(0.0, 0.0, 2.0)),
+                to("tab-2", wheel(0.0, 0.0, 3.0)),
+            ],
+            vec!["Wheel 0 by 0,2", "Wheel 0 by 0,3"],
+        ),
+    ];
+    for (case, inputs, then) in cases {
+        let home = tempfile::tempdir().unwrap();
+        let (session, gated, _tabs) = scrolling(&home).await;
+        let (last, waiting) = inputs.split_last().unwrap();
+        for (tab, input) in waiting {
+            soon(session.person_input((*tab).into(), input.clone()))
+                .await
+                .expect("input that merges is answered without waiting for the tab")
+                .unwrap();
+        }
+        gated.gate.add_permits(10);
+        // The last may keep its place, and then waits for the tab.
+        soon(session.person_input(last.0.into(), last.1.clone()))
+            .await
+            .expect("the last input is answered")
+            .unwrap();
+        drained(&session).await;
+
+        let mut expected = vec!["Wheel 0 by 0,1"];
+        expected.extend(then);
+        assert_eq!(*gated.got.lock().unwrap(), expected, "{case}");
+    }
+}
+
+/// What a person does right after they scrolled.
+#[derive(Clone, Copy, Debug)]
+enum Next {
+    Navigate,
+    SwitchTab,
+    Close,
+    HandBack,
+    /// Another person takes the browser over.
+    TakenOver,
+}
+
+// Covers: a wheel event that waits reaches the page before a navigation
+// and a tab action, and is dropped once the person's turn ends or the
+// browser closes. Otherwise it scrolls the page that loads next, or the
+// page the agent works on.
+// Owner: daemon browser service (person input)
+#[tokio::test]
+async fn a_waiting_wheel_event_never_outlasts_what_it_was_for() {
+    for (next, then) in [
+        (Next::Navigate, vec!["Wheel 0 by 0,2", "navigate"]),
+        (Next::SwitchTab, vec!["Wheel 0 by 0,2", "tab"]),
+        (Next::Close, vec!["close"]),
+        (Next::HandBack, vec![]),
+        (Next::TakenOver, vec![]),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (session, gated, _tabs) = scrolling(&home).await;
+        session
+            .person_input("tab-1".into(), wheel(0.0, 0.0, 2.0))
+            .await
+            .unwrap();
+        let tab = String::from("tab-2");
+        let done = async {
+            match next {
+                Next::Navigate => session
+                    .person_navigate("tab-1".into(), BrowserDestination::Reload)
+                    .await
+                    .unwrap(),
+                Next::SwitchTab => {
+                    let switch = BrowserTabAction::Activate { tab };
+                    session.person_tab(switch).await.unwrap();
+                }
+                Next::Close => session.close_tabs().await.unwrap(),
+                Next::HandBack => session.hand_back(),
+                Next::TakenOver => session.drive_unheld(ConnectionId::new(2)),
+            }
+        };
+        // The tab takes the first wheel event only once the action is
+        // under way, or done if it waits for none.
+        let taken = async {
+            tokio::task::yield_now().await;
+            gated.gate.add_permits(10);
+        };
+        soon(async { tokio::join!(biased; done, taken) })
+            .await
+            .expect("the action is done");
+        drained(&session).await;
+
+        let mut expected = vec!["Wheel 0 by 0,1"];
+        expected.extend(then);
+        assert_eq!(*gated.got.lock().unwrap(), expected, "{next:?}");
+    }
+}
+
+/// Resolves once no task sends the session's waiting input.
 async fn drained(session: &SessionBrowser) {
     soon(async {
-        while lock(&session.moves.waiting).draining {
+        while lock(&session.input.waiting).draining {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("the moves are sent");
+    .expect("the waiting input is sent");
 }
 
 // Covers: the page's cursor after a person's input goes to the watches of
