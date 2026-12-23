@@ -37,6 +37,8 @@ pub(super) struct Row {
     /// and whether that worktree is stale, then the model, turn time, and
     /// spend the daemon follows, those it does.
     pub(super) facts: Vec<String>,
+    /// The first line of why the job failed, which shows under its row.
+    pub(super) reason: Option<String>,
 }
 
 /// What a job is doing, as its row says it.
@@ -48,7 +50,13 @@ pub(super) enum Status {
     Running,
     Queued,
     Idle,
-    Ended,
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+    Interrupted,
+    /// A state a newer daemon sent, which this rho has no word for.
+    Unknown,
 }
 
 impl Status {
@@ -59,7 +67,12 @@ impl Status {
             Self::Running => "running",
             Self::Queued => "queued",
             Self::Idle => "idle",
-            Self::Ended => "ended",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::TimedOut => "timed out",
+            Self::Interrupted => "interrupted",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -152,7 +165,16 @@ fn row(job: &JobSummary, depth: usize) -> Row {
         agent: job.child.as_ref().and_then(ChildAgent::of),
         title: daemon_job::title(job),
         facts,
+        reason: job.error.as_deref().and_then(first_line),
     }
+}
+
+/// The first line of `text` that says something.
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
 }
 
 fn status(job: &JobSummary) -> Status {
@@ -165,14 +187,14 @@ fn status(job: &JobSummary) -> Status {
         JobState::Running | JobState::WaitingForInput => Status::Running,
         JobState::Queued => Status::Queued,
         JobState::Idle => Status::Idle,
-        JobState::Completed
-        | JobState::Failed
-        | JobState::Cancelled
-        | JobState::TimedOut
-        | JobState::Interrupted => Status::Ended,
-        // `JobState` is non-exhaustive; the daemon follows a job it lists
-        // with a state this rho does not know.
-        _ => Status::Running,
+        JobState::Completed => Status::Completed,
+        JobState::Failed => Status::Failed,
+        JobState::Cancelled => Status::Cancelled,
+        JobState::TimedOut => Status::TimedOut,
+        JobState::Interrupted => Status::Interrupted,
+        JobState::Unknown => Status::Unknown,
+        // `JobState` is non-exhaustive.
+        _ => Status::Unknown,
     }
 }
 

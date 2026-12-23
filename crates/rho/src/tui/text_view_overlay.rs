@@ -5,7 +5,7 @@
 //! opened from, with that picker's cursor intact. Feature code decides the
 //! title and text; this module owns layout, keys, and the return path.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::text::{Line, Span};
 
@@ -40,8 +40,8 @@ impl PanelBody for TextViewOverlay {
         &self.title
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {

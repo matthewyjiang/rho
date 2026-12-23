@@ -35,7 +35,7 @@ use crate::subagent;
 
 /// The least time between two job lists: the idle loop's tick while a rail
 /// shows runs (`app_loop.rs`).
-const RAIL_POLL: Duration = Duration::from_millis(500);
+pub(super) const RAIL_POLL: Duration = Duration::from_millis(500);
 
 /// How long a finished run stays on its rail, as the subagent manager's
 /// rail keeps a run whose result it will not see delivered
@@ -238,14 +238,19 @@ impl App {
     }
 
     /// Puts the followed session's runs among `jobs` on the subagent and
-    /// workflow rails. A failed list keeps the rows the rails have and is
-    /// asked for again; the next one replaces them.
+    /// workflow rails. A failed list keeps the rows the rails have, says why
+    /// in an open `/jobs`, and is asked for again; the next one replaces
+    /// them.
     pub(super) fn show_daemon_jobs(&mut self, jobs: Result<Vec<JobSummary>, String>) {
-        let Ok(jobs) = jobs else {
-            // Whether a run shows is unknown, such as one the turn that
-            // just ended started.
-            self.daemon_rail.jobs.answered(/*shows*/ true);
-            return;
+        let jobs = match jobs {
+            Ok(jobs) => jobs,
+            Err(error) => {
+                self.show_jobs_unreadable(error);
+                // Whether a run shows is unknown, such as one the turn that
+                // just ended started.
+                self.daemon_rail.jobs.answered(/*shows*/ true);
+                return;
+            }
         };
         let now = subagent::unix_now_secs();
         // A session not opened yet runs nothing.
