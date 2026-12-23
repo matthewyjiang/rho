@@ -5,8 +5,11 @@ use crate::session::tree::{
     DisplayRowOrigin, NodeId, RowPrompt, SessionTreeItem, SessionTreeItemContent,
 };
 
-/// The labels of a tree given as `(row, row it follows, on the current path)`.
-fn labels(rows: &[(&str, Option<&str>, bool)]) -> Vec<String> {
+/// A row's prompt, the row it follows, and whether it is on the current path.
+type Row<'a> = (&'a str, Option<&'a str>, bool);
+
+/// The outline's labels, top to bottom.
+fn labels(rows: &[Row<'_>]) -> Vec<String> {
     let node = |name: &str| NodeId::from_string(name).unwrap();
     let items = rows
         .iter()
@@ -40,7 +43,7 @@ fn labels(rows: &[(&str, Option<&str>, bool)]) -> Vec<String> {
 // Owner: TUI conversation tree (pure outline layout)
 #[test]
 fn only_a_branch_indents() {
-    let cases: [(&str, &[(&str, Option<&str>, bool)], &[&str]); 4] = [
+    let cases: [(&str, &[Row<'_>], &[&str]); 4] = [
         (
             "no branches",
             &[
