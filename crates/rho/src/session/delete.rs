@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::session_temp_dir::{self, SessionTempDir};
 #[cfg(test)]
 use crate::subagent::RunStatus;
 use crate::subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME};
@@ -628,6 +629,7 @@ impl<'a> BatchDelete<'a> {
             }
         }
         drop(cleanup_guard);
+        delete_downloads(&resolved.id);
         self.removed
             .push((workspace_key(&resolved.cwd), resolved.id.clone()));
 
@@ -651,6 +653,17 @@ impl<'a> BatchDelete<'a> {
         if let Err(error) = index::remove_sessions(self.session_root, &self.removed) {
             tracing::warn!(%error, "could not drop deleted sessions from the session index");
         }
+    }
+}
+
+/// Deletes what session `id`'s browser downloaded. Best effort: the session
+/// is gone already, and the system clears its temp files in the end.
+fn delete_downloads(id: &str) {
+    let Ok(id) = rho_sdk::SessionId::from_string(id) else {
+        return;
+    };
+    if let Err(error) = SessionTempDir::delete_downloads(&session_temp_dir::temp_root(), &id) {
+        tracing::warn!(session = %id, error = %format!("{error:#}"), "could not delete the session's downloads");
     }
 }
 
