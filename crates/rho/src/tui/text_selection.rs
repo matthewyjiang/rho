@@ -72,18 +72,7 @@ impl TextSelection {
         let mut selected = Vec::with_capacity(lines_range.len());
         for line_index in lines_range {
             let line = lines.get(line_index.checked_sub(first_line)?)?;
-            let mut columns = self.selected_columns(line_index)?;
-            // The transcript puts the whole gutter in one span. Leave any
-            // indentation in the following content spans intact.
-            if self.leading_gutter > 0 {
-                if let Some(gutter) = line
-                    .spans
-                    .first()
-                    .filter(|span| span.content.trim_matches(' ').is_empty())
-                {
-                    columns.start = columns.start.max(gutter.content.len());
-                }
-            }
+            let columns = self.selected_columns(line_index, self.row_gutter(line))?;
             selected.push(
                 selectable_text_for_display_columns(line, columns)
                     .trim_end_matches(' ')
@@ -95,7 +84,21 @@ impl TextSelection {
         (!text.is_empty()).then_some(text)
     }
 
-    fn selected_columns(self, line: usize) -> Option<Range<usize>> {
+    /// The transcript puts the entire gutter in one span. Indentation in
+    /// the following content spans belongs to the text.
+    pub(super) fn row_gutter(self, line: &Line<'_>) -> usize {
+        if self.leading_gutter == 0 {
+            return 0;
+        }
+        line.spans
+            .first()
+            .filter(|span| span.content.trim_matches(' ').is_empty())
+            .map_or(self.leading_gutter, |span| {
+                span.content.len().max(self.leading_gutter)
+            })
+    }
+
+    fn selected_columns(self, line: usize, gutter: usize) -> Option<Range<usize>> {
         if !self.has_moved() {
             return None;
         }
@@ -105,9 +108,9 @@ impl TextSelection {
         }
 
         let start_column = if line == start.line {
-            start.column.max(self.leading_gutter)
+            start.column.max(gutter)
         } else {
-            self.leading_gutter
+            gutter
         };
         let end_column = if line == end.line {
             end.column.saturating_add(1)
@@ -131,6 +134,7 @@ pub(super) fn highlight_selection(
     area: Rect,
     first_visible_line: usize,
     selection: TextSelection,
+    gutters: &[usize],
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -138,7 +142,11 @@ pub(super) fn highlight_selection(
 
     for row_offset in 0..area.height as usize {
         let line = first_visible_line.saturating_add(row_offset);
-        let Some(columns) = selection.selected_columns(line) else {
+        let gutter = gutters
+            .get(row_offset)
+            .copied()
+            .unwrap_or(selection.leading_gutter);
+        let Some(columns) = selection.selected_columns(line, gutter) else {
             continue;
         };
         let start = columns.start.min(area.width as usize);

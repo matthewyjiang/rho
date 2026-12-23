@@ -125,7 +125,13 @@ pub(in crate::tui) fn render_entry_with_options(
     let mut padded = Vec::with_capacity(lines.len() + usize::from(trailing_blank.is_included()));
     let gutter = match entry {
         Entry::Surface(_) => crate::tui::surface::leading_gutter(inner_width),
-        _ => TRANSCRIPT_LEADING_GUTTER,
+        Entry::User(_)
+        | Entry::Assistant(_)
+        | Entry::Reasoning(_)
+        | Entry::Tool(_)
+        | Entry::Notice(_)
+        | Entry::Changelog(_)
+        | Entry::Error(_) => TRANSCRIPT_LEADING_GUTTER,
     };
     padded.extend(
         lines
