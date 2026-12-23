@@ -201,6 +201,8 @@ pub(super) enum ActivityPhase {
     HandingOff,
     WaitingForApproval,
     WaitingForInput,
+    /// The turn waits in line for a slot of the agent budget.
+    Queued,
 }
 
 impl ActivityPhase {
@@ -218,6 +220,7 @@ impl ActivityPhase {
             Self::HandingOff => "handing off",
             Self::WaitingForApproval => "waiting for approval",
             Self::WaitingForInput => "waiting for input",
+            Self::Queued => "queued",
         }
     }
 }
@@ -455,8 +458,8 @@ fn background_wide(counts: BackgroundCounts) -> String {
 }
 
 /// Status ladder first, then a trailing timer on the widest label while a
-/// turn runs, whose clock `elapsed` is: background work started at times of
-/// its own, which its rows show.
+/// turn runs, whose clock `elapsed` is: a queued turn does not run, and
+/// background work started at times of its own, which its rows show.
 ///
 /// Narrow widths drop the timer before degrading the status text, matching
 /// stacked rails that keep elapsed as a trailing column.
@@ -464,7 +467,11 @@ fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Dura
     let first_frame = LoadingSpinner::FRAMES[0];
     let labels = activity_status_labels(status);
     let mut candidates = Vec::with_capacity(labels.len() + usize::from(elapsed.is_some()));
-    if let (Some(elapsed), ActivityStatus::Parent { .. }) = (elapsed, status) {
+    let runs = match status {
+        ActivityStatus::Parent { phase, .. } => phase != ActivityPhase::Queued,
+        ActivityStatus::Background(_) | ActivityStatus::FinishedRowsOnly => false,
+    };
+    if let Some(elapsed) = elapsed.filter(|_| runs) {
         candidates.push(format!(
             "{} · {}",
             labels[0],

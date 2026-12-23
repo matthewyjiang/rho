@@ -736,7 +736,7 @@ fn job_states_and_steers_map_to_turn_views() {
             ],
             vec![
                 DaemonView::Error("provider refused the request".into()),
-                DaemonView::Turn(TurnState::Running),
+                DaemonView::Turn(TurnState::Queued),
                 resting(Rest::Failed {
                     error: "the turn failed".into(),
                 }),

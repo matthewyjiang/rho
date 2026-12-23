@@ -1135,6 +1135,13 @@ fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
     assert_pass("started_session_rail");
 }
 
+// Covers: a session followed while its turn waits for a slot says it is
+// queued. Owner: interactive TUI as a daemon client
+#[test]
+fn a_followed_session_waiting_for_a_slot_says_queued() {
+    assert_pass("queued_session");
+}
+
 // Covers: a question a started session's parent left unanswered is the
 // user's: its rail row needs input, and following it asks and notifies the
 // user.

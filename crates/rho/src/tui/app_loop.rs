@@ -576,6 +576,7 @@ impl App {
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 ActivityPhase::WaitingForInput
             }
+            _ if self.turn.is_queued() => ActivityPhase::Queued,
             _ => self.turn.activity_phase(),
         };
         let retry = match self.input_ui.composer() {
