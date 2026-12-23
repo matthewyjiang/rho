@@ -412,18 +412,20 @@ pub enum RunEvent {
     ///
     /// The [`RunEvent::ProviderStreamReset`] that abandons the failed attempt
     /// and says why follows at once. A malformed response is retried without
-    /// a wait and sends only the reset.
+    /// a wait and sends only the reset. A failed compaction, between its
+    /// [`RunEvent::CompactionStarted`] and [`RunEvent::CompactionCompleted`],
+    /// sends only this event: it streamed nothing to abandon.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-sdk): move retry, max_retries and wait into ProviderStreamResetReason::RetryableFailure and remove RunEvent::ProviderRetryScheduled.
+    /// NEXT_MAJOR(rho-sdk): move retry, max_retries and wait into ProviderStreamResetReason::RetryableFailure and send RunEvent::ProviderRetryScheduled for compactions alone.
     ///
     /// `RetryableFailure`'s fields are matched exhaustively by hosts, so a
     /// field is a major change; until then the wait has an event of its own.
     ProviderRetryScheduled {
         /// Which retry this is, from 1.
         retry: u32,
-        /// The most the turn makes ([`crate::RhoBuilder::provider_max_retries`]).
+        /// The most the request or compaction gets ([`crate::RhoBuilder::provider_max_retries`]).
         max_retries: u32,
         /// How long the run waits before it asks again.
         wait: Duration,

@@ -31,8 +31,10 @@ mod model_call_timer;
 mod pending_tool_outputs;
 mod provider_cancellation;
 mod provider_request;
+mod provider_retries;
 mod retry_delay;
 mod run_hooks;
+mod run_wait;
 mod steering_control;
 mod stream_capture;
 mod terminal;
@@ -238,21 +240,23 @@ async fn execute_turn_loop(
             &tool_specs,
             &mut history,
             limit,
-            &cancellation,
-            &events,
-        );
-        let mut compaction_estimate =
-            match accepting_commands(control.commands, control.steering, compaction).await {
-                Ok(estimate) => estimate,
-                Err(error) => {
-                    return control.terminate(core, history, error).await;
-                }
-            };
+            &mut control,
+        )
+        .await;
+        let mut compaction_estimate = match compaction {
+            Ok(estimate) => estimate,
+            Err(error) => {
+                return control.terminate(core, history, error).await;
+            }
+        };
         let mut limit = limit.shifted(len_before_compaction, history.len());
         if compaction_estimate.is_none() {
             if let CompactionLimit::BeforePendingCalls(end) = limit {
                 pending_compacted_end = Some(end);
             }
+            // A job may have finished while the compaction waited to retry.
+            // Its result goes before the boundary input and the next request.
+            control.pending_outputs.drain_finished(&mut history);
         }
         if !control.async_jobs.has_pending() {
             let checkpoint = boundary_input::collect(
@@ -381,17 +385,18 @@ async fn execute_turn_loop(
                     &mut history,
                     limit,
                     &error.error,
-                    &cancellation,
-                    &events,
-                );
-                let recovery =
-                    accepting_commands(control.commands, control.steering, recovery).await;
+                    &mut control,
+                )
+                .await;
                 limit = limit.shifted(len_before_recovery, history.len());
                 match recovery {
                     Ok(OverflowRecovery::Retry) => {
                         if let CompactionLimit::BeforePendingCalls(end) = limit {
                             pending_compacted_end = Some(end);
                         }
+                        // As after an automatic compaction. Results go behind
+                        // the compacted prefix, so its end still holds.
+                        control.pending_outputs.drain_finished(&mut history);
                         core.advance_context(&history, &tool_specs);
                         continue;
                     }
