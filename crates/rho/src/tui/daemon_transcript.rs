@@ -518,6 +518,9 @@ impl App {
             }
             Rest::Interrupted => {
                 self.end_busy_ui();
+                // Said only here, after queued work is back in the composer:
+                // a person told sooner could clear or type into it first
+                // (#2712).
                 let status = if questions_cancelled {
                     "questionnaire cancelled"
                 } else {
