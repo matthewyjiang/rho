@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
@@ -8,7 +8,7 @@ use super::{
     hidden_live, AgentRail, AgentRailTarget, ChildTarget, FinishedChildren, RailEntry, RailState,
     StartedSession, SubagentAttachTarget,
 };
-use crate::tui::attach_picker::WorkspaceRunFilter;
+use crate::tui::{activity::AgentCounts, attach_picker::WorkspaceRunFilter, daemon_job::Waits};
 use crate::{
     subagent::{RunState, RunStatus},
     tools::agent::SubagentSnapshot,
@@ -31,20 +31,27 @@ fn snapshot(id: &str, agent_id: &str, state: RunState, elapsed_seconds: u64) -> 
     }
 }
 
+impl AgentRail {
+    /// Shows `runs`, none of which asks anything.
+    fn show_runs(&mut self, runs: Vec<SubagentSnapshot>) {
+        self.ingest_runs(runs, &HashMap::new());
+    }
+}
+
 // Covers: spinner agent count ignores finished, undelivered rows.
 // Owner: pure unit (agent count)
 #[test]
 fn count_excludes_finished_rows() {
     let mut rail = AgentRail::default();
-    rail.ingest_runs(vec![
+    rail.show_runs(vec![
         snapshot("live01", "worker", RunState::Running, 2),
         snapshot("done01", "explorer", RunState::Running, 3),
     ]);
-    rail.ingest_runs(vec![
+    rail.show_runs(vec![
         snapshot("live01", "worker", RunState::Running, 2),
         snapshot("done01", "explorer", RunState::Error, 3),
     ]);
-    assert_eq!(rail.count(), 1);
+    assert_eq!(rail.counts().total(), 1);
     assert_eq!(rail.desired_height(), 2);
     assert!(rail.candidates().iter().all(|c| c.run_id == "live01"));
 }
@@ -54,7 +61,7 @@ fn count_excludes_finished_rows() {
 #[test]
 fn subagent_overflow_summary_opens_attach_picker() {
     let mut rail = AgentRail::default();
-    rail.ingest_runs(vec![
+    rail.show_runs(vec![
         snapshot("aa0001", "worker", RunState::Running, 1),
         snapshot("aa0002", "explorer", RunState::Running, 1),
         snapshot("aa0003", "reviewer", RunState::Running, 1),
@@ -102,7 +109,7 @@ fn listed(rail: &AgentRail) -> Vec<Listed> {
 #[test]
 fn finished_children_fold_into_one_row_after_the_live_ones() {
     let mut rail = AgentRail::default();
-    rail.ingest_runs(vec![
+    rail.show_runs(vec![
         snapshot("aa0001", "worker", RunState::Ok, 4),
         snapshot("aa0002", "explorer", RunState::Running, 1),
         snapshot("aa0003", "reviewer", RunState::Error, 2),
@@ -126,7 +133,7 @@ fn finished_children_fold_into_one_row_after_the_live_ones() {
             }),
         ]
     );
-    assert_eq!(rail.count(), 1);
+    assert_eq!(rail.counts().total(), 1);
     let area = Rect::new(0, 0, 80, 2);
     assert_eq!(
         rail.attach_target_at(area, 1, 1),
@@ -135,7 +142,7 @@ fn finished_children_fold_into_one_row_after_the_live_ones() {
 
     // Working children that fill the rail keep every slot: the finished
     // row gives way, and no overflow row takes one.
-    rail.ingest_runs(vec![
+    rail.show_runs(vec![
         snapshot("aa0001", "worker", RunState::Ok, 4),
         snapshot("aa0002", "explorer", RunState::Running, 1),
         snapshot("aa0005", "writer", RunState::Running, 1),
@@ -157,7 +164,7 @@ fn finished_children_fold_into_one_row_after_the_live_ones() {
     );
     assert_eq!(rail.lines(80, 2, "attach", false).len(), 2);
 
-    rail.ingest_runs(vec![snapshot("aa0002", "explorer", RunState::Running, 1)]);
+    rail.show_runs(vec![snapshot("aa0002", "explorer", RunState::Running, 1)]);
     rail.ingest_sessions(Vec::new());
     assert_eq!(listed(&rail), [Listed::Child("aa0002".into())]);
 }
@@ -169,7 +176,7 @@ fn finished_children_fold_into_one_row_after_the_live_ones() {
 fn overflow_counts_the_live_children_it_hides() {
     let live = |id: &str| {
         let mut rail = AgentRail::default();
-        rail.ingest_runs(vec![snapshot(id, "worker", RunState::Running, 1)]);
+        rail.show_runs(vec![snapshot(id, "worker", RunState::Running, 1)]);
         rail.rail.items()[0].clone()
     };
     let finished = RailEntry::Finished(FinishedChildren {
@@ -205,12 +212,12 @@ fn a_started_session_is_an_agent_rail_row() {
         elapsed: Some(Duration::from_secs(2)),
     };
     let mut rail = AgentRail::default();
-    rail.ingest_runs(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
+    rail.show_runs(vec![snapshot("aa0001", "worker", RunState::Running, 4)]);
     let area = Rect::new(0, 0, 80, 2);
     let seen = |rail: &mut AgentRail, state| {
         rail.ingest_sessions(vec![started(state)]);
         (
-            rail.count(),
+            rail.counts(),
             rail.attach_target_at(area, 1, 1),
             rail.candidates()
                 .into_iter()
@@ -222,6 +229,18 @@ fn a_started_session_is_an_agent_rail_row() {
         session.clone(),
     )));
     let runs = vec!["aa0001".to_owned()];
+    let working = |working, needs_input| AgentCounts {
+        working,
+        needs_input,
+        ..AgentCounts::default()
+    };
+    // It takes the first row while it waits on a person.
+    let first = Some(AgentRailTarget::Child(ChildTarget::Run(
+        SubagentAttachTarget {
+            run_id: "aa0001".into(),
+            agent_id: "worker".into(),
+        },
+    )));
 
     assert_eq!(
         [
@@ -230,13 +249,57 @@ fn a_started_session_is_an_agent_rail_row() {
             seen(&mut rail, RailState::Idle),
         ],
         [
-            (2, followed.clone(), runs.clone()),
-            (2, followed, runs.clone()),
+            (working(2, 0), followed.clone(), runs.clone()),
+            (working(1, 1), first, runs.clone()),
             (
-                1,
+                working(1, 0),
                 Some(AgentRailTarget::OpenAttachPicker(WorkspaceRunFilter::All)),
                 runs,
             ),
         ]
+    );
+}
+
+// Covers: agents count by what they do, and one that needs an answer takes
+// the row there is room for, whatever started first; a question of a run that
+// ended since the jobs were listed asks nobody.
+// Owner: pure unit (agent rail rows)
+#[test]
+fn a_run_that_needs_an_answer_is_counted_apart_and_shown_first() {
+    let mut rail = AgentRail::default();
+    rail.ingest_runs(
+        vec![
+            snapshot("aa0001", "worker", RunState::Running, 4),
+            snapshot("aa0002", "explorer", RunState::Queued, 3),
+            snapshot("aa0003", "planner", RunState::Running, 2),
+            snapshot("aa0004", "reviewer", RunState::Running, 1),
+            snapshot("aa0005", "writer", RunState::Ok, 1),
+        ],
+        &HashMap::from([
+            ("aa0003".into(), Waits::Session),
+            ("aa0004".into(), Waits::Person),
+            ("aa0005".into(), Waits::Person),
+        ]),
+    );
+
+    assert_eq!(
+        (
+            rail.counts(),
+            rail.attach_target_at(Rect::new(0, 0, 80, 2), 1, 0),
+        ),
+        (
+            AgentCounts {
+                needs_input: 1,
+                working: 1,
+                asks_session: 1,
+                queued: 1,
+            },
+            Some(AgentRailTarget::Child(ChildTarget::Run(
+                SubagentAttachTarget {
+                    run_id: "aa0004".into(),
+                    agent_id: "reviewer".into(),
+                },
+            ))),
+        )
     );
 }

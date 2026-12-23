@@ -588,6 +588,7 @@ impl App {
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 ActivityPhase::WaitingForInput
             }
+            _ if self.turn.is_queued() => ActivityPhase::Queued,
             _ => self.turn.activity_phase(),
         };
         let retry = match self.input_ui.request_or_composer() {
@@ -599,7 +600,7 @@ impl App {
         ActivityStatus::from_parent_and_background(
             self.loading_active().then_some((phase, retry)),
             BackgroundCounts {
-                agent_count: self.agent_rail.count(),
+                agents: self.agent_rail.counts(),
                 job_count: self.process_panel.live_count(),
                 workflow_count: self.workflow_panel.live_count(),
             },

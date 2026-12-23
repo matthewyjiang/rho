@@ -1140,6 +1140,13 @@ fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
     assert_pass("started_session_rail");
 }
 
+// Covers: a session followed while its turn waits for a slot says it is
+// queued. Owner: interactive TUI as a daemon client
+#[test]
+fn a_followed_session_waiting_for_a_slot_says_queued() {
+    assert_pass("queued_session");
+}
+
 // Covers: a question a started session's parent left unanswered is the
 // user's: its rail row needs input, and following it asks and notifies the
 // user.
@@ -1199,6 +1206,13 @@ fn attach_view_quit_restores_the_terminal() {
 #[test]
 fn process_rail_stays_visible_after_turn_ends() {
     assert_pass("process_rail");
+}
+
+// Covers: the activity line stops spinning once a service ended and nothing
+// runs. Owner: interactive TUI
+#[test]
+fn process_rail_does_not_spin_over_an_ended_service() {
+    assert_pass("ended_service_rail");
 }
 
 // Covers: clicking a process rail row opens peek and q returns to the composer.

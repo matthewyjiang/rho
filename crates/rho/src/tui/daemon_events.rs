@@ -312,6 +312,9 @@ impl DaemonView {
 /// Whether the session runs a turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TurnState {
+    /// The turn waits in line for a slot: before it starts, or to go on
+    /// after it gave its slot back.
+    Queued,
     /// A turn runs.
     Running,
     /// The turn waits for an answer to one of its input requests.
@@ -735,7 +738,8 @@ impl DaemonEvents {
     /// an event or the attach response says.
     fn turn(&mut self, state: JobState, turn: Option<&TurnId>) -> DaemonView {
         let turn = match state {
-            JobState::Running | JobState::Queued => TurnState::Running,
+            JobState::Queued => TurnState::Queued,
+            JobState::Running => TurnState::Running,
             JobState::WaitingForInput => TurnState::WaitingForInput,
             JobState::Idle | JobState::Completed => TurnState::Resting(Rest::Ready),
             JobState::Cancelled | JobState::Interrupted => TurnState::Resting(Rest::Interrupted),
@@ -751,7 +755,7 @@ impl DaemonEvents {
             _ => TurnState::Resting(Rest::Ready),
         };
         self.turn_under_way = match turn {
-            TurnState::Running | TurnState::WaitingForInput => true,
+            TurnState::Queued | TurnState::Running | TurnState::WaitingForInput => true,
             TurnState::Resting(_) => false,
         };
         DaemonView::Turn(turn)

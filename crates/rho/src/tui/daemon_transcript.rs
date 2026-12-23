@@ -365,7 +365,12 @@ impl App {
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
     async fn show_daemon_turn(&mut self, state: TurnState) {
+        self.turn.set_queued(state == TurnState::Queued);
         match state {
+            TurnState::Queued => {
+                self.begin_daemon_turn();
+                self.report_working().await;
+            }
             TurnState::Running => {
                 self.begin_daemon_turn();
                 if self.turn.activity_phase() == ActivityPhase::WaitingForInput {
