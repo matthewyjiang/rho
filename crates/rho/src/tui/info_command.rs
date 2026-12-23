@@ -32,6 +32,7 @@ impl BillingInfo {
             || auth == "codex"
             || auth == "xai-oauth"
             || auth == "meta-muse"
+            || provider == AgentRuntime::Kiro.as_str()
         {
             Self::Subscription
         } else {

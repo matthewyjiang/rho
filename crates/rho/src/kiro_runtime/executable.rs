@@ -60,7 +60,7 @@ pub(super) fn explain_exit(log: &str) -> Option<String> {
         .lines()
         .any(|line| line.contains("unexpected argument") && line.contains(flag));
     refused.then(|| {
-        format!("kiro: this {KIRO_PROGRAM} is too old to run in Plan or Supervised (it takes no `{flag}`): update Kiro CLI to 3.9.0 or later, then try again")
+        "kiro: Plan and Supervised need Kiro CLI 3.9.0 or later: update it, then try again".into()
     })
 }
 

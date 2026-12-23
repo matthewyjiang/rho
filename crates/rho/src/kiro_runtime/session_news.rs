@@ -61,11 +61,11 @@ impl SessionNews {
             return Vec::new();
         };
         let context = match self.context_percent {
-            Some(percent) => format!(", {percent:.0}% of its context full"),
+            Some(percent) => format!(" · {percent:.0}% context used"),
             None => String::new(),
         };
         vec![StreamEffect::Attachment(AttachmentEvent::Notice(format!(
-            "kiro reports {credits:.2} credits used{context}"
+            "{credits:.2} Kiro credits{context}"
         )))]
     }
 }

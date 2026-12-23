@@ -80,12 +80,10 @@ pub(crate) struct KiroFence {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum KiroFenceError {
-    #[error(
-        "kiro agents run only in Plan, Supervised, or Bypass, not {0}: Rho cannot hold Kiro to what {0} approves on its own"
-    )]
+    #[error("kiro runs only in Plan, Supervised, or Bypass, not {0}")]
     ModeUnsupported(PermissionMode),
     #[error(
-        "kiro agents cannot run in Supervised unattended: only a daemon session a person opened can ask for approval; use Plan or Bypass"
+        "kiro runs in Supervised only in a session you open yourself; use Plan or Bypass here"
     )]
     NobodyToAsk,
 }

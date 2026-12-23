@@ -157,7 +157,7 @@ impl AcpAgentPolicy for KiroAcpPolicy {
         if is_v3 || offers_login {
             return Ok(());
         }
-        Err("kiro: this kiro-cli did not start Kiro's V3 agent, the one Rho can hold to a permission mode: update Kiro CLI, then try again".into())
+        Err("kiro: Rho needs Kiro's V3 agent, which this kiro-cli did not start: update Kiro CLI, then try again".into())
     }
 
     fn wants_sign_in(&self, refused: &Error) -> bool {

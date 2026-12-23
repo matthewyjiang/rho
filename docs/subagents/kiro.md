@@ -4,22 +4,14 @@ title: Kiro as a runtime (preview)
 
 Parent: [Agents and delegation](/subagents).
 
-> **Preview.** Nobody has checked Plan and Supervised, or anything else here, on real Kiro yet. Rho's side is tested against a scripted stand-in built from Kiro's documentation and other clients' recordings. Expect rough edges.
+> **Preview.** Nobody has checked Plan and Supervised, or anything else here, on real Kiro yet. Rho's side is tested against a scripted stand-in.
 
-Rho can run an agent on [Kiro](https://kiro.dev), a coding agent, instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Kiro runs the turns on your machine with its own tools, and Rho shows the run, answers its permission requests, attaches to it, and cancels it. Model choice and runtime choice stay separate: `runtime: kiro` is not a Rho provider.
+Rho can run an agent on [Kiro](https://kiro.dev), a coding agent, through your own `kiro-cli`. Kiro works on your machine with its own tools, and Rho shows the run and asks you for approvals. There are two ways:
 
-Rho runs your own `kiro-cli acp` and speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to it over stdio. That is the only way Rho reaches Kiro, and sessions and subagents that other agents start on Kiro run it too.
+- a [daemon session](/daemon#external-agent-sessions) of its own ([Start a session](#start-a-session))
+- a delegated agent, which a Rho session starts with its `agent` tool ([Models and options](#models-and-options) has an example)
 
-```mermaid
-flowchart TD
-    parent[Rho parent session] --> agentTool[agent tool]
-    client[Rho client or sessions tool] --> session[daemon session, runtime kiro]
-    agentTool --> kiro[kiro-cli acp]
-    session --> kiro
-    kiro --> service[Kiro, on your sign-in]
-```
-
-While Kiro is a preview, the tools Rho gives an agent don't mention it, so no agent picks it unasked. Ask for it by name, `runtime` `kiro`, and an agent can start a session on it. An agent of yours with `runtime: kiro` is offered like your others.
+While Kiro is a preview, the tools Rho gives an agent don't mention it, so no agent picks it unasked. An agent you tell to use the `kiro` runtime can start a session on it. An agent of yours with `runtime: kiro` is offered like your others.
 
 ## Before you use it
 
@@ -33,13 +25,23 @@ Kiro also has a setting, **Content Collection**, described as "Allow content to 
 
 ## Sign in
 
-1. **Install the [Kiro CLI](https://kiro.dev/docs/cli/)** and put `kiro-cli` on `PATH`. Rho does not ship or install it. Plan and Supervised need 3.9.0 or later.
+1. **Install the [Kiro CLI](https://kiro.dev/docs/cli/)** and put `kiro-cli` on `PATH`. Plan and Supervised need 3.9.0 or later.
+2. **Sign in** with `/login kiro` in Rho, or `rho login kiro` in a shell. Both run `kiro-cli login`. Rho never stores or reads the token.
+3. **Check** with `/doctor` or `rho doctor`: the `kiro (preview)` row shows the version and whether you are signed in, not your account.
 
-2. **Sign in** with `/login kiro` in Rho, or `rho login kiro` in a shell. Either hands the terminal to `kiro-cli login`. The sign-in is the Kiro CLI's: Rho never stores or reads the token.
+If you aren't signed in, a run fails before its prompt and says to run `kiro-cli login`.
 
-3. **Check** with `/doctor` (or `rho doctor`): the `Kiro (preview)` row under Runtimes shows the CLI's version and whether it is signed in. `/info` shows the same under External runtimes. Both run `kiro-cli --version` and `kiro-cli whoami`, and neither shows your account.
+## Start a session
 
-Rho checks no sign-in before a run. If Kiro refuses for want of one, the run fails before its prompt and says to run `kiro-cli login`. When `whoami` answers something Rho doesn't recognize, the sign-in shows as unknown, and runs still start.
+In a shell, in the project's folder:
+
+```sh
+rho run --detach --agent kiro "Fix the failing test"
+```
+
+It prints the session's id. Open it with `rho --resume <id>`, or with `/resume` in Rho.
+
+The first turn runs in your default permission mode, which is Bypass unless you changed it under `/config` → **Agent** → **Permission mode**. In the session, `/permissions` changes it from the next turn on.
 
 ## Permission modes
 
@@ -50,9 +52,9 @@ Each run sends Kiro an agent of Rho's, `rho-fenced-agent`, whose tools and permi
 | Plan | read, web | read the workspace, use the web | - | file changes, commands, sub-agents, reads outside the workspace, other MCP servers |
 | Supervised | all | read the workspace, use the web | file changes, commands, sub-agents, reads outside the workspace, other MCP servers | - |
 | Bypass | all | everything | - | - |
-| Auto, Allow edits | - | - | - | the run: Rho can't hold Kiro to what these modes approve on their own |
+| Auto, Allow edits | - | - | - | the run |
 
-Supervised needs someone to ask, so it runs only in a daemon session a person opened. Rho answers each request once and never picks one of Kiro's "always" options. An approval for the session covers the same thing on the same file, the same command in the same folder, or the same MCP tool, and nothing else: allowing a write to a file doesn't allow deleting it. Sub-agents, and tools Rho doesn't know, ask every time. Rho's own tools follow Rho's policy for the mode.
+Supervised needs someone to ask, so it runs only in a session you open yourself. Rho answers each request once and never picks one of Kiro's "always" options. An approval for the session covers the same thing on the same file, the same command in the same folder, or the same MCP tool, and nothing else: allowing a write to a file doesn't allow deleting it. Sub-agents, and tools Rho doesn't know, ask every time. Rho's own tools follow Rho's policy for the mode.
 
 Before the first prompt, Rho checks that Kiro runs Rho's agent. Kiro accepts an unknown agent and quietly falls back to its default one, so the run fails, with nothing sent to the model, unless Kiro reports Rho's agent as the current one. The run also fails if Kiro leaves that agent later, or if it offers tools that change files or run commands in Plan.
 
@@ -67,9 +69,11 @@ Rho sends the project's `AGENTS.md` files and skills itself. A `kiro-cli` older 
 
 ## Models and options
 
-`model:` in a definition, or the model picker in a session, sets Kiro's `model` option. Rho lists the models Kiro offered the last new session, and keeps no list of its own, so the picker has none until a first run. Omit it to run Kiro's own default. Kiro accepts a model it doesn't know, so Rho checks the name against the offered ones and fails the run before its prompt if it isn't there.
+`model:` in a definition sets Kiro's model; without it, Kiro's default runs. If Kiro doesn't offer the name, the run fails before its prompt.
 
-`effortLevel`, Kiro's reasoning effort, is the one other [runtime option](/subagents/definition-schema#runtime-options) that Rho lists. Kiro offers it only on a specific model, so pick a model with it. On a model without one, the run goes on without the effort and says so:
+A session started in the terminal runs Kiro's default model, and `/model` can't change it. A client that sets a session's model, such as rho-ui, lists the models Kiro offered the last new session, so it has none until a first run.
+
+`effortLevel` sets Kiro's reasoning effort, as a [runtime option](/subagents/definition-schema#runtime-options). Kiro offers it only on some models, so name a model with it. On another, the run goes on without it and says so:
 
 ```markdown
 ---
@@ -82,7 +86,7 @@ options:
 Review the requested changes.
 ```
 
-Name the file anything but `kiro.md`: the id `kiro` is the built-in session agent's, and Rho skips a definition that takes it.
+Don't name the file `kiro.md`: Rho skips it, as the id `kiro` is taken.
 
 `mode` and `autopilot` follow the permission mode, so neither can be set as an option.
 
@@ -92,10 +96,10 @@ A message you send while a Kiro turn runs goes to Kiro at once, and Kiro reads i
 
 ## What is missing
 
-- **Token counts and dollars.** Kiro reports neither, so a Kiro run's usage shows none. Each turn's transcript has a line with the credits and context use Kiro reports instead.
+- **Token counts and dollars.** Kiro reports neither. Each turn ends with a line of the credits and context it used.
 - **MCP arguments in approvals.** Kiro's request names the server and the tool, not what the call passes.
 - **Compacting by hand.** Kiro compacts its own conversation. `/compact` is refused. Rho doesn't repeat its instructions right after Kiro compacts: it sends them again with your next prompt to the idle session. A message that was still waiting as a turn ended goes to the same Kiro process, without them.
-- **Kiro's own questions.** Rho can't show them, so it answers each as dismissed. In a daemon session, it can ask through Rho's `questionnaire` tool instead.
+- **Kiro's own questions.** Rho dismisses them. In a session, Kiro can ask with Rho's `questionnaire` tool instead.
 - **Background commands.** Rho ends Kiro's process with each turn, so it turns Kiro's background jobs off.
 
 ## Execution details

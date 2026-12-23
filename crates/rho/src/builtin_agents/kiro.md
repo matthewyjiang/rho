@@ -1,5 +1,5 @@
 ---
-description: Kiro with its own tools and conversation, through your own kiro-cli, in a session rho runs.
+description: Kiro with its own tools, through your kiro-cli.
 runtime: kiro
 ---
 

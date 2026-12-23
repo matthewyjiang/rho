@@ -56,9 +56,7 @@ fn kiro_login_spec() -> ExternalLoginSpec<KiroStatus, KiroExecutableError> {
             signed_in_notice,
             incomplete_signed_out: |status| {
                 let why = match status.sign_in {
-                    SignIn::Unknown => {
-                        "kiro-cli did not say whether it is signed in; if its login finished, start a session"
-                    }
+                    SignIn::Unknown => "kiro-cli did not say whether it is signed in",
                     SignIn::In | SignIn::Out => "not signed in",
                 };
                 format!("could not complete kiro login: {why}")

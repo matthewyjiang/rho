@@ -310,7 +310,7 @@ async fn a_kiro_session_is_fenced_as_its_mode_says_and_again_after_a_restart() {
             tokio::join!(turn(&sandbox, &client, &session, &kiro, "Go."), answering);
         let credits = events.iter().any(|event| {
             matches!(event, SessionEvent::Notice { text, .. }
-                if text == "kiro reports 0.27 credits used, 3% of its context full")
+                if text == "0.27 Kiro credits · 3% context used")
         });
         let (opened, instructions) = sent_fence(&kiro, "session/new");
         let expected_asks: &[&str] = match mode {
@@ -462,7 +462,7 @@ async fn a_kiro_run_that_is_not_fenced_never_prompts() {
     for mode in [PermissionMode::Supervised, PermissionMode::Bypass] {
         let session = open(&client, &kiro.query(&sandbox, mode)).await;
         let (events, failed) = turn(&sandbox, &client, &session, &kiro, "Go.").await;
-        let update = failed.map(|(_, message)| message.contains("to 3.9.0 or later"));
+        let update = failed.map(|(_, message)| message.contains("3.9.0 or later"));
         old.push((update, reply(&events)));
     }
     assert_eq!(

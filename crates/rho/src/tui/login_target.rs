@@ -43,8 +43,7 @@ The Devin CLI manages credentials, not Rho.",
             runtime: AgentRuntime::Kiro,
             value: AgentRuntime::Kiro.as_str(),
             name: "Kiro",
-            detail: "Uses kiro-cli and your Kiro plan's credits. \
-kiro-cli manages credentials, not Rho.",
+            detail: "Signs in with kiro-cli. Uses your Kiro credits.",
         },
     ]
 }

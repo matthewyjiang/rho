@@ -416,7 +416,7 @@ pub(super) fn agent_field_picker(draft: &AgentDefinition) -> UiPicker {
         AgentRuntime::Kiro => {
             items.push(field_item(
                 "Model",
-                "Kiro model (for example claude-sonnet-4.5), set as the session's model option. Empty lets Kiro choose.",
+                "Kiro model, such as claude-opus-5.6. Empty lets Kiro choose.",
                 Some(draft.model_badge()),
                 AGENT_FIELD_MODEL,
             ));
@@ -541,9 +541,9 @@ fn agent_choice_picker(
                     " A preview, not yet proven against live Devin Cloud in this release.",
                 );
             }
-            let mut kiro = String::from("Delegate the loop to Kiro through your own kiro-cli.");
+            let mut kiro = String::from("Run on Kiro through your kiro-cli.");
             if AgentRuntime::Kiro.is_preview() {
-                kiro.push_str(" A preview, not yet proven against live Kiro in this release.");
+                kiro.push_str(" Preview.");
             }
             (
                 "runtime",
