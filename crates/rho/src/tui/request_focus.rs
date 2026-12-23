@@ -303,7 +303,7 @@ impl App {
                     return false;
                 }
                 TextTarget::Nowhere => {
-                    self.input_ui.request_focus_mut().hold.key_ignored(now);
+                    self.ignore_request_input(now);
                     return true;
                 }
             }
@@ -321,6 +321,17 @@ impl App {
             questionnaire.observe_input(&Event::Key(key));
         }
         false
+    }
+
+    /// Drops text at `now` that is neither the request's nor the message's.
+    fn ignore_request_input(&mut self, now: Instant) {
+        // Once a form takes keys, anything pauses its countdown, as it says.
+        if !self.input_ui.request_holds_keys(now) {
+            if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
+                questionnaire.pause_timeout();
+            }
+        }
+        self.input_ui.request_focus_mut().hold.key_ignored(now);
     }
 
     /// Whose `text` is, typed or pasted while a request has the keyboard. It
@@ -370,7 +381,7 @@ impl App {
                 false
             }
             TextTarget::Nowhere => {
-                self.input_ui.request_focus_mut().hold.key_ignored(now);
+                self.ignore_request_input(now);
                 true
             }
         }

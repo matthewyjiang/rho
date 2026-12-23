@@ -102,10 +102,15 @@ impl QuestionnaireComposer {
         // Keys in the message box leave the countdown running; the caption
         // above the form says how to go to it.
         let pause = match keys {
-            RequestKeys::InMessage => "",
-            RequestKeys::Active | RequestKeys::AboveMessage | RequestKeys::Held { .. } => {
-                "; any key pauses"
-            }
+            RequestKeys::InMessage
+            | RequestKeys::Held {
+                above_message: true,
+            } => "",
+            RequestKeys::Active
+            | RequestKeys::AboveMessage
+            | RequestKeys::Held {
+                above_message: false,
+            } => "; any key pauses",
         };
         match self.timeout.as_ref()? {
             QuestionnaireTimer::Running {
