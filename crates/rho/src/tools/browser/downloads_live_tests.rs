@@ -49,6 +49,7 @@ async fn serve() -> std::net::SocketAddr {
                 let _ = stream.write_all(start.as_bytes()).await;
                 let _ = stream.write_all(&START).await;
                 if path == "/slow" {
+                    // timing-ok: the file must take longer than a call waits for one
                     tokio::time::sleep(super::GRACE * 3).await;
                 }
                 if path == "/hangs" {

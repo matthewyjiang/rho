@@ -77,6 +77,7 @@ async fn answer(mut stream: TcpStream) {
         let head = format!("HTTP/1.1 {attachment}\r\nconnection: close\r\n\r\n");
         let _ = stream.write_all(head.as_bytes()).await;
         while stream.write_all(&[b'x'; 1024]).await.is_ok() {
+            // timing-ok: paces a file with no end; no test depends on how fast
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         return;
@@ -91,6 +92,7 @@ async fn answer(mut stream: TcpStream) {
         };
         for _ in 0..chunks {
             let _ = stream.write_all(&CHUNK).await;
+            // timing-ok: the file must take longer than the idle limit to send
             tokio::time::sleep(SHORT / 10).await;
         }
         // Open until the browser lets go.
@@ -222,7 +224,7 @@ impl Fixture {
     async fn running(&self, before: u64) {
         tokio::time::timeout(LIMIT, async {
             while self.downloads.begun() == before {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
             }
         })
         .await
@@ -306,7 +308,7 @@ async fn every_download_goes_through_the_proxy() {
                 .unwrap()
                 .contains(&"refused.test".to_owned())
             {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
             }
         })
         .await;
