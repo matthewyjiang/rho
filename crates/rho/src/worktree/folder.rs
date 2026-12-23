@@ -256,7 +256,24 @@ impl Linked {
             "HEAD",
         ];
         let read = in_git_dir(&self.admin, read);
-        let read = succeeded(&self.admin, "rev-parse", read).await?;
+        let failed = |detail: &str| WorktreeError::Git {
+            action: "rev-parse".to_owned(),
+            repository: self.admin.clone(),
+            detail: detail.to_owned(),
+        };
+        let read = match succeeded(&self.admin, "rev-parse", read).await {
+            Ok(read) => read,
+            Err(error) => {
+                // Git's own words for a branch without a commit are of
+                // arguments and revisions.
+                let verify = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+                let verify = in_git_dir(&self.admin, verify);
+                return Err(match answered(&self.admin, "rev-parse", verify).await {
+                    Ok(None) => failed("it has no commit checked out"),
+                    Ok(Some(_)) | Err(_) => error,
+                });
+            }
+        };
         match read.split_once('\n') {
             Some((commit, "HEAD")) => Ok(Head::Detached {
                 commit: commit.to_owned(),
@@ -268,11 +285,7 @@ impl Linked {
                         commit: commit.to_owned(),
                     })
                 })
-                .ok_or_else(|| WorktreeError::Git {
-                    action: "rev-parse".to_owned(),
-                    repository: self.admin.clone(),
-                    detail: "its HEAD names no branch".to_owned(),
-                }),
+                .ok_or_else(|| failed("its HEAD names no branch")),
         }
     }
 

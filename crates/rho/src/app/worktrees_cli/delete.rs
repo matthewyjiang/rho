@@ -358,7 +358,7 @@ fn refusal(why: &WorktreeRefusal) -> String {
 
 /// `text` on one line, with nothing a terminal would act on: file and
 /// branch names and titles are whatever someone chose.
-fn shown(text: &str) -> String {
+pub(super) fn shown(text: &str) -> String {
     text.chars()
         .map(|char| if char.is_control() { ' ' } else { char })
         .collect()

@@ -280,9 +280,8 @@ changes are merged, and nothing keeps its own commits after a squash or rebase
 merge. If the repository has a git clean filter, such as one that strips the
 output from notebooks, what it left out of your commits goes too.
 
-If you reopen a daemon session later,
-the daemon restores its worktree on the branch. A worktree no session owns
-doesn't come back.
+If you reopen a daemon session later, the daemon restores its worktree on the
+branch. A worktree no session owns doesn't come back.
 
 On Windows, Rho can't see which processes work in a worktree, so it keeps
 those no session owns. To keep any worktree,

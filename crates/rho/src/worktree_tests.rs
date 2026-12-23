@@ -584,7 +584,7 @@ async fn a_worktree_the_remote_has_reads_as_merged() {
     edit_line(&ahead.worktree.path, 3, "three");
 
     assert_eq!(
-        (merge(&clean).await, merge(&ahead).await,),
+        (merge(&clean).await, merge(&ahead).await),
         (merged("origin/main"), unmerged("main"))
     );
 }
