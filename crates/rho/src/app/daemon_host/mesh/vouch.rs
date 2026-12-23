@@ -71,6 +71,7 @@ impl Mesh {
             client_id, label, ..
         } = params;
         let vouched_by = peer.id.clone();
+        let minted_for = client_id.clone();
         let minted = off_workers(move || {
             let identity = this.identity();
             let links = load_links()?;
@@ -93,6 +94,7 @@ impl Mesh {
             machine = %peer.name,
             daemon = %peer.id,
             device = ?label,
+            client_id = %minted_for,
             "minted a pairing code for a device a linked machine vouched for"
         );
         Ok(minted)
@@ -150,6 +152,7 @@ pub(in crate::app::daemon_host) async fn vouch(
         Some(_) => Source::Bridge,
         None => Source::Socket(&caller.client.name),
     };
+    let client_id = params.client_id.clone();
     let vouched = log_polled(
         caller,
         "vouch for a device",
@@ -160,6 +163,7 @@ pub(in crate::app::daemon_host) async fn vouch(
         client = ?caller.client.name,
         by_device = ?caller.bridge_device(),
         device = ?vouched.device,
+        client_id = %client_id,
         machine = %vouched.pairing.machine.name,
         daemon = %vouched.pairing.machine.id,
         "vouched for a device to a linked machine"
@@ -180,6 +184,9 @@ fn log_polled<T>(caller: &Caller, what: &str, answer: Result<T, RpcError>) -> Re
     }
 }
 
+/// What a vouch can't do without a running bridge here.
+const NO_VOUCH: &str = "this machine cannot vouch for a device";
+
 /// What authorizes the vouch, both before and after the linked machine mints.
 #[derive(Clone, Copy)]
 enum Source<'a> {
@@ -198,7 +205,7 @@ async fn keep_vouched_to(
     let id = machine.id.clone();
     let kept = off_workers(move || {
         let _no_revoke_meanwhile = revoke::revoking_here();
-        let store = open_bridge_store("the daemon cannot tell which devices paired with it")?;
+        let store = open_bridge_store(NO_VOUCH)?;
         token_store::update_in(store.as_ref(), |origins: &mut DeviceOrigins| {
             let tokens = token_store::load(store.as_ref())?;
             Ok(origins.vouched_to(&tokens, &client_id, &id))
@@ -278,8 +285,7 @@ async fn vouch_over(
     };
     let device = match source {
         Source::Socket(name) => {
-            off_workers(|| open_bridge_store("this machine cannot vouch for an app").map(drop))
-                .await??;
+            off_workers(|| open_bridge_store(NO_VOUCH).map(drop)).await??;
             name.to_owned()
         }
         Source::Bridge => direct_device(links, &peer.name, client_id.clone()).await?,

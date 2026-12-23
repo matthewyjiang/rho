@@ -191,43 +191,52 @@ impl Waiting {
     }
 }
 
-/// A socket vouch needs no local pairing, but `pair --all` is acting for
-/// the device it paired. Check before each attempt and again after minting.
-async fn require_pairing(client: &Client, device: &Device) -> anyhow::Result<()> {
-    let paired = devices(client)
-        .await
-        .map_err(|error| could_not("check the local pairing", error))?;
-    if !paired.iter().any(|current| {
+/// Whether `device` is still paired here, directly, as when it paired.
+async fn still_paired(client: &Client, device: &Device) -> Result<bool, ClientError> {
+    Ok(devices(client).await?.iter().any(|current| {
         current.name == device.name
             && current.client_id == device.client_id
             && current.paired_at == device.paired_at
             && current.vouched_by.is_none()
-    }) {
-        anyhow::bail!(
-            "{} is no longer paired here as before; stopping `rho machines pair --all`",
-            device.name
-        );
+    }))
+}
+
+/// Has this machine vouch as `asked`, `None` once `device` is no longer
+/// paired here. A vouch on the daemon's own socket needs no pairing, but
+/// `pair --all` acts for the device it paired, so this checks before asking
+/// and again before handing out the code.
+async fn vouch_while_paired(
+    client: &Client,
+    device: &Device,
+    asked: &DeviceVouchParams,
+) -> Result<Option<VouchedPairing>, ClientError> {
+    if !still_paired(client, device).await? {
+        return Ok(None);
     }
-    Ok(())
+    let vouched = client.request::<DeviceVouch>(asked).await?;
+    Ok(still_paired(client, device).await?.then_some(vouched))
 }
 
 /// Has this machine vouch for `device`, of client `client_id`, to
 /// `machine`, printing that machine's pairing string for it, or why there
-/// is none. Stops if the local pairing can no longer be confirmed.
+/// is none. Fails when `device` is no longer paired here, or this machine's
+/// daemon can't be asked.
 async fn add(
     client: &Client,
     device: &Device,
     client_id: &DeviceClientId,
     machine: &LinkedMachine,
 ) -> anyhow::Result<Added> {
-    require_pairing(client, device).await?;
     let asked = DeviceVouchParams::new(machine.identity.id.as_str(), client_id.clone());
-    let error = match client.request::<DeviceVouch>(&asked).await {
-        Ok(vouched) => {
-            require_pairing(client, device).await?;
+    let error = match vouch_while_paired(client, device, &asked).await {
+        Ok(Some(vouched)) => {
             hand_out(&device.name, &machine.name, &vouched);
             return Ok(Added::Handed);
         }
+        Ok(None) => anyhow::bail!(
+            "{} is no longer paired here as before; stopping `rho machines pair --all`",
+            device.name
+        ),
         Err(ClientError::Rpc { error, .. }) => error,
         Err(error) => {
             return Err(could_not(

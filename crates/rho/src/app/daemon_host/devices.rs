@@ -129,7 +129,8 @@ impl DeviceService for Devices {
         caller: Caller,
         _: DeviceListParams,
     ) -> Result<DeviceListResponse, RpcError> {
-        log_call(&caller, "listed the paired devices");
+        // `rho machines pair` and `pair --all` ask each second while they wait.
+        tracing::debug!(connection = ?caller.connection, "listed the paired devices");
         let connected = self.connected();
         let listed = off_workers(move || {
             devices::list(open_bridge_store(NO_DEVICES)?.as_ref(), &connected).map_err(store_error)

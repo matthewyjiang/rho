@@ -236,6 +236,20 @@ async fn start_rho(machine: &mut Machine) {
     machine.start_bridge().await;
 }
 
+/// workstation and lab, linked by a link string, each listing the other
+/// online.
+async fn two() -> (Machine, Machine) {
+    let (workstation, lab) =
+        tokio::join!(Machine::listening("workstation"), Machine::listening("lab"));
+    let minted: serde_json::Value =
+        serde_json::from_str(&workstation.said(&["link", "--json"]).await).unwrap();
+    lab.said(&["link", minted["pairing"].as_str().unwrap()])
+        .await;
+    wait_state(&workstation, "lab", online).await;
+    wait_state(&lab, "workstation", online).await;
+    (workstation, lab)
+}
+
 /// How lab joined in [`three`]: the link string workstation minted for
 /// it, and what `rho machines link STRING --all` printed.
 struct Joined {
@@ -308,12 +322,7 @@ async fn pair_all(
 // Owner: the machines CLI's retry across a bridge outage.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pair_all_stops_vouching_when_the_local_pairing_is_revoked() {
-    let (workstation, mut lab) =
-        tokio::join!(Machine::listening("workstation"), Machine::listening("lab"),);
-    let minted: serde_json::Value =
-        serde_json::from_str(&workstation.said(&["link", "--json"]).await).unwrap();
-    lab.said(&["link", minted["pairing"].as_str().unwrap()])
-        .await;
+    let (workstation, mut lab) = two().await;
     lab.stop_bridge().await;
     wait_state(&workstation, "lab", online).await;
 
@@ -339,6 +348,31 @@ async fn pair_all_stops_vouching_when_the_local_pairing_is_revoked() {
         .unwrap()
         .unwrap();
     assert_eq!((printed.is_some(), pairing.end().await.0), (false, false));
+}
+
+// Covers: a pending `pair --all` waits while this machine's own bridge is
+// down, and goes on once it is back, printing the linked machine's string.
+// Owner: the machines CLI's retry across a local bridge outage.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_all_waits_for_this_machines_own_bridge() {
+    let (mut workstation, mut lab) = two().await;
+    stop_rho(&mut lab, "lab", &[&workstation]).await;
+    let mut pairing = Running::start(&workstation, &["pair", "--all"]);
+    let phone = App::new("phone-app", "Phone");
+    phone.pair(&pairing.line("local code").await).await;
+    pairing.line("paired device").await;
+    pairing.says("waiting for lab").await;
+
+    workstation.stop_bridge().await;
+    start_rho(&mut lab).await;
+    pairing.says("waiting for a bridge").await;
+    workstation.start_bridge().await;
+
+    let on_lab = phone.pair(&pairing.line("lab's string").await).await;
+    assert_eq!(
+        (phone.upgrade(&lab, &on_lab).await, pairing.end().await.0),
+        (426, true)
+    );
 }
 
 // Covers: `rho machines link STRING --all` links lab with workstation,

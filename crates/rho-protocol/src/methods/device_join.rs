@@ -243,8 +243,8 @@ pub enum VouchRefusal {
     /// The machine lets the vouching machine do less than a new link may,
     /// so a device it vouches for would get more there than its agents.
     GrantLowered,
-    /// No device paired with the vouching machine sent that client id: it
-    /// was paired by a client that sends none, or revoked since.
+    /// Through the bridge, no device paired with the vouching machine sent
+    /// that client id: it was paired by a client that sends none, or revoked since.
     UnknownClient,
     /// Through the bridge, the only devices with this id were themselves
     /// vouched for here. `vouched_by` names the first one's origin.

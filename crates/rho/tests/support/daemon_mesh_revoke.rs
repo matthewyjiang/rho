@@ -460,11 +460,11 @@ async fn an_app_on_the_socket_can_join_and_be_revoked_without_a_local_device() {
     let redeemed = app.redeem(&code_pairing(&second.pairing)).await;
     assert_eq!(
         (
-            before == 401,
+            before,
             revoked.revoked,
             app.upgrade(&b.address, &on_b.token).await,
             redeemed.status().as_u16()
         ),
-        (false, Vec::<String>::new(), 401, 403)
+        (426, Vec::<String>::new(), 401, 403)
     );
 }
