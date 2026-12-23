@@ -61,7 +61,8 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             })
         }),
         Step::SubmitText(
-            r#"fixture tools call [{"tool":"link_pull_request","arguments":{"pull_request":"https://git.example.com/team/parcel/pulls/15"}}]"#,
+            // rho declares the link tool to codemode only.
+            r#"fixture tools call [{"tool":"codemode","arguments":{"script":"result = call_tool('link_pull_request', {'pull_request': 'https://git.example.com/team/parcel/pulls/15'})"}}]"#,
         ),
         Step::Custom(|harness| {
             harness.wait_for_screen("the linked pull request", STREAM, |screen| {
