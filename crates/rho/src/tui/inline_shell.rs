@@ -414,11 +414,10 @@ impl<'a> ShellCardParts<'a> {
                 text: format!("exit {}", self.exit_code),
             });
         }
-        let lines = stream_lines(self.stdout, self.stderr);
+        let lines = stream_lines(&strip_escapes(self.stdout), &strip_escapes(self.stderr));
         if !lines.is_empty() {
             card.body = ToolBody::Lines(lines);
         }
-        strip_escapes(&mut card);
         card
     }
 }

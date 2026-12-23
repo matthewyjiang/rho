@@ -36,7 +36,6 @@ use crate::{presentation::tool_output::strip_escapes, tools::mcp::exported_name:
 
 pub(super) fn presentation(view: &ToolView, mut card: ToolCard) -> ToolPresentation {
     card.push_notice_facts(view.metadata.presentation_notices());
-    strip_escapes(&mut card);
     // Metadata can refine Process/Other family after start; keep builders
     // honest. A sessions card's family follows its action, which its
     // builder knows: a `new` call's card is an agent call's.
@@ -414,13 +413,17 @@ pub(super) fn finished_card(
     data: Option<&serde_json::Value>,
 ) -> ToolCard {
     let status = ToolCardStatus::from_finished(ok);
+    // A process result repeats its call's command and an edit's holds a
+    // file's lines, which both must show whole.
+    let raw = content;
+    let content = &*strip_escapes(raw);
     match &view.kind {
         ToolKind::Advisor => advisor_finished_card(content, ok),
         ToolKind::Agent => agent_format::agent_finished_card(view, content, ok),
         ToolKind::Agents => agent_format::agents_finished_card(view, content, ok),
         ToolKind::Bash => shell_result_card("$", &view.arguments, content, status),
         ToolKind::PowerShell => shell_result_card("PS", &view.arguments, content, status),
-        ToolKind::Process => process_result_card(content, status),
+        ToolKind::Process => process_result_card(raw, status),
         ToolKind::ListDir => {
             let mut card = kind_card(
                 status,
@@ -470,7 +473,9 @@ pub(super) fn finished_card(
             }
             card
         }
-        ToolKind::WriteFile | ToolKind::Edit(_) => file_diff_card(view, content, ok, cwd),
+        ToolKind::WriteFile | ToolKind::Edit(_) => {
+            file_diff_card(view, if ok { raw } else { content }, ok, cwd)
+        }
         // Output becomes the body; a failure surfaces its reason as an error fact.
         ToolKind::Sessions => sessions_format::finished_card(&view.arguments, content, ok),
         ToolKind::Skill => {
@@ -517,12 +522,13 @@ pub(super) fn progress_card(
     view: Option<(&ToolView, &std::path::Path)>,
     progress: &ToolProgress,
 ) -> ToolCard {
+    let message = strip_escapes(progress.message());
     if let Some((view, _)) = view {
         if view.kind == ToolKind::Advisor {
             return advisor_progress_card(progress);
         }
         if view.kind == ToolKind::Agent {
-            return agent_format::agent_progress_card(view, progress.message());
+            return agent_format::agent_progress_card(view, &message);
         }
         if view.kind == ToolKind::Codemode {
             return codemode_format::preview_card(
@@ -537,12 +543,7 @@ pub(super) fn progress_card(
             } else {
                 "PS"
             };
-            return shell_result_card(
-                prompt,
-                &view.arguments,
-                progress.message(),
-                ToolCardStatus::Running,
-            );
+            return shell_result_card(prompt, &view.arguments, &message, ToolCardStatus::Running);
         }
     }
     let mut card = view.map_or_else(
@@ -555,14 +556,14 @@ pub(super) fn progress_card(
         },
         |(view, cwd)| start_card(view, cwd),
     );
-    if !progress.message().trim().is_empty() {
+    if !message.trim().is_empty() {
         if card.body.is_diff() {
             // Keep an existing proposed/result diff visible; progress is metadata.
             card.push_fact(ToolFact::Meta {
-                text: progress.message().to_string(),
+                text: message.into_owned(),
             });
         } else {
-            card.body = ToolBody::Lines(split_body_lines(progress.message()));
+            card.body = ToolBody::Lines(split_body_lines(&message));
         }
     }
     if let (Some(completed), total) = (progress.completed_units(), progress.total_units()) {

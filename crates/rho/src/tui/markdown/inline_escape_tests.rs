@@ -92,7 +92,7 @@ fn only_open_markers_hold_streamed_prose() {
         (r"text [a](b\)c", "text "),
         ("text ~", "text "),
         ("text ~~open ~", "text "),
-        ("text ~~done~~", "text ~~done~~"),
+        ("text ~~done *.rs~~ and", "text ~~done *.rs~~ and"),
         ("text ~5", "text ~5"),
         (r"text \", "text "),
         (r"text \\", r"text \\"),

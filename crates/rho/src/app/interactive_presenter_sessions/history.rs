@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{body, counted, plural, result, short_id, string_arg, Verb};
-use crate::tools::sessions::HistoryAction as Action;
+use crate::{presentation::tool_output::strip_escapes, tools::sessions::HistoryAction as Action};
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -66,7 +66,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
             });
             lines.push(format!("anchor: {}", excerpt.anchor));
             lines.push(String::new());
-            lines.extend(excerpt.text.lines().map(str::to_owned));
+            lines.extend(strip_escapes(&excerpt.text).lines().map(str::to_owned));
             if let Some(start) = read.next_start {
                 lines.push(format!("passage continues at char {start}"));
             }
@@ -91,7 +91,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
             if !recall.ok {
                 summary.push_str(" · the original call failed");
             }
-            lines.extend(recall.text.lines().map(str::to_owned));
+            lines.extend(strip_escapes(&recall.text).lines().map(str::to_owned));
             (header, summary, None)
         }
     };
@@ -182,7 +182,7 @@ fn push_excerpt(lines: &mut Vec<String>, excerpt: Excerpt) {
         "{} · {} · chars {}–{} of {}",
         excerpt.role, excerpt.anchor, excerpt.start, excerpt.end, excerpt.total_chars
     ));
-    lines.extend(excerpt.text.lines().map(str::to_owned));
+    lines.extend(strip_escapes(&excerpt.text).lines().map(str::to_owned));
     if excerpt.omitted_blocks > 0 {
         lines.push(format!("{} blocks omitted", excerpt.omitted_blocks));
     }

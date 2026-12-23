@@ -367,6 +367,7 @@ fn first_unresolved_inline_markdown_start(line: &str) -> Option<usize> {
     if line.ends_with('~') && !is_escaped(line, last) && !is_inside_ranges(last, &struck.ranges) {
         consider(Some(last));
     }
+    ignored_ranges.extend(struck.ranges);
 
     consider(complete_delimiter_ranges(line, "*", &ignored_ranges).open_at);
     consider(complete_delimiter_ranges(line, "_", &ignored_ranges).open_at);

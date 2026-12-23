@@ -10,6 +10,7 @@ use rho_protocol::display::{
 use serde_json::Value;
 
 use super::format::string_arg;
+use crate::presentation::tool_output::strip_escapes;
 
 /// Starlark is Python-shaped, and the bundled syntax set has no Starlark grammar.
 const SCRIPT_LANGUAGE: &str = "python";
@@ -74,7 +75,7 @@ pub(super) fn finished_card(
             .and_then(|data| data.get("error"))
             .and_then(Value::as_str)
             .filter(|error| !error.trim().is_empty())
-            .map(|error| format!("script failed: {error}"))
+            .map(|error| format!("script failed: {}", strip_escapes(error)))
             .or_else(|| failure_reason(content));
         if let Some(reason) = reason {
             card.push_fact(ToolFact::Error { text: reason });

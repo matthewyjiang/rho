@@ -5,7 +5,7 @@ use crate::presentation::{
         compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
         DiffCardFile,
     },
-    tool_output::stream_lines,
+    tool_output::{stream_lines, strip_escapes},
 };
 use rho_protocol::display::{
     DiffRow, DiffRowKind, ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
@@ -55,17 +55,14 @@ pub(super) fn shell_result_card(
     push_shell_timeout_fact(&mut card, arguments);
 
     let parsed = parse_shell_content(content);
-    let notice = parsed
-        .notice
-        .as_deref()
-        .map(str::trim)
-        .filter(|notice| !notice.is_empty())
-        .map(str::to_string);
-    if let Some(notice) = notice.clone() {
+    let notice = parsed.notice.as_deref().map(str::trim);
+    if let Some(notice) = notice.filter(|notice| !notice.is_empty()) {
         if status == ToolCardStatus::Error || notice.contains("timed out") {
-            push_error_output(&mut card, &notice);
+            push_error_output(&mut card, notice);
         } else {
-            card.push_fact(ToolFact::Meta { text: notice });
+            card.push_fact(ToolFact::Meta {
+                text: notice.to_owned(),
+            });
         }
     }
     if let Some(code) = parsed.exit_code {
@@ -303,7 +300,7 @@ pub(super) fn process_result_card(content: &str, status: ToolCardStatus) -> Tool
             crate::tools::process::Stream::Stderr => "stderr",
         };
         body.push(format!("{stream}:"));
-        body.push(chunk.text);
+        body.push(strip_escapes(&chunk.text).into_owned());
     }
     if snapshot.output_pending {
         card.push_fact(ToolFact::Meta {
@@ -360,7 +357,7 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
                 text: "more output available".into(),
             });
         }
-        let body = stream_body_lines(content);
+        let body = stream_body_lines(&strip_escapes(content));
         if !body.is_empty() {
             card.body = ToolBody::Lines(body);
         }
@@ -372,7 +369,7 @@ fn compact_process_card(content: &str, status: ToolCardStatus) -> ToolCard {
         ToolHeader::call("process", None),
     );
     if !content.trim().is_empty() {
-        card.body = ToolBody::Lines(split_body_lines(content));
+        card.body = ToolBody::Lines(split_body_lines(&strip_escapes(content)));
     }
     card
 }

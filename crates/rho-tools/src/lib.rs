@@ -31,6 +31,8 @@ mod process_stream;
 #[doc(hidden)]
 pub mod process_supervision;
 mod search;
+mod search_summary;
+pub use search_summary::{parse_search_summary, SearchSummary};
 mod shell_process;
 pub use shell_process::{
     login_shell_script, parent_path_for, parse_shell_content, ShellContent, PARENT_PATH_VAR,

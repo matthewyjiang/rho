@@ -1,6 +1,6 @@
 //! What a tool printed, as cards show it.
 
-use rho_protocol::display::{ToolBody, ToolCard, ToolFact};
+use std::borrow::Cow;
 
 /// A command's output as body lines: stdout, then stderr under a `stderr:`
 /// label, as the model reads it.
@@ -16,27 +16,22 @@ pub(crate) fn stream_lines(stdout: &str, stderr: &str) -> Vec<String> {
     lines
 }
 
-/// Removes terminal escape sequences, such as colors, from the tool output
-/// on `card`: a client draws text, so it would show them as `[31m`. Source
-/// code and diffs keep theirs, which are part of a file.
-pub(crate) fn strip_escapes(card: &mut ToolCard) {
-    for fact in &mut card.facts {
-        if let ToolFact::Text { text } | ToolFact::Meta { text } | ToolFact::Error { text } = fact {
-            strip(text);
-        }
+/// `output` without terminal escape sequences, such as colors: a client
+/// draws text, so it would show them as `[31m`. An unfinished sequence ends
+/// with its line, so it hides no other.
+///
+/// Only for what a tool printed. A sequence can hide text, so what a call
+/// is about to do, such as its command or the file it writes, must stay
+/// whole.
+pub(crate) fn strip_escapes(output: &str) -> Cow<'_, str> {
+    if !output.contains('\x1b') {
+        return Cow::Borrowed(output);
     }
-    match &mut card.body {
-        ToolBody::Lines(lines) | ToolBody::Search { lines, .. } => {
-            lines.iter_mut().for_each(strip);
-        }
-        ToolBody::None | ToolBody::Code { .. } | ToolBody::Diff(_) => {}
-    }
-}
-
-fn strip(text: &mut String) {
-    if text.contains('\x1b') {
-        *text = anstream::adapter::strip_str(text).to_string();
-    }
+    let lines: Vec<String> = output
+        .split('\n')
+        .map(|line| anstream::adapter::strip_str(line).to_string())
+        .collect();
+    Cow::Owned(lines.join("\n"))
 }
 
 #[cfg(test)]

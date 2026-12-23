@@ -1,40 +1,24 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::display::{
-    DiffRow, DiffRowKind, ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader,
-};
 
 use super::strip_escapes;
 
-// Covers: every kind of escape sequence leaves the output it decorates,
-// also one that the output's size limit cut short, while a diff keeps the
-// escapes of the file it shows.
+// Covers: a sequence other than a color shows as text, or one that never
+// ends, as output cut at its size limit, hides the lines after it.
 // Owner: pure unit (card text). A PTY shows one sequence at a time.
 #[test]
-fn escapes_leave_output_but_not_file_content() {
-    let card = |fact: &str, body| {
-        ToolCard::new(
-            ToolCardStatus::Ok,
-            ToolFamily::FileCommand,
-            ToolHeader::shell("$", None),
-        )
-        .with_facts(vec![ToolFact::Error { text: fact.into() }])
-        .with_body(body)
-    };
-    let lines = |lines: &[&str]| ToolBody::Lines(lines.iter().map(|&line| line.into()).collect());
-    let diff = || ToolBody::Diff(vec![DiffRow::new(DiffRowKind::Added, Some(1), "\x1b[1mx")]);
-    for (body, shown) in [
+fn escapes_leave_output_line_by_line() {
+    for (output, shown) in [
+        ("plain ✓\n", "plain ✓\n"),
         (
-            lines(&[
-                "\x1b[1;31mred\x1b[0m\tplain ✓",
-                "\x1b]8;;http://x\x1b\\link\x1b]8;;\x07 \x1b(Bend",
-                "cut\x1b[3",
-            ]),
-            lines(&["red\tplain ✓", "link end", "cut"]),
+            "\x1b[1;31mred\x1b[0m\tplain ✓\n\x1b[0m\n",
+            "red\tplain ✓\n\n",
         ),
-        (diff(), diff()),
+        (
+            "\x1b]8;;http://x\x1b\\link\x1b]8;;\x07 \x1b(Bend",
+            "link end",
+        ),
+        ("a\x1b]0;title\nb\x1b[3\nc", "a\nb\nc"),
     ] {
-        let mut stripped = card("\x1b[31mboom\x1b[m", body);
-        strip_escapes(&mut stripped);
-        assert_eq!(stripped, card("boom", shown));
+        assert_eq!(strip_escapes(output), shown, "{output:?}");
     }
 }
