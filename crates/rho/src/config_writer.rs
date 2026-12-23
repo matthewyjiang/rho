@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod access;
 pub(crate) mod edit_lock;
 
 /// How hard an atomic write works to survive a power loss.
@@ -41,7 +42,7 @@ pub(crate) fn write_bytes_atomically_with_durability(
     contents: &[u8],
     durability: WriteDurability,
 ) -> std::io::Result<()> {
-    write_bytes_atomically_with_permissions(path, contents, None, durability)
+    write_bytes_atomically_with_access(path, contents, StagedAccess::Private, durability)
 }
 
 /// Atomically replaces a regular file while retaining its current permissions.
@@ -56,10 +57,10 @@ pub(crate) fn replace_regular_file_atomically(path: &Path, contents: &[u8]) -> s
             "destination is not a regular file",
         ));
     }
-    write_bytes_atomically_with_permissions(
+    write_bytes_atomically_with_access(
         path,
         contents,
-        Some(metadata.permissions()),
+        StagedAccess::Permissions(metadata.permissions()),
         WriteDurability::Durable,
     )
 }
@@ -95,30 +96,29 @@ pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {
     OpenOptions::new().write(true).open(path).map(drop)
 }
 
-fn write_bytes_atomically_with_permissions(
+fn write_bytes_atomically_with_access(
     path: &Path,
     contents: &[u8],
-    permissions: Option<fs::Permissions>,
+    access: StagedAccess<'_>,
     durability: WriteDurability,
 ) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let access = permissions.map_or(StagedAccess::Private, StagedAccess::Permissions);
     StagedFile::beside(path, contents, access, durability)?.replace(path)
 }
 
 /// Who may use a [`StagedFile`], and so the file it becomes.
-pub(crate) enum StagedAccess {
+pub(crate) enum StagedAccess<'a> {
     /// Its user alone.
     Private,
     /// Whom the umask lets, as for any file a program makes.
     Umask,
     /// Whom these permissions let.
     Permissions(fs::Permissions),
-    /// Whom the file with this metadata lets: its owner, group and
-    /// permissions. Staging fails when they cannot be kept.
-    Like(fs::Metadata),
+    /// Whom this file lets: its owner, group, permissions and, on Linux, its
+    /// access control list. Staging fails when they cannot be kept.
+    Like(&'a File),
 }
 
 /// A file's whole new contents in a temp file in the same folder, which a
@@ -130,7 +130,7 @@ impl StagedFile {
     pub(crate) fn beside(
         path: &Path,
         contents: &[u8],
-        access: StagedAccess,
+        access: StagedAccess<'_>,
         durability: WriteDurability,
     ) -> std::io::Result<Self> {
         let temp_path = unique_temp_path(path);
@@ -143,10 +143,7 @@ impl StagedFile {
             StagedAccess::Umask => {}
             StagedAccess::Private => set_private_file_permissions(&file)?,
             StagedAccess::Permissions(permissions) => file.set_permissions(permissions)?,
-            StagedAccess::Like(metadata) => {
-                keep_owner(&file, &metadata)?;
-                file.set_permissions(metadata.permissions())?;
-            }
+            StagedAccess::Like(original) => access::copy(original, &file)?,
         }
         match durability {
             WriteDurability::Durable => file.sync_all()?,
@@ -182,7 +179,7 @@ fn unique_temp_path(path: &Path) -> PathBuf {
 }
 
 #[cfg_attr(not(unix), expect(unused_variables))]
-fn create_temp_file(path: &Path, access: &StagedAccess) -> std::io::Result<File> {
+fn create_temp_file(path: &Path, access: &StagedAccess<'_>) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -196,28 +193,6 @@ fn create_temp_file(path: &Path, access: &StagedAccess) -> std::io::Result<File>
     options.open(path)
 }
 
-/// Gives `file` the owner and group in `metadata`.
-#[cfg(unix)]
-fn keep_owner(file: &File, metadata: &fs::Metadata) -> std::io::Result<()> {
-    use std::os::unix::fs::{fchown, MetadataExt};
-    let now = file.metadata()?;
-    if (now.uid(), now.gid()) == (metadata.uid(), metadata.gid()) {
-        return Ok(());
-    }
-    fchown(file, Some(metadata.uid()), Some(metadata.gid())).map_err(|error| {
-        std::io::Error::new(
-            error.kind(),
-            format!("could not keep the file's owner and group: {error}"),
-        )
-    })
-}
-
-/// `ReplaceFileW` keeps the replaced file's access control list.
-#[cfg(not(unix))]
-fn keep_owner(_file: &File, _metadata: &fs::Metadata) -> std::io::Result<()> {
-    Ok(())
-}
-
 #[cfg(not(windows))]
 fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
     fs::rename(temp_path, path)
@@ -226,11 +201,13 @@ fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
 #[cfg(windows)]
 fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_UNABLE_TO_MOVE_REPLACEMENT},
+        Storage::FileSystem::{ReplaceFileW, REPLACEFILE_WRITE_THROUGH},
+    };
 
     // Call ReplaceFileW directly. Checking path.exists() first is a TOCTOU race
     // against another writer creating or deleting the destination.
-    const ERROR_FILE_NOT_FOUND: i32 = 2;
     let replaced = path
         .as_os_str()
         .encode_wide()
@@ -255,10 +232,14 @@ fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     let error = std::io::Error::last_os_error();
-    if error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) {
-        return fs::rename(temp_path, path);
+    match error.raw_os_error().map(i32::cast_unsigned) {
+        // Nothing is at `path`; after the second, because the call removed
+        // it and then failed, so the temp file is all that is left.
+        Some(ERROR_FILE_NOT_FOUND | ERROR_UNABLE_TO_MOVE_REPLACEMENT) => {
+            fs::rename(temp_path, path)
+        }
+        _ => Err(error),
     }
-    Err(error)
 }
 
 #[cfg(unix)]

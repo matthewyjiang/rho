@@ -2,15 +2,15 @@
 //! the client says is there, and nothing in place of anything else.
 //!
 //! Agents rewrite a file in place under a lock on the file itself
-//! ([`rho_tools::lock_for_rewrite`]), so a write takes that lock before it
+//! ([`rho_tools::lock_for_rewrite`]), all but their `write` tool, so a write takes that lock before it
 //! reads what is there, and holds it until its own file has the name. An
 //! agent that waited for the lock then finds the path names another file,
-//! and reads again. Programs that take no lock are caught by the file's
-//! stamp and identity, checked last before the rename.
+//! and reads again. What takes no lock is caught by the file's stamp and
+//! identity, checked last before the rename.
 
 use std::{
     fs::{self, File, Metadata},
-    io::{self, Read as _},
+    io,
     path::{Component, Path, PathBuf},
 };
 
@@ -125,7 +125,7 @@ impl Write<'_> {
         let staged = StagedFile::beside(
             &target,
             self.text,
-            StagedAccess::Like(before.clone()),
+            StagedAccess::Like(&file),
             WriteDurability::Durable,
         )?;
         // Read before the rename: after it, the stamp may be a later write's.
@@ -153,7 +153,14 @@ impl Write<'_> {
     /// meanwhile.
     fn create(&self) -> anyhow::Result<Tried> {
         let folders = MissingFolders::make(self.folder, &self.path)?;
-        let target = config_writer::link_destination(&self.path);
+        let mut target = config_writer::link_destination(&self.path);
+        // A canonical path may be longer than the 260 characters Windows
+        // takes otherwise.
+        if cfg!(windows) {
+            if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
+                target = parent.canonicalize()?.join(name);
+            }
+        }
         let staged = StagedFile::beside(
             &target,
             self.text,
@@ -183,16 +190,9 @@ fn written(metadata: &Metadata) -> FsWrite {
 /// The SHA-256 of all `file` holds, in lowercase hex, read a piece at a
 /// time: the file may have grown to any size since the client read it.
 fn digest(mut file: &File) -> io::Result<String> {
-    let mut hasher = Sha256::new();
-    let mut piece = [0; 8 * 1024];
-    loop {
-        match file.read(&mut piece) {
-            Ok(0) => return Ok(hex::encode(hasher.finalize())),
-            Ok(read) => hasher.update(&piece[..read]),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
-        }
-    }
+    let mut hasher = digest_io::IoWrapper(Sha256::new());
+    io::copy(&mut file, &mut hasher)?;
+    Ok(hex::encode(hasher.0.finalize()))
 }
 
 /// The folders made for a new file, removed again unless the file was made.

@@ -31,8 +31,8 @@ pub(crate) struct FileMutationOutcome {
 
 /// Open and exclusively lock one existing file for a bounded rewrite.
 ///
-/// Every rho writer of a workspace file takes this lock: the edit tools, and
-/// the daemon when a person saves a file.
+/// The edit tools take this lock, and the daemon when a person saves a file.
+/// The `write` tool does not: it replaces whatever is there.
 pub fn lock_for_rewrite(
     path: &Path,
     display_path: &str,
