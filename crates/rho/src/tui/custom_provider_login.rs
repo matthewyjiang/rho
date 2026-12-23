@@ -169,7 +169,7 @@ impl App {
     pub(super) fn proxy_login_error(&mut self, error: anyhow::Error) {
         self.restore_after_cancelled_login();
         self.insert_entry(&Entry::Error(format!(
-            "could not configure CLIProxyAPI: {error}"
+            "could not configure CLIProxyAPI: {error:#}"
         )));
         self.set_status("login failed");
     }
@@ -194,7 +194,7 @@ impl App {
             ),
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "could not load config before login: {err}"
+                    "could not load config before login: {err:#}"
                 )));
                 self.set_status("login failed");
             }

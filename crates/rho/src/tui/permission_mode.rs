@@ -1,4 +1,4 @@
-use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode};
+use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode, Entry};
 use crate::{agent::PERMISSION_CLASSIFIER_AGENT_ID, permission::PermissionMode};
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =
@@ -32,11 +32,11 @@ impl App {
     /// an editor), as the session reads them for a mode change, and says
     /// whether a classifier model is set. This screen's copy of the config
     /// learns only of its own pickers' picks otherwise; a file that does not
-    /// load leaves it as it was. Reads the file as it is now, without waiting
-    /// for a save under way, which would hold up drawing: a cut-off file can
-    /// only name no classifier, and Auto then falls back to Supervised.
+    /// load leaves it as it was. Waits out a save under way: a cut-off file
+    /// names no classifier, and cycling the mode would then skip Auto and
+    /// land on Bypass.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
-        if let Ok(saved) = self.info.services.config_repository.load_unsettled() {
+        if let Ok(saved) = self.info.services.config_repository.load() {
             crate::config::take_permission_classifier_models(
                 &mut self.info.runtime.internal_agents,
                 &saved,
@@ -63,10 +63,16 @@ impl App {
             return Ok(());
         };
         let mode = PermissionMode::Supervised;
-        self.info
+        if let Err(error) = self
+            .info
             .services
             .config_repository
-            .update(|config| config.permission_mode = mode)?;
+            .update(|config| config.permission_mode = mode)
+        {
+            self.insert_entry(&Entry::Error(format!(
+                "could not save the permission mode: {error:#}"
+            )));
+        }
         self.configure_daemon(rho_protocol::SessionChange::PermissionMode { mode: mode.into() })?;
         self.set_status(demote.status());
         Ok(())

@@ -7,10 +7,11 @@
 //! only once the file has stayed the same for [`QUIET`]. A file that keeps
 //! changing past the wait is an error, never settings.
 //!
-//! A file rho already read costs one read, and so does one whose times say
-//! it was last written before [`QUIET`] began. The times are not trusted
-//! further than that: one in the future counts as just written, and text
-//! that lost something since the last read waits [`QUIET`] whatever they say.
+//! A file unchanged since rho read it costs one read, and so does one whose
+//! times say it was last written before [`QUIET`] began. The times are not
+//! trusted further than that: one in the future counts as just written, and
+//! text that lost something since the last read waits [`QUIET`] whatever they
+//! say.
 //!
 //! What this cannot catch: a program that stops for longer than the wait
 //! with a file on disk that loads, and, for a process that has not read the
@@ -31,8 +32,8 @@ use crate::config::{permission_mode_in, FileMode};
 /// `std::fs::write` on an idle and on an overloaded machine, was 65 ms.
 const QUIET: Duration = Duration::from_millis(250);
 
-/// [`QUIET`] for a file that just lost the permission mode it set, which
-/// leaves new sessions in Bypass.
+/// [`QUIET`] for a file that lost the permission mode it set, which leaves
+/// new sessions in Bypass, unless it was last written longer ago than this.
 const QUIET_WITHOUT_MODE: Duration = Duration::from_secs(2);
 
 /// How much longer than its quiet time a file that keeps changing is waited
@@ -47,6 +48,8 @@ const STEP: Duration = Duration::from_millis(50);
 struct Settled {
     /// `None` for a file that was not there.
     text: Option<Vec<u8>>,
+    /// When it last changed, as [`Look::changed`].
+    changed: Option<SystemTime>,
     /// Whether the last text that parsed set a permission mode stricter
     /// than the default.
     restricted: bool,
@@ -99,12 +102,12 @@ impl<'a> Reading<'a> {
         let look = Look::at(path)?;
         let settled = settled();
         let last = settled.get(path);
-        let waits = last.is_none_or(|last| last.text != look.text)
-            && (look.just_changed() || last.is_some_and(|last| look.lost_some_of(last)));
+        let waits = !last.is_some_and(|last| look.found_the_same_as(&last.text, last.changed))
+            && (look.changed_within(QUIET) || last.is_some_and(|last| look.lost_some_of(last)));
         Ok(Self {
             path,
             quiet: if waits {
-                quiet_for(last, &look, /*just_changed*/ look.just_changed())
+                quiet_for(last, &look)
             } else {
                 Duration::ZERO
             },
@@ -129,18 +132,18 @@ impl<'a> Reading<'a> {
     fn look_again(&mut self) -> io::Result<()> {
         self.waited += STEP;
         let next = Look::at(self.path)?;
-        if next.found_the_same_as(&self.look) {
+        if next.found_the_same_as(&self.look.text, self.look.changed) {
             self.same_for += STEP;
         } else {
             self.same_for = Duration::ZERO;
-            self.quiet = quiet_for(settled().get(self.path), &next, /*just_changed*/ true);
+            self.quiet = quiet_for(settled().get(self.path), &next);
             self.look = next;
         }
         Ok(())
     }
 
     fn finish(self) -> io::Result<Option<String>> {
-        remember(self.path, self.look.text.clone());
+        remember(self.path, &self.look);
         text(self.look.text)
     }
 }
@@ -165,7 +168,11 @@ pub(crate) fn is_still_saving(error: &anyhow::Error) -> bool {
 /// half of it, and reading it back here waits for nothing.
 pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
     crate::config_writer::write_bytes_atomically(path, text.as_bytes())?;
-    remember(path, Some(text.as_bytes().to_vec()));
+    let written = Look {
+        text: Some(text.as_bytes().to_vec()),
+        changed: last_change(path),
+    };
+    remember(path, &written);
     Ok(())
 }
 
@@ -185,20 +192,22 @@ impl Look {
     }
 
     /// Whether the file may have been written, or removed to be written
-    /// anew, within [`QUIET`].
-    fn just_changed(&self) -> bool {
+    /// anew, within the last `time`.
+    fn changed_within(&self, time: Duration) -> bool {
         match self.changed {
             Some(changed) => !clock::now()
                 .duration_since(changed)
-                .is_ok_and(|age| age >= QUIET),
+                .is_ok_and(|age| age >= time),
             None => self.text.is_some(),
         }
     }
 
-    /// Whether nobody wrote the file between the looks. Other files may
-    /// come and go in the directory of one that is not there.
-    fn found_the_same_as(&self, other: &Self) -> bool {
-        self.text == other.text && (self.text.is_none() || self.changed == other.changed)
+    /// Whether nobody wrote the file since it held `text` and had last
+    /// changed at `changed`: a save that empties it may pass through text it
+    /// held before. Other files may come and go in the directory of one that
+    /// is not there.
+    fn found_the_same_as(&self, text: &Option<Vec<u8>>, changed: Option<SystemTime>) -> bool {
+        self.text == *text && (self.text.is_none() || self.changed == changed)
     }
 
     fn lost_some_of(&self, last: &Settled) -> bool {
@@ -246,8 +255,10 @@ fn last_change(path: &Path) -> Option<SystemTime> {
     Some(modified)
 }
 
-fn quiet_for(last: Option<&Settled>, look: &Look, just_changed: bool) -> Duration {
-    if just_changed && last.is_some_and(|last| look.lost_the_mode_of(last)) {
+fn quiet_for(last: Option<&Settled>, look: &Look) -> Duration {
+    if last.is_some_and(|last| look.lost_the_mode_of(last))
+        && look.changed_within(QUIET_WITHOUT_MODE)
+    {
         QUIET_WITHOUT_MODE
     } else {
         QUIET
@@ -269,16 +280,17 @@ fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-fn remember(path: &Path, text: Option<Vec<u8>>) {
+fn remember(path: &Path, look: &Look) {
     let mut settled = settled();
     let last = settled.entry(path.to_owned()).or_default();
-    last.restricted = match text.as_deref().map(permission_mode_in) {
+    last.restricted = match look.text.as_deref().map(permission_mode_in) {
         Some(FileMode::Stricter) => true,
         Some(FileMode::Default | FileMode::Unset) | None => false,
         // Never used, so it lifts no restriction.
         Some(FileMode::Unreadable) => last.restricted,
     };
-    last.text = text;
+    last.text = look.text.clone();
+    last.changed = look.changed;
 }
 
 #[cfg(not(test))]

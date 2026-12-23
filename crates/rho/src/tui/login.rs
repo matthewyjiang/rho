@@ -196,15 +196,9 @@ impl App {
     }
 
     fn begin_store_choice_if_needed(&mut self, next: StoreChoiceNext) -> bool {
-        let config = match self.load_settings_for_login() {
-            Ok(config) => config,
-            Err(err) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not load config before login: {err}"
-                )));
-                self.set_status("login failed");
-                return true;
-            }
+        let Some(config) = self.config_or_error() else {
+            self.set_status("login failed");
+            return true;
         };
         let Some(request) = crate::credential_store::choice_request(&config) else {
             return false;
@@ -241,10 +235,6 @@ impl App {
                 None
             }
         }
-    }
-
-    fn load_settings_for_login(&self) -> anyhow::Result<crate::config::Config> {
-        self.info.services.config_repository.load()
     }
 
     pub(super) async fn submit_credential_store_choice(

@@ -8,7 +8,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 
-use super::{clock, read, write, PATIENCE, QUIET, QUIET_WITHOUT_MODE, STEP};
+use super::{clock, last_change, read, write, PATIENCE, QUIET, QUIET_WITHOUT_MODE, STEP};
 
 const SUPERVISED: &str =
     "[model]\nprovider = \"xai\"\n\n[behavior]\npermission_mode = \"supervised\"\n";
@@ -113,6 +113,48 @@ fn a_file_left_short_takes_effect() {
         fs::write(&file.path, left).unwrap();
         assert_eq!(file.read_alone(), (Ok(Some(left.to_owned())), waits));
     }
+}
+
+// Covers: a file that lost its permission mode waits the longer time however
+// late in a slow save it is read, and the shorter one once it has been left
+// that long.
+// Owner: settled file reads
+#[test]
+fn a_lost_permission_mode_is_waited_for_late_in_a_slow_save() {
+    for (age, waits) in [
+        (QUIET + STEP, QUIET_WITHOUT_MODE),
+        (QUIET_WITHOUT_MODE - STEP, QUIET_WITHOUT_MODE),
+        (QUIET_WITHOUT_MODE, QUIET),
+    ] {
+        let file = File::holding(SUPERVISED);
+        file.read_alone().0.unwrap();
+        fs::write(&file.path, CUT).unwrap();
+        clock::set_now(last_change(&file.path).unwrap() + age);
+        assert_eq!(
+            file.read_alone(),
+            (Ok(Some(CUT.into())), waits),
+            "read {age:?} after the cut"
+        );
+    }
+}
+
+// Covers: a save caught empty is waited out though rho last read the file
+// empty too, before a save it never read.
+// Owner: settled file reads
+#[test]
+fn text_read_before_is_waited_for_when_written_again() {
+    let file = File::holding("");
+    file.read_alone().0.unwrap();
+    // Another time than the last read's, however coarse the file system's.
+    let written = last_change(&file.path).unwrap() + Duration::from_secs(1);
+    let emptied = fs::File::options().write(true).open(&file.path).unwrap();
+    emptied.set_modified(written).unwrap();
+    let (text, waited) = file.read_while(|path, pauses| {
+        if pauses == 0 {
+            fs::write(path, SUPERVISED).unwrap();
+        }
+    });
+    assert_eq!((text, waited), (Ok(Some(SUPERVISED.into())), STEP + QUIET));
 }
 
 // Covers: a file still changing when the wait ends gives no settings, and

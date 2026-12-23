@@ -495,3 +495,47 @@ fn a_switch_says_where_it_landed_whenever_its_request_finished() {
         }
     }
 }
+
+// Covers: cycling the permission mode while `config.toml` is caught cut off
+// still offers Auto, whose classifier the finished file names, rather than
+// go from Allow edits to Bypass; so does one that keeps changing.
+// Owner: tui daemon session options
+#[test]
+fn cycling_the_mode_during_a_save_does_not_skip_auto() {
+    use rho_protocol::PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
+    const SAVED: &str = "[web_search]\nmode = \"off\"\n\n[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
+    for finishes in [true, false] {
+        let mut app = crate::tui::tests::test_app();
+        let path = app
+            .info
+            .services
+            .config_repository
+            .configured_path()
+            .unwrap();
+        std::fs::write(&path, SAVED).unwrap();
+        let mut options = options_on("openai", "api-key");
+        options.permission_mode = rho_protocol::PermissionModeOptions {
+            current: AllowEdits,
+            available: vec![Plan, Supervised, AllowEdits, Auto, Bypass],
+        };
+        app.daemon_options = Some(options);
+        assert!(app.refresh_permission_classifier_models());
+
+        std::fs::write(&path, "").unwrap();
+        let mut lines = 0;
+        crate::settled_file::clock::on_pause(move |_| {
+            lines += 1;
+            if !finishes {
+                std::fs::write(&path, format!("# {lines}\n")).unwrap();
+            } else if lines == 1 {
+                std::fs::write(&path, SAVED).unwrap();
+            }
+        });
+        let offered = app.permission_choices().unwrap().available;
+        assert_eq!(
+            next_choice(AllowEdits, &offered),
+            Some(Auto),
+            "the save finishes: {finishes}"
+        );
+    }
+}
