@@ -66,6 +66,8 @@ impl TerminalEvents {
     }
 
     /// Stops reading and returns what is left of the input it began with.
+    /// Callers suspend right after handling a key or click other than Esc,
+    /// when `lost_paste` holds nothing.
     pub(super) fn into_read_ahead(self) -> VecDeque<io::Result<Event>> {
         self.read_ahead
     }

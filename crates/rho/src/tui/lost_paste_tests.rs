@@ -190,4 +190,10 @@ fn a_pause_is_counted_from_when_someone_listens() {
     lost.push(plain(KeyCode::Char('a')));
     let later = listening + PASTE_GAP / 2;
     assert_eq!(lost.deadline(later), Some(later + PASTE_GAP));
+
+    // Handling an event of its own, such as a redraw, is time spent elsewhere.
+    lost.push(Event::Resize(80, 24));
+    while lost.pop().is_some() {}
+    let redrawn = later + PASTE_GAP * 2;
+    assert_eq!(lost.deadline(redrawn), Some(redrawn + PASTE_GAP));
 }

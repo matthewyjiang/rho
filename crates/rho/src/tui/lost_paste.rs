@@ -59,9 +59,12 @@ enum State {
 }
 
 impl LostPaste {
-    /// The next event to handle.
+    /// The next event to handle. The wait starts over after it: what arrives
+    /// while the caller handles it only shows once someone listens again.
     pub(super) fn pop(&mut self) -> Option<Event> {
-        self.ready.pop_front()
+        let event = self.ready.pop_front()?;
+        self.waiting_since = None;
+        Some(event)
     }
 
     /// When to call [`Self::pause`] if no event arrives, for a caller that
@@ -78,13 +81,14 @@ impl LostPaste {
     /// Takes the next event from the terminal.
     pub(super) fn push(&mut self, event: Event) {
         // The terminal reports these whenever they happen, also in the middle
-        // of a paste. They neither belong to it nor keep it open.
+        // of a paste, and they are not part of it.
         match event {
             Event::Resize(..) | Event::FocusGained | Event::FocusLost => {
                 self.ready.push_back(event);
                 return;
             }
             // May also be decoded from the pasted text, which must not click.
+            // It starts no new wait, or a moving mouse would keep the paste open.
             Event::Mouse(_) if matches!(self.state, State::Pasting(_)) => return,
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) => {}
         }
