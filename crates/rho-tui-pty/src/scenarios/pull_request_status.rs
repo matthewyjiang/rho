@@ -25,11 +25,15 @@ const FORGE: &str = "forge";
 /// changed: it reads as a `gh pr` command.
 const TOUCH: &str = "!!true gh pr";
 
+/// What a terminal that reports its focus sends.
+const FOCUS_GAINED: &[u8] = b"\x1b[I";
+const FOCUS_LOST: &[u8] = b"\x1b[O";
+
 // Covers: the number comes through `[forges]`; its color follows checks and
 // conflicts, and a merged one says so; a new session shows it before its
 // first prompt; a branch without one shows the pull request the agent
-// links, from the daemon's event, until it gets one of its own. The terminal
-// never reports its focus.
+// links, from the daemon's event, until it gets one of its own. A `gh pr`
+// command shows what it changed also while the terminal has no focus.
 // Owner: interactive TUI (PTY)
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "pull_request_status",
@@ -164,9 +168,11 @@ fn follow_the_branch(harness: &mut PtyHarness) -> Result<()> {
         seen.extend(number_after(harness.screen(), "(fix)"));
     }
 
+    harness.inject_bytes(FOCUS_LOST)?;
     write_pull_request(&forge, "merged", "passing", "undetermined")?;
     harness.submit_text(TOUCH)?;
-    harness.wait_for_text("#12 merged", STREAM)
+    harness.wait_for_text("#12 merged", STREAM)?;
+    harness.inject_bytes(FOCUS_GAINED)
 }
 
 /// A pull request opened for the branch takes the linked one's place at once.

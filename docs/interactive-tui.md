@@ -255,7 +255,7 @@ Next to the path and branch, the status line shows the number of the branch's pu
 | Accent, with `merged` | Merged |
 | Plain, with `closed` | Closed without merging |
 
-While the terminal has the focus, the daemon reads the pull request every 30 seconds. Without it, it reads every 5 minutes and doesn't look for conflicts and reviews: the last ones it read stand until a new commit is pushed. A terminal that doesn't report focus, such as tmux by default, counts as focused for 10 minutes after launch and after each key or click. Before the first message of a folder's first session, no number shows. A pull request opened from a fork shows only once it is linked to the session.
+While the terminal has the focus, the daemon reads the pull request every 30 seconds. Without it, it reads every 5 minutes and doesn't look for conflicts and reviews: the last ones it read stand until a new commit is pushed. After a `gh pr` or `git push` command it reads the pull request at once either way. A terminal that doesn't report focus, such as tmux by default, counts as focused for 10 minutes after launch and after each key or click. Before the first message of a folder's first session, no number shows. A pull request opened from a fork shows only once it is linked to the session.
 
 While Rho keeps an idle session's prompt cache warm for a long process, the status line shows `warming cache · n/max`: the pings sent so far, of the most it sends before it lets the cache expire. A terminal too narrow for every field drops this one first.
 

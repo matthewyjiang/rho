@@ -10,7 +10,8 @@
 //! (`rho/session/pull_request/show`): the daemon reads it every 30 seconds,
 //! with whether it conflicts and what reviewers decided. Otherwise it only
 //! lists it, which the daemon reads every 5 minutes, without those two: the
-//! last ones read stand until the head commit moves.
+//! last ones read stand until the head commit moves. A command that likely
+//! changed the pull request gets one show either way.
 //!
 //! The daemon looks a branch up for a session, so before the first prompt
 //! opens one, the TUI asks about the newest saved session of the same
@@ -308,9 +309,11 @@ impl PullRequests {
         self.focus.observe(event, now);
     }
 
-    /// What to ask about `subject` at `now`.
+    /// What to ask about `subject` at `now`. Only a show can read anew, so
+    /// a fresh read owed is one whoever looks; the ask after it is not.
     fn ask(&self, subject: Subject, now: Instant) -> Ask {
-        let interest = if self.focus.is_looked_at(now) {
+        let interest = if self.focus.is_looked_at(now) || self.owed == Some(PullRequestRead::Fresh)
+        {
             Interest::Shown
         } else {
             Interest::Listed

@@ -208,7 +208,7 @@ fn marks_the_branch_then_the_newest_link() {
 
 // Covers: a terminal that reports its focus gets the frequent read by that
 // alone; one that never does gets it for a while after launch, a key or a
-// click, and not once it was left alone.
+// click, and not once it was left alone. A fresh read is one either way.
 // Owner: pull request ask policy
 #[test]
 fn asks_closely_while_looked_at() {
@@ -264,6 +264,13 @@ fn asks_closely_while_looked_at() {
     let mut pull_requests = PullRequests::new(Focus::Lost);
     pull_requests.observe(&key, launch);
     assert_eq!(asks(&pull_requests, launch), Listed, "a key without focus");
+    for (owed, expected) in [
+        (Some(PullRequestRead::Cached), Listed),
+        (Some(PullRequestRead::Fresh), Shown),
+    ] {
+        pull_requests.owed = owed;
+        assert_eq!(asks(&pull_requests, launch), expected, "{owed:?} owed");
+    }
 }
 
 // Covers: each ask comes round at its own pace, and at once when it changes.
