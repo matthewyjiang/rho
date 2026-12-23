@@ -197,6 +197,7 @@ pub use host_input::{
 pub use id::{
     HookEventId, HostInputId, InvalidId, Revision, RunId, SessionId, SteeringId, ToolCallId,
 };
+pub use orchestration::MAX_PROVIDER_RETRY_DELAY;
 pub use persistence::{
     InMemorySessionStore, SessionSnapshot, SessionStore, SessionStoreFuture,
     MIN_SESSION_SNAPSHOT_SCHEMA_VERSION, SESSION_SNAPSHOT_SCHEMA_VERSION,

@@ -42,6 +42,8 @@ mod tool_batch;
 mod tool_settlement;
 mod tool_turn;
 
+pub use retry_delay::MAX_PROVIDER_RETRY_DELAY;
+
 use async_jobs::{
     await_all_jobs, await_first_job, forward_job_notice, harvest_ready_jobs, AsyncJobSet, AwaitJobs,
 };

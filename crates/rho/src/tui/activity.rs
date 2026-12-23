@@ -5,7 +5,7 @@ use ratatui::{
     text::{Line, Span},
 };
 use rho_protocol::RetryReason;
-use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason};
+use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, MAX_PROVIDER_RETRY_DELAY};
 
 use super::{
     render::{display_width, truncate_one_line},
@@ -257,10 +257,13 @@ impl ProviderRetryHint {
         Some(Self { reason })
     }
 
-    /// How long the retry waits, if the hint says.
+    /// How long the retry waits, if the provider said: what it asked for, up
+    /// to the longest a run waits.
     pub(super) fn wait(self) -> Option<Duration> {
         match self.reason {
-            ProviderStreamResetReason::RetryableFailure { retry_after, .. } => retry_after,
+            ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
+                retry_after.map(|asked| asked.min(MAX_PROVIDER_RETRY_DELAY))
+            }
             _ => None,
         }
     }
