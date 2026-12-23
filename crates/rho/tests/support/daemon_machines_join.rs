@@ -438,17 +438,27 @@ async fn a_device_and_a_machine_leave_every_machine_from_one() {
         &["unlink", "lab", "--everywhere", "--yes"],
     )
     .await;
+    let last = std::sync::Mutex::new(String::new());
+    let seen = || format!(", which last listed {}", last.lock().unwrap());
     workstation
         .sandbox
-        .poll_until("mac and lab to unlink each other, and say so", async || {
-            let (on_mac, on_lab) = (listed(&mac).await, listed(&lab).await);
-            let listed: serde_json::Value =
-                serde_json::from_str(&workstation.said(&["list", "--json"]).await).unwrap();
-            (on_mac.iter().all(|machine| machine.name != "lab")
-                && on_lab.is_empty()
-                && listed.get("removals").is_none())
-            .then_some(())
-        })
+        .poll_until_seeing(
+            "mac and lab to unlink each other, and say so",
+            seen,
+            async || {
+                let (on_mac, on_lab) = (listed(&mac).await, listed(&lab).await);
+                let listed: serde_json::Value =
+                    serde_json::from_str(&workstation.said(&["list", "--json"]).await).unwrap();
+                *last.lock().unwrap() = format!(
+                    "on mac: {on_mac:?}; on lab: {on_lab:?}; removals: {}",
+                    listed["removals"]
+                );
+                (on_mac.iter().all(|machine| machine.name != "lab")
+                    && on_lab.is_empty()
+                    && listed.get("removals").is_none())
+                .then_some(())
+            },
+        )
         .await;
 
     assert_eq!(

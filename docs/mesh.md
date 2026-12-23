@@ -346,7 +346,7 @@ The vouch has limits of its own:
 
 ## Removing a machine from every machine
 
-Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink. It keeps listing any other as `unlinked by …` until you unlink that one there too, but can no longer reach it.
+Removing a machine from every machine (`rho/mesh/remove_everywhere`) unlinks it on this machine and has each machine linked with this one unlink it too. Removing access is the safe direction, so each of them does so for any machine linked with it. The machine removed hears of it from each machine connected to it at the time, as from any unlink. Any other refuses the removed machine once it has unlinked it. The removed machine then lists that one as `unlinked by …` the next time it dials it, until you unlink it there too.
 
 A machine that's asleep or unreachable unlinks it once the two are connected again. Until then the removal shows as pending on that machine (`removals` in `rho/mesh/list`), and a machine whose rho is too old to take it shows it pending until rho is updated there. If the two are unlinked first, the removal is dropped: that machine keeps its own link with the machine removed.
 
