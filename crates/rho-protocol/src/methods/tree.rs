@@ -14,16 +14,26 @@ use serde::{Deserialize, Serialize};
 
 use super::{is_zero, CompactionCounts, MessageId, SessionId};
 
-/// List a loaded session's conversation tree, between its turns, and the
-/// workspace checkpoint of each turn. An unloaded session is
-/// [`crate::ErrorCode::SessionNotLoaded`], and one with a turn under way
-/// [`crate::ErrorCode::SessionBusy`]. A daemon that predates it answers
+/// List a loaded session's conversation tree, and the workspace checkpoint
+/// of each turn. An unloaded session is
+/// [`crate::ErrorCode::SessionNotLoaded`]. A daemon that predates it answers
 /// [`crate::ErrorCode::MethodNotFound`].
+///
+/// While a turn runs, or another job writes the session, the answer is the
+/// tree as last saved, without waiting for the turn: every row's
+/// [`SessionTreeRow::checkpoints`] is left out, as nothing rewinds then, and
+/// [`SessionTreeResponse::current`] is the row the turn is saving to, whose
+/// id changes as the turn saves. The turn's prompt is in it once the
+/// daemon sent the prompt's [`super::SessionEvent::UserMessage`]. Ask again
+/// once the turn ends. A daemon that predates this answers
+/// [`crate::ErrorCode::SessionBusy`] instead.
 pub const SESSION_TREE: &str = "rho/session/tree";
 
 /// Say what [`SESSION_REWIND`] of a checkpoint would do to the files as
-/// they are now, writing nothing. It is refused as [`SESSION_TREE`] is, and
-/// as the rewind would be: a checkpoint the session does not have, one off
+/// they are now, writing nothing. An unloaded session is
+/// [`crate::ErrorCode::SessionNotLoaded`], and one with a turn under way
+/// [`crate::ErrorCode::SessionBusy`]. It is refused too as the rewind would
+/// be: a checkpoint the session does not have, one off
 /// the conversation's current branch, a session in plan mode, or one with
 /// nothing saved is [`crate::ErrorCode::InvalidParams`]. A daemon that
 /// predates it answers [`crate::ErrorCode::MethodNotFound`].
@@ -101,7 +111,7 @@ pub struct SessionTreeResponse {
     /// nothing.
     pub rows: Vec<SessionTreeRow>,
     /// The row the conversation continues from; absent for a session that
-    /// has saved nothing.
+    /// has saved nothing. While a turn runs, the row it last saved to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<TreeNodeId>,
 }
@@ -137,7 +147,9 @@ pub struct SessionTreeRow {
     /// oldest first, which [`super::SessionChange::RewindWorkspace`]
     /// rewinds: a prompt's turn, then any turn that carried it on without
     /// a prompt of its own, such as one delivering background results.
-    /// Empty when they took none, or only ones too old to rewind.
+    /// Empty when they took none, or only ones too old to rewind, and on
+    /// every row of a tree answered while a turn runs ([`SESSION_TREE`]):
+    /// ask again once it ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkpoints: Vec<TurnCheckpoint>,
 }

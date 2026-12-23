@@ -30,7 +30,7 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use rho_protocol::MessageOrigin;
@@ -44,6 +44,7 @@ use super::{
     left_out::LeftOut,
     saved_settings::SettingsRecord,
     subagent_links::linked_subagents,
+    tree::SavedTree,
     PromptScope, SessionRuntime, StartedSessions,
 };
 use crate::{
@@ -63,14 +64,12 @@ pub(crate) type CreateStoredSession = Box<dyn Fn() -> anyhow::Result<StoredSessi
 /// of a new session, and always for an ephemeral one.
 pub(crate) struct SessionStorage {
     cwd: PathBuf,
-    file: SessionFile,
-}
-
-enum SessionFile {
-    Unsaved(CreateStoredSession),
-    Saved(StoredSession),
-    /// Never written; see [`SessionPersistence::Ephemeral`].
-    Ephemeral,
+    /// Shared with the [`SavedTree`]s that read it beside the runtime.
+    file: Arc<OnceLock<StoredSession>>,
+    /// Makes the file on the first save; `None` for a session already on
+    /// disk, and for one never written.
+    create: Option<CreateStoredSession>,
+    persistence: SessionPersistence,
 }
 
 impl SessionStorage {
@@ -95,7 +94,9 @@ impl SessionStorage {
     pub(crate) fn unsaved(cwd: PathBuf, create: CreateStoredSession) -> Self {
         Self {
             cwd,
-            file: SessionFile::Unsaved(create),
+            file: Arc::default(),
+            create: Some(create),
+            persistence: SessionPersistence::Saved,
         }
     }
 
@@ -103,7 +104,9 @@ impl SessionStorage {
     pub(crate) fn saved(stored: StoredSession) -> Self {
         Self {
             cwd: stored.cwd().to_path_buf(),
-            file: SessionFile::Saved(stored),
+            file: Arc::new(OnceLock::from(stored)),
+            create: None,
+            persistence: SessionPersistence::Saved,
         }
     }
 
@@ -111,7 +114,9 @@ impl SessionStorage {
     pub(crate) fn ephemeral(cwd: PathBuf) -> Self {
         Self {
             cwd,
-            file: SessionFile::Ephemeral,
+            file: Arc::default(),
+            create: None,
+            persistence: SessionPersistence::Ephemeral,
         }
     }
 
@@ -122,19 +127,18 @@ impl SessionStorage {
 
     /// The session file, if it exists yet.
     pub(crate) fn file(&self) -> Option<&StoredSession> {
-        match &self.file {
-            SessionFile::Saved(stored) => Some(stored),
-            SessionFile::Unsaved(_) | SessionFile::Ephemeral => None,
-        }
+        self.file.get()
+    }
+
+    /// The session's saved tree, for a reader that holds no runtime.
+    pub(super) fn saved_tree(&self) -> SavedTree {
+        SavedTree::of(&self.file)
     }
 
     /// Whether the session is ever written, which the children it starts
     /// follow.
     pub(crate) fn persistence(&self) -> SessionPersistence {
-        match &self.file {
-            SessionFile::Unsaved(_) | SessionFile::Saved(_) => SessionPersistence::Saved,
-            SessionFile::Ephemeral => SessionPersistence::Ephemeral,
-        }
+        self.persistence
     }
 }
 
@@ -142,10 +146,10 @@ impl SessionRuntime {
     /// The session file, created now if this is the session's first save,
     /// or `None` for an ephemeral session, which saves nothing.
     pub(super) fn stored(&mut self) -> anyhow::Result<Option<&StoredSession>> {
-        if let SessionFile::Unsaved(create) = &self.storage.file {
+        if let (None, Some(create)) = (self.storage.file(), &self.storage.create) {
             let stored = create()?;
             self.built.tools.bind_recall(Some(&stored));
-            self.storage.file = SessionFile::Saved(stored);
+            self.storage.file.get_or_init(|| stored);
         }
         Ok(self.storage.file())
     }

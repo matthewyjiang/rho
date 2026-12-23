@@ -3,20 +3,22 @@
 //! (`rho/session/rewind/preview`), so a client can offer
 //! [`rho_protocol::SessionChange::SelectNode`] and
 //! [`rho_protocol::SESSION_REWIND`] without reading the
-//! session's files. Both read between the session's turns and change
-//! nothing.
+//! session's files. Both change nothing. The preview reads between the
+//! session's turns; the tree is answered during one too, without its
+//! checkpoints, so that no client offers a rewind then.
 
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionCapability, SessionRewindPreviewParams,
     SessionRewindPreviewResponse, SessionTreeParams, SessionTreeResponse, TreeNodeId,
 };
 
-use super::Sessions;
+use super::{SessionJob, Sessions};
 use crate::{
     app::{
         session_events::row_user_message_id,
         session_runtime::{
-            RewindError, RewindPreview, RewoundConversation, TreeRow, WorkspaceRewind,
+            ListCheckpoints, RewindError, RewindPreview, RewoundConversation, TreeRow,
+            WorkspaceRewind,
         },
     },
     session::{
@@ -41,19 +43,37 @@ impl Sessions {
         params: SessionTreeParams,
     ) -> Result<SessionTreeResponse, RpcError> {
         let session = self
-            .between_turns(&params.session, SessionCapability::Rewind)
+            .loaded_for(&params.session, SessionCapability::Rewind)
             .await?;
-        let runtime = session.engine.lock().await;
-        let runtime = runtime
-            .as_ref()
-            .ok_or_else(super::inspect::not_loaded)?
-            .rho_for(SessionCapability::Rewind)?;
-        let rows = runtime.tree_rows().map_err(|error| {
-            RpcError::new(
-                ErrorCode::InternalError,
-                format!("could not read the session's tree: {error:#}"),
-            )
-        })?;
+        // A turn of its own, or another job writing it.
+        let written = || matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_));
+        let checkpoints = if written() {
+            ListCheckpoints::No
+        } else {
+            ListCheckpoints::Yes
+        };
+        // Not waited for: a turn holds it to its end. Free, it is held for
+        // the read, so an unload that frees the file for a delete waits.
+        let _unloads_after = session.engine.try_lock();
+        let tree = session.handle.saved_tree().clone();
+        let mut rows = tokio::task::spawn_blocking(move || tree.rows(checkpoints))
+            .await
+            .map_err(anyhow::Error::from)
+            .flatten()
+            .map_err(|error| {
+                RpcError::new(
+                    ErrorCode::InternalError,
+                    format!("could not read the session's tree: {error:#}"),
+                )
+            })?
+            .ok_or_else(super::inspect::not_loaded)?;
+        // A turn that started meanwhile: its prompt may be in the rows, and
+        // a client that hears of it must not rewind from them.
+        if written() {
+            for row in &mut rows {
+                row.checkpoints.clear();
+            }
+        }
         let current = rows
             .iter()
             .find(|row| row.item.active)

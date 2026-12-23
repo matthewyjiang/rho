@@ -10,9 +10,12 @@
 //! reads all of it and the session can switch to it; else its next turn
 //! hands the node's conversation off first (see `handoff.rs`). A node
 //! another runtime ran is refused. Clients find the nodes in
-//! [`SessionRuntime::tree_rows`].
+//! [`SavedTree::rows`].
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock, Weak},
+};
 
 use super::{model_scoped_config, open::prompt_cache_key, SessionRuntime, SettingChangeError};
 use crate::{
@@ -21,6 +24,7 @@ use crate::{
     session::{
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
+        Session as StoredSession,
     },
 };
 
@@ -35,6 +39,76 @@ pub(crate) struct TreeRow {
     /// later row, and lists here still. Without the ones too old to
     /// rewind.
     pub(crate) checkpoints: Vec<WorkspaceCheckpointSummary>,
+}
+
+/// Whether [`SavedTree::rows`] reads the turns' workspace checkpoints, or
+/// leaves every row without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListCheckpoints {
+    Yes,
+    No,
+}
+
+/// A session's saved tree, read from its file beside the runtime, which a
+/// running turn holds. A read shares the file's lock with the runtime's
+/// saves, so it sees each save whole. It keeps neither the file open nor
+/// its lease: those end with the runtime.
+#[derive(Clone, Default)]
+pub(crate) struct SavedTree(Weak<OnceLock<StoredSession>>);
+
+impl SavedTree {
+    /// The tree of the session saved in `file`, once it is.
+    pub(super) fn of(file: &Arc<OnceLock<StoredSession>>) -> Self {
+        Self(Arc::downgrade(file))
+    }
+
+    /// The tree, one row for each prompt, each with the workspace
+    /// checkpoints of the turns that started on it if `checkpoints` asks;
+    /// empty when nothing is saved, and `None` once the runtime is gone.
+    pub(crate) fn rows(
+        &self,
+        checkpoints: ListCheckpoints,
+    ) -> anyhow::Result<Option<Vec<TreeRow>>> {
+        let Some(file) = self.0.upgrade() else {
+            return Ok(None);
+        };
+        let Some(stored) = file.get() else {
+            return Ok(Some(Vec::new()));
+        };
+        // Before the tree, which then holds every node they name.
+        let store = match checkpoints {
+            ListCheckpoints::Yes => stored.workspace_checkpoint_store()?,
+            ListCheckpoints::No => None,
+        };
+        let checkpoints = store.map_or_else(|| Ok(Vec::new()), |store| store.list())?;
+        let rows = stored.with_session_tree(|tree| {
+            let items = tree.turn_items()?;
+            let row_of: HashMap<&NodeId, usize> = items
+                .iter()
+                .enumerate()
+                .flat_map(|(row, item)| item.run.iter().map(move |node| (node, row)))
+                .collect();
+            let mut taken = vec![Vec::new(); items.len()];
+            for checkpoint in checkpoints {
+                // One saved before rewind boundaries cannot be rewound.
+                let Some(before) = &checkpoint.before_node_id else {
+                    continue;
+                };
+                let row = tree
+                    .turn_start(before, &checkpoint.node_id)
+                    .and_then(|start| row_of.get(start));
+                if let Some(&row) = row {
+                    taken[row].push(checkpoint);
+                }
+            }
+            Ok(items
+                .into_iter()
+                .zip(taken)
+                .map(|(item, checkpoints)| TreeRow { item, checkpoints })
+                .collect())
+        })?;
+        Ok(Some(rows))
+    }
 }
 
 /// Why [`SessionRuntime::select_node`] left the conversation where it was.
@@ -61,45 +135,6 @@ fn runtime_name(runtime: rho_protocol::AgentRuntime) -> &'static str {
 }
 
 impl SessionRuntime {
-    /// The session's saved tree, one row for each prompt, each with the
-    /// workspace checkpoints of the turns that started on it; empty when
-    /// nothing is saved.
-    pub(crate) fn tree_rows(&self) -> anyhow::Result<Vec<TreeRow>> {
-        let Some(stored) = self.storage.file() else {
-            return Ok(Vec::new());
-        };
-        let checkpoints = match stored.workspace_checkpoint_store()? {
-            Some(store) => store.list()?,
-            None => Vec::new(),
-        };
-        stored.with_session_tree(|tree| {
-            let items = tree.turn_items()?;
-            let row_of: HashMap<&NodeId, usize> = items
-                .iter()
-                .enumerate()
-                .flat_map(|(row, item)| item.run.iter().map(move |node| (node, row)))
-                .collect();
-            let mut taken = vec![Vec::new(); items.len()];
-            for checkpoint in checkpoints {
-                // One saved before rewind boundaries cannot be rewound.
-                let Some(before) = &checkpoint.before_node_id else {
-                    continue;
-                };
-                let row = tree
-                    .turn_start(before, &checkpoint.node_id)
-                    .and_then(|start| row_of.get(start));
-                if let Some(&row) = row {
-                    taken[row].push(checkpoint);
-                }
-            }
-            Ok(items
-                .into_iter()
-                .zip(taken)
-                .map(|(item, checkpoints)| TreeRow { item, checkpoints })
-                .collect())
-        })
-    }
-
     /// The row of the session's tree holding `node`.
     pub(crate) fn tree_row_of(&self, node: &NodeId) -> anyhow::Result<NodeId> {
         let stored = self
