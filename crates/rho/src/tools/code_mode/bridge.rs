@@ -259,9 +259,9 @@ impl ToolHostBridge {
             .await;
     }
 
-    /// Runs a started call to its result. A failure the tool reports is a
-    /// failed output, unless a person caused it, by cancelling the call or by
-    /// refusing a question it asked: that still stops the script.
+    /// Runs a started call to its result. An error the tool reports is a
+    /// failed output, unless a person cancelled the call or refused a question
+    /// it asked: then it stays an error, which stops the script.
     async fn run_nested(&self, mut run: ToolHostRun, index: usize) -> Result<ToolOutput, SdkError> {
         let cancellation = self.parent.cancellation().clone();
         let mut refused = false;

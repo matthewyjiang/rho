@@ -14,8 +14,3 @@ pub(crate) fn value(output: &ToolOutput) -> Value {
         "data": output.structured_content(),
     })
 }
-
-/// Envelope for a batched call that has no result, such as a denied one.
-pub(crate) fn error_value(message: &str) -> Value {
-    json!({"is_error": true, "content": message, "data": null})
-}

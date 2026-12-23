@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{bridge::ToolHostBridge, script_output};
+use rho_sdk::tool::ToolOutput;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{json, Value as JsonValue};
@@ -264,7 +265,7 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
             .into_iter()
             .map(|result| match result {
                 Ok(output) => script_output::value(&output),
-                Err(error) => script_output::error_value(&error.to_string()),
+                Err(error) => script_output::value(&ToolOutput::text(error.to_string()).failed()),
             })
             .collect();
         Ok(eval.heap().alloc(JsonValue::Array(values)))

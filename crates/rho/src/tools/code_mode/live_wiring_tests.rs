@@ -779,10 +779,11 @@ async fn nested_events_reach_parent_and_finish() {
 }
 
 // Covers: a question a person dismisses stops the script, though the tool that
-// asked reports it as an ordinary failure.
+// asked reports it as an ordinary failure, and that tool learns of the refusal.
 // Owner: codemode ToolHost bridge.
 #[tokio::test]
 async fn a_dismissed_question_stops_the_script() {
+    let refusal = rho_sdk::HostInputRefusal::Dismissed;
     let host = host(StubTool {
         ask: true,
         ..StubTool::output(ToolOutput::text(""))
@@ -795,16 +796,20 @@ async fn a_dismissed_question_stops_the_script() {
         .unwrap();
     while let Some(event) = run.next_event().await {
         if let rho_sdk::ToolHostEvent::HostInputRequested(mut question) = event {
-            question
-                .refuse(rho_sdk::HostInputRefusal::Dismissed)
-                .unwrap();
+            question.refuse(refusal).unwrap();
         }
     }
     let output = run.outcome().await.unwrap();
     let data = output.structured_content().unwrap();
+    // The tool puts the error it got into its own.
+    let told = rho_sdk::Error::HostInputRefused { refusal }.to_string();
     assert_eq!(
-        (output.is_failure(), data["prints"].clone()),
-        (true, json!([]))
+        (
+            output.is_failure(),
+            data["prints"].clone(),
+            data["error"].as_str().unwrap().contains(&told),
+        ),
+        (true, json!([]), true)
     );
 }
 

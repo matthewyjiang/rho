@@ -174,10 +174,10 @@ that depends on the last one.
 
 These stop the script instead:
 
-- a call that was denied, by a person, the permission mode or a hook, or that
-  names a path outside the folders the session may use;
-- a call that fails because a person declined or dismissed a question it asked,
-  such as a `questionnaire`;
+- a call that a person, the permission mode or a hook denied, or that names a
+  file outside the folders the session may use;
+- a call that ends in an error after a person declined or dismissed a question
+  it asked, such as a `questionnaire`;
 - a name that is no tool, arguments that are not a dictionary, or a tool that
   crashed;
 - cancelling the `codemode` call, or going over the nested-call limit;
