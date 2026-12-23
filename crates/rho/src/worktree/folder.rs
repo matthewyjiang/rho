@@ -313,7 +313,8 @@ impl Linked {
         self.refuse_hidden_commits().await?;
         self.refuse_unfinished().await?;
         let head = self.head().await?;
-        let index = self.git(dir, None, &["ls-files", "-v", "-z"], None).await?;
+        let listed = ["ls-files", "-v", "-s", "-z"];
+        let index = self.git(dir, None, &listed, None).await?;
         let index = index_entries(&index)?;
         let mut status = self.status(dir, &index).await?;
         let ignored = std::mem::take(&mut status.ignored);
@@ -465,47 +466,43 @@ impl Linked {
         Status::parse(&printed)
     }
 
-    /// A copy of the index that hides no edit from `git status`: files
-    /// marked `assume-unchanged`, or `skip-worktree` though they are on
-    /// disk, are marked neither there. `None` when the index hides none. A
-    /// `skip-worktree` file that is not on disk is one a sparse checkout
-    /// left out, so nothing of it is lost.
+    /// A copy of the index that hides no edit from `git status`; `None` when
+    /// the index hides none. Files marked `assume-unchanged`, or
+    /// `skip-worktree` though they are on disk, are marked neither there. A
+    /// `skip-worktree` file that is not on disk is one a sparse checkout left
+    /// out, so nothing of it is lost.
+    ///
+    /// The copy has no size or times of those files, so that git compares
+    /// their content. The index's own can't be trusted: git doesn't refresh
+    /// them while a file is marked, so an edit that keeps the size, made in the
+    /// second they were recorded, never shows in them.
     async fn reveal_hidden_edits(
         &self,
         dir: &Path,
         index: &[IndexEntry<'_>],
     ) -> Result<Option<(tempfile::TempDir, PathBuf)>, Unfit> {
-        let (mut assumed, mut skipped) = (Vec::new(), Vec::new());
-        for IndexEntry { tag, path } in index {
-            let on_disk = || std::fs::symlink_metadata(dir.join(os_path(path))).is_ok();
-            let skips = tag.eq_ignore_ascii_case(&b'S');
-            if skips && !on_disk() {
-                continue;
-            }
-            if skips {
-                skipped.extend_from_slice(path);
-                skipped.push(0);
-            }
-            if tag.is_ascii_lowercase() {
-                assumed.extend_from_slice(path);
-                assumed.push(0);
+        let mut marked = Vec::new();
+        for entry in index {
+            let on_disk = || std::fs::symlink_metadata(dir.join(os_path(entry.path))).is_ok();
+            let skipped = entry.tag.eq_ignore_ascii_case(&b'S');
+            let hides = match skipped {
+                true => on_disk(),
+                false => entry.tag.is_ascii_lowercase(),
+            };
+            if hides {
+                marked.extend_from_slice(entry.staged);
+                marked.push(0);
             }
         }
-        if assumed.is_empty() && skipped.is_empty() {
+        if marked.is_empty() {
             return Ok(None);
         }
         let (copy, index) = self.copy_index().map_err(|error| {
             Unfit::Unreadable(format!("could not read its hidden edits: {error}"))
         })?;
-        for (mark, paths) in [
-            ("--no-assume-unchanged", assumed),
-            ("--no-skip-worktree", skipped),
-        ] {
-            if !paths.is_empty() {
-                let args = ["update-index", "-z", mark, "--stdin"];
-                self.git(dir, Some(&index), &args, Some(&paths)).await?;
-            }
-        }
+        // Replaces each whole entry, its marks and what is recorded of it too.
+        let args = ["update-index", "-z", "--index-info"];
+        self.git(dir, Some(&index), &args, Some(&marked)).await?;
         Ok(Some((copy, index)))
     }
 
@@ -536,8 +533,14 @@ impl Linked {
         let action = args[0];
         let mut all: Vec<OsString> = vec!["--git-dir".into(), self.admin.clone().into()];
         all.extend(["--work-tree".into(), dir.into()]);
-        // Neither a watcher's word for what changed nor the index's.
-        for setting in ["core.fsmonitor=false", "core.ignoreStat=false"] {
+        // Neither a watcher's word for what changed nor the index's, and
+        // every `skip-worktree` mark: in a sparse checkout git otherwise
+        // leaves out that of a file on disk, but trusts its records.
+        for setting in [
+            "core.fsmonitor=false",
+            "core.ignoreStat=false",
+            "sparse.expectFilesOutsideOfPatterns=true",
+        ] {
             all.extend(["-c".into(), setting.into()]);
         }
         all.push("--no-optional-locks".into());
@@ -588,14 +591,25 @@ fn in_git_dir(git_dir: &Path, args: impl IntoIterator<Item = impl AsRef<OsStr>>)
 struct IndexEntry<'a> {
     /// The letter `git ls-files -v` gives it, for how it is marked.
     tag: u8,
+    /// Its mode, object, stage and path, as `git update-index --index-info`
+    /// takes them.
+    staged: &'a [u8],
     path: &'a [u8],
 }
 
-/// What `git ls-files -v -z` printed.
+/// What `git ls-files -v -s -z` printed.
 fn index_entries(printed: &[u8]) -> Result<Vec<IndexEntry<'_>>, Unfit> {
     records(printed)
         .map(|record| match record {
-            [tag, b' ', path @ ..] => Ok(IndexEntry { tag: *tag, path }),
+            [tag, b' ', staged @ ..] => {
+                let tab = staged.iter().position(|byte| *byte == b'\t');
+                let path = &staged[tab.ok_or_else(|| malformed("ls-files"))? + 1..];
+                Ok(IndexEntry {
+                    tag: *tag,
+                    staged,
+                    path,
+                })
+            }
             _ => Err(malformed("ls-files")),
         })
         .collect()
