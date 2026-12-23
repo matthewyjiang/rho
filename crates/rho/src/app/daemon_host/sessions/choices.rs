@@ -14,13 +14,16 @@ use rho_sdk::SessionId;
 use tokio::sync::{Mutex, RwLock};
 
 use super::{
-    acp_turns::started, engine::Engine, options, store::store_blocking, LoadedSession, Sessions,
+    acp_turns::started, engine::Engine, mode_cap, open::Opening, options, store::store_blocking,
+    LoadedSession, Sessions,
 };
 use crate::{
     app::{
         daemon_host::wire::session_to_wire,
         session_runtime::{ChildChoice, ChoiceEditor, StartedMode, StartedSessions},
     },
+    caller_context::ModeCap,
+    permission::PermissionMode,
     session::{child_choice::SavedChoice, Session as StoredSession},
 };
 
@@ -37,8 +40,25 @@ pub(super) struct Transactions {
 pub(super) enum LocalStarter {
     /// Admission must still find this starter to seed the first copy.
     New(SessionId),
+    /// The client chose the mode for this start, not for its children.
+    Explicit(SessionId),
     /// A saved follower can outlive its starter.
     Saved(SessionId),
+}
+
+impl LocalStarter {
+    pub(super) fn for_opening(id: SessionId, opening: &Opening) -> Self {
+        match opening {
+            Opening::New {
+                asked_mode: Some(_),
+                ..
+            } => Self::Explicit(id),
+            Opening::New {
+                asked_mode: None, ..
+            } => Self::New(id),
+            Opening::Saved(_) | Opening::Fork(_) => Self::Saved(id),
+        }
+    }
 }
 
 pub(super) struct Local {
@@ -66,7 +86,7 @@ impl Local {
 
     fn starter(&self) -> Option<&SessionId> {
         self.starter.as_ref().map(|starter| match starter {
-            LocalStarter::New(id) | LocalStarter::Saved(id) => id,
+            LocalStarter::New(id) | LocalStarter::Explicit(id) | LocalStarter::Saved(id) => id,
         })
     }
 
@@ -96,6 +116,32 @@ struct Resolved {
 }
 
 impl Resolved {
+    fn admit_mode(
+        &self,
+        opened: &wire::PermissionModeOptions,
+        configured: PermissionMode,
+        cap: Option<ModeCap>,
+    ) -> anyhow::Result<()> {
+        let current = match &self.readable()?.permission_mode {
+            Some(StartedMode::Known(mode)) => *mode,
+            Some(StartedMode::Unknown(_)) => unreachable!("checked by readable"),
+            None => configured,
+        };
+        // Predict exactly the mode hold_to_cap will allow, including a
+        // runtime that offers only a stricter mode below the grant's cap.
+        let admitted = match cap {
+            Some(cap) => mode_cap::within_cap(opened.current, &opened.available, cap)
+                .map_err(|_| anyhow::anyhow!("no permission mode within the grant"))?
+                .unwrap_or(opened.current),
+            None => opened.current,
+        };
+        anyhow::ensure!(
+            PermissionMode::try_from(admitted).is_ok_and(|mode| ModeCap(current).allows(mode)),
+            "the starter's permission mode changed while the session opened; start it again"
+        );
+        Ok(())
+    }
+
     fn readable(&self) -> anyhow::Result<&crate::app::session_runtime::StartedSessionDefaults> {
         match &self.value {
             StartedSessions::Chosen(value) => {
@@ -200,19 +246,27 @@ impl Sessions {
         .await
     }
 
-    pub(super) async fn seed_choice(&self, session: &LoadedSession) -> Result<(), RpcError> {
+    pub(super) async fn seed_choice(
+        &self,
+        session: &LoadedSession,
+        cap: Option<ModeCap>,
+    ) -> Result<(), RpcError> {
         let local = Arc::clone(&session.choice);
+        let mode = session.feed.options().permission_mode;
+        let configured = session.config().permission_mode;
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let projection = store_blocking("read child settings", move || {
             let mut projection = Projection::new(&sessions);
             // Even a CLI delete can race admission. Only a reopened session
             // can have a settled fallback. Check the same cached parent
             // that seeds the follower, not a separate existence lookup.
-            if let Some(LocalStarter::New(id)) = &local.starter {
-                anyhow::ensure!(
-                    projection.parent(id)?.is_some(),
-                    "starter {id} disappeared while opening the session"
-                );
+            if let Some(LocalStarter::New(id) | LocalStarter::Explicit(id)) = &local.starter {
+                let parent = projection.parent(id)?.with_context(|| {
+                    format!("starter {id} disappeared while opening the session")
+                })?;
+                if matches!(local.starter, Some(LocalStarter::New(_))) {
+                    parent.admit_mode(&mode, configured, cap)?;
+                }
             }
             Ok(projection.loaded(&local))
         })

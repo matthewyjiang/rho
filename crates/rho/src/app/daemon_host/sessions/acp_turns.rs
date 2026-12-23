@@ -107,13 +107,16 @@ pub(super) fn open(
     let mut turns = match opening {
         Opening::New {
             started_by,
-            permission_mode,
+            asked_mode,
+            chosen_mode,
             ..
         } => {
             // Checked before the file is written, which names it; the
             // set-up keeps an asked or chosen one (`new.rs`).
             let mut agent = agent;
-            let mode = permission_mode.unwrap_or(agent.permission_mode());
+            let mode = asked_mode
+                .or(chosen_mode)
+                .unwrap_or(agent.permission_mode());
             if let Err(refused) = agent.set_permission_mode(mode) {
                 return Err(ModeUnsupported::of(&agent, mode, &refused).into());
             }

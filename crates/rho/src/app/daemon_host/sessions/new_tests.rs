@@ -137,6 +137,70 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
     );
 }
 
+// Covers: after opening but before registration the starter can tighten,
+// clear or lose its mode. A grant can already make the new session safe.
+// Owner: daemon session admission, shared by both kinds of engine.
+#[tokio::test]
+async fn admission_rechecks_the_mode_before_registering_a_follower() {
+    use crate::{caller_context::ModeCap, permission::PermissionMode::Supervised};
+
+    let refused = Err(Some(wire::ErrorCode::SessionOpenFailed));
+    let supervised = r#"{"permission_mode":"supervised"}"#;
+    for (record, cap, expected) in [
+        (supervised, None, refused),
+        ("{}", None, refused),
+        ("unreadable", None, refused),
+        (supervised, Some(ModeCap(Supervised)), Ok(())),
+    ] {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = new_sessions(&home);
+        let lead = load(&sessions, &root, Load::Saved).await;
+        let (mut job, mut opened) = super::super::test_sessions::opened_unadded(
+            &sessions,
+            &root,
+            Load::Unsaved,
+            Arc::new(crate::app::session_runtime::HangUntilCancel),
+            Some(&lead.job),
+        )
+        .await;
+        job.grant.scope.max_mode = cap;
+        opened.config.permission_mode = Supervised;
+        let choice = wire::StartedSessionDefaults {
+            permission_mode: Some(wire::PermissionMode::Bypass),
+            ..Default::default()
+        };
+        let child = opened.engine.session_id().clone();
+        set_up_new_session(
+            opened.engine.as_rho_mut().unwrap(),
+            &opened.config,
+            Some((&lead.id, choice)),
+            NewModel::Chosen,
+            /*asked*/ None,
+        )
+        .await
+        .unwrap();
+        lead.engine
+            .try_lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .as_rho_mut()
+            .unwrap()
+            .reopen_with_started_sessions_record_for_tests(record);
+        let result = sessions
+            .add(
+                super::SessionJobRecord::Register(job),
+                opened,
+                super::FirstTurn::Daemon,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.error_code());
+        assert_eq!(result, expected, "{record} under {cap:?}");
+        assert_eq!(sessions.loaded().contains_key(&child), expected.is_ok());
+    }
+}
+
 // Covers: concurrent edits must freeze one entire inherited choice, and
 // removing that override must resume live delivery through an open child.
 // Owner: the daemon's start and configure boundary.
