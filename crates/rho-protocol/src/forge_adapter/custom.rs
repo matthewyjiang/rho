@@ -204,10 +204,12 @@ plain_text!(
 
 /// Text that is no [`Label`] or [`Note`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum InvalidText {
     #[error("it has a control character, such as a newline; it is plain text on one line")]
     Control,
     #[error("it has {chars} characters, and may have {min} to {max}")]
+    #[non_exhaustive]
     Length {
         min: usize,
         max: usize,
