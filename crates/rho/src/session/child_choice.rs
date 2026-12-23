@@ -207,7 +207,7 @@ impl SavedChoice {
             Err(error) => return Err(error.into()),
         };
         Ok(Some(Self {
-            record: Some(record),
+            record: Some(record.strip_suffix('\n').unwrap_or(&record).to_owned()),
             follows,
         }))
     }
@@ -219,7 +219,21 @@ impl SavedChoice {
             crate::config_writer::write_bytes_atomically(&path, bytes)
                 .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
         };
-        self.replace_folder(Self::in_folder(dir)?.unwrap_or_default(), write)
+        let old = match Self::in_folder(dir) {
+            Ok(old) => old.unwrap_or_default(),
+            // A mode replacement repairs an unreadable copy. Never treat
+            // it as missing when adopting an inherited value.
+            Err(_) if !self.follows => {
+                let record = self
+                    .record
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("missing child settings"))?;
+                write(COPY_FILE, record.as_bytes())?;
+                return write(MARK_FILE, b"[]");
+            }
+            Err(error) => return Err(error),
+        };
+        self.replace_folder(old, write)
     }
 
     fn replace_folder(
@@ -231,28 +245,23 @@ impl SavedChoice {
             .record
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("missing child settings"))?;
-        let marked = self
-            .record
-            .iter()
-            .filter(|_| self.follows)
-            .collect::<Vec<_>>();
-        let same = old.record == self.record;
-        // Until the copy is replaced the old value must retain its old
-        // meaning. For equal copies, replacing just the mark commits.
-        let mut prepared = marked.clone();
-        if old.follows && !same {
-            prepared.extend(&old.record);
+        // Mark the exact bytes of a newline-terminated JSON file. An
+        // older daemon writes compact JSON without a newline. Even after
+        // an interrupted refresh, its edit cannot match a previous copy.
+        let copy = format!("{record}\n");
+        let mut marked = Vec::new();
+        if self.follows {
+            marked.push(copy.clone());
         }
-        write(MARK_FILE, &serde_json::to_vec(&prepared)?)?;
-        if !same {
-            write(COPY_FILE, record.as_bytes())?;
-        }
-        if prepared != marked {
-            if let Err(error) = write(MARK_FILE, &serde_json::to_vec(&marked)?) {
-                tracing::warn!(%error,"could not retire the previous inheritance mark");
+        // The old copy retains its meaning until the replacement commits.
+        // A change that only toggles inheritance commits with the mark.
+        if old.follows && old.record != self.record {
+            if let Some(previous) = old.record {
+                marked.push(format!("{previous}\n"));
             }
         }
-        Ok(())
+        write(MARK_FILE, &serde_json::to_vec(&marked)?)?;
+        write(COPY_FILE, copy.as_bytes())
     }
 }
 

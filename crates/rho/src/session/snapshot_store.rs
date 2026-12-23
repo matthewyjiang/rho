@@ -413,7 +413,19 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let tree = load_cached_tree(&mut cursor, &self.path)?;
+        let Some(newest) = tree.nodes_in_storage_order().last() else {
+            return Ok(false);
+        };
+        // A display-only save shares its parent's revision. Restore (also
+        // in older rho) requires identical state at the same revision.
+        let mut update: std::collections::HashSet<_> = tree
+            .nodes_in_storage_order()
+            .filter(|node| node.facts().revision == newest.facts().revision)
+            .map(|node| node.id().clone())
+            .collect();
         let (header, mut rest) = self.read_for_rewrite()?;
+        let mut replacements = Vec::new();
         let mut start = rest.len();
         for line in rest.split_inclusive(|&byte| byte == b'\n').rev() {
             let end = start;
@@ -430,6 +442,9 @@ impl Session {
                 Err(error) if !line.ends_with('\n') && error.is_eof() => continue,
                 Err(error) => return Err(error.into()),
             };
+            if !update.remove(&node.id) {
+                continue;
+            }
             match node.transition {
                 StoredStateTransition::Snapshot { snapshot } => {
                     let mut snapshot = *snapshot;
@@ -446,11 +461,20 @@ impl Session {
             }
             let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
             record.push(b'\n');
-            rest.splice(start..end, record);
-            self.replace_file(&mut cursor, &header, &rest)?;
-            return Ok(true);
+            replacements.push((start..end, record));
+            if update.is_empty() {
+                break;
+            }
         }
-        Ok(false)
+        anyhow::ensure!(
+            update.is_empty(),
+            "session changed while saving child settings"
+        );
+        for (range, record) in replacements {
+            rest.splice(range, record);
+        }
+        self.replace_file(&mut cursor, &header, &rest)?;
+        Ok(true)
     }
 
     pub(crate) fn snapshot_for_resume(

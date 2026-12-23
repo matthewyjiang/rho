@@ -155,11 +155,14 @@ pub(super) fn apply_started_mode(
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Choosing {
     id: SessionId,
-    /// The workspace its file is in, when the walk of saved files found it
-    /// there, so its choice is read there and not from another workspace's
-    /// session of the same id. `None` for one found through this daemon's
-    /// jobs, or one nothing is saved under, whose file is found by id.
-    saved_in: Option<std::path::PathBuf>,
+    owner: Owner,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Owner {
+    Job,
+    Saved(std::path::PathBuf),
+    Missing,
 }
 
 /// Who opens a new session here.
@@ -312,8 +315,7 @@ impl Sessions {
             Some(parent) => Some(self.choosing_session(parent, parent_job.as_ref()).await?),
             None => None,
         };
-        // Read for the runtime and model the session opens on; what it
-        // takes once it opened is read again (below).
+        // One value for preflight, binding and setup, even across awaits.
         let chosen = match &choosing {
             Some(choosing) => Some(self.chosen_by(choosing).await?),
             None => None,
@@ -328,12 +330,10 @@ impl Sessions {
         let starter = parent_job
             .as_ref()
             .and_then(|job| self.jobs.runs_under(job));
-        let local_starter = starter.as_ref().map(|job| job.session.clone()).or_else(|| {
-            choosing
-                .as_ref()
-                .filter(|owner| owner.saved_in.is_some())
-                .map(|owner| owner.id.clone())
-        });
+        let local_starter = choosing
+            .as_ref()
+            .filter(|choice| choice.owner != Owner::Missing)
+            .map(|choice| choice.id.clone());
         let opening = grant::opening(
             grant::asked(grant, &environment)?,
             starter.as_ref().map(|starter| &starter.grant),
@@ -615,7 +615,7 @@ impl Sessions {
         })?;
         Ok(Choosing {
             id: under.session,
-            saved_in: None,
+            owner: Owner::Job,
         })
     }
 
@@ -623,8 +623,11 @@ impl Sessions {
         &self,
         choosing: &Choosing,
     ) -> Result<wire::StartedSessionDefaults, RpcError> {
-        self.resolve_start(&choosing.id, choosing.saved_in.clone())
-            .await
+        let cwd = match &choosing.owner {
+            Owner::Saved(cwd) => Some(cwd.clone()),
+            Owner::Job | Owner::Missing => None,
+        };
+        self.resolve_start(&choosing.id, cwd).await
     }
 }
 
@@ -645,7 +648,7 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
     let Some(cwd) = StoredSession::workspace_of(parent.as_str())? else {
         return Ok(Choosing {
             id: parent,
-            saved_in: None,
+            owner: Owner::Missing,
         });
     };
     let mut session = SessionTarget::new(parent.as_str(), cwd);
@@ -656,7 +659,7 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
         else {
             return Ok(Choosing {
                 id: SessionId::from_string(session.id)?,
-                saved_in: Some(session.cwd),
+                owner: Owner::Saved(session.cwd),
             });
         };
         anyhow::ensure!(

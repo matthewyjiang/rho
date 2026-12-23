@@ -51,7 +51,7 @@ impl Local {
             Engine::Acp(turns) => Record::Agent(
                 turns.choice_folder().to_owned(),
                 ChildChoice::saved_in(turns.file())
-                    .unwrap_or_else(|_| ChildChoice::Own(StartedSessions::Unreadable(None))),
+                    .unwrap_or(ChildChoice::Own(StartedSessions::Unreadable(None))),
             ),
         };
         Self { starter, record }
@@ -220,13 +220,20 @@ impl Sessions {
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
         let mut projection = Projection::new(self);
         for session in loaded {
-            let held = {
-                let Some(mut turn) = session.enter() else {
-                    continue;
-                };
-                super::Held::change(&session, &mut turn)
+            // The rho editor pins its own storage on write, even under a
+            // queued switch. An external session owns the folder lease.
+            let _held = match session.choice.record {
+                Record::Rho(_) => None,
+                Record::Agent(..) => {
+                    let Some(mut turn) = session.enter() else {
+                        continue;
+                    };
+                    let Ok(held) = super::Held::change(&session, &mut turn) else {
+                        continue;
+                    };
+                    Some(held)
+                }
             };
-            let Ok(_held) = held else { continue };
             let (value, source) = projection.loaded(&session.choice);
             session.feed.update_started_session_defaults(value, source);
         }

@@ -21,6 +21,8 @@ use crate::session::{
 pub(super) struct Settlements {
     followers: HashMap<String, Vec<ResolvedSession>>,
     inherited: HashMap<PathBuf, anyhow::Result<Option<String>>>,
+    starters: HashMap<PathBuf, String>,
+    by_id: HashMap<String, Vec<ResolvedSession>>,
 }
 
 impl BatchDelete<'_> {
@@ -110,6 +112,8 @@ impl BatchDelete<'_> {
                 self.choices.inherited.insert(session.path.clone(), source);
             }
         }
+        self.choices.starters = starters;
+        self.choices.by_id = by_id;
         Ok(Settlements::followers_first(targets, &before))
     }
 }
@@ -183,17 +187,10 @@ impl Settlements {
             return Ok(());
         };
         let home = root.parent().context("session root has no parent")?;
-        // The starter's own record is authoritative under its delete lease.
-        // Only its ancestors may already have disappeared in this batch.
-        let source = SavedChoice::read(starter, home).and_then(|choice| {
-            if let Some(inherited) = self.inherited.get(&starter.path).filter(|_| choice.follows) {
-                return inherited
-                    .as_ref()
-                    .cloned()
-                    .map_err(|error| anyhow::anyhow!("{error:#}"));
-            }
-            Ok(choice.record)
-        });
+        // An ancestor outside this batch may have changed since planning.
+        // Read again under the starter lease, and refuse a concurrent edit
+        // during staging rather than commit an obsolete permission mode.
+        let source = self.source(starter, home);
         for child in children {
             settle_child(root, home, child, &source).with_context(|| {
                 format!(
@@ -202,7 +199,40 @@ impl Settlements {
                 )
             })?;
         }
+        if let Ok(before) = source {
+            anyhow::ensure!(
+                self.source(starter, home)? == before,
+                "child settings of '{}' changed while deleting; retry",
+                starter.id
+            );
+        }
         Ok(())
+    }
+
+    fn source(&self, starter: &ResolvedSession, home: &Path) -> anyhow::Result<Option<String>> {
+        let refreshed = resolve(
+            starter,
+            home,
+            &self.starters,
+            &self.by_id,
+            &mut HashMap::new(),
+        );
+        match refreshed {
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                let choice = SavedChoice::read(starter, home)?;
+                if let Some(Ok(inherited)) =
+                    self.inherited.get(&starter.path).filter(|_| choice.follows)
+                {
+                    return Ok(inherited.clone());
+                }
+                Ok(choice.record)
+            }
+            result => result,
+        }
     }
 }
 

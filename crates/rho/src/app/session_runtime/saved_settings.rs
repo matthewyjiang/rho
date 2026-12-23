@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The snapshot metadata key of a session's [`SavedSettings`].
-const SETTINGS_METADATA: &str = "rho.session.settings";
+const SETTINGS_METADATA: &str = StoredSession::SETTINGS_METADATA;
 
 /// Whether a session's saves record its settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-use super::{SavedChoice, COPY_FILE};
+use super::{SavedChoice, COPY_FILE, MARK_FILE};
 use pretty_assertions::assert_eq;
 
 // Covers: a crash after the new mark but before the new copy cannot turn a
@@ -27,6 +27,36 @@ fn an_interrupted_folder_save_keeps_the_previous_choice() {
         assert_eq!(
             SavedChoice::in_folder(dir.path()).unwrap().as_ref(),
             Some(next)
+        );
+    }
+}
+
+#[test]
+fn older_edits_cannot_reinstate_a_previous_mark_and_a_mode_change_repairs_bad_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = r#"{"permission_mode":"plan"}"#;
+    let plan = SavedChoice {
+        record: Some(record.into()),
+        follows: false,
+    };
+    SavedChoice::following(record.into())
+        .save_folder(dir.path())
+        .unwrap();
+    SavedChoice::following(r#"{"permission_mode":"bypass"}"#.into())
+        .save_folder(dir.path())
+        .unwrap();
+    std::fs::write(dir.path().join(COPY_FILE), record).unwrap();
+    assert_eq!(
+        SavedChoice::in_folder(dir.path()).unwrap().as_ref(),
+        Some(&plan)
+    );
+    for name in [MARK_FILE, COPY_FILE] {
+        std::fs::write(dir.path().join(name), [0xff]).unwrap();
+        assert!(SavedChoice::in_folder(dir.path()).is_err());
+        plan.save_folder(dir.path()).unwrap();
+        assert_eq!(
+            SavedChoice::in_folder(dir.path()).unwrap().as_ref(),
+            Some(&plan)
         );
     }
 }

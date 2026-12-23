@@ -278,7 +278,7 @@ impl SessionRuntime {
         }
         // Publish the concrete selection and delegated identity in one durable
         // replacement, before teardown or host notifications can suspend us.
-        let initial_snapshot = task.model_override.as_ref().map(|_| {
+        let initial_snapshot = {
             super::persist::DurableState {
                 prompt: built.prompt.clone(),
                 todo: built.tools.todo_state(),
@@ -293,15 +293,24 @@ impl SessionRuntime {
                 continuation: self.continuation.clone(),
             }
             .decorate(built.session.snapshot())
-        });
+        };
+        // The next display save carries the rebound agent's settings in
+        // place of the launch settings preserved on the baseline.
+        if let Err(error) = built.session.advance_revision() {
+            built.teardown().await;
+            return Err(error.into());
+        }
         // An ephemeral session has no file to record the rebind on.
         let choice = self.started_sessions.clone();
         let rebound = self.stored().and_then(|stored| {
-            stored.map_or(Ok(()), |stored| match initial_snapshot {
-                Some(snapshot) => choice.commit(snapshot, |snapshot| {
-                    stored.rebind_fresh_delegated_agent(&bound.saved(), Some(snapshot))
-                }),
-                None => stored.rebind_fresh_delegated_agent(&bound.saved(), None),
+            stored.map_or(Ok(()), |stored| {
+                choice.commit(initial_snapshot, |snapshot| {
+                    let keep = task.model_override.is_some()
+                        || snapshot.metadata().contains_key(
+                            crate::session::child_choice::STARTED_SESSION_DEFAULTS_METADATA,
+                        );
+                    stored.rebind_fresh_delegated_agent(&bound.saved(), keep.then_some(snapshot))
+                })
             })
         });
         if let Err(error) = rebound {
