@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::Event;
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestDetail, PullRequestId,
@@ -13,8 +13,8 @@ use rho_protocol::{
 };
 
 use super::{
-    command_may_change_pr, tone, Answer, Ask, Asked, Interest, Mark, Outcome, PullRequests,
-    Subject, LIST_EVERY, LOOKING_EVERY, SHOW_EVERY,
+    command_may_change_pr, tone, Answer, Ask, Asked, Focus, Interest, Mark, Outcome, PullRequests,
+    Subject, LIST_EVERY, LOOKING_EVERY, SHOW_EVERY, USED_FOR,
 };
 use crate::tui::statusline::{CwdExtra, CwdExtraTone};
 
@@ -73,7 +73,7 @@ fn shows(number: u32) -> Mark {
 
 // Covers: ready and failing are said only of what the daemon read: a
 // conflict or an objection beats passing checks, and an open pull request
-// whose detail is missing or of an older summary is not called ready.
+// whose detail is missing or of an older commit is not called ready.
 // Owner: pull request tone policy
 #[test]
 fn tone_says_only_what_was_read() {
@@ -117,10 +117,14 @@ fn tone_says_only_what_was_read() {
         );
     }
 
-    let mut old = PullRequestDetail::new(summary(12, Open, Pending), 0);
-    old.review = Review::Approved;
-    old.mergeable = Clean;
-    assert_eq!(tone(&summary(12, Open, Passing), Some(&old)), Dim);
+    let mut read = PullRequestDetail::new(summary(12, Open, Passing), 0);
+    read.review = Review::Approved;
+    read.mergeable = Clean;
+    let mut listed = summary(12, Open, Passing);
+    listed.updated_at = "2027".into();
+    assert_eq!(tone(&listed, Some(&read)), Success, "a later summary");
+    listed.head_oid = "1d7b".into();
+    assert_eq!(tone(&listed, Some(&read)), Dim, "a new commit");
 }
 
 // Covers: the branch's pull request wins over linked ones, the newest link
@@ -191,7 +195,7 @@ fn marks_the_branch_then_the_newest_link() {
     for (branch, linked, checked_out, expected) in cases {
         let pull_requests = PullRequests {
             set: SessionPullRequests::new(branch, linked),
-            ..PullRequests::default()
+            ..PullRequests::new(Focus::Lost)
         };
         assert_eq!(
             pull_requests.mark(checked_out),
@@ -202,24 +206,76 @@ fn marks_the_branch_then_the_newest_link() {
     }
 }
 
-// Covers: only a terminal that said it has the focus gets the frequent
-// read, and each ask comes round at its own pace.
+// Covers: a terminal that reports its focus gets the frequent read by that
+// alone; one that never does gets it for a while after launch, a key or a
+// click, and not once it was left alone.
 // Owner: pull request ask policy
 #[test]
-fn asks_closely_only_with_the_focus() {
+fn asks_closely_while_looked_at() {
+    use Interest::{Listed, Shown};
+    let launch = Instant::now();
+    let left_alone = launch + USED_FOR;
+    let key = Event::Key(crossterm::event::KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::NONE,
+    ));
+    let mouse = |kind| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let cases = [
+        (None, launch, Shown),
+        (None, left_alone - Duration::from_millis(1), Shown),
+        (None, left_alone, Listed),
+        (Some(key.clone()), left_alone, Shown),
+        (Some(key.clone()), left_alone + USED_FOR, Listed),
+        (
+            Some(mouse(MouseEventKind::Down(MouseButton::Left))),
+            left_alone,
+            Shown,
+        ),
+        // The pointer may only pass over it.
+        (Some(mouse(MouseEventKind::Moved)), left_alone, Listed),
+        (Some(Event::FocusGained), left_alone + USED_FOR, Shown),
+        (Some(Event::FocusLost), launch, Listed),
+    ];
+    let asks = |pull_requests: &PullRequests, now| {
+        pull_requests
+            .ask(Subject::Folder(PathBuf::from("/work")), now)
+            .interest
+    };
+    for (event, now, expected) in cases {
+        let mut pull_requests = PullRequests::new(Focus::launched(launch));
+        if let Some(event) = &event {
+            pull_requests.observe(event, left_alone);
+        }
+        assert_eq!(
+            asks(&pull_requests, now),
+            expected,
+            "{event:?} {:?} after launch",
+            now - launch
+        );
+    }
+
+    let mut pull_requests = PullRequests::new(Focus::Lost);
+    pull_requests.observe(&key, launch);
+    assert_eq!(asks(&pull_requests, launch), Listed, "a key without focus");
+}
+
+// Covers: each ask comes round at its own pace, and at once when it changes.
+// Owner: pull request ask policy
+#[test]
+fn asks_again_at_the_pace_of_the_ask() {
     let ask = |interest| Ask {
         subject: Subject::Folder(PathBuf::from("/work")),
         interest,
     };
     let (listed, shown) = (ask(Interest::Listed), ask(Interest::Shown));
-    let mut pull_requests = PullRequests::default();
-    let asks = |pull_requests: &PullRequests| pull_requests.ask(listed.subject.clone());
-    assert_eq!(asks(&pull_requests), listed);
-    pull_requests.observe_focus(&Event::FocusGained);
-    assert_eq!(asks(&pull_requests), shown);
-    pull_requests.observe_focus(&Event::FocusLost);
-    assert_eq!(asks(&pull_requests), listed);
-
+    let mut pull_requests = PullRequests::new(Focus::Lost);
     let now = Instant::now();
     let after = |pull_requests: &mut PullRequests, ask: &Ask| {
         pull_requests.asked = Some((ask.clone(), now));
@@ -241,8 +297,7 @@ fn asks_closely_only_with_the_focus() {
 #[test]
 fn an_event_outlives_an_earlier_ask() {
     let event = SessionPullRequests::new(found(12), Vec::new());
-    let mut pull_requests = PullRequests::default();
-    pull_requests.observe_focus(&Event::FocusGained);
+    let mut pull_requests = PullRequests::new(Focus::Gained);
     let stale = Asked {
         events: pull_requests.events,
         outcome: Outcome::Answered(Answer {
@@ -251,7 +306,7 @@ fn an_event_outlives_an_earlier_ask() {
         }),
     };
     pull_requests.replaced(event.clone());
-    pull_requests.ended(stale, Some("fix"));
+    pull_requests.ended(stale, Some("fix"), Instant::now());
     assert_eq!(
         (pull_requests.set, pull_requests.owed),
         (event, Some(PullRequestRead::Cached))

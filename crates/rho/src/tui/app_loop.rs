@@ -269,7 +269,7 @@ impl App {
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
         self.notifier.observe_focus(&event);
-        self.pull_requests.observe_focus(&event);
+        self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
                 if resize {

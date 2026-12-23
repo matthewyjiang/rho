@@ -1467,6 +1467,14 @@ fn pull_request_status() {
     assert_pass("pull_request_status");
 }
 
+// Covers: a ready pull request is green after launch in a terminal that never
+// reports its focus, before any key.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_at_launch() {
+    assert_pass("pull_request_at_launch");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]

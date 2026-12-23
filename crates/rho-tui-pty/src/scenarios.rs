@@ -403,6 +403,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     status_clicks::STATUSLINE_MODEL_CLICK_SCENARIO,
     #[cfg(unix)]
     pull_request_status::SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::AT_LAUNCH,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(

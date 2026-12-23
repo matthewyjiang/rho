@@ -6,10 +6,11 @@
 //! changed one, and then as often as the daemon's leases want. Between
 //! answers, each change arrives as an event.
 //!
-//! While the terminal has the focus the TUI shows the pull request
+//! While someone is likely looking ([`Focus`]) the TUI shows the pull request
 //! (`rho/session/pull_request/show`): the daemon reads it every 30 seconds,
 //! with whether it conflicts and what reviewers decided. Otherwise it only
-//! lists it, which the daemon reads every 5 minutes, without those two.
+//! lists it, which the daemon reads every 5 minutes, without those two: the
+//! last ones read stand until the head commit moves.
 //!
 //! The daemon looks a branch up for a session, so before the first prompt
 //! opens one, the TUI asks about the newest saved session of the same
@@ -21,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::Event;
+use crossterm::event::{Event, MouseEvent, MouseEventKind};
 use rho_protocol::{
     methods::{SessionPullRequestList, SessionPullRequestShow},
     BranchLookup, ClientError, ErrorCode, LinkedPullRequest, PullRequestDetail,
@@ -36,7 +37,10 @@ use super::{
     App,
 };
 use crate::{
-    app::daemon_client::{Daemon, Link},
+    app::{
+        daemon_client::{Daemon, Link},
+        pull_requests::LISTED_LEASE,
+    },
     session::catalog,
 };
 
@@ -55,6 +59,57 @@ const LIST_EVERY: Duration = Duration::from_secs(60);
 /// does not follow that session. A lookup that fails has a trouble, which
 /// ends this.
 const LOOKING_EVERY: Duration = Duration::from_secs(5);
+
+/// How long a terminal that never reported its focus counts as looked at
+/// after launch and after each key or click. As long as the daemon goes on
+/// reading for a client that listed a session and went away, so a terminal
+/// left alone costs no more than that at the closer cadence either.
+const USED_FOR: Duration = LISTED_LEASE;
+
+/// Whether someone is likely looking at the terminal.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Focus {
+    /// The terminal said it has the focus.
+    Gained,
+    /// The terminal said it has not.
+    Lost,
+    /// The terminal has said nothing, as tmux by default never does: how
+    /// long ago it was used has to tell.
+    Unreported { used: Instant },
+}
+
+impl Focus {
+    pub(super) fn launched(now: Instant) -> Self {
+        Self::Unreported { used: now }
+    }
+
+    fn observe(&mut self, event: &Event, now: Instant) {
+        match event {
+            Event::FocusGained => *self = Self::Gained,
+            Event::FocusLost => *self = Self::Lost,
+            Event::Key(_)
+            | Event::Paste(_)
+            | Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(_),
+                ..
+            }) => {
+                if let Self::Unreported { used } = self {
+                    *used = now;
+                }
+            }
+            // The pointer may only pass over it.
+            Event::Mouse(_) | Event::Resize(..) => {}
+        }
+    }
+
+    fn is_looked_at(self, now: Instant) -> bool {
+        match self {
+            Self::Gained => true,
+            Self::Lost => false,
+            Self::Unreported { used } => now.saturating_duration_since(used) < USED_FOR,
+        }
+    }
+}
 
 /// Whose pull requests to ask about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,18 +163,13 @@ pub(super) struct Asked {
 }
 
 /// The session's pull requests, and what the TUI last asked of them.
-#[derive(Default)]
 pub(super) struct PullRequests {
     /// All of them, as the daemon last said: each answer and event replaces
     /// the whole set.
     set: SessionPullRequests,
-    /// The last detail read of the one shown. It counts only while it is
-    /// of the pull request as it is now ([`is_current`]).
+    /// The last detail read of the one shown.
     detail: Option<Box<PullRequestDetail>>,
-    /// Whether the terminal said it has the focus. One that never reports
-    /// focus stays without it, so the daemon never reads a forge often for
-    /// a terminal nobody may be looking at.
-    focused: bool,
+    focus: Focus,
     /// The last ask, and when it was sent.
     asked: Option<(Ask, Instant)>,
     /// An ask to send whatever [`Self::asked`] says, and how it reads.
@@ -187,9 +237,10 @@ fn is_current(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
         && read.updated_at == pr.updated_at
 }
 
-/// How `pr` stands. Only a `detail` of it as it is now says whether it
-/// conflicts or a reviewer objects; without one, an open pull request with
-/// passing checks may not be ready, so it is not said to be.
+/// How `pr` stands. Only a `detail` says whether it conflicts or a reviewer
+/// objects, and it goes on saying so while the head commit is the same;
+/// without one, an open pull request with passing checks may not be ready,
+/// so it is not said to be.
 fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtraTone {
     match pr.state {
         PullRequestState::Merged => return CwdExtraTone::Accent,
@@ -198,7 +249,8 @@ fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtra
         // `Unknown`, or a state a newer daemon sends.
         _ => return CwdExtraTone::Dim,
     }
-    let detail = detail.filter(|detail| is_current(detail, pr));
+    let detail = detail
+        .filter(|detail| detail.summary.id == pr.id && detail.summary.head_oid == pr.head_oid);
     let objected = detail.is_some_and(|detail| {
         detail.review == PullRequestReview::ChangesRequested
             || detail.mergeable == PullRequestMergeable::Conflicting
@@ -237,19 +289,28 @@ fn extra(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtr
 }
 
 impl PullRequests {
-    /// Tracks the terminal's focus. Call for every terminal event before
-    /// any exclusive screen consumes it.
-    pub(super) fn observe_focus(&mut self, event: &Event) {
-        match event {
-            Event::FocusGained => self.focused = true,
-            Event::FocusLost => self.focused = false,
-            Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Resize(..) => {}
+    /// None known, and none asked for yet.
+    pub(super) fn new(focus: Focus) -> Self {
+        Self {
+            set: SessionPullRequests::default(),
+            detail: None,
+            focus,
+            asked: None,
+            owed: None,
+            events: 0,
+            unserved: Weak::new(),
         }
     }
 
-    /// What to ask about `subject`.
-    fn ask(&self, subject: Subject) -> Ask {
-        let interest = if self.focused {
+    /// Tracks the terminal's focus and use. Call for every terminal event
+    /// before any exclusive screen consumes it.
+    pub(super) fn observe(&mut self, event: &Event, now: Instant) {
+        self.focus.observe(event, now);
+    }
+
+    /// What to ask about `subject` at `now`.
+    fn ask(&self, subject: Subject, now: Instant) -> Ask {
+        let interest = if self.focus.is_looked_at(now) {
             Interest::Shown
         } else {
             Interest::Listed
@@ -286,7 +347,7 @@ impl PullRequests {
     /// Takes how an ask ended. An event that came since it was sent is at
     /// least as new, so its set stands; the detail may then be of the one
     /// before, so another is owed.
-    fn ended(&mut self, asked: Asked, branch: Option<&str>) {
+    fn ended(&mut self, asked: Asked, branch: Option<&str>, now: Instant) {
         let answer = match asked.outcome {
             Outcome::Answered(answer) => answer,
             Outcome::Unserved(link) => {
@@ -301,14 +362,14 @@ impl PullRequests {
         if asked.events == self.events {
             self.set = answer.set;
         } else {
-            self.owe_detail(branch);
+            self.owe_detail(branch, now);
         }
     }
 
-    /// Owes a show when the terminal has the focus and the one shown moved
-    /// on from the detail held.
-    fn owe_detail(&mut self, branch: Option<&str>) {
-        if self.focused && self.owed.is_none() && self.wants_detail(branch) {
+    /// Owes a show when the terminal is looked at and the one shown moved on
+    /// from the detail held.
+    fn owe_detail(&mut self, branch: Option<&str>, now: Instant) {
+        if self.focus.is_looked_at(now) && self.owed.is_none() && self.wants_detail(branch) {
             self.owed = Some(PullRequestRead::Cached);
         }
     }
@@ -327,7 +388,7 @@ impl PullRequests {
     }
 
     /// Whether the detail held is not of the pull request shown as it is
-    /// now, so its color waits for another.
+    /// now, so another may change its color.
     fn wants_detail(&self, branch: Option<&str>) -> bool {
         let pr = match choose(&self.set, branch) {
             Chosen::Branch(pr) => pr,
@@ -470,8 +531,8 @@ fn tool_name(token: &str) -> &str {
 }
 
 impl App {
-    /// What to ask the daemon now; `None` once following ended.
-    fn pull_request_ask(&self) -> Option<Ask> {
+    /// What to ask the daemon at `now`; `None` once following ended.
+    fn pull_request_ask(&self, now: Instant) -> Option<Ask> {
         let session = &self.info.session.daemon;
         if session.ended() {
             return None;
@@ -480,7 +541,7 @@ impl App {
             Some(id) => Subject::Session(SessionId::new(id)),
             None => Subject::Folder(session.workspace().to_path_buf()),
         };
-        Some(self.pull_requests.ask(subject))
+        Some(self.pull_requests.ask(subject, now))
     }
 
     fn asking_pull_requests(&self) -> bool {
@@ -493,7 +554,7 @@ impl App {
         if self.asking_pull_requests() {
             return None;
         }
-        Some(self.pull_requests.due_in(&self.pull_request_ask()?, now))
+        Some(self.pull_requests.due_in(&self.pull_request_ask(now)?, now))
     }
 
     /// Asks the daemon for the session's pull requests once that is due.
@@ -504,7 +565,7 @@ impl App {
             return;
         }
         let Some(ask) = self
-            .pull_request_ask()
+            .pull_request_ask(now)
             .filter(|ask| self.pull_requests.due_in(ask, now).is_zero())
         else {
             return;
@@ -545,10 +606,7 @@ impl App {
     pub(super) fn reset_pull_requests(&mut self) {
         self.tasks.abort(|id| *id == TaskId::PullRequests);
         self.statusline.update_cwd_extra(None);
-        self.pull_requests = PullRequests {
-            focused: self.pull_requests.focused,
-            ..PullRequests::default()
-        };
+        self.pull_requests = PullRequests::new(self.pull_requests.focus);
     }
 
     /// After a finished shell or tool command. Asks again when HEAD moved,
@@ -568,7 +626,8 @@ impl App {
         self.pull_requests.replaced(set);
         self.mark_pull_request();
         if !self.asking_pull_requests() {
-            self.pull_requests.owe_detail(self.statusline.branch());
+            self.pull_requests
+                .owe_detail(self.statusline.branch(), Instant::now());
         }
     }
 
@@ -578,7 +637,8 @@ impl App {
         result: Result<Asked, tokio::task::JoinError>,
     ) -> bool {
         if let Ok(asked) = result {
-            self.pull_requests.ended(asked, self.statusline.branch());
+            self.pull_requests
+                .ended(asked, self.statusline.branch(), Instant::now());
             self.mark_pull_request();
         }
         true
