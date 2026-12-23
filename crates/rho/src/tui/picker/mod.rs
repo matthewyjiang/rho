@@ -158,6 +158,10 @@ pub(super) struct UiPicker {
     /// Config page this picker shows. Returning to it from a child rebuilds
     /// its rows from saved config; see [`crate::tui::App::pop_picker_level`].
     config_page: Option<crate::tui::settings_screen::ConfigPage>,
+    /// What went wrong with the last action here, shown in place of the
+    /// selected row's detail until the selection moves. Boxed, like
+    /// `overlay_chrome`.
+    error: Option<Box<PickerDetail>>,
     parent: Option<Box<UiPicker>>,
     /// Boxed, like `overlay_chrome`, to keep the struct within the same
     /// variant budget.
@@ -172,6 +176,8 @@ pub(super) struct PickerItem {
     pub(super) detail: Option<PickerDetail>,
     pub(super) preview: Option<String>,
     pub(super) badge: Option<PickerBadge>,
+    /// What confirming the row acts on. Never rendered, so the filter does
+    /// not match it: a value worth typing goes in `search_terms`.
     pub(super) value: String,
     /// Optional Enter verb for this row. Overrides action defaults and badge heuristics.
     pub(super) selection_verb: Option<&'static str>,
@@ -324,6 +330,7 @@ impl UiPicker {
             overlay_shape: OverlayShape::Compact,
             label_overflow: LabelOverflow::KeepStart,
             config_page: None,
+            error: None,
             parent: None,
             matches: Box::default(),
             detail_wrap_cache: Box::default(),
@@ -448,13 +455,40 @@ impl UiPicker {
         self.layout.is_overlay()
     }
 
-    /// Whether any item carries detail text. Shared by inline and overlay pickers.
+    /// Whether any item carries detail text, or an error shows in its place.
+    /// Shared by inline and overlay pickers.
     pub(super) fn has_item_details(&self) -> bool {
-        self.items.iter().any(|item| item.detail.is_some())
+        self.error.is_some() || self.items.iter().any(|item| item.detail.is_some())
+    }
+
+    /// Shows `message` in place of the selected row's detail until the
+    /// selection moves.
+    pub(super) fn show_error(&mut self, message: String) {
+        self.reset_detail_scroll();
+        self.error = Some(Box::new(
+            DetailSheet {
+                blocks: vec![DetailBlock::Error(message)],
+            }
+            .into(),
+        ));
+    }
+
+    pub(super) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    pub(super) fn shows_error(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// Takes over the error `stale`, this picker before a refresh, shows.
+    pub(super) fn keep_error_of(&mut self, stale: &mut UiPicker) {
+        self.error = stale.error.take();
     }
 
     /// Selection changed: show it, and return the nav viewport to it.
     fn on_selection_changed(&mut self) {
+        self.clear_error();
         self.reset_detail_scroll();
         self.nav_follows_selection = true;
     }
@@ -610,7 +644,9 @@ impl UiPicker {
     }
 
     pub(super) fn selected_detail(&self) -> Option<&PickerDetail> {
-        self.selected_item().and_then(|item| item.detail.as_ref())
+        self.error
+            .as_deref()
+            .or_else(|| self.selected_item()?.detail.as_ref())
     }
 
     pub(super) fn confirm_action_label(&self) -> &str {
@@ -793,8 +829,8 @@ impl UiPicker {
             return;
         }
         self.filter = match self.filter_mode() {
-            PickerFilterMode::Regex => regex::escape(&item.value),
-            PickerFilterMode::Fuzzy | PickerFilterMode::Literal => item.value.clone(),
+            PickerFilterMode::Regex => regex::escape(&item.label),
+            PickerFilterMode::Fuzzy | PickerFilterMode::Literal => item.label.clone(),
         };
     }
 

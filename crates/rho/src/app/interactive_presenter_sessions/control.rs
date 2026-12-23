@@ -21,6 +21,7 @@ use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult,
 };
+use crate::paths::dir_name;
 use crate::presentation::tool_output::strip_escapes;
 
 fn verb(action: Action) -> Verb {
@@ -512,12 +513,4 @@ fn state_name(state: JobState) -> &'static str {
         // `Unknown`, or a state a newer daemon sends.
         _ => "unknown",
     }
-}
-
-/// The last component of `path`, which names a workspace well enough.
-fn dir_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
 }

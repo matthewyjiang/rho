@@ -195,7 +195,7 @@ impl App {
             Ok(()) => self.set_status(format!("permission screen now uses {label}")),
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "could not save the permission screen model: {err}"
+                    "could not save the permission screen model: {err:#}"
                 )));
                 self.set_status(format!(
                     "permission screen uses {label} for this session only"

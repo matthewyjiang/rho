@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.30.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.29.0...rho-agent-tools-v2.30.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** list, edit and delete per-model prompts from a frontend ([#2685](https://github.com/matthewyjiang/rho/issues/2685)) ([e2352fd](https://github.com/matthewyjiang/rho/commit/e2352fdfc55349189bb095344d45a7bed77c6dcd))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.9.0 to 6.9.1
+
 ## [2.29.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.28.0...rho-agent-tools-v2.29.0) (2026-12-23)
 
 

@@ -237,6 +237,7 @@ impl App {
     }
 
     pub(super) fn draw_setup_screen(&mut self, frame: &mut Frame<'_>, area: Rect, step: SetupStep) {
+        let now = std::time::Instant::now();
         frame.render_widget(Clear, area);
         frame.render_widget(
             ratatui::widgets::Paragraph::new("").style(Theme::surface()),
@@ -280,6 +281,10 @@ impl App {
         }
 
         frame.render_widget(Paragraph::new(lines).style(Theme::surface()), column);
+        // Setup draws only what has the keyboard, never a request beside it.
+        if self.input_ui.composer().is_request() {
+            self.input_ui.mark_request_drawn(now);
+        }
         if let Some(cursor) = cursor {
             frame.set_cursor_position(ratatui::layout::Position {
                 x: origin.x.saturating_add(cursor.x),
