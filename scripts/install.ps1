@@ -34,8 +34,9 @@ function Invoke-GitHub($Uri, $Method) {
     # A HEAD asks where a redirect leads.
     $Request.AllowAutoRedirect = $Method -eq "GET"
     # In milliseconds, as rho's own lookup: a network that drops traffic does
-    # not take long to fail.
+    # not take long to fail. The second is for each read of the body.
     $Request.Timeout = 10000
+    $Request.ReadWriteTimeout = 10000
     try {
         $Response = $Request.GetResponse()
     } catch {
