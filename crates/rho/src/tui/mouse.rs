@@ -118,7 +118,7 @@ impl App {
         {
             self.go_to_message();
         }
-        if self.scroll_request_document(kind, &ctx, Position { x: column, y: row }) {
+        if self.scroll_request_plan(kind, &ctx, Position { x: column, y: row }) {
             return Ok(());
         }
         let request_beside_message =

@@ -83,6 +83,9 @@ enum Interrupted {
 pub(in crate::tui) struct RequestFocus {
     /// The request while the message box has the keyboard.
     beside: Option<ComposerMode>,
+    /// The person has been to the message box, which then stays on screen
+    /// though empty, so the request's choices never move under the pointer.
+    left: bool,
     interrupted: Interrupted,
     hold: KeyHold,
 }
@@ -131,6 +134,7 @@ impl InputUi {
         };
         *self.request_focus_mut() = RequestFocus {
             beside,
+            left: false,
             interrupted,
             hold: KeyHold::UntilDrawn,
         };
@@ -169,7 +173,7 @@ impl InputUi {
     /// Whether the message box is on screen without the keyboard, which the
     /// request above it has.
     pub(in crate::tui) fn message_below_request(&self) -> bool {
-        self.composer().is_request() && self.message_has_content()
+        self.composer().is_request() && (self.message_has_content() || self.request_focus().left)
     }
 
     pub(in crate::tui) fn request_keys(&self, now: Instant) -> RequestKeys {
@@ -240,6 +244,7 @@ impl InputUi {
         let request = self.take_composer();
         let focus = self.request_focus_mut();
         focus.beside = Some(request);
+        focus.left = true;
         // Whatever it interrupted, the person is at the message now.
         focus.interrupted = Interrupted::Message;
         // The person typing the message has seen, or will find, the request.
@@ -265,6 +270,7 @@ impl App {
     pub(super) fn close_request(&mut self) -> Option<ComposerMode> {
         let RequestFocus {
             beside,
+            left: _,
             interrupted,
             hold: _,
         } = std::mem::take(self.input_ui.request_focus_mut());
@@ -309,7 +315,7 @@ impl App {
             self.input_ui.request_focus_mut().hold.key_ignored(now);
             return true;
         }
-        if self.input_ui.message_has_content() && self.request_ends_at_tab(key) {
+        if self.input_ui.message_below_request() && self.request_ends_at_tab(key) {
             self.go_to_message();
             self.ctrl_c_streak = 0;
             return true;
@@ -401,6 +407,8 @@ impl App {
             return;
         }
         self.input_ui.focus_message();
+        // A surface the request interrupted would take the message's keys.
+        self.leave_surface();
     }
 
     /// Moves the keyboard to the request above the message box, as
@@ -429,13 +437,12 @@ impl App {
     }
 
     /// Whether `Esc` leaves the request that has the keyboard. A secret ask
-    /// has its own, which declines; a focused panel closes first.
+    /// has its own, which declines; a focused queue row takes it first.
     fn request_ends_at_esc(&self) -> bool {
         matches!(
             self.input_ui.composer(),
             ComposerMode::Approval(_) | ComposerMode::Questionnaire(_)
         ) && !self.pending_input_focused()
-            && !self.surfaces.has_keyboard()
     }
 
     /// Whether a plain `Tab` goes from the request to the message box, as the

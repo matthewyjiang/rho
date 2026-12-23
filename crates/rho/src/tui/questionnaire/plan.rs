@@ -1,5 +1,4 @@
-//! Markdown a form shows above its questions, such as the plan it asks to
-//! approve. It scrolls by itself, so the choices stay on screen under it.
+//! The plan a plan approval shows above its choices, as markdown. It scrolls by itself, so the choices stay on screen under it.
 
 use std::cell::RefCell;
 
@@ -13,18 +12,18 @@ use crate::tui::{
     theme::Theme,
 };
 
-/// Rows a document keeps on the shortest screen.
+/// Rows of a plan that show on the shortest screen.
 const MIN_PAGE_ROWS: usize = 3;
 
-/// How far to scroll a document; up is negative.
+/// How far to scroll a plan; up is negative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::tui) enum DocumentScroll {
+pub(in crate::tui) enum PlanScroll {
     Pages(isize),
     Rows(isize),
 }
 
 #[derive(Debug)]
-pub(super) struct FormDocument {
+pub(super) struct PlanView {
     markdown: String,
     /// The first row on screen.
     top: usize,
@@ -43,7 +42,7 @@ struct Shown {
     page: usize,
 }
 
-impl FormDocument {
+impl PlanView {
     pub(super) fn new(markdown: String) -> Self {
         Self {
             markdown,
@@ -52,12 +51,12 @@ impl FormDocument {
         }
     }
 
-    pub(super) fn scroll(&mut self, scroll: DocumentScroll) {
+    pub(super) fn scroll(&mut self, scroll: PlanScroll) {
         let shown = self.shown.get_mut();
         let last_top = shown.rows.len().saturating_sub(shown.page);
         let rows = match scroll {
-            DocumentScroll::Pages(pages) => pages.saturating_mul(shown.page as isize),
-            DocumentScroll::Rows(rows) => rows,
+            PlanScroll::Pages(pages) => pages.saturating_mul(shown.page as isize),
+            PlanScroll::Rows(rows) => rows,
         };
         self.top = self
             .top
@@ -67,7 +66,7 @@ impl FormDocument {
     }
 
     /// At most `height` rows, the rule under them included, which says what
-    /// part of a longer document shows.
+    /// part of a longer plan shows.
     pub(super) fn frame(
         &self,
         width: usize,

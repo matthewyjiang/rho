@@ -31,7 +31,7 @@ use rho_protocol::{
     display::{Presentation, ToolCard, ToolHeader},
     InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobSummary, SessionId,
 };
-use rho_sdk::{ApprovalDecision, HostInputRequest};
+use rho_sdk::{ApprovalDecision, HostInputRequest, ToolCallId};
 use tokio::sync::oneshot;
 
 use super::{
@@ -53,7 +53,8 @@ pub(super) struct DaemonAnswers {
 /// The request whose prompt is open.
 struct Shown {
     id: InputRequestId,
-    asker: InputAsker,
+    /// The call of this session's turn that asks, if one does.
+    call: Option<ToolCallId>,
     reply: Reply,
     /// Whether the request still times out, so the person's first touch of
     /// its form holds it.
@@ -193,22 +194,21 @@ impl App {
         self.daemon_answers.waiting.clear();
     }
 
-    /// Whether the open questions are a `questionnaire` call's of this
-    /// session's turn, whose card shows their answers once the call ends.
+    /// Whether a `questionnaire` call asks the open questions, whose card
+    /// shows their answers once the call ends.
     pub(super) fn shown_questions_have_card(&self) -> bool {
-        let asked_by_turn = self.daemon_answers.shown.as_ref().is_some_and(|shown| {
-            matches!(shown.reply, Reply::Questions(_)) && shown.asker == InputAsker::Turn
-        });
-        asked_by_turn
-            && self.turn.tool_calls().running.values().any(|entry| {
-                matches!(
-                    &entry.presentation,
-                    Presentation::Card(ToolCard {
-                        header: ToolHeader::Call { verb, .. },
-                        ..
-                    }) if verb == crate::questionnaire::TOOL_NAME
-                )
-            })
+        let shown = self.daemon_answers.shown.as_ref();
+        let card = shown
+            .and_then(|shown| shown.call.as_ref())
+            .and_then(|call| self.turn.tool_calls().running.get(call))
+            .map(|entry| &entry.presentation);
+        matches!(
+            card,
+            Some(Presentation::Card(ToolCard {
+                header: ToolHeader::Call { verb, .. },
+                ..
+            })) if verb == crate::questionnaire::TOOL_NAME
+        )
     }
 
     /// Sends the open prompt's reply to the daemon once the person gave it,
@@ -333,7 +333,10 @@ impl App {
                 Ok(reply) => {
                     self.daemon_answers.shown = Some(Shown {
                         id: request.id,
-                        asker: request.asker,
+                        call: request
+                            .tool_call
+                            .filter(|_| request.asker == InputAsker::Turn)
+                            .and_then(|call| ToolCallId::from_string(call.as_str()).ok()),
                         reply,
                         times_out: request.timeout.is_some(),
                     });
@@ -376,7 +379,7 @@ impl App {
                 let reply = self
                     .open_daemon_questionnaire(
                         form,
-                        /*document*/ None,
+                        /*plan*/ None,
                         request.timeout.as_ref(),
                         attention,
                     )
@@ -395,13 +398,13 @@ impl App {
         }
     }
 
-    /// Opens the questionnaire for `form`, under the markdown `document` it
-    /// is about, if any, asking for `attention`, counting
+    /// Opens the questionnaire for `form`, the approval of `plan` when there
+    /// is one, asking for `attention`, counting
     /// down to `timeout`'s deadline, when the daemon answers it itself.
     async fn open_daemon_questionnaire(
         &mut self,
         form: HostInputRequest,
-        document: Option<String>,
+        plan: Option<String>,
         timeout: Option<&InputTimeout>,
         attention: Attention,
     ) -> Result<oneshot::Receiver<QuestionnaireReply>, String> {
@@ -410,7 +413,7 @@ impl App {
             request: form,
             response: QuestionnaireResponseChannel::new(sender),
             notice: None,
-            document,
+            plan,
             attention,
         })
         .await

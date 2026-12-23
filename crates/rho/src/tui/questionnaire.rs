@@ -3,12 +3,12 @@ use rho_sdk::{
 };
 use tokio::sync::oneshot;
 
-mod document;
+mod plan;
 mod render;
 mod timeout;
 
-pub(in crate::tui) use document::DocumentScroll;
-use document::FormDocument;
+pub(in crate::tui) use plan::PlanScroll;
+use plan::PlanView;
 pub(in crate::tui) use render::questionnaire_frame;
 
 use super::paste_burst::{next_word_boundary, previous_word_boundary};
@@ -68,8 +68,8 @@ pub(super) struct QuestionAnswerRequest {
     pub(super) request: HostInputRequest,
     pub(super) response: QuestionnaireResponseChannel,
     pub(super) notice: Option<String>,
-    /// Markdown the form is about, shown above it.
-    pub(super) document: Option<String>,
+    /// The plan a plan approval asks about, as markdown.
+    pub(super) plan: Option<String>,
     pub(super) attention: Attention,
 }
 
@@ -92,7 +92,7 @@ pub(super) struct QuestionnaireComposer {
     active_index: usize,
     timeout: Option<timeout::QuestionnaireTimer>,
     attention: Attention,
-    document: Option<FormDocument>,
+    plan: Option<PlanView>,
 }
 
 /// Pointer target painted by the questionnaire composer.
@@ -166,24 +166,24 @@ impl QuestionnaireComposer {
             active_index: 0,
             timeout: None,
             attention: Attention::User,
-            document: None,
+            plan: None,
         }
     }
 
-    /// The questionnaire, under the markdown it is about.
-    pub(super) fn about(self, document: Option<String>) -> Self {
+    /// The questionnaire, as the approval of `plan` when there is one.
+    pub(super) fn under(self, plan: Option<String>) -> Self {
         Self {
-            document: document.map(FormDocument::new),
+            plan: plan.map(PlanView::new),
             ..self
         }
     }
 
-    /// Scrolls what the form is about; false when it shows nothing to scroll.
-    pub(super) fn scroll_document(&mut self, scroll: DocumentScroll) -> bool {
-        let Some(document) = &mut self.document else {
+    /// Scrolls the plan; false when the form approves none.
+    pub(super) fn scroll_plan(&mut self, scroll: PlanScroll) -> bool {
+        let Some(plan) = &mut self.plan else {
             return false;
         };
-        document.scroll(scroll);
+        plan.scroll(scroll);
         true
     }
 
@@ -425,18 +425,18 @@ impl QuestionnaireComposer {
     }
 
     /// The answers as the transcript shows them, each after its question.
-    /// An approval's say enough alone, under its title.
+    /// A plan approval's say enough alone, under its title.
     fn submitted_entry(&self, response: &HostInputResponse) -> String {
         let answers = self.request.questions().iter().filter_map(|question| {
             let values = response.answers().get(question.id())?;
             let answer = questionnaire_answer_display(question, values);
-            Some(if self.document.is_some() {
+            Some(if self.plan.is_some() {
                 answer
             } else {
                 format!("{} → {answer}", question.prompt())
             })
         });
-        let titled = self.document.is_some() || self.fields.len() > 1;
+        let titled = self.plan.is_some() || self.fields.len() > 1;
         let title = request_title(&self.request).filter(|_| titled);
         title
             .map(str::to_owned)

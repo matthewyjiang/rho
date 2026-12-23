@@ -4,8 +4,7 @@ use ratatui::{backend::Backend, Terminal};
 use super::{
     composer_pointer::ChoiceClick,
     questionnaire::{
-        Attention, DocumentScroll, QuestionnaireComposer, QuestionnaireEnterAction,
-        QuestionnaireTarget,
+        Attention, PlanScroll, QuestionnaireComposer, QuestionnaireEnterAction, QuestionnaireTarget,
     },
     questionnaire_notice_text, App, ComposerMode, Entry, QuestionAnswerRequest, UserWait,
 };
@@ -59,8 +58,8 @@ impl App {
         Ok(true)
     }
 
-    /// `PgUp` and `PgDn` scroll what the form is about, when it shows that.
-    pub(super) fn handle_form_document_key(&mut self, key: KeyEvent) -> bool {
+    /// `PgUp` and `PgDn` scroll the plan of a plan approval.
+    pub(super) fn handle_plan_scroll_key(&mut self, key: KeyEvent) -> bool {
         let pages = match key.code {
             KeyCode::PageUp => -1,
             KeyCode::PageDown => 1,
@@ -68,7 +67,7 @@ impl App {
         };
         let scrolled = self
             .questionnaire_mut()
-            .is_some_and(|form| form.scroll_document(DocumentScroll::Pages(pages)));
+            .is_some_and(|form| form.scroll_plan(PlanScroll::Pages(pages)));
         if scrolled {
             self.ctrl_c_streak = 0;
         }
@@ -261,8 +260,10 @@ impl App {
             Ok(submitted) => {
                 self.close_request();
                 self.set_status("answers submitted");
-                // Its own card shows them, too, once the agent has them.
-                if !self.shown_questions_have_card() && !submitted.display.is_empty() {
+                // Its own card shows them, too, once the agent has them,
+                // except in zen mode, which hides it.
+                let on_card = self.shown_questions_have_card() && !self.info.runtime.zen_mode;
+                if !on_card && !submitted.display.is_empty() {
                     self.insert_entry(&Entry::User(submitted.display));
                 }
             }
@@ -318,7 +319,7 @@ impl App {
         self.insert_entry(&Entry::Notice(notice));
         let composer = QuestionnaireComposer::new(request.request, request.response)
             .asking(request.attention)
-            .about(request.document);
+            .under(request.plan);
         self.open_request(ComposerMode::Questionnaire(composer));
         match request.attention {
             Attention::User => {

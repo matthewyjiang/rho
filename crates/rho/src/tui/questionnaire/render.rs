@@ -37,12 +37,12 @@ pub(in crate::tui) fn questionnaire_frame(
 ) -> QuestionnaireFrame {
     let width = width.max(1);
     let form = form_frame(questionnaire, width, keys);
-    let Some(document) = &questionnaire.document else {
+    let Some(plan) = &questionnaire.plan else {
         return form;
     };
-    // The choices keep their rows, and the document has the rest.
+    // The choices keep their rows, and the plan has the rest.
     let height = viewport_height.saturating_sub(REQUEST_FRAME_ROWS + form.lines.len());
-    let mut lines = document.frame(width, height, keys);
+    let mut lines = plan.frame(width, height, keys);
     let rows = lines.len();
     lines.extend(form.lines);
     QuestionnaireFrame {
@@ -62,13 +62,13 @@ pub(in crate::tui) fn questionnaire_frame(
     }
 }
 
-/// The form's own rows, packed when a document needs the room.
+/// The form's own rows, packed when a plan needs the room.
 fn form_frame(
     questionnaire: &QuestionnaireComposer,
     width: usize,
     keys: RequestKeys,
 ) -> QuestionnaireFrame {
-    let packed = questionnaire.document.is_some();
+    let packed = questionnaire.plan.is_some();
     let questions = questionnaire.request.questions();
     let mut lines = Vec::new();
     let mut hits = Vec::new();
@@ -398,8 +398,8 @@ fn footer_parts(questionnaire: &QuestionnaireComposer) -> Vec<&'static str> {
         parts.push("Enter next");
     }
     parts.push("Esc message");
-    // An approval's own choices refuse it.
-    if questionnaire.document.is_none() {
+    // A plan approval has its own choice for that.
+    if questionnaire.plan.is_none() {
         parts.push("Ctrl+C dismiss");
     }
     parts
