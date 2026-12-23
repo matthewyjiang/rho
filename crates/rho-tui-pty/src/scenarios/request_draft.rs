@@ -28,7 +28,7 @@ fn wait_for_draft_under_question(harness: &mut PtyHarness) -> Result<()> {
         let rows = screen.rows_text();
         let row = |text: &str| rows.iter().rposition(|row| row.contains(text));
         let question = row("▸ Publish the release now?");
-        question.is_some() && row("no").is_some() && question < row("hold the release")
+        question.is_some() && row("○ No").is_some() && question < row("hold the release")
     })
 }
 
@@ -96,7 +96,7 @@ pub(super) const REQUEST_KEEPS_DRAFT_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Down),
         Step::WaitText {
-            text: "→ ○ no",
+            text: "→ ● No",
             timeout: SETTLE,
         },
         Step::Key(Key::Tab),
