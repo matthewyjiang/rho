@@ -27,8 +27,9 @@ use super::{
 
 /// How long a call stands before it is told.
 ///
-/// Measured in the sandbox: another TUI that shows the session says it was
-/// seen, and a queued follow-up starts, within 40 ms of the turn's end.
+/// Measured (2026-12-23, debug build): a focused TUI that shows the session
+/// has it marked seen 3 to 5 ms after the turn's end, and a queued follow-up
+/// starts within 25 ms. A second leaves room for a loaded machine.
 const GRACE: Duration = Duration::from_secs(1);
 
 /// How much longer a call waits in a TUI that does not show its session, so
