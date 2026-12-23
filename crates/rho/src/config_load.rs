@@ -38,7 +38,7 @@ struct FileOnly {
 
 /// Keys that keep their own serde types instead of registry rows. Loading
 /// each is spelled out in [`resolve`].
-const FILE_ONLY: [FileOnly; 9] = [
+const FILE_ONLY: [FileOnly; 10] = [
     FileOnly {
         key: "model.aliases",
         label: "Model aliases",
@@ -118,6 +118,16 @@ const FILE_ONLY: [FileOnly; 9] = [
         label: "Source control forges",
         docs: "/configuration#source-control-forges",
         encode: |config| non_empty(&config.forges, super::ForgesConfig::is_empty),
+    },
+    FileOnly {
+        key: "git.worktree_command",
+        label: "Worktree command",
+        docs: "/configuration#worktree-command",
+        encode: |config| {
+            Ok(config.worktree_command.as_ref().map(|command| {
+                Item::Value(Value::Array(Array::from_iter(Vec::from(command.clone()))))
+            }))
+        },
     },
     FileOnly {
         key: "prompt_templates",
@@ -244,6 +254,9 @@ pub(crate) fn resolve(
                 .decode(key, item)
                 .map(|browser| config.browser = browser),
             "forges" => doc.decode(key, item).map(|forges| config.forges = forges),
+            "git.worktree_command" => worktree_command(item)
+                .map(|command| config.worktree_command = Some(command))
+                .map_err(|reason| doc.placed(&["git", "worktree_command"], reason)),
             "prompt_templates" => doc.decode(key, item).and_then(|templates| {
                 crate::prompt_templates::validate(&templates).map_err(|misfit| {
                     doc.placed_name(&["prompt_templates", &misfit.name], misfit.reason)
@@ -385,6 +398,17 @@ fn favorite_models(item: &Item) -> Result<Vec<String>, String> {
         .iter()
         .map(|value| value.as_str().map(str::to_owned).ok_or_else(not_a_list))
         .collect()
+}
+
+fn worktree_command(item: &Item) -> Result<crate::worktree::WorktreeCommand, String> {
+    let not_a_list = || "must be a list: the program, then its arguments".to_owned();
+    let words = item
+        .as_array()
+        .ok_or_else(not_a_list)?
+        .iter()
+        .map(|value| value.as_str().map(str::to_owned).ok_or_else(not_a_list))
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::worktree::WorktreeCommand::try_from(words)
 }
 
 /// Writes to `doc` every value that differs between `before` and `after`,

@@ -21,7 +21,6 @@ use crate::{
     app::user_login::{Origin, UserLogin},
     client_variables::ClientVariables,
     config::{AdapterConfig, ForgeProgram},
-    executable::{find_on, is_executable_file},
     process_tree::{supervised_output_capped, CappedError, OutputCaps},
     session_environment::Ambient,
 };
@@ -199,13 +198,10 @@ impl Adapter {
                 let why = "Your login environment names no home folder (HOME).";
                 AdapterFailed::new(FailedAs::NoVariable, why)
             })?;
-        let program = match &self.config.program {
-            ForgeProgram::At(path) => Some(path.clone()).filter(|path| is_executable_file(path)),
-            ForgeProgram::InHome(rest) => {
-                Some(home.join(rest)).filter(|path| is_executable_file(path))
-            }
-            ForgeProgram::Named(name) => find_on(name, environment.path().as_deref()),
-        };
+        let program = self
+            .config
+            .program
+            .locate(&home, environment.path().as_deref());
         let program = program.ok_or_else(|| {
             let named = &self.config.program;
             let why = match named {

@@ -405,8 +405,9 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
             Some(_) | None => config_repository,
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
-        let start = crate::worktree::Start::of(&config);
-        let added = crate::worktree::add(&root, &workspace, start).await?;
+        let maker =
+            crate::worktree::Maker::of(&config, crate::session_environment::Ambient::ThisProcess);
+        let added = crate::worktree::make(&root, &workspace, &maker).await?;
         eprintln!(
             "rho: {}",
             crate::worktree::hint(&added.worktree, crate::worktree::Removal::Unowned)

@@ -197,6 +197,8 @@ fn problems_name_a_line_and_never_quote_the_file() {
         "[browser]\nunload_idle_after = \"{}\"\n",
         "[forges]\n\"{}\" = { gh = \"gh\" }\n",
         "[forges]\n\"git.example.com\" = { gh = \"{}\" }\n",
+        "[git]\nworktree_command = [\"{}\"]\n",
+        "[git]\nworktree_command = \"{}\"\n",
         "[openapi.x]\nspec = [\"{}\"]\n",
         "[prompt_templates]\n\"{}\" = \"text\"\n",
         "[prompt_templates]\nreview = [\"{}\"]\n",
@@ -391,6 +393,10 @@ gh = "~/bin/gh"
 [forges."git.example.com"]
 command = ["rho-forge-gitea", "--url", "https://git.example.com"]
 env_from_env = {{ GITEA_TOKEN = "WORK_TOKEN" }}
+
+[git]
+worktree_from_remote = false
+worktree_command = ["~/bin/make-worktree", "--for", "rho"]
 "#,
         executable.display()
     ))

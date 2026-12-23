@@ -279,6 +279,9 @@ pub struct Config {
     /// branch, fetched first, instead of the checkout's `HEAD` (on by
     /// default). See [`crate::worktree::Start`].
     pub worktree_from_remote: bool,
+    /// The program that makes a session worktree instead of `git worktree
+    /// add`, set only by hand in the user's own file.
+    pub(crate) worktree_command: Option<crate::worktree::WorktreeCommand>,
     /// How long a request a person must answer waits before its push
     /// notification goes, in case it is answered at the desk first
     /// (`app/push/trigger.rs`).
@@ -359,6 +362,7 @@ impl Default for Config {
             workspace_rewind: true,
             keep_cache_warm: true,
             worktree_from_remote: true,
+            worktree_command: None,
             push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
             permission_mode: PermissionMode::Bypass,
             credential_store: None,

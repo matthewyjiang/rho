@@ -5,10 +5,13 @@
 
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     path::{Component, Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
+
+use crate::executable::{find_on, is_executable_file};
 
 /// Each configured host's forge.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -217,6 +220,16 @@ impl ForgeProgram {
     /// The `gh` a terminal runs, which the built-in forge does.
     pub(crate) fn gh() -> Self {
         Self::Named("gh".to_owned())
+    }
+
+    /// The executable file this names, for a user whose home is `home`
+    /// and whose `PATH` is `path`, if there is one.
+    pub(crate) fn locate(&self, home: &Path, path: Option<&OsStr>) -> Option<PathBuf> {
+        match self {
+            Self::At(at) => Some(at.clone()).filter(|at| is_executable_file(at)),
+            Self::InHome(rest) => Some(home.join(rest)).filter(|at| is_executable_file(at)),
+            Self::Named(name) => find_on(name, path),
+        }
     }
 }
 

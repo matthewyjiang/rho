@@ -20,6 +20,9 @@
 //!
 //! A person can delete one of those too, after seeing what it loses:
 //! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
+//!
+//! When the user's config names a `git.worktree_command`, that program makes
+//! the worktree instead of `git worktree add` ([`Maker`], [`command`]).
 
 use std::{
     ffi::OsStr,
@@ -31,9 +34,10 @@ use std::{
 
 use rho_protocol::SessionWorktree;
 
-use crate::{config::Config, process_tree::supervised_output};
+use crate::{config::Config, process_tree::supervised_output, session_environment::Ambient};
 
 mod aside;
+mod command;
 mod folder;
 mod mounts;
 mod opening;
@@ -43,6 +47,7 @@ mod squash;
 mod unowned;
 
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
+pub(crate) use command::WorktreeCommand;
 pub(crate) use folder::{identify, survey, Folder, Head, Linked, Survey, Unfit};
 pub(crate) use opening::{is_opening_in, opening, Opening};
 pub(crate) use repository::{for_restore, git_dir_of, lists, merge_origin, present, tip_of};
@@ -82,6 +87,42 @@ impl Start {
     }
 }
 
+/// How a new worktree is made.
+#[derive(Clone)]
+pub(crate) enum Maker {
+    /// With `git worktree add`, on a new branch from where [`Start`] says.
+    Git(Start),
+    /// By the user's `git.worktree_command`, found and run with the
+    /// variables of this environment.
+    Command(WorktreeCommand, Ambient),
+}
+
+impl Maker {
+    /// The maker `config` asks for, which runs a command with the variables
+    /// of `environment`.
+    pub(crate) fn of(config: &Config, environment: Ambient) -> Self {
+        match &config.worktree_command {
+            Some(command) => Self::Command(command.clone(), environment),
+            None => Self::Git(Start::of(config)),
+        }
+    }
+}
+
+/// Makes a worktree under `root` for a session asked to work in
+/// `workspace`, a canonical directory, as `maker` says.
+pub(crate) async fn make(
+    root: &Path,
+    workspace: &Path,
+    maker: &Maker,
+) -> Result<Added, WorktreeError> {
+    match maker {
+        Maker::Git(start) => add(root, workspace, *start).await,
+        Maker::Command(command, environment) => {
+            command::add(root, workspace, command, environment).await
+        }
+    }
+}
+
 /// What a worktree's branch started from, as the person who asked for it
 /// is told.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +135,8 @@ pub(crate) enum Started {
     /// `HEAD`, since the remote's default branch could not be fetched, for
     /// this reason.
     FellBack(String),
+    /// Wherever `git.worktree_command` started it.
+    Command,
 }
 
 impl fmt::Display for Started {
@@ -105,6 +148,7 @@ impl fmt::Display for Started {
                 formatter,
                 "HEAD, since {REMOTE}'s default branch could not be fetched: {reason}"
             ),
+            Self::Command => formatter.write_str("`git.worktree_command`"),
         }
     }
 }
@@ -169,6 +213,10 @@ pub(crate) enum WorktreeError {
         #[source]
         error: Box<WorktreeError>,
     },
+    /// `git.worktree_command` failed, or made something rho can't use; what
+    /// it made stays.
+    #[error("`git.worktree_command` could not make {}: {detail}", path.display())]
+    Command { path: PathBuf, detail: String },
     /// The daemon answered a request for a worktree without one, as a
     /// daemon of a build before session worktrees does: it ignores the
     /// request and opens the session in the workspace itself.
@@ -229,12 +277,7 @@ pub(crate) async fn add(
             });
         }
     };
-    let repository_name = toplevel.file_name().map(|name| name.to_string_lossy());
-    let name = format!(
-        "{}-{}",
-        branch_safe(&repository_name.unwrap_or_default()),
-        &uuid::Uuid::new_v4().simple().to_string()[..8]
-    );
+    let name = new_name(&toplevel);
     let branch = format!("rho/{name}");
     std::fs::create_dir_all(root).map_err(|error| WorktreeError::Io {
         path: root.to_path_buf(),
@@ -787,6 +830,17 @@ fn canonical(path: &Path) -> Result<PathBuf, WorktreeError> {
         path: path.to_path_buf(),
         error,
     })
+}
+
+/// A new worktree's name, for its folder and branch: that of `dir`, a
+/// repository's or workspace's directory, and a random suffix.
+fn new_name(dir: &Path) -> String {
+    let dir_name = dir.file_name().map(|name| name.to_string_lossy());
+    format!(
+        "{}-{}",
+        branch_safe(&dir_name.unwrap_or_default()),
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    )
 }
 
 /// `name` as one component of a branch and directory name: ASCII letters,

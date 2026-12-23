@@ -141,9 +141,13 @@ fn repository_and_sessions(home: &TempDir) -> (PathBuf, Arc<Sessions>) {
 /// loaded, whose job was created, and last changed, at `created_at`, which
 /// orders the reports.
 async fn session_worktree(sessions: &Sessions, workspace: &Path, created_at: u64) -> PathBuf {
-    let added = crate::worktree::add(&sessions.worktrees.root, workspace, Start::Head)
-        .await
-        .unwrap();
+    let added = crate::worktree::add(
+        &sessions.worktrees.root,
+        workspace,
+        crate::worktree::Start::Head,
+    )
+    .await
+    .unwrap();
     let path = added.worktree.path.clone();
     sessions
         .jobs

@@ -305,10 +305,13 @@ impl AgentExecutor {
         &self.cwd
     }
 
-    /// Where a worktree added for a run starts its branch, as the current
-    /// config says.
-    pub(crate) fn worktree_start(&self) -> crate::worktree::Start {
-        crate::worktree::Start::of(&self.config.read().expect("delegated config lock"))
+    /// How a worktree added for a run is made, as the current config says,
+    /// with the parent's environment.
+    pub(crate) fn worktree_maker(&self) -> crate::worktree::Maker {
+        crate::worktree::Maker::of(
+            &self.config.read().expect("delegated config lock"),
+            self.environment.current(),
+        )
     }
 
     /// An executor whose runs take capacity from `concurrency`: a pool of

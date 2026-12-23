@@ -56,7 +56,7 @@ use super::{
 };
 use crate::{
     app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, RemovedWorktree},
-    worktree::{Checkout, Folder, Merge, Opening, Start, Started, Unowned},
+    worktree::{Checkout, Folder, Maker, Merge, Opening, Started, Unowned},
 };
 
 /// How long a worktree sits on disk unused before it is stale: no change
@@ -163,15 +163,15 @@ impl InUse {
 }
 
 /// Adds a worktree under `root` for a session asked to open in
-/// `workspace`, from where `start` says: the workspace in it the session
+/// `workspace`, as `maker` says: the workspace in it the session
 /// opens in, the worktree, and what keeps it from being deleted until the
 /// session's job names it.
 pub(super) async fn add_for_session(
     root: &Path,
     workspace: &Workspace,
-    start: Start,
+    maker: &Maker,
 ) -> Result<(Workspace, SessionWorktree, Opening), RpcError> {
-    let added = crate::worktree::add(root, workspace.path(), start)
+    let added = crate::worktree::make(root, workspace.path(), maker)
         .await
         .map_err(|error| {
             RpcError::new(
@@ -184,7 +184,7 @@ pub(super) async fn add_for_session(
         Started::FellBack(_) => {
             tracing::warn!(%branch, %path, from = %added.started, "added a session worktree");
         }
-        Started::Head | Started::Remote(_) => {
+        Started::Head | Started::Remote(_) | Started::Command => {
             tracing::info!(%branch, %path, from = %added.started, "added a session worktree");
         }
     }

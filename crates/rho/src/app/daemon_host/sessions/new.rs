@@ -459,9 +459,9 @@ impl Sessions {
                     )
                     .await?;
                 }
-                let start = crate::worktree::Start::of(&global);
+                let maker = crate::worktree::Maker::of(&global, with.environment.clone());
                 let (workspace, added, opening) =
-                    worktree::add_for_session(&self.worktrees.root, &workspace, start).await?;
+                    worktree::add_for_session(&self.worktrees.root, &workspace, &maker).await?;
                 (workspace, Some(added), Some(opening))
             }
         };

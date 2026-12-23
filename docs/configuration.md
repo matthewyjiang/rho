@@ -433,6 +433,39 @@ worktree_from_remote = false
 
 Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
+### Worktree command
+
+`worktree_command` runs a program of yours to make each session worktree instead of `git worktree add`, for a workspace your own tool sets up, such as one that spans several repositories. It is unset by default:
+
+```toml
+[git]
+worktree_command = ["make-worktree", "--for", "rho"]
+```
+
+The first word is the program: a name on your `PATH`, an absolute path, or one from your home, such as `"~/bin/make-worktree"`. The rest are its arguments. Rho runs it as it runs a [forge adapter](/integrations/forge-adapters): without a shell, from your home folder, with only the base variables, such as `PATH` and `HOME`. A run that takes over 5 minutes is stopped. It makes the worktrees of daemon sessions, `rho run --worktree` and subagents alike, and `worktree_from_remote` doesn't apply: the program decides where each branch starts.
+
+It reads one line of JSON on stdin:
+
+```json
+{"workspace": "/home/me/src/app", "name": "app-3fa2c1d0", "path": "/home/me/.rho/worktrees/app-3fa2c1d0"}
+```
+
+`workspace` is the directory the session was asked to work in, `name` is new for each worktree, for its folder and branches, and `path` is where to make the folder. The program makes it and prints:
+
+```json
+{"path": "/home/me/.rho/worktrees/app-3fa2c1d0", "cwd": "/home/me/.rho/worktrees/app-3fa2c1d0/app", "repos": ["/home/me/.rho/worktrees/app-3fa2c1d0/app"]}
+```
+
+- `path` is the folder it was given.
+- `cwd` is the directory in it the session works in.
+- `repos` lists each git worktree it made in the folder, each on a branch. The session's branch is that of the repository `cwd` is in, else of the first one listed.
+
+Paths are absolute. Rho refuses any other answer, and an exit status other than 0, with the last line the program wrote to stderr. What it made stays.
+
+Cleanup checks a folder the program made as it checks any other under `~/.rho/worktrees` ([Sessions in worktrees](/daemon#sessions-in-worktrees)). A folder that is one git worktree of the workspace's repository is removed once it is clean and merged, and comes back with `git worktree add` when its session reopens. Rho never removes a folder that holds several repositories, or a worktree of another repository: it finds repositories inside the first, and can't tell whether the second is merged. Remove those with your own tool. Rho marks them stale after 14 days, as it does every worktree it keeps.
+
+Only your own `~/.rho/config.toml` can set `worktree_command`, never a repository's files, since it names a program Rho runs. Neither `/config` nor the protocol can change it, so the model can't either. A rho older than this key refuses a config that has it, so remove it before going back to one.
+
 ## Source control forges
 
 The [daemon](/daemon#pull-requests) reads and acts on pull requests with GitHub's CLI, `gh`. On github.com it needs no config. `[forges]` adds another host. Each entry is named by its host and has either `gh`, for a GitHub Enterprise server, or `command`, for any other forge.

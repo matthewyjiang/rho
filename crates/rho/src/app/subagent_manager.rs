@@ -405,7 +405,7 @@ impl SubagentManager {
                 None => crate::worktree::root(&crate::paths::rho_dir()?),
             };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
-            Ok(crate::worktree::add(&root, &workspace, executor.worktree_start()).await?)
+            Ok(crate::worktree::make(&root, &workspace, &executor.worktree_maker()).await?)
         })))
     }
 
