@@ -1,12 +1,13 @@
 //! One browser shared by many users, such as rho's sessions. It starts on
 //! first use, gives each user a browser context of its own, where downloads
-//! are denied, starts again after it exits, and closes once nothing has used
-//! it for a while.
+//! are denied unless the user brings a place for them, starts again after it
+//! exits, and closes once nothing has used it for a while.
 
 use crate::cdp::browser::{DownloadBehavior, SetDownloadBehavior};
 use crate::cdp::target::{CreateBrowserContext, DisposeBrowserContext};
 use crate::cdp::BrowserContextId;
 use crate::diagnose::{diagnose, Problem};
+use crate::downloads::{Downloads, Incoming, Monitor};
 use crate::guard::{self, NavigationCheck};
 use crate::install::{Install, InstallError, Platform};
 use crate::proxy::{Connect, Proxy};
@@ -94,6 +95,9 @@ pub enum ManagerError {
         error: LaunchError,
         problems: Vec<Problem>,
     },
+    /// The directory for unfinished downloads could not be made.
+    #[error("could not make a directory for the browser's downloads: {0}")]
+    Downloads(#[source] std::io::Error),
     #[error("could not create a browser context: {0}")]
     Context(#[from] CdpError),
     /// The browser started, but would not check the pages it loads, so it
@@ -144,9 +148,21 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> Manager<K> {
 
     /// `user`'s browser context, starting the browser first if it is not
     /// running. The browser stays open while the returned [`Context`] is
-    /// held.
+    /// held. Its downloads are denied.
     pub async fn context(&self, user: &K) -> Result<Context, ManagerError> {
         self.core.context(user).await
+    }
+
+    /// As [`Manager::context`], with what the context downloads saved to
+    /// and reported by `downloads`. One that runs keeps the browser open,
+    /// and is cancelled when `user` is released. A context keeps what it
+    /// was created with, so pass the same `downloads` for every call.
+    pub async fn context_saving(
+        &self,
+        user: &K,
+        downloads: &Downloads,
+    ) -> Result<Context, ManagerError> {
+        self.core.context_saving(user, Some(downloads)).await
     }
 
     /// `user`'s browser context from an earlier call, tabs and all, if the
@@ -371,6 +387,8 @@ struct State<K, B> {
 struct Held {
     id: BrowserContextId,
     generation: u64,
+    /// Follows its downloads, when they are saved, until it is let go.
+    _monitor: Option<Monitor>,
 }
 
 /// What [`Core::unload_if_idle`] found.
@@ -404,13 +422,27 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
     /// that gives up partway does not leave a context the browser created
     /// and the manager never recorded: the task records it, and the user's
     /// next call gets it back.
-    pub(crate) async fn context(self: &Arc<Self>, user: &K) -> Result<Context, ManagerError> {
+    pub(crate) async fn context_saving(
+        self: &Arc<Self>,
+        user: &K,
+        downloads: Option<&Downloads>,
+    ) -> Result<Context, ManagerError> {
         let core = Arc::clone(self);
         let user = user.clone();
-        detached(async move { core.open_context(&user).await }).await
+        let downloads = downloads.cloned();
+        detached(async move { core.open_context(&user, downloads).await }).await
     }
 
-    async fn open_context(self: &Arc<Self>, user: &K) -> Result<Context, ManagerError> {
+    /// `user`'s context, with its downloads denied.
+    pub(crate) async fn context(self: &Arc<Self>, user: &K) -> Result<Context, ManagerError> {
+        self.context_saving(user, /*downloads*/ None).await
+    }
+
+    async fn open_context(
+        self: &Arc<Self>,
+        user: &K,
+        downloads: Option<Downloads>,
+    ) -> Result<Context, ManagerError> {
         // Leased before the browser is started, so it cannot close as idle
         // while this call waits for it.
         let lease = self.activity.lease();
@@ -428,20 +460,34 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             Some(_) => Opened::Replaced,
             None => Opened::New,
         };
+        let incoming = downloads
+            .map(|downloads| {
+                let incoming = Incoming::prepare(&connection, &downloads)?;
+                let behavior = DownloadBehavior::AllowAndName {
+                    download_path: incoming.path()?,
+                    events_enabled: true,
+                };
+                Ok::<_, std::io::Error>((downloads, incoming, behavior))
+            })
+            .transpose()
+            .map_err(ManagerError::Downloads)?;
+        // A full Chrome run as `Executable::Path` would save a page's
+        // downloads to the user's own Downloads folder.
+        let behavior = incoming
+            .as_ref()
+            .map_or(DownloadBehavior::Deny, |(_, _, behavior)| behavior.clone());
         let created = tokio::time::timeout(CONTEXT_CALL_LIMIT, async {
             let id = connection
                 .call(&CreateBrowserContext {})
                 .await?
                 .browser_context_id;
-            // A full Chrome run as `Executable::Path` would save a page's
-            // downloads to the user's own Downloads folder.
-            let denied = connection
+            let set = connection
                 .call(&SetDownloadBehavior {
-                    behavior: DownloadBehavior::Deny,
+                    behavior,
                     browser_context_id: id.clone(),
                 })
                 .await;
-            if let Err(error) = denied {
+            if let Err(error) = set {
                 // Not handed out, so not kept either.
                 let _ = connection
                     .call(&DisposeBrowserContext {
@@ -467,11 +513,22 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             }
         };
         let id = created;
+        let monitor = incoming.map(|(downloads, incoming, _)| {
+            let activity = Arc::clone(&self.activity);
+            Monitor::start(
+                connection.clone(),
+                id.clone(),
+                incoming,
+                downloads,
+                move || activity.lease(),
+            )
+        });
         state.contexts.insert(
             user.clone(),
             Held {
                 id: id.clone(),
                 generation,
+                _monitor: monitor,
             },
         );
         Ok(Context {
@@ -546,7 +603,7 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
         if let Some(browser) = &state.running {
             if state.generation == held.generation {
                 let dispose = DisposeBrowserContext {
-                    browser_context_id: held.id,
+                    browser_context_id: held.id.clone(),
                 };
                 let disposed =
                     tokio::time::timeout(CONTEXT_CALL_LIMIT, browser.connection().call(&dispose))

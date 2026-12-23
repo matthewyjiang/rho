@@ -327,6 +327,54 @@ async fn a_context_denies_downloads() {
     );
 }
 
+// Covers: a user who brings a place for downloads gets them saved there by
+// guid, in a directory of the context's that goes when the user lets the
+// context go.
+// Owner: browser manager
+#[tokio::test]
+async fn a_context_saves_downloads_only_for_a_user_who_takes_them() {
+    let (core, fakes) = manager();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_path_buf();
+    let prepare: crate::downloads::PrepareDir = Arc::new(move || Ok(dir.clone()));
+    let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
+        Arc::clone(&prepare),
+        prepare,
+    ));
+    let context = within(core.context_saving(&"a", Some(&downloads)))
+        .await
+        .unwrap();
+
+    let sent = fakes.browser(0).sent.lock().unwrap().clone();
+    let set = sent
+        .iter()
+        .find(|request| request["method"] == "Browser.setDownloadBehavior")
+        .map(|request| request["params"].clone())
+        .unwrap();
+    let incoming = PathBuf::from(set["downloadPath"].as_str().unwrap());
+    assert_eq!(
+        (set, incoming.is_dir(), incoming.parent()),
+        (
+            json!({
+                "behavior": "allowAndName",
+                "browserContextId": id(&context),
+                "downloadPath": incoming,
+                "eventsEnabled": true,
+            }),
+            true,
+            Some(root.path())
+        )
+    );
+    drop(context);
+    within(core.release(&"a")).await;
+    within(async {
+        while incoming.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
 // Covers: a context whose downloads could not be denied is disposed of,
 // not handed out or left behind in the browser.
 // Owner: browser manager
