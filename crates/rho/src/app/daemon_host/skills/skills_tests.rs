@@ -426,11 +426,12 @@ mod links {
     #[test]
     fn nothing_a_link_leads_to_is_changed() {
         type Make = fn(&Home, &Path);
-        let cases: &[(&str, Make, SkillAccess)] = &[
+        let cases: &[(&str, Make, SkillAccess, Option<u64>)] = &[
             (
                 "a linked folder",
                 |home, dir| symlink(home.outside.path().join("mine"), dir).unwrap(),
                 SkillAccess::ReadOnly,
+                None,
             ),
             (
                 "a linked SKILL.md",
@@ -443,6 +444,7 @@ mod links {
                     .unwrap();
                 },
                 SkillAccess::ReadOnly,
+                Some(1),
             ),
             (
                 "links inside",
@@ -454,9 +456,10 @@ mod links {
                     symlink(&kept, dir.join("below/folder")).unwrap();
                 },
                 SkillAccess::Editable,
+                Some(3),
             ),
         ];
-        for (case, make, access) in cases {
+        for (case, make, access, files) in cases {
             let home = Home::new();
             write(&home.outside.path().join("mine/SKILL.md"), &text("mine"));
             write(&home.outside.path().join("mine/run.sh"), "echo\n");
@@ -466,9 +469,12 @@ mod links {
             assert_eq!(
                 listed
                     .iter()
-                    .map(|skill| (skill.name.as_str(), skill.access, skill.link.is_some()))
+                    .map(|skill| {
+                        let link = skill.link.is_some();
+                        (skill.name.as_str(), skill.access, link, skill.files)
+                    })
                     .collect::<Vec<_>>(),
-                [("mine", *access, *access == SkillAccess::ReadOnly)],
+                [("mine", *access, *access == SkillAccess::ReadOnly, *files)],
                 "{case}"
             );
             let read = home.read("mine").revision;
@@ -694,6 +700,32 @@ mod links {
         assert_eq!(home.read("mine").files.len(), 2);
     }
 
+    // Covers: a real folder rho cannot list whole is refused though its
+    // SKILL.md is a link, which a client can take for a linked folder.
+    // Owner: skill files.
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_kept_when_its_skill_file_is_a_link() {
+        let home = Home::with_skill();
+        let skill_file = home.mine().join("SKILL.md");
+        fs::remove_file(&skill_file).unwrap();
+        let notes = home.outside.path().join("notes.md");
+        write(&notes, &text("mine"));
+        symlink(&notes, &skill_file).unwrap();
+        let docs = home.mine().join("docs");
+        let mode = |mode| fs::set_permissions(&docs, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o000);
+        // Root may look into any folder.
+        if fs::read_dir(&docs).is_ok() {
+            return;
+        }
+        let listed = home.list().pop().unwrap();
+        assert_eq!((listed.link.is_some(), listed.files), (true, None));
+        let read = home.read("mine").revision;
+        assert_eq!(home.delete("mine", read), Err(ErrorCode::InternalError));
+        mode(0o755);
+        assert!(skill_file.is_symlink() && docs.join("more.md").exists());
+    }
+
     // Covers: a SKILL.md that links to a file beside it is deleted with its
     // folder, though the link dangles once the folder is renamed.
     // Owner: skill files.
@@ -708,7 +740,7 @@ mod links {
         assert_eq!(tree(&home.skills()), BTreeMap::new());
     }
 
-    // Covers: one link to a path JSON cannot hold does not cost the list.
+    // Covers: a link to a path JSON cannot hold is still listed as one.
     // Owner: skill files.
     #[cfg(target_os = "linux")]
     #[test]
@@ -718,7 +750,7 @@ mod links {
         let target = std::ffi::OsStr::from_bytes(b"/nowhere/caf\xe9");
         symlink(target, home.mine()).unwrap();
         let listed = home.list();
-        assert_eq!(listed[0].link, None);
+        assert_eq!(listed[0].link, Some(PathBuf::from("/nowhere/caf\u{fffd}")));
         serde_json::to_vec(&listed).unwrap();
     }
 

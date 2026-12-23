@@ -24,7 +24,7 @@ use rho_protocol::{
 use super::{
     configured::{self, Place},
     machine::blocking,
-    text_file::{fitting, invalid, unreadable},
+    text_file::{fitting, invalid, shown, unreadable},
 };
 use crate::{
     config_writer::link_destination,
@@ -232,21 +232,18 @@ fn source(origin: &Origin) -> wire::SkillSource {
 
 fn path(candidate: &Candidate) -> Option<PathBuf> {
     let dir = candidate.dir.as_deref()?;
-    unicode(without_verbatim_prefix(dir.join(SKILL_FILE)))
+    let path = without_verbatim_prefix(dir.join(SKILL_FILE));
+    // JSON holds no other, and one would cost the whole answer.
+    path.to_str().is_some().then_some(path)
 }
 
 /// Where the skill's folder `dir` leads when it is a link, or else its
-/// `SKILL.md`.
+/// `SKILL.md`. There for every link: a client asks before a delete by it.
 fn link(dir: &Path) -> Option<PathBuf> {
     [dir.to_path_buf(), dir.join(SKILL_FILE)]
         .into_iter()
         .find(|path| path.is_symlink())
-        .and_then(|path| unicode(without_verbatim_prefix(link_destination(&path))))
-}
-
-/// `path`, unless JSON cannot hold it, which would cost the whole answer.
-fn unicode(path: PathBuf) -> Option<PathBuf> {
-    path.to_str().is_some().then_some(path)
+        .map(|path| shown(&link_destination(&path)))
 }
 
 #[cfg(test)]

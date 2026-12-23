@@ -95,8 +95,8 @@ pub struct SkillInfo {
     /// resolved. A skipped one may have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
-    /// Where the link leads, when its folder or its `SKILL.md` is one and
-    /// that is Unicode.
+    /// Where the link leads, for showing; present whenever its folder or its
+    /// `SKILL.md` is one. Characters that are not Unicode are replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<PathBuf>,
     /// How many files its folder holds, `SKILL.md` and those in folders

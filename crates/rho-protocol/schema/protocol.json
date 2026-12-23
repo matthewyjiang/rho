@@ -24887,7 +24887,7 @@
           ]
         },
         "link": {
-          "description": "Where the link leads, when its folder or its `SKILL.md` is one and\nthat is Unicode.",
+          "description": "Where the link leads, for showing; present whenever its folder or its\n`SKILL.md` is one. Characters that are not Unicode are replaced.",
           "type": [
             "string",
             "null"

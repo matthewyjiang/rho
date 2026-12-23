@@ -1504,8 +1504,8 @@ A settings screen lists the [skills](/skills) on the daemon's machine and edits 
 - `name`: what follows `$` in a prompt. For a skipped one, its folder's name.
 - `description` and `model_invocation`, whether the model may load it itself; both absent for a skipped one.
 - `source`: `{"type": "built_in"}`; `{"type": "user", "folder"}`, where `folder` is `rho` or `agents`; `{"type": "project", "directory"}`, the `.agents/skills` it is in; or `{"type": "plugin", "plugin", "scope", "directory"}`. No two skills have the same `source` and `name`.
-- `path`: its `SKILL.md`, absent for a built-in one. `link`: where the link leads, when its folder or its `SKILL.md` is one.
-- `files`: for a skill in a real folder of the user's, how many files a delete removes, `SKILL.md` included. Absent when they cannot all be listed.
+- `path`: its `SKILL.md`, absent for a built-in one. `link`: where the link leads, for showing, present whenever its folder or its `SKILL.md` is one; characters that are not Unicode are replaced.
+- `files`: for a skill in a real folder of the user's, how many files a delete removes, `SKILL.md` included. Absent for a linked folder, and when they cannot all be listed.
 - `access`: `editable` for a real folder of the user's, whose name can be a skill's, with a real `SKILL.md` that is UTF-8 text; else `read_only`.
 - `status`: `{"type": "used"}`; `{"type": "overridden", "by"}`, where `by` has the winner's `source` and `path`; or `{"type": "skipped", "message"}`, when rho cannot use it and why.
 
