@@ -182,7 +182,7 @@ impl App {
         self.draw_composer(frame, surface, ctx.composer, ctx.palette);
         self.draw_cursor(frame, surface);
         if let Some(selection) = self.screen_selection {
-            highlight_selection(frame.buffer_mut(), area, 0, selection);
+            highlight_selection(frame.buffer_mut(), area, 0, selection, &[]);
         }
     }
 
@@ -210,6 +210,13 @@ impl App {
         );
         let visible_images =
             self.visible_history_image_placements(width, settings, history_start, history_count);
+        let selection = self.history.text_selection().map(|selection| {
+            let gutters: Vec<_> = history_visible
+                .iter()
+                .map(|line| selection.row_gutter(line))
+                .collect();
+            (selection, gutters)
+        });
         frame.render_widget(
             Paragraph::new(history_visible).style(Style::default()),
             layout.history_content,
@@ -242,12 +249,13 @@ impl App {
                 lines,
             );
         }
-        if let Some(selection) = self.history.text_selection() {
+        if let Some((selection, gutters)) = selection {
             highlight_selection(
                 frame.buffer_mut(),
                 layout.history_content,
                 history_start,
                 selection,
+                &gutters,
             );
         }
         self.paint_transcript_search_hits(

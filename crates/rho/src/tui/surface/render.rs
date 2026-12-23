@@ -25,7 +25,7 @@ const ROW_GAP: usize = 2;
 const MIN_COLUMN: usize = 12;
 
 /// The widest a surface draws, so a form stays readable on a wide terminal.
-const MAX_WIDTH: usize = 80;
+pub(super) const MAX_WIDTH: usize = 80;
 
 /// The widest a field's value area draws.
 const MAX_FIELD: usize = 48;
