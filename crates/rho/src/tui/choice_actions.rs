@@ -117,6 +117,7 @@ impl App {
                 }
                 self.submit_credential_store_choice(modal.choice, next, terminal)
                     .await?;
+                self.close_ended_setup_choice();
             }
             InlineChoicePending::ClaudeCodeLogin => {
                 self.submit_claude_code_login_choice(modal.choice, terminal)

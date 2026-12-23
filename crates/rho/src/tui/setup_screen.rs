@@ -214,17 +214,13 @@ impl App {
         }
     }
 
-    /// Closes a login method picker whose choice just failed, so that setup
-    /// goes back to its provider list. Such a picker stays open while its
-    /// choice runs, and Enter cleared any earlier notice.
-    pub(super) fn close_failed_setup_choice(&mut self) {
+    /// Closes a login method picker whose choice ended with something to
+    /// say, so that setup goes back to its provider list. Such a picker
+    /// stays open while its choice runs, and the Enter that made the choice
+    /// cleared any earlier notice.
+    pub(super) fn close_ended_setup_choice(&mut self) {
         let ExclusiveOccupant::Setup(SetupScreen {
-            notice:
-                Some(SetupNotice {
-                    tone: NoticeTone::Error,
-                    ..
-                }),
-            ..
+            notice: Some(_), ..
         }) = &self.exclusive
         else {
             return;
