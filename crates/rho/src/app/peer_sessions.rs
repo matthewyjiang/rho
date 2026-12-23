@@ -800,7 +800,8 @@ impl PeerBatch {
 
     /// The model's text for the batch, as subagent notifications are
     /// bounded: one line per session, then each session's final answer,
-    /// last reply or error, fenced as that session's output.
+    /// last reply or error, fenced as that session's output. One that is a
+    /// report says of which kind, as a session may have made several.
     pub(crate) fn prompt(&self) -> String {
         let excerpts = self
             .notices
@@ -809,7 +810,11 @@ impl PeerBatch {
                 let text = notice.text()?;
                 let fence = "`".repeat(longest_backtick_run(text).max(2) + 1);
                 Some(Excerpt {
-                    label: format!("\n\nsession {}:\n{fence}text\n", notice.quoted_from()),
+                    label: format!(
+                        "\n\nsession {}{}:\n{fence}text\n",
+                        notice.quoted_from(),
+                        reading::reporting(notice.report()),
+                    ),
                     text,
                     close: format!("\n{fence}"),
                 })
@@ -843,16 +848,8 @@ impl PeerNotice {
         }
     }
 
-    /// Whether the notice carries a report of a session that reports to its
-    /// starter.
     fn is_report(&self) -> bool {
-        matches!(
-            self.event,
-            PeerEvent::TurnEnded(PeerTurnEnd::Answered {
-                report: Some(_),
-                ..
-            })
-        )
+        self.report().is_some()
     }
 
     /// The session's line of the model's text: who it is, its state as

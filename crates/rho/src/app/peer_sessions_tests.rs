@@ -557,8 +557,9 @@ fn a_turn_hears_from_the_sessions_whose_notices_it_was_offered_or_delivered() {
 // Covers: every report of a session waits beside the others and its later
 // news, in order, when a turn that took some puts them back too, and one
 // told again, as by a starter's load that races the turn's end, waits once.
-// A miss drops a report that a newer notice of its session arrived after,
-// or tells one twice.
+// Each is quoted under its kind. A miss drops a report that a newer notice
+// of its session arrived after, tells one twice, or passes a later text off
+// as the report.
 // Owner: started-session notices.
 #[test]
 fn a_report_waits_beside_its_sessions_later_news() {
@@ -615,8 +616,14 @@ fn a_report_waits_beside_its_sessions_later_news() {
             }
         }
 
-        let batch = inbox.take();
-        let waiting: Vec<_> = batch.notices.iter().filter_map(PeerNotice::text).collect();
-        assert_eq!(waiting, expected, "{steps:?}");
+        let label = |text: &str| match text {
+            "ended" => "a".to_owned(),
+            _ => "a, reporting needs_decision".to_owned(),
+        };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|text| (label(text), (*text).to_owned()))
+            .collect();
+        assert_eq!(quoted(&inbox.take().prompt()), expected, "{steps:?}");
     }
 }

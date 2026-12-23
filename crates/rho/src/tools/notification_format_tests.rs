@@ -15,8 +15,8 @@ fn join_budgeted_sections_reserves_omission_marker() {
     assert_eq!(body, "aaaa\n...2");
 }
 
-/// The notification that quotes each of `texts`, fenced as a session's
-/// output is: by more backticks than it holds.
+/// The notification that quotes each of `texts`, fenced, as a session's
+/// output is, the longer the more backticks it holds.
 fn quoting(texts: &[String]) -> String {
     bounded_notification(
         "header\n",
