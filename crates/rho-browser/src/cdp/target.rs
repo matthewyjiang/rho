@@ -176,10 +176,6 @@ impl Command for SetAutoAttach {
 pub struct AttachedToTarget {
     pub session_id: SessionId,
     pub target_info: TargetInfo,
-    /// Whether the target is paused until
-    /// [`RunIfWaitingForDebugger`](super::runtime::RunIfWaitingForDebugger).
-    #[serde(default)]
-    pub waiting_for_debugger: bool,
 }
 
 impl EventKind for AttachedToTarget {

@@ -22,6 +22,13 @@ fn mask(secret: &str) -> String {
 
 const MASK: &str = "[redacted";
 
+/// How long the mask is that `text` begins with, if it does.
+fn mask_length(text: &str) -> Option<usize> {
+    const LONGEST: usize = "[redacted: 64 or more characters]".len();
+    let end = text.bytes().take(LONGEST).position(|byte| byte == b']')?;
+    text.starts_with(MASK).then_some(end + 1)
+}
+
 /// The value of header `name`, showing an authorization's scheme and
 /// cookies' names.
 pub(super) fn header(name: &str, value: &str) -> String {
@@ -82,7 +89,19 @@ fn set_cookie(value: &str) -> String {
 /// `text` with the secrets it holds masked, whatever it is: a URL, JSON, a
 /// form, a multipart body, HTML, headers or a message with any of them in
 /// it. JSON may be cut or invalid.
+///
+/// The text is a page's, which may shape it to keep rho busy, so the work
+/// grows no faster than its length.
 pub(super) fn text(text: &str) -> String {
+    text_within(text, /*depth*/ 0)
+}
+
+/// How many times a value is decoded to look for a secret in it: a URL in a
+/// URL in a URL takes two. One encoded more often is masked unread.
+const DECODES: usize = 4;
+
+/// [`text`], for a text that was decoded `depth` times.
+fn text_within(text: &str, depth: usize) -> String {
     let text = PEM.replace_all(text, |found: &Captures| {
         format!("{}{}", &found["head"], masked(&found["key"]))
     });
@@ -101,7 +120,7 @@ pub(super) fn text(text: &str) -> String {
     let text = TAG.replace_all(&text, |found: &Captures| tag(&found[0]));
     let text = ELEMENT.replace_all(&text, named_value);
     let text = PAIR.replace_all(&text, named_value);
-    let text = named_values(&text);
+    let text = named_values(&text, depth);
     let text = USERINFO.replace_all(&text, |found: &Captures| {
         format!("{}{}@", &found["scheme"], masked(&found["user"]))
     });
@@ -216,9 +235,13 @@ static NAMED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Masks the values of the names in `text` that say they hold a secret.
-fn named_values(text: &str) -> String {
+fn named_values(text: &str, depth: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
+    // `a=a=a=…` is a value in a value for each name, all with one end. Both
+    // are kept so that each text is searched and decoded once.
+    let mut run_end = 0;
+    let mut decoded_to = 0;
     while let Some(found) = NAMED.captures_at(text, at) {
         let whole = found.get(0).expect("the match");
         let from = whole.end();
@@ -230,15 +253,20 @@ fn named_values(text: &str) -> String {
             (None, Some(name), Some(sign)) => (name, sign.as_str()),
             _ => continue,
         };
-        let value = value_at(text, from, sign, quoted.is_some());
-        let shown = &text[value.clone()];
-        let opening = &text[from..value.start];
         let name_text = percent_decoded(name.as_str());
         let lower = name_text.to_ascii_lowercase();
-        if matches!(
+        let is_header = matches!(
             lower.as_str(),
             "authorization" | "proxy-authorization" | "cookie" | "set-cookie"
-        ) {
+        );
+        let secret = is_secret(&name_text);
+        if !is_header && !secret && sign != "=" {
+            continue;
+        }
+        let value = value_at(text, from, sign, quoted.is_some(), &mut run_end);
+        let shown = &text[value.clone()];
+        let opening = &text[from..value.start];
+        if is_header {
             let end = value_end_of_header(text, &value, quoted.is_some());
             out.push_str(opening);
             out.push_str(&header(&lower, &text[value.start..end]));
@@ -251,8 +279,13 @@ fn named_values(text: &str) -> String {
         let in_query = sign == "="
             && (matches!(before, None | Some('?' | '&' | '#'))
                 || text[value.end..].starts_with('&'));
-        let secret = is_secret(&name_text) || (in_query && is_query_secret(&name_text));
-        if (secret && !is_plain(&name_text, shown)) || (sign == "=" && holds_secret(shown)) {
+        let secret = secret || (in_query && is_query_secret(&name_text));
+        let hidden = (secret && !is_plain(&name_text, shown))
+            || (sign == "=" && value.start >= decoded_to && {
+                decoded_to = value.end;
+                holds_secret(shown, depth)
+            });
+        if hidden {
             out.push_str(opening);
             out.push_str(&masked(shown));
             at = value.end;
@@ -263,13 +296,13 @@ fn named_values(text: &str) -> String {
 }
 
 /// Whether `value`, as a URL encodes it, holds a secret once decoded, as a
-/// URL inside a URL may.
-fn holds_secret(value: &str) -> bool {
+/// URL inside a URL may. `value` was itself decoded `depth` times.
+fn holds_secret(value: &str, depth: usize) -> bool {
     if !value.contains('%') {
         return false;
     }
     let decoded = percent_decoded(value);
-    decoded != value && text(&decoded) != decoded
+    decoded != value && (depth == DECODES || text_within(&decoded, depth + 1) != decoded)
 }
 
 fn percent_decoded(text: &str) -> Cow<'_, str> {
@@ -285,11 +318,18 @@ fn is_plain(name: &str, value: &str) -> bool {
 }
 
 /// Where the value that begins at `from` stands, without its quotes.
-fn value_at(text: &str, from: usize, sign: &str, quoted_name: bool) -> std::ops::Range<usize> {
+/// `run_end` is where the last value after a `=` without quotes ended, so
+/// that one inside it need not be searched again.
+fn value_at(
+    text: &str,
+    from: usize,
+    sign: &str,
+    quoted_name: bool,
+    run_end: &mut usize,
+) -> std::ops::Range<usize> {
     let rest = &text[from..];
-    if rest.starts_with(MASK) {
-        let end = rest.find(']').map_or(rest.len(), |end| end + 1);
-        return from..from + end;
+    if let Some(length) = mask_length(rest) {
+        return from..from + length;
     }
     let slashes = rest.len() - rest.trim_start_matches('\\').len();
     match rest[slashes..].chars().next() {
@@ -298,11 +338,15 @@ fn value_at(text: &str, from: usize, sign: &str, quoted_name: bool) -> std::ops:
             start..closing_quote(text, start, quote, slashes)
         }
         Some('{' | '[') if quoted_name => from..closing_bracket(text, from),
+        _ if sign == "=" => {
+            if from >= *run_end {
+                let ends = |c: char| c.is_whitespace() || "&\"'<>#\\".contains(c);
+                *run_end = from + rest.find(ends).unwrap_or(rest.len());
+            }
+            from..*run_end
+        }
         _ => {
-            let ends = |c: char| match sign {
-                "=" => c.is_whitespace() || "&\"'<>#\\".contains(c),
-                _ => c.is_whitespace() || "&\"'<>,;)}]\\".contains(c),
-            };
+            let ends = |c: char| c.is_whitespace() || "&\"'<>,;)}]\\".contains(c);
             from..from + rest.find(ends).unwrap_or(rest.len())
         }
     }

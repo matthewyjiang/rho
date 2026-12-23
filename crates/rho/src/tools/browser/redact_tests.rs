@@ -122,6 +122,21 @@ fn what_is_no_secret_stays() {
     check(&kept.map(|text| (text, text)));
 }
 
+// Covers: a page keeping rho busy without end, with a short text whose names
+// and encodings nest, or a long one that nests names or brackets.
+// Owner: browser capture redaction
+#[test]
+fn nested_names_and_encodings_take_no_more_work_than_their_length() {
+    let encoded = format!("{}%2525252541", "a=".repeat(50));
+    check(&[(&encoded, "a=‹L›")]);
+    let names = format!("{}%41", "a=".repeat(100_000));
+    let brackets = r#"{"a":"#.repeat(100_000);
+    let masks = "a=[redacted ".repeat(100_000);
+    for long in [names, brackets, masks] {
+        assert!(text(&long) == long);
+    }
+}
+
 // Covers: a header's credential shown, or its scheme and cookie names, which
 // tell what was sent, lost.
 // Owner: browser capture redaction

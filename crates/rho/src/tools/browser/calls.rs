@@ -166,10 +166,14 @@ impl BrowserTool {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
             }
             TabsRequest::ReadConsole { filter, tab_id } => {
-                captured::console(tabs.get(tab_id.as_deref())?, &filter, limit).await
+                let capture = tabs.capture_of(tab_id.as_deref()).await?;
+                let open = tabs.get(tab_id.as_deref())?;
+                captured::console(open, &capture, &filter, limit).await
             }
             TabsRequest::ReadNetwork { query, tab_id } => {
-                captured::network(tabs.get(tab_id.as_deref())?, &query, limit).await
+                let capture = tabs.capture_of(tab_id.as_deref()).await?;
+                let open = tabs.get(tab_id.as_deref())?;
+                captured::network(open, &capture, &query, limit).await
             }
             TabsRequest::Act { act, tab_id } => {
                 let open = tabs.get(tab_id.as_deref())?;

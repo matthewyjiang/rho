@@ -1,0 +1,65 @@
+use super::*;
+use pretty_assertions::assert_eq;
+use rho_browser::cdp::runtime::ExceptionThrown;
+use serde_json::json;
+
+// Covers: an entry too long for a read hiding every one after it, as each
+// read stops before it and names the same place to read on.
+// Owner: browser capture tools
+#[test]
+fn reading_on_gets_past_entries_of_any_length() {
+    let documents = [Document {
+        number: 0,
+        url: "about:blank".to_owned(),
+    }];
+    let listed = Listed {
+        what: "requests",
+        documents: &documents,
+        dropped: 0,
+        kept: 0,
+        lost: Lost::default(),
+        next: 5,
+    };
+    let limit = NOTES_BYTES + 200;
+    let mut after = 0;
+    let mut seen = Vec::new();
+    while after < listed.next {
+        let items = (after + 1..=5).map(|cursor| Item {
+            cursor,
+            document: 0,
+            line: format!("<{cursor}> {}", "long ".repeat(cursor as usize % 2 * 100)),
+            wanted: cursor != 2,
+        });
+        let read = list(items, &listed, limit);
+        assert!(read.len() <= limit, "{read}");
+        seen.extend((1..=5).filter(|cursor| read.contains(&format!("<{cursor}>"))));
+        let (_, next) = read.rsplit_once("after: ").unwrap();
+        after = next.trim_end_matches(".]").parse().unwrap();
+    }
+    assert_eq!(seen, [1, 3, 4, 5]);
+}
+
+// Covers: a private key in an exception shown by its stack, whose lines say
+// nothing of it one by one.
+// Owner: browser capture tools
+#[test]
+fn a_stack_hides_a_secret_of_many_lines() {
+    let thrown: ExceptionThrown = serde_json::from_value(json!({
+        "timestamp": 0.0,
+        "exceptionDetails": {
+            "exceptionId": 1, "text": "Uncaught", "lineNumber": 0, "columnNumber": 0,
+            "exception": {
+                "type": "object",
+                "description": "Error: bad key\n-----BEGIN PRIVATE KEY-----\nMIIEfirst\nMIIEsecond\n-----END PRIVATE KEY-----\n    at start (https://h/a.js:1:2)",
+            },
+        },
+    }))
+    .unwrap();
+    let stacks = Stacks {
+        thrown: vec![thrown],
+        ..Stacks::default()
+    };
+    let text = stacks_text(&stacks, 10_000);
+    assert!(!text.contains("MIIE"), "{text}");
+    assert!(text.contains("at start (https://h/a.js:1:2)"), "{text}");
+}

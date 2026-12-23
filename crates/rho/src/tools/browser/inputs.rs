@@ -2,7 +2,7 @@
 //! so a bad call costs nothing.
 
 use super::actions::{Act, Pointer, Target};
-use super::captured::{ConsoleFilter, NetworkQuery};
+use super::captured::{ConsoleFilter, NetworkFilter, NetworkQuery};
 use super::keys;
 use super::opt_in;
 use super::schema::{Action, DEFAULT_NOTCHES, KEY_REPEAT, SCROLL_NOTCHES, WAIT_SECONDS};
@@ -520,12 +520,12 @@ impl Request {
                 TabsRequest::ReadNetwork {
                     query: match input.request_id {
                         Some(id) => NetworkQuery::One(RequestId(id)),
-                        None => NetworkQuery::List {
+                        None => NetworkQuery::List(NetworkFilter {
                             failed: input.failed.unwrap_or(false),
                             kind: input.kind,
                             text: input.text,
                             after: input.after.unwrap_or(0),
-                        },
+                        }),
                     },
                     tab_id: input.tab_id,
                 }

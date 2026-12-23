@@ -106,7 +106,8 @@ them when the page navigates or newer ones fill its buffer; the reply then
 says so. Binary bodies are described, not shown.
 
 Not recorded: exceptions in a window that another page writes into with
-`document.write`, and what service workers and shared workers do.
+`document.write`, unhandled rejections in workers, and what service workers and
+shared workers do.
 
 rho keeps the latest 256 KiB of a tab's console and 512 KiB of its requests,
 with at most 16 KiB for one message, URL or header. Every read says how many

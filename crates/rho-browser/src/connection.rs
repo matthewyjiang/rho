@@ -12,6 +12,7 @@ use tokio::sync::{oneshot, OnceCell};
 pub use events::{EventStream, StreamEnd, EVENT_BUFFER};
 
 mod events;
+pub(crate) mod json;
 mod shared;
 mod wire;
 

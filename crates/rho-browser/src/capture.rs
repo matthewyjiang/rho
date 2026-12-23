@@ -11,27 +11,29 @@
 //! exceptions, without stacks. [`TabCapture::stacks`] turns it on for one
 //! read.
 
-use crate::cdp::log::{EnableConsole, EntryAdded, MessageAdded};
+use crate::cdp::log::EnableConsole;
 use crate::cdp::network::{self, GetRequestPostData, GetResponseBody, PostData, ResponseBody};
 use crate::cdp::page::{
-    self, AddScriptToEvaluateOnNewDocument, DialogKind, FrameNavigated, HandleJavaScriptDialog,
+    self, AddScriptToEvaluateOnNewDocument, DialogKind, HandleJavaScriptDialog,
     JavascriptDialogOpening,
 };
 use crate::cdp::runtime::{self, ExceptionThrown, RunIfWaitingForDebugger};
 use crate::cdp::target::{AttachedToTarget, SetAutoAttach};
 use crate::cdp::{SessionId, TargetId};
 use crate::{CdpError, Connection, Event, PageSession, StreamEnd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 
-pub use store::{
-    Console, Document, Entry, Failure, Frame, Level, Network, Origin, Place, Request, RequestId,
-    Source, CONSOLE_BYTES, NETWORK_BYTES, TEXT_BYTES,
-};
-use store::{Report, Store};
+pub use console::{Console, Entry, Level, Place, Source, CONSOLE_BYTES};
+pub use requests::{Failure, Frame, Network, Request, RequestId, NETWORK_BYTES, SOCKET_BYTES};
+use store::Store;
+pub use store::{whole_words, Document, Lost, Origin, TEXT_BYTES};
 
+mod console;
+mod requests;
 mod store;
 
 /// How many bytes of response bodies the browser keeps for a tab's
@@ -54,6 +56,8 @@ pub type Redact = fn(&str) -> String;
 #[derive(Clone)]
 pub struct Capture {
     tabs: Arc<watch::Sender<HashMap<TargetId, TabCapture>>>,
+    /// The tabs whose dialogs a [`Tab`](crate::tab::Tab) answers.
+    answered: Arc<Mutex<HashSet<TargetId>>>,
 }
 
 impl std::fmt::Debug for Capture {
@@ -76,6 +80,7 @@ impl Capture {
     async fn start(connection: &Connection, redact: Redact) -> Result<Self, CdpError> {
         let capture = Self {
             tabs: Arc::new(watch::Sender::new(HashMap::new())),
+            answered: Arc::default(),
         };
         let paused = connection.paused_targets();
         tokio::spawn(capture.clone().run(connection.clone(), paused, redact));
@@ -96,9 +101,29 @@ impl Capture {
         tabs[target].clone()
     }
 
-    /// The capture of tab `target`, if it has one.
-    pub fn tab(&self, target: &TargetId) -> Option<TabCapture> {
-        self.tabs.borrow().get(target).cloned()
+    /// Leaves the dialogs of `target` to its [`Tab`](crate::tab::Tab) from
+    /// now on. An answer names no dialog, so a second one could close the
+    /// next dialog instead.
+    pub(crate) fn leave_dialogs(&self, target: &TargetId) {
+        self.answered().insert(target.clone());
+    }
+
+    fn answered(&self) -> MutexGuard<'_, HashSet<TargetId>> {
+        self.answered.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Answers the dialog open in `session`'s tab, which has no
+    /// [`Tab`](crate::tab::Tab) yet, as a popup's may: with `Page` on, a
+    /// dialog holds up the page, and its opener, until it is answered.
+    fn answer_dialog(&self, session: &PageSession, accept: bool) {
+        if self.answered().contains(session.target_id()) {
+            return;
+        }
+        let session = session.clone();
+        tokio::spawn(async move {
+            // Without a dialog, the browser refuses this and nothing happens.
+            let _ = session.call(&HandleJavaScriptDialog { accept }).await;
+        });
     }
 
     /// Takes on each target the browser pauses, and lets it go.
@@ -113,13 +138,18 @@ impl Capture {
         while let Some(event) = paused.recv().await {
             let Some(Ok(attached)) = event.parse::<AttachedToTarget>() else {
                 tracing::warn!("could not read which target the browser paused");
+                // Let go uncaptured, rather than left to hold up its opener.
+                if let Some(session) = event.params["sessionId"].as_str() {
+                    let session = connection.session(&"".into(), &session.into());
+                    tokio::spawn(async move { session.call(&RunIfWaitingForDebugger {}).await });
+                }
                 continue;
             };
             sessions.retain(|_, tab| !tab.is_closed());
             let session = connection.session(&attached.target_info.target_id, &attached.session_id);
             let parent = event.session().and_then(|parent| sessions.get(parent));
             let (tab, origin) = match parent {
-                Some(tab) => (tab.clone(), Origin::of(&attached.target_info)),
+                Some(tab) => (tab.clone(), Origin::of(&attached.target_info, redact)),
                 None => (TabCapture::new(redact), Origin::Page),
             };
             sessions.insert(attached.session_id, tab.clone());
@@ -163,40 +193,17 @@ impl Capture {
             match events.recv().await {
                 Ok(event) => {
                     if let Some(Ok(dialog)) = event.parse::<JavascriptDialogOpening>() {
-                        // With `Page` on, a dialog waits for an answer, and a
-                        // popup may have no `Tab` yet to give one. Both
-                        // answer alike, so either may come first.
-                        let session = session.clone();
-                        let accept = dialog.kind == DialogKind::Beforeunload;
-                        tokio::spawn(async move {
-                            let _ = session.call(&HandleJavaScriptDialog { accept }).await;
-                        });
+                        self.answer_dialog(&session, dialog.kind == DialogKind::Beforeunload);
                         continue;
                     }
-                    let mut held = tab.lock();
-                    if let Some(Ok(message)) = event.parse::<MessageAdded>() {
-                        match message.message.text.strip_prefix(&marker) {
-                            Some(report) => {
-                                if let Some(report) = Report::parse(report, &mut last_report) {
-                                    held.store.exception(report, &origin);
-                                }
-                            }
-                            None => held.store.message(message.message, &origin),
-                        }
-                    } else if let Some(Ok(entry)) = event.parse::<EntryAdded>() {
-                        held.store.browser_entry(entry.entry, &origin);
-                    } else if let Some(Ok(navigated)) = event.parse::<FrameNavigated>() {
-                        if origin == Origin::Page && navigated.frame.parent_id.is_none() {
-                            held.store
-                                .navigated(navigated.frame.url, navigated.frame.loader_id);
-                        }
-                    } else {
-                        held.store.network_event(&event, &session, &origin);
-                    }
+                    let store = &mut tab.lock().store;
+                    store.event(&event, &session, &origin, &marker, &mut last_report);
                 }
                 Err(StreamEnd::Lagged) => {
                     events = session.events();
                     tab.lock().store.lagged();
+                    // A dialog may be among what was lost.
+                    self.answer_dialog(&session, /*accept*/ false);
                 }
                 Err(StreamEnd::Closed) => break,
             }
@@ -205,8 +212,9 @@ impl Capture {
         held.sessions
             .retain(|open| open.session_id() != session.session_id());
         if origin == Origin::Page {
-            held.closed = true;
             drop(held);
+            tab.closed.store(true, Ordering::Release);
+            self.answered().remove(&target);
             self.tabs.send_modify(|tabs| {
                 tabs.remove(&target);
             });
@@ -226,6 +234,9 @@ fn marker() -> String {
 #[derive(Clone, Debug)]
 pub struct TabCapture {
     held: Arc<Mutex<Held>>,
+    /// Apart from `held`, so that taking on a new target never waits for a
+    /// tab that is storing much.
+    closed: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -233,7 +244,6 @@ struct Held {
     store: Store,
     /// The live sessions of the tab, its frames and its workers.
     sessions: Vec<PageSession>,
-    closed: bool,
 }
 
 impl TabCapture {
@@ -242,8 +252,8 @@ impl TabCapture {
             held: Arc::new(Mutex::new(Held {
                 store: Store::new(redact),
                 sessions: Vec::new(),
-                closed: false,
             })),
+            closed: Arc::default(),
         }
     }
 
@@ -252,7 +262,7 @@ impl TabCapture {
     }
 
     fn is_closed(&self) -> bool {
-        self.lock().closed
+        self.closed.load(Ordering::Acquire)
     }
 
     /// What the tab logged after `after`, a number an earlier read gave.
@@ -289,41 +299,85 @@ impl TabCapture {
     }
 
     /// The exceptions and unhandled rejections of the documents the tab
-    /// shows now, with their stacks, and how many messages and exceptions
-    /// the browser replayed for the fullest of them: at [`REPLAY_LIMIT`],
-    /// older ones are gone.
+    /// shows now, with their stacks.
     ///
     /// The page can notice this read, since it turns `Runtime` on; it is off
     /// again once this returns, fails or is dropped.
-    pub async fn stacks(&self) -> Result<(Vec<ExceptionThrown>, usize), CdpError> {
+    pub async fn stacks(&self) -> Result<Stacks, CdpError> {
         let sessions = self.lock().sessions.clone();
-        let mut thrown = Vec::new();
-        let mut fullest = 0;
+        let mut stacks = Stacks::default();
         for session in sessions {
-            let mut events = session.events();
-            let on = RuntimeOn(Some(session.clone()));
-            let enabled = session.call(&runtime::Enable {}).await;
-            let disabled = on.off().await;
-            match enabled.and(disabled) {
-                Ok(()) => {}
+            match stacks.read(&session).await {
                 // A frame or worker that went away meanwhile.
-                Err(CdpError::Detached { .. }) => continue,
+                Ok(()) | Err(CdpError::Detached { .. }) => {}
                 Err(error) => return Err(error),
             }
-            let mut replayed = 0;
-            // All it replays came before the answer to `disable`.
-            while let Some(event) = events.queued() {
-                if let Some(Ok(exception)) = event.parse::<ExceptionThrown>() {
-                    replayed += 1;
-                    thrown.push(exception);
-                } else if event.method == "Runtime.consoleAPICalled" {
-                    replayed += 1;
-                }
-            }
-            fullest = fullest.max(replayed);
         }
-        thrown.sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
-        Ok((thrown, fullest))
+        stacks
+            .thrown
+            .sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
+        Ok(stacks)
+    }
+}
+
+/// What [`TabCapture::stacks`] read.
+#[derive(Debug, Default)]
+pub struct Stacks {
+    pub thrown: Vec<ExceptionThrown>,
+    /// Whether a document reached [`REPLAY_LIMIT`], so that its older
+    /// stacks are gone.
+    pub full: bool,
+    /// Whether events came faster than they were read, and an unknown number
+    /// of stacks was lost.
+    pub lagged: bool,
+}
+
+impl Stacks {
+    async fn read(&mut self, session: &PageSession) -> Result<(), CdpError> {
+        let mut events = session.events();
+        let mut replayed = 0;
+        let on = RuntimeOn(Some(session.clone()));
+        let replay = async {
+            let enabled = session.call(&runtime::Enable {}).await;
+            enabled.and(on.off().await)
+        };
+        tokio::pin!(replay);
+        // Read while it replays, so that a page that logs meanwhile does not
+        // cut the stream off. All it replays comes before the last answer.
+        let done = loop {
+            tokio::select! {
+                event = events.recv() => match event {
+                    Ok(event) => self.take(&event, &mut replayed),
+                    Err(StreamEnd::Lagged) => {
+                        self.lagged = true;
+                        events = session.events();
+                    }
+                    Err(StreamEnd::Closed) => break replay.await,
+                },
+                done = &mut replay => break done,
+            }
+        };
+        loop {
+            match events.queued() {
+                Ok(Some(event)) => self.take(&event, &mut replayed),
+                Err(StreamEnd::Lagged) => {
+                    self.lagged = true;
+                    break;
+                }
+                Ok(None) | Err(StreamEnd::Closed) => break,
+            }
+        }
+        self.full |= replayed >= REPLAY_LIMIT;
+        done
+    }
+
+    fn take(&mut self, event: &Event, replayed: &mut usize) {
+        if let Some(Ok(exception)) = event.parse::<ExceptionThrown>() {
+            *replayed += 1;
+            self.thrown.push(exception);
+        } else if event.method == "Runtime.consoleAPICalled" {
+            *replayed += 1;
+        }
     }
 }
 

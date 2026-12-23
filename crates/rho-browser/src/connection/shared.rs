@@ -222,6 +222,8 @@ impl Shared {
             }
             Incoming::Event(event) => {
                 track_session(&mut state, &event);
+                // Read from the raw event, so that one with a field this crate
+                // does not expect still reaches who lets the target go.
                 if event.method == AttachedToTarget::METHOD
                     && event.params["waitingForDebugger"] == true
                 {

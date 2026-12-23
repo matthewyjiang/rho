@@ -116,24 +116,6 @@ pub(super) fn fit(text: String, limit: usize, narrower: &str) -> String {
     cut
 }
 
-/// Where to cut `text` so that at most `limit` bytes stay and no word is cut
-/// in two: part of a secret would no longer be known as one.
-pub(super) fn whole_words(text: &str, limit: usize) -> usize {
-    if text.len() <= limit {
-        return text.len();
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let in_word = |c: char| c.is_alphanumeric() || "._~+/=-".contains(c);
-    if text[end..].starts_with(in_word) {
-        text[..end].trim_end_matches(in_word).len()
-    } else {
-        end
-    }
-}
-
 /// One open tab, as tab lists show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TabLine {

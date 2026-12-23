@@ -16,20 +16,21 @@
   const line = getter(ErrorEvent.prototype, 'lineno');
   const column = getter(ErrorEvent.prototype, 'colno');
   const reasonOf = getter(PromiseRejectionEvent.prototype, 'reason');
+  const when = getter(Event.prototype, 'timeStamp');
   const isError = Error.isError ?? (() => false);
   const text = String;
   const quote = JSON.stringify;
   const debug = console.debug.bind(console);
   // A window can outlive its first, blank document, listeners and all, and
   // then two runs of this report each event, one right after the other. rho
-  // drops the second, which it knows by its run.
+  // drops the second, which it knows by its run and the event's time.
   const run = Math.random();
 
   // JSON put together from primitives, since `JSON.stringify` of an object
   // looks up `toJSON`, which the page can define.
-  const report = (kind, message, at) =>
+  const report = (kind, event, message, at) =>
     debug(
-      'MARKER{"run":' + run + ',"kind":"' + kind +
+      'MARKER{"run":' + run + ',"time":' + when(event) + ',"kind":"' + kind +
         '","document":' + quote(location.href) +
         (message === undefined ? '' : ',"message":' + quote(message)) +
         (at === undefined ? '' : ',"at":' + at) + '}',
@@ -52,14 +53,14 @@
   const onError = (event) => {
     if (!event.isTrusted) return;
     try {
-      report('exception', message(event),
+      report('exception', event, message(event),
         '{"url":' + quote(file(event)) + ',"line":' + line(event) + ',"column":' + column(event) + '}');
     } catch {
       // A resource that failed to load, which the Log domain reports.
     }
   };
   const onRejection = (event) => {
-    if (event.isTrusted) report('rejection', describe(reasonOf(event)));
+    if (event.isTrusted) report('rejection', event, describe(reasonOf(event)));
   };
   const add = EventTarget.prototype.addEventListener.bind(window);
   const listen = () => {

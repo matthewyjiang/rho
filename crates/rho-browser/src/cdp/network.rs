@@ -1,6 +1,6 @@
 //! The `Network` domain: what a target requests, and what comes back.
 
-use super::{Command, Empty, EventKind, FrameId};
+use super::{Command, Empty, EventKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -108,8 +108,6 @@ pub struct RequestWillBeSent {
     pub redirect_has_extra_info: bool,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
-    #[serde(default)]
-    pub frame_id: Option<FrameId>,
 }
 
 impl EventKind for RequestWillBeSent {

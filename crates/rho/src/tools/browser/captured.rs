@@ -6,10 +6,10 @@ use super::redact;
 use super::tabs::{answer, execution, OpenTab};
 use super::text::{self, one_line};
 use rho_browser::capture::{
-    Console, Document, Entry, Frame, Level, Network, Origin, Place, Request, RequestId, Source,
-    TabCapture, CONSOLE_BYTES, NETWORK_BYTES, REPLAY_LIMIT, TEXT_BYTES,
+    whole_words, Console, Document, Entry, Frame, Level, Lost, Network, Origin, Place, Request,
+    RequestId, Source, Stacks, TabCapture, CONSOLE_BYTES, NETWORK_BYTES, REPLAY_LIMIT,
+    SOCKET_BYTES, TEXT_BYTES,
 };
-use rho_browser::cdp::runtime::ExceptionThrown;
 use rho_sdk::tool::ToolError;
 
 /// Which console entries to read.
@@ -25,17 +25,26 @@ pub(super) struct ConsoleFilter {
 /// Which requests to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum NetworkQuery {
-    List {
-        failed: bool,
-        kind: Option<String>,
-        text: Option<String>,
-        after: u64,
-    },
+    List(NetworkFilter),
     One(RequestId),
+}
+
+/// Which requests to list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NetworkFilter {
+    pub(super) failed: bool,
+    pub(super) kind: Option<String>,
+    pub(super) text: Option<String>,
+    pub(super) after: u64,
 }
 
 /// How much of a reply is left for its last notes, such as where to read on.
 const NOTES_BYTES: usize = 1024;
+
+/// How many times what is shown of a long text is redacted before the cut:
+/// enough that the cut never falls where redaction saw only part of a text,
+/// and little enough that a huge one costs no more than a long one.
+const REDACTED: usize = 4;
 
 /// How long one message or URL may be in a list. The request or a narrower
 /// filter does not show more of a message, so it is as long as capture
@@ -45,10 +54,10 @@ const LISTED_URL: usize = 300;
 /// What the tab logged, oldest first, as `filter` asks.
 pub(super) async fn console(
     open: &mut OpenTab,
+    capture: &TabCapture,
     filter: &ConsoleFilter,
     limit: usize,
 ) -> Result<Reply, ToolError> {
-    let capture = captured(open)?;
     let stacks = if filter.stacks {
         let read = answer(capture.stacks()).await;
         Some(read.map_err(|error| execution(format!("could not read the stacks: {error}")))?)
@@ -62,10 +71,10 @@ pub(super) async fn console(
         filter,
         limit / if stacks.is_some() { 2 } else { 1 },
     );
-    if let Some((thrown, replayed)) = &stacks {
+    if let Some(stacks) = &stacks {
         let left = limit.saturating_sub(body.len() + NOTES_BYTES);
         body.push_str("\n\n");
-        body.push_str(&stacks_text(thrown, *replayed, left));
+        body.push_str(&stacks_text(stacks, left));
     }
     Ok(Reply::text(text::framed(&url, &body)))
 }
@@ -73,13 +82,13 @@ pub(super) async fn console(
 /// The tab's requests, or one of them, as `query` asks.
 pub(super) async fn network(
     open: &mut OpenTab,
+    capture: &TabCapture,
     query: &NetworkQuery,
     limit: usize,
 ) -> Result<Reply, ToolError> {
-    let capture = captured(open)?;
     let url = open.url().await;
     let body = match query {
-        NetworkQuery::List { after, .. } => network_text(&capture.network(*after), query, limit),
+        NetworkQuery::List(filter) => network_text(&capture.network(filter.after), filter, limit),
         NetworkQuery::One(id) => {
             let request = capture.request(*id).ok_or_else(|| {
                 execution(format!(
@@ -87,145 +96,168 @@ pub(super) async fn network(
                     id.0
                 ))
             })?;
-            one_request(&capture, &request, limit).await
+            one_request(capture, &request, limit).await
         }
     };
     Ok(Reply::text(text::framed(&url, &body)))
 }
 
-fn captured(open: &OpenTab) -> Result<TabCapture, ToolError> {
-    open.capture.clone().ok_or_else(|| {
-        execution("This tab's console and network were not captured: the browser did not start capture. Open a new tab to try again.")
-    })
+/// One entry or request of a list.
+struct Item {
+    /// Its place in the order of the read, which `after` takes.
+    cursor: u64,
+    document: u64,
+    line: String,
+    wanted: bool,
 }
 
-/// Lines within a number of bytes, which stop at the first that does not
-/// fit.
-struct Lines {
-    text: String,
-    limit: usize,
-    /// The document the last line belongs to.
-    document: Option<u64>,
-}
-
-impl Lines {
-    fn new(limit: usize) -> Self {
-        Self {
-            text: String::new(),
-            limit: limit.saturating_sub(NOTES_BYTES),
-            document: None,
-        }
-    }
-
-    /// Adds `line`, of `document`, under a heading when the last line was of
-    /// another, or returns `false` when it does not fit.
-    fn push(&mut self, document: u64, documents: &[Document], line: &str) -> bool {
-        let heading = if self.document == Some(document) {
-            String::new()
-        } else {
-            let url = documents
-                .iter()
-                .find(|known| known.number == document)
-                .map_or_else(String::new, |known| shown(&known.url, LISTED_URL));
-            let last = documents.last().is_some_and(|last| last.number == document);
-            let current = if last { ", the current one" } else { "" };
-            format!("Document {document}{current}: {url}\n")
-        };
-        if self.text.len() + heading.len() + line.len() + 1 > self.limit {
-            return false;
-        }
-        self.document = Some(document);
-        self.text.push_str(&heading);
-        self.text.push_str(line);
-        self.text.push('\n');
-        true
-    }
-}
-
-fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> String {
-    let mut lines = Lines::new(limit);
-    let mut hidden = 0;
-    let mut next = console.next;
-    let mut unshown = 0;
-    let mut cut = false;
-    for entry in &console.entries {
-        let line = entry_line(entry);
-        if entry.level < filter.level || !matches(&line, filter.text.as_deref()) {
-            hidden += 1;
-        } else if cut || !lines.push(entry.document, &console.documents, &line) {
-            if !cut {
-                next = entry.number - 1;
-            }
-            cut = true;
-            unshown += 1;
-        }
-    }
-    if lines.text.is_empty() && !cut {
-        lines.text.push_str("No console entries match.\n");
-    }
-    notes(
-        &mut lines.text,
-        &Missing {
-            what: "entries",
-            dropped: console.dropped,
-            kept: CONSOLE_BYTES,
-            lagged: console.lagged,
-            hidden,
-            unshown,
-            limit,
-            next,
-        },
-    );
-    lines.text
-}
-
-/// What a read leaves out.
-struct Missing {
+/// What a list is of, and what of it never came to be listed.
+struct Listed<'a> {
     what: &'static str,
+    documents: &'a [Document],
     dropped: u64,
     /// The bytes a tab keeps.
     kept: usize,
-    lagged: u64,
-    /// How many the filters hide.
-    hidden: usize,
-    /// How many did not fit in the reply.
-    unshown: usize,
-    limit: usize,
+    lost: Lost,
+    /// Where the next read goes on when this one shows everything.
     next: u64,
 }
 
-fn notes(text: &mut String, missing: &Missing) {
-    let what = missing.what;
-    if missing.dropped > 0 {
+/// The wanted `items` that fit in `limit` bytes, under the documents they
+/// belong to, and notes on everything left out.
+fn list(items: impl Iterator<Item = Item>, listed: &Listed, limit: usize) -> String {
+    let what = listed.what;
+    let room = limit.saturating_sub(NOTES_BYTES);
+    let mut text = String::new();
+    let mut document = None;
+    let mut last_shown = None;
+    let (mut hidden, mut unshown) = (0, 0);
+    for item in items {
+        if !item.wanted {
+            hidden += 1;
+            continue;
+        }
+        if unshown > 0 {
+            unshown += 1;
+            continue;
+        }
+        let heading = if document == Some(item.document) {
+            String::new()
+        } else {
+            heading(item.document, listed.documents)
+        };
+        let left = room.saturating_sub(text.len() + heading.len() + 1);
+        let mut line = item.line;
+        if line.len() > left {
+            if last_shown.is_some() {
+                unshown = 1;
+                continue;
+            }
+            // Cut rather than left out, or no read would ever get past it.
+            let whole = line.len();
+            line.truncate(whole_words(&line, left));
+            line.push_str(&format!(
+                " [cut: this read has no room for its {whole} bytes]"
+            ));
+        }
+        document = Some(item.document);
+        last_shown = Some(item.cursor);
+        text.push_str(&heading);
+        text.push_str(&line);
+        text.push('\n');
+    }
+    if last_shown.is_none() {
+        text.push_str(&format!("No {what} match.\n"));
+    }
+    if listed.dropped > 0 {
         text.push_str(&format!(
             "[{} older {what} were dropped since the tab opened: rho keeps the latest {} bytes of them for a tab.]\n",
-            missing.dropped, missing.kept
+            listed.dropped, listed.kept
         ));
     }
-    if missing.lagged > 0 {
+    if listed.lost.lagged > 0 {
         text.push_str(&format!(
             "[Events were lost {} times: they came faster than rho read them, more than {} waiting. An unknown number of {what} is missing.]\n",
-            missing.lagged,
+            listed.lost.lagged,
             rho_browser::EVENT_BUFFER
         ));
     }
-    if missing.hidden > 0 {
+    if listed.lost.unreadable > 0 {
         text.push_str(&format!(
-            "[{} more {what} do not match the filters.]\n",
-            missing.hidden
+            "[{} of the browser's events were not in a form rho reads, so {what} may be missing.]\n",
+            listed.lost.unreadable
         ));
     }
-    if missing.unshown > 0 {
+    if hidden > 0 {
         text.push_str(&format!(
-            "[Cut at {} bytes, the most one read returns: {} more {what} match. Read on with after: {}.]",
-            missing.limit, missing.unshown, missing.next
+            "[{hidden} more {what} do not match the filters.]\n"
         ));
-    } else {
-        text.push_str(&format!(
+    }
+    match last_shown {
+        Some(shown) if unshown > 0 => text.push_str(&format!(
+            "[Cut at {limit} bytes, the most this read returns: {unshown} more {what} match. Read on with after: {shown}.]"
+        )),
+        _ => text.push_str(&format!(
             "[For only what is new, use after: {}.]",
-            missing.next
-        ));
+            listed.next
+        )),
     }
+    text
+}
+
+fn heading(number: u64, documents: &[Document]) -> String {
+    let url = documents
+        .iter()
+        .find(|known| known.number == number)
+        .map_or_else(String::new, |known| shown(&known.url, LISTED_URL));
+    let last = documents.last().is_some_and(|last| last.number == number);
+    let current = if last { ", the current one" } else { "" };
+    format!("Document {number}{current}: {url}\n")
+}
+
+fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> String {
+    let items = console.entries.iter().map(|entry| {
+        let line = entry_line(entry);
+        Item {
+            cursor: entry.number,
+            document: entry.document,
+            wanted: entry.level >= filter.level && matches(&line, filter.text.as_deref()),
+            line,
+        }
+    });
+    let listed = Listed {
+        what: "console entries",
+        documents: &console.documents,
+        dropped: console.dropped,
+        kept: CONSOLE_BYTES,
+        lost: console.lost,
+        next: console.next,
+    };
+    list(items, &listed, limit)
+}
+
+fn network_text(network: &Network, filter: &NetworkFilter, limit: usize) -> String {
+    let items = network.requests.iter().map(|request| {
+        let line = request_line(request);
+        let kind = filter.kind.as_ref();
+        Item {
+            cursor: request.cursor(),
+            document: request.document,
+            wanted: (!filter.failed || request.is_failed())
+                && kind.is_none_or(|kind| kind.eq_ignore_ascii_case(&request.kind))
+                && matches(&line, filter.text.as_deref()),
+            line,
+        }
+    });
+    let listed = Listed {
+        what: "requests",
+        documents: &network.documents,
+        dropped: network.dropped,
+        kept: NETWORK_BYTES,
+        lost: network.lost,
+        next: network.next,
+    };
+    list(items, &listed, limit)
 }
 
 /// Whether `line`, as shown, has `wanted` in it: secrets stay hidden from a
@@ -238,7 +270,12 @@ fn matches(line: &str, wanted: Option<&str>) -> bool {
 /// characters. A line break shows as `\n`, so no text can pass for a line
 /// of its own.
 fn shown(text: &str, limit: usize) -> String {
-    let redacted = redact::text(text)
+    on_one_line(&redact::text(text), limit)
+}
+
+/// [`shown`], for a text already redacted.
+fn on_one_line(redacted: &str, limit: usize) -> String {
+    let redacted = redacted
         .replace("\r\n", "\\n")
         .replace(['\n', '\r'], "\\n")
         .replace('\t', " ");
@@ -303,24 +340,27 @@ fn clock(time: f64) -> String {
         .map_or_else(String::new, |time| time.format("%H:%M:%S%.3fZ").to_string())
 }
 
-fn stacks_text(thrown: &[ExceptionThrown], replayed: usize, limit: usize) -> String {
+fn stacks_text(stacks: &Stacks, limit: usize) -> String {
     let mut text = String::from(
         "Stacks of the exceptions and unhandled rejections in the documents the tab shows now:\n",
     );
     let mut left = 0;
-    for exception in thrown {
+    for exception in &stacks.thrown {
         let details = &exception.exception_details;
         let description = details
             .exception
             .as_ref()
             .and_then(|value| value.description.as_deref())
             .unwrap_or_default();
+        // Redacted whole: a private key, for one, takes many lines.
+        let seen = whole_words(description, REDACTED * TEXT_BYTES);
+        let description = redact::text(&description[..seen]);
         let mut lines = description.lines();
         let mut stack = format!(
             "{} {} {}",
             clock(exception.timestamp),
             shown(&details.text, LISTED_URL),
-            shown(lines.next().unwrap_or_default(), TEXT_BYTES),
+            on_one_line(lines.next().unwrap_or_default(), TEXT_BYTES),
         );
         if let (Some(url), Some(line)) = (&details.url, details.line_number) {
             let at = Place {
@@ -334,7 +374,7 @@ fn stacks_text(thrown: &[ExceptionThrown], replayed: usize, limit: usize) -> Str
         }
         stack.push('\n');
         for line in lines {
-            stack.push_str(&format!("    {}\n", shown(line.trim(), LISTED_URL)));
+            stack.push_str(&format!("    {}\n", on_one_line(line.trim(), LISTED_URL)));
         }
         if left > 0 || text.len() + stack.len() > limit {
             left += 1;
@@ -342,70 +382,24 @@ fn stacks_text(thrown: &[ExceptionThrown], replayed: usize, limit: usize) -> Str
             text.push_str(&stack);
         }
     }
-    if thrown.is_empty() {
+    if stacks.thrown.is_empty() {
         text.push_str("None.\n");
     }
     if left > 0 {
         text.push_str(&format!("[{left} more did not fit in this read.]\n"));
     }
-    if replayed >= REPLAY_LIMIT {
+    if stacks.lagged {
+        text.push_str(
+            "[The page logged faster than rho read, so an unknown number of stacks is missing.]\n",
+        );
+    }
+    if stacks.full {
         text.push_str(&format!(
             "[The browser keeps the last {REPLAY_LIMIT} messages and exceptions of a document, so older stacks are gone.]\n"
         ));
     }
     text.truncate(text.trim_end().len());
     text
-}
-
-fn network_text(network: &Network, query: &NetworkQuery, limit: usize) -> String {
-    let NetworkQuery::List {
-        failed, kind, text, ..
-    } = query
-    else {
-        unreachable!("one request has a reply of its own")
-    };
-    let mut lines = Lines::new(limit);
-    let mut hidden = 0;
-    let mut unshown = 0;
-    let mut next = network.next;
-    let mut cut_at = None;
-    let mut last_shown = None;
-    for request in &network.requests {
-        let line = request_line(request);
-        let wanted = (!failed || request.is_failed())
-            && kind
-                .as_ref()
-                .is_none_or(|kind| kind.eq_ignore_ascii_case(&request.kind))
-            && matches(&line, text.as_deref());
-        if !wanted {
-            hidden += 1;
-        } else if cut_at.is_some() || !lines.push(request.document, &network.documents, &line) {
-            cut_at.get_or_insert(last_shown.unwrap_or(request.cursor().saturating_sub(1)));
-            unshown += 1;
-        } else {
-            last_shown = Some(request.cursor());
-        }
-    }
-    if let Some(cut_at) = cut_at {
-        next = cut_at;
-    }
-    if lines.text.is_empty() && cut_at.is_none() {
-        lines.text.push_str("No requests match.\n");
-    }
-    notes(
-        &mut lines.text,
-        &Missing {
-            what: "requests",
-            dropped: network.dropped,
-            kept: NETWORK_BYTES,
-            lagged: network.lagged,
-            hidden,
-            unshown,
-            limit,
-            next,
-        },
-    );
-    lines.text
 }
 
 fn request_line(request: &Request) -> String {
@@ -473,12 +467,18 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
         messages(&mut text, request, room);
     } else if request.redirected {
         text.push_str("Response body: the browser does not keep a redirect's.\n");
-    } else if request.status.is_some() && request.took.is_none() {
-        text.push_str("Response body: still arriving; read the request again.\n");
     } else if request.status.is_some() {
         let body = answer(capture.response_body(request)).await;
         let body = body.map(|body| (body.body, body.base64_encoded));
-        push_body(&mut text, "Response body", body, &request.mime_type, room);
+        let has_ended = request.took.is_some();
+        if has_ended || body.as_ref().is_ok_and(|(body, _)| !body.is_empty()) {
+            push_body(&mut text, "Response body", body, &request.mime_type, room);
+            if !has_ended {
+                text.push_str("[The response had not ended, as far as rho saw.]\n");
+            }
+        } else {
+            text.push_str("Response body: still arriving; read the request again.\n");
+        }
     }
     text::fit(
         text.trim_end().to_owned(),
@@ -540,14 +540,15 @@ fn push_body(
         return;
     }
     let whole = body.len();
-    let mut lines = redact::text(&body)
+    let fits = room.saturating_sub(NOTES_BYTES);
+    let seen = whole_words(&body, REDACTED * fits);
+    let mut lines = redact::text(&body[..seen])
         .lines()
         .map(|line| format!("  {}\n", one_line(line, usize::MAX)))
         .collect::<String>();
-    let fits = room.saturating_sub(NOTES_BYTES);
-    let cut = lines.len() > fits;
+    let cut = seen < whole || lines.len() > fits;
     if cut {
-        lines.truncate(text::whole_words(&lines, fits));
+        lines.truncate(whole_words(&lines, fits));
         lines.push('\n');
     }
     text.push_str(&format!("{title}, {whole} bytes:\n{lines}"));
@@ -576,7 +577,7 @@ fn messages(text: &mut String, request: &Request, room: usize) {
         text.push_str(&format!(
             "[{missing} older messages are not shown: {} were dropped, as rho keeps the latest {} bytes of one socket's, and the rest did not fit.]\n",
             request.frames_dropped,
-            NETWORK_BYTES / 2
+            SOCKET_BYTES
         ));
     }
     text.extend(lines.into_iter().rev());
@@ -592,6 +593,10 @@ fn message_line(frame: &Frame) -> String {
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "captured_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "captured_live_tests.rs"]
