@@ -366,7 +366,37 @@ impl App {
             | CommandId::Sessions
             | CommandId::Tree
             | CommandId::Workflow => &invocation.name,
-            _ => return false,
+            CommandId::Login
+            | CommandId::Mcp
+            | CommandId::Exit
+            | CommandId::Theme
+            | CommandId::Config
+            | CommandId::Info
+            | CommandId::Help
+            | CommandId::Skills
+            | CommandId::Agents
+            | CommandId::Attach
+            | CommandId::Changelog
+            | CommandId::Diff
+            | CommandId::Doctor
+            | CommandId::Jobs
+            | CommandId::Copy
+            | CommandId::Export
+            | CommandId::Title
+            | CommandId::Limits
+            | CommandId::Spend
+            | CommandId::Todo
+            | CommandId::Side
+            | CommandId::Model
+            | CommandId::Advisor
+            | CommandId::Codemode
+            | CommandId::Permissions
+            | CommandId::Fast
+            | CommandId::Persistent
+            | CommandId::Init
+            | CommandId::Compact
+            | CommandId::Handoff
+            | CommandId::CreateAgent => return false,
         };
         self.set_status(format!(
             "/{command} is unavailable while a model turn is running"

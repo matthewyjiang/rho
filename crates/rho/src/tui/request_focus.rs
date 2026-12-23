@@ -322,11 +322,11 @@ impl App {
     /// Settles whether a paste of `text` is meant for the open request that
     /// has the keyboard, as [`Self::settle_request_key`] does a key. Returns
     /// true when it is dropped.
-    pub(super) fn settle_request_paste(&mut self, text: &str) -> bool {
+    pub(super) fn settle_request_paste(&mut self, text: &str, now: Instant) -> bool {
         if !self.input_ui.composer().is_request() {
             return false;
         }
-        match self.text_target(text, Instant::now()) {
+        match self.text_target(text, now) {
             TextTarget::Request => {
                 if let ComposerMode::Questionnaire(questionnaire) = self.input_ui.composer_mut() {
                     questionnaire.pause_timeout();
@@ -344,7 +344,11 @@ impl App {
                 self.go_to_message();
                 false
             }
-            TextTarget::Nowhere => true,
+            TextTarget::Nowhere => {
+                // The `Enter` that follows is not the request's either.
+                self.input_ui.request_focus_mut().hold.key_ignored(now);
+                true
+            }
         }
     }
 

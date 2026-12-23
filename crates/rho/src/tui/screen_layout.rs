@@ -84,6 +84,9 @@ struct InteractiveSplit {
 struct InteractiveBudget {
     budget: usize,
     composer_lines: usize,
+    /// Rows a request leaves the message box on the shortest screen: one
+    /// while it has the keyboard.
+    message_rows_kept: usize,
     desired_request: usize,
     desired_pending: usize,
     desired_agents: usize,
@@ -99,6 +102,7 @@ pub(super) struct ChromeRails {
     pub(super) desired_statusline_height: usize,
     pub(super) composer_line_count: usize,
     pub(super) command_line_count: usize,
+    pub(super) message_rows_kept: usize,
     pub(super) desired_request: usize,
     pub(super) desired_pending: usize,
     pub(super) desired_agents: usize,
@@ -137,6 +141,7 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
     let split = split_interactive_budget(InteractiveBudget {
         budget: interactive_budget,
         composer_lines: rails.composer_line_count,
+        message_rows_kept: rails.message_rows_kept,
         desired_request: rails.desired_request,
         desired_pending: rails.desired_pending,
         desired_agents: rails.desired_agents,
@@ -173,16 +178,17 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
 
     let mut remaining = input.budget;
     let message_floor = input.composer_lines.min(MESSAGE_FLOOR_ROWS);
-    // Even the shortest screen shows some of it: a request nobody could see
-    // would hold the keyboard for good.
-    let request_floor =
-        (message_floor + activity::ACTIVITY_RAIL_ROWS).min(input.budget.saturating_sub(2));
+    // Even the shortest screen shows whichever of the two has the keyboard.
+    let request_floor = (message_floor + activity::ACTIVITY_RAIL_ROWS)
+        .min(input.budget.saturating_sub(2))
+        .max(input.message_rows_kept);
     let request = claim_rows(&mut remaining, input.desired_request, request_floor);
     let pending_reserve = claim_rows(&mut remaining, input.desired_pending.min(2), keep);
     let agents = claim_rows(&mut remaining, input.desired_agents, keep);
     let processes = claim_rows(&mut remaining, input.desired_processes, keep);
     let workflows = claim_rows(&mut remaining, input.desired_workflows, keep);
-    let composer = claim_rows(&mut remaining, input.composer_lines, input.activity_floor);
+    let composer_leaves = input.activity_floor.min(remaining.saturating_sub(1));
+    let composer = claim_rows(&mut remaining, input.composer_lines, composer_leaves);
 
     remaining = remaining.saturating_add(pending_reserve);
     let pending_input = claim_rows(&mut remaining, input.desired_pending, input.activity_floor);

@@ -113,6 +113,24 @@ fn a_paste_as_a_request_opens_never_answers_it() {
     }
 }
 
+// Covers: a paste dropped within the pause starts it again, as a key does, so
+// the `Enter` meant to send the paste does not answer the request.
+// Owner: pure paste policy with an injected clock.
+#[test]
+fn enter_after_a_dropped_paste_never_answers() {
+    let mut app = test_app();
+    app.open_theme_picker().unwrap();
+    app.open_request(free_text_form());
+    let drawn = Instant::now();
+    app.input_ui.mark_request_drawn(drawn);
+
+    let pasted = drawn + KEY_HOLD / 2;
+    assert!(app.settle_request_paste("sk-123", pasted));
+
+    let enter = key(KeyCode::Enter);
+    assert!(app.settle_request_key(enter, drawn + KEY_HOLD));
+}
+
 // Covers: `Tab` right after a letter typed into a form, still pending as a
 // paste burst, is the form's: that letter is no draft to go to.
 // Owner: paste burst timing, which a PTY cannot hold open.

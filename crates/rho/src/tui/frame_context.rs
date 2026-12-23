@@ -12,7 +12,7 @@ use super::{
     screen_layout::{interactive_chrome, ChromeRails, ScreenLayout},
     view::LiveHistory,
     view_composer::ComposerFrame,
-    App,
+    App, ComposerMode,
 };
 
 /// Chrome, history settings, and layout for one terminal size.
@@ -46,6 +46,7 @@ impl App {
             desired_statusline_height: self.statusline.height(),
             composer_line_count: composer.lines.len(),
             command_line_count: palette.lines.len(),
+            message_rows_kept: usize::from(matches!(self.input_ui.composer(), ComposerMode::Input)),
             desired_request: desired_rows(request.as_ref()),
             desired_pending: self.pending_input_height(),
             desired_agents: self.agent_rail.desired_height(),

@@ -181,6 +181,7 @@ fn interactive_split_follows_claim_priority() {
     let split = split_interactive_budget(InteractiveBudget {
         budget: 8,
         composer_lines: 3,
+        message_rows_kept: 1,
         desired_request: 0,
         desired_pending: 5,
         desired_agents: 2,
@@ -197,6 +198,7 @@ fn interactive_split_follows_claim_priority() {
     let grown = split_interactive_budget(InteractiveBudget {
         budget: 10,
         composer_lines: 1,
+        message_rows_kept: 1,
         desired_request: 0,
         desired_pending: 5,
         desired_agents: 2,
@@ -213,6 +215,7 @@ fn interactive_split_follows_claim_priority() {
     let starved = split_interactive_budget(InteractiveBudget {
         budget: 4,
         composer_lines: 2,
+        message_rows_kept: 1,
         desired_request: 0,
         desired_pending: 3,
         desired_agents: 2,
@@ -227,15 +230,22 @@ fn interactive_split_follows_claim_priority() {
     assert_eq!(starved.history, 1);
 }
 
-// Covers: a request keeps a row on the shortest screens, as one that is never
-// drawn never takes a key, and leaves a long message its floor on others.
+// Covers: whichever of a request and the message has the keyboard keeps a row
+// on the shortest screens, and a long message its floor on others.
 // Owner: pure layout
 #[test]
-fn a_request_beside_a_message_always_has_a_row() {
-    for (budget, request, composer) in [(1, 1, 0), (3, 2, 0), (8, 4, 3), (20, 9, 5)] {
+fn a_request_and_a_message_share_the_rows() {
+    for (budget, message_rows_kept, request, composer) in [
+        (1, 0, 1, 0),
+        (1, 1, 0, 1),
+        (3, 1, 2, 1),
+        (8, 1, 4, 3),
+        (20, 0, 9, 5),
+    ] {
         let split = split_interactive_budget(InteractiveBudget {
             budget,
             composer_lines: 5,
+            message_rows_kept,
             desired_request: 9,
             desired_pending: 0,
             desired_agents: 0,
@@ -246,7 +256,7 @@ fn a_request_beside_a_message_always_has_a_row() {
         assert_eq!(
             (split.request, split.composer),
             (request, composer),
-            "budget {budget}"
+            "budget {budget}, message keeps {message_rows_kept}"
         );
     }
 }
