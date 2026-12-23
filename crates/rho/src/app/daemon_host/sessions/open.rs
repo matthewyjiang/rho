@@ -285,7 +285,7 @@ pub(super) struct OpenWith {
 
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
-    pub(super) local_starter: Option<rho_sdk::SessionId>,
+    pub(super) local_starter: Option<super::choices::LocalStarter>,
     /// What runs its turns.
     pub(super) engine: Engine,
     /// The config the session was built with, which every prompt reads.
@@ -585,7 +585,10 @@ async fn open_runtime(
     // which a client's setup, never saved, could not: a prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
-    let local_starter = starter.clone();
+    let local_starter = starter.clone().map(|id| match &opening {
+        Opening::New { .. } => super::choices::LocalStarter::New(id),
+        Opening::Saved(_) | Opening::Fork(_) => super::choices::LocalStarter::Saved(id),
+    });
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));

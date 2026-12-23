@@ -81,7 +81,7 @@ impl Edit {
         let unreadable = |error: anyhow::Error| invalid(format!("{error:#}"));
         if matches!(self, Self::Inherit) {
             let missing = || invalid("this session has no local starter");
-            let starter = session.choice.starter.clone().ok_or_else(missing)?;
+            let starter = session.choice.starter().cloned().ok_or_else(missing)?;
             let choice = sessions
                 .resolve(starter, None)
                 .map_err(unreadable)?

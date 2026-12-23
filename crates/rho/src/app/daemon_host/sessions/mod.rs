@@ -881,7 +881,7 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
-        self.seed_choice(&entry).await;
+        let seeded = self.seed_choice(&entry).await;
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
@@ -894,8 +894,8 @@ impl Sessions {
         };
         let refused = 'added: {
             let mut loaded = self.loaded();
-            match self
-                .refuse_when_stopping()
+            match seeded
+                .and_then(|()| self.refuse_when_stopping())
                 .and_then(|()| job.claim(&self.jobs, &session, opening))
             {
                 Ok(()) => {
