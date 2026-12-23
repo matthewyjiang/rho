@@ -769,8 +769,7 @@ impl App {
         area: Rect,
         ctx: &mut FrameContext,
     ) -> Option<(Rect, usize, CopyHit)> {
-        if let Some(step) = self.setup_step() {
-            let origin = super::setup_screen::setup_composer_origin(area, step);
+        if let Some(origin) = self.setup_layout(area).map(|layout| layout.body) {
             let hit = self
                 .composer_frame(origin.width as usize, origin.height as usize)
                 .copy_hit?;

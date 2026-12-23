@@ -68,15 +68,16 @@ Welcome. Two steps and you are ready to work.
 >
 
 → Anthropic
-  GitHub Copilot
+  CLIProxyAPI
   ...
 
-Esc to skip setup
+  Select provider to login · Type to search · Enter select · Tab complete
+  Esc skip setup
 ```
 
-Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. Choosing a model ends setup and hands off to a normal session. While no model is set up, it also saves the choice as `[model]` in `config.toml`, so new sessions and later launches run on it.
+Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. A sign-in that fails or is cancelled shows why and returns to the provider list. Choosing a model ends setup and hands off to a normal session. While no model is set up, it also saves the choice as `[model]` in `config.toml`, so new sessions and later launches run on it.
 
-Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc leaves setup at any point. Nothing is saved then, so the next launch opens setup again, and a prompt sent meanwhile says no model is set up until you choose one with `/model`. `--model`, or an agent that names its own model, starts a session without setup.
+Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc on either step's list leaves setup. Nothing is saved then, so the next launch opens setup again, and a prompt sent meanwhile says no model is set up until you choose one with `/model`. `--model`, or an agent that names its own model, starts a session without setup.
 
 ## Signed-out sessions
 
@@ -98,7 +99,7 @@ flowchart TD
     logoutCmd["/logout"] --> remove[Delete stored credentials]
 ```
 
-`/login` opens a readable provider picker. Providers with multiple authentication methods open a second picker with prompts such as **API Key** and **OAuth**; providers with one method continue directly to that login flow. OAuth profiles that have both a local browser callback and device-code, currently Codex and SpaceXSI, then ask whether to use a browser callback or device-code, even when a browser is available. The default option is browser on a graphical session and device-code when headless. **Custom · Chat Completions** and **Custom · Responses** each collect a name, a base URL, and an optional API key. Direct args (`/login openai`, `/login anthropic`, and so on) target a single method. See each [provider page](#providers) for the exact flow.
+`/login` opens a readable provider picker. Providers with multiple authentication methods open a second picker with prompts such as **API Key** and **OAuth**; providers with one method continue directly to that login flow. OAuth profiles that have both a local browser callback and device-code, currently Codex and SpaceXSI, then ask whether to use a browser callback or device-code, even when a browser is available. The default option is browser on a graphical session and device-code when headless. **Custom · Chat Completions** and **Custom · Responses** each collect a name, a base URL, and an optional API key, and save the provider once the key prompt is answered. A key the provider refuses saves neither; the prompt stays open to correct it. When the provider cannot be reached, both are saved and Rho says the key was not checked. Direct args (`/login openai`, `/login anthropic`, and so on) target a single method. See each [provider page](#providers) for the exact flow.
 
 Interactive logins always show the authorize URL, including when a local browser opened. Headless or remote sessions (SSH, no display, nested harness) skip launching a browser and prefer a device-code flow when the provider has one. In the TUI the URL and any device code stay in the composer, including on first-run setup, so they are visible without the transcript. Press `c` to copy the URL (OSC-52 over SSH), or click **COPY** next to the link. Esc cancels, or goes back when a parent picker is open. `rho login` prints the same URL and code; it selects device-code automatically when no browser can appear, so you do not need `--device-auth` after the fact. `--device-auth` still forces device-code on a graphical session.
 

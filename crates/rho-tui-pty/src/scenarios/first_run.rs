@@ -128,7 +128,7 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     },
     Step::AssertText("Sign in to a provider"),
     Step::AssertText("Choose a model"),
-    Step::AssertText("Esc to skip setup"),
+    Step::AssertText("Esc skip setup"),
     Step::Custom(assert_session_chrome_hidden),
     // The provider menu is the step's whole point, so it must list providers
     // to choose between rather than the one this scenario happens to filter to.
@@ -299,7 +299,7 @@ pub(super) const FIRST_RUN_DECISION_HOST_STEPS: &[Step] = &[
 pub(super) const FIRST_RUN_SKIP_STEPS: &[Step] = &[
     Step::Phase("setup_opens"),
     Step::WaitText {
-        text: "Esc to skip setup",
+        text: "Esc skip setup",
         timeout: STARTUP,
     },
     Step::Custom(assert_session_chrome_hidden),
@@ -317,7 +317,7 @@ pub(super) const FIRST_RUN_SKIP_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::WaitText {
-        text: "Esc to skip setup",
+        text: "Esc skip setup",
         timeout: SETTLE,
     },
     Step::Phase("skip"),

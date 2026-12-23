@@ -265,10 +265,10 @@ impl App {
             return self.start_login_for_provider(&value, terminal).await;
         }
         let Some(group) = catalog::login_group(&value) else {
-            self.insert_entry(&Entry::Error(format!(
-                "unsupported login provider group '{value}'"
-            )));
-            self.set_status("login failed");
+            self.fail_sign_in(
+                "login failed",
+                format!("unsupported login provider group '{value}'"),
+            );
             return Ok(());
         };
         match provider_picker::login_group_next(group) {

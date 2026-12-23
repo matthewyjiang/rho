@@ -24,12 +24,17 @@ use super::{
     palette::{ActivePalette, PaletteFrame, PaletteRow},
     questionnaire_frame,
     secret_ask::secret_ask_frame,
+    setup_screen::SETUP_ESCAPE_VERB,
     styled_line,
     text_input::text_input_frame,
     transcript_search::transcript_search_frame,
     truncate_one_line, App, ComposerMode, InputFrame, LineFill, Theme, MAX_COMMAND_SUGGESTIONS,
     MIN_COMMAND_DESCRIPTION_WIDTH,
 };
+
+/// Rows of a session outside an inline picker that must stay visible: history
+/// headroom, the composer divider, and the statusline.
+const PICKER_RESERVED_FEED_ROWS: usize = 5;
 
 /// Composer rows plus the caret or focused row that the viewport must keep
 /// visible, and any pointer targets painted with them.
@@ -178,6 +183,7 @@ impl App {
     pub(super) fn composer_frame(&mut self, width: usize, viewport_height: usize) -> ComposerFrame {
         self.refresh_composer_attachment_layout_cache(width);
         let composer_copy_hovered = self.input_ui.hovered_composer_copy();
+        let in_setup = self.setup_step().is_some();
         match self.input_ui.composer() {
             ComposerMode::Input => {
                 let focused_paste = self
@@ -241,7 +247,14 @@ impl App {
                 if picker.is_overlay() {
                     return ComposerFrame::new(Vec::new(), cursor);
                 }
-                let frame = list_picker_frame(picker, width, viewport_height);
+                // Setup gives the composer all the rows it has left.
+                let (rows, root_escape) = if in_setup {
+                    (viewport_height, Some(SETUP_ESCAPE_VERB))
+                } else {
+                    let rows = viewport_height.saturating_sub(PICKER_RESERVED_FEED_ROWS);
+                    (rows, None)
+                };
+                let frame = list_picker_frame(picker, width, rows, root_escape);
                 ComposerFrame {
                     choice_hits: frame
                         .hits

@@ -1,0 +1,108 @@
+//! Sign-ins that fail in first-run setup, which covers the transcript.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+
+use super::key_checking_provider;
+
+const STEP: WaitTimeout = WaitTimeout::secs(20, "setup step");
+const PROVIDERS: &str = "Select provider to login";
+
+/// Types `text` in the open picker or field and presses Enter.
+fn enter(tui: &mut PtyHarness, text: &str, next: &str) {
+    tui.type_into_field(text).unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text(next, STEP).unwrap();
+}
+
+/// Waits for `reason` over the provider list, which takes keys again.
+fn wait_for_failure(tui: &mut PtyHarness, reason: &str) {
+    tui.wait_for_text(reason, STEP).unwrap();
+    tui.wait_for_text(PROVIDERS, STEP).unwrap();
+}
+
+fn erase(tui: &mut PtyHarness, text: &str) {
+    for _ in text.chars() {
+        tui.inject_key(&Key::Backspace).unwrap();
+    }
+}
+
+// Covers: a sign-in that fails in setup says why and returns to the provider
+// list, on the smallest usual terminals too, whichever way it signs in; a
+// refused key keeps its field open and leaves no provider in config.toml, and
+// the right key then finishes the step (#2732).
+// Owner: interactive setup and login lifecycle.
+#[test]
+fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
+    const KEY: &str = "right-key";
+    let address = key_checking_provider::spawn_provider(Arc::new(Mutex::new(KEY.to_owned())));
+    let home = IsolatedHome::new().unwrap();
+    std::fs::write(
+        &home.config_path,
+        "web_search.mode = \"off\"\n\n[behavior]\ncredential_store = \"file\"\n",
+    )
+    .unwrap();
+    let original = std::fs::read_to_string(&home.config_path).unwrap();
+    let plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        PtySize { rows: 24, cols: 80 },
+    )
+    // No Claude Code adapter, and no browser to open.
+    .with_env("PATH", "/usr/bin:/bin")
+    .with_env("SSH_CONNECTION", "127.0.0.1 1 127.0.0.1 2");
+    let mut tui = PtyHarness::spawn_named(&plan, "setup_failed_login").unwrap();
+    tui.wait_for_text(PROVIDERS, STEP).unwrap();
+
+    // An external program that is not installed.
+    enter(&mut tui, "claude", "Select Anthropic login method");
+    enter(&mut tui, "claude", "Hand the terminal to Claude Code?");
+    tui.inject_key(&Key::Char('2')).unwrap();
+    wait_for_failure(&mut tui, "claude code login failed");
+
+    // A device code, which the offline provider never gives.
+    enter(&mut tui, "openai", "Select OpenAI login method");
+    enter(&mut tui, "OAuth", "Select Codex login flow");
+    tui.resize_and_wait_repaint(24, 60).unwrap();
+    tui.type_into_field("device").unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    wait_for_failure(&mut tui, "Codex login failed");
+
+    // A custom provider: a wrong name, then a wrong key.
+    enter(&mut tui, "Chat Completions", "edit provider name");
+    enter(&mut tui, "my host", "must be lowercase letters");
+    tui.assert_screen_contains("my host").unwrap();
+    erase(&mut tui, "my host");
+    enter(&mut tui, "lab", "edit base URL");
+    erase(&mut tui, "http://127.0.0.1:8000/v1");
+    enter(&mut tui, &format!("http://{address}/v1"), "enter API key");
+    tui.type_text("wrong").unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("refused the key", STEP).unwrap();
+    tui.wait_for_text(&"•".repeat("wrong".len()), STEP).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&home.config_path).unwrap(),
+        original
+    );
+
+    erase(&mut tui, "wrong");
+    tui.type_text(KEY).unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    tui.wait_for_text("mock-model", STEP).unwrap();
+    let saved = std::fs::read_to_string(&home.config_path).unwrap();
+    let saved = saved.parse::<toml::Table>().unwrap();
+    assert_eq!(
+        saved["providers"]["custom"]["lab"]["base_url"].as_str(),
+        Some(format!("http://{address}/v1").as_str())
+    );
+
+    // Esc does what the picker says.
+    tui.wait_for_text("Esc skip setup", STEP).unwrap();
+    tui.inject_key(&Key::Esc).unwrap();
+    tui.wait_for_text("Type a message", STEP).unwrap();
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}

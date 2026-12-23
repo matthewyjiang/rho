@@ -12,10 +12,6 @@ use crate::tui::{
     UiPicker,
 };
 
-/// Rows outside the picker that must stay visible: history headroom, the
-/// composer divider, and the statusline.
-const PICKER_RESERVED_FEED_ROWS: usize = 5;
-
 /// Rows the inline list picker spends on its own chrome, matching what
 /// `list_picker_frame` emits around the item rows.
 fn list_picker_chrome_rows(picker: &UiPicker, footer_rows: usize) -> usize {
@@ -23,15 +19,13 @@ fn list_picker_chrome_rows(picker: &UiPicker, footer_rows: usize) -> usize {
     4 + footer_rows + if picker.has_item_details() { 2 } else { 0 }
 }
 
-/// Item rows a picker can list in a `viewport_height` row terminal.
+/// Item rows a picker can list when it has `rows` rows for itself.
 ///
-/// The list grows with the terminal instead of staying at the number that fits
+/// The list grows with its room instead of staying at the number that fits
 /// the default height fallback, so a tall window shows a long model or session
 /// list without scrolling.
-fn picker_visible_item_cap(picker: &UiPicker, viewport_height: usize, footer_rows: usize) -> usize {
-    viewport_height
-        .saturating_sub(list_picker_chrome_rows(picker, footer_rows))
-        .saturating_sub(PICKER_RESERVED_FEED_ROWS)
+fn picker_visible_item_cap(picker: &UiPicker, rows: usize, footer_rows: usize) -> usize {
+    rows.saturating_sub(list_picker_chrome_rows(picker, footer_rows))
         .max(1)
 }
 
@@ -49,14 +43,18 @@ pub(in crate::tui) struct ListPickerFrame {
 ///
 /// The item window comes from [`UiPicker::nav_window_start`], so it only
 /// scrolls when the selection leaves it, and a click can hold it in place.
+///
+/// `rows` is the room the picker has. `root_escape` is what Esc does on a
+/// picker with no parent, where that is more than to close it.
 pub(in crate::tui) fn list_picker_frame(
     picker: &UiPicker,
     width: usize,
-    viewport_height: usize,
+    rows: usize,
+    root_escape: Option<&str>,
 ) -> ListPickerFrame {
-    let footer_text = list_picker_footer_text(picker, width);
+    let footer_text = list_picker_footer_text(picker, width, root_escape);
     let footer_lines = list_picker_footer_lines(&footer_text, width);
-    let item_cap = picker_visible_item_cap(picker, viewport_height, footer_text.len());
+    let item_cap = picker_visible_item_cap(picker, rows, footer_text.len());
     let matching_indices = picker.matching_indices();
     let mut lines = Vec::with_capacity(item_cap + 7);
     let mut hits = Vec::new();
@@ -83,7 +81,7 @@ pub(in crate::tui) fn list_picker_frame(
         fill: LineFill::Natural,
         label_overflow: picker.label_overflow,
     };
-    let rows = picker_item_rows(
+    let item_rows = picker_item_rows(
         &picker.items,
         &matching_indices,
         picker.selected,
@@ -91,10 +89,10 @@ pub(in crate::tui) fn list_picker_frame(
         /*hovered_row*/ None,
     );
     let start = picker.nav_window_start(item_cap);
-    for (line, item) in rows
+    for (line, item) in item_rows
         .rows
         .into_iter()
-        .zip(rows.row_items)
+        .zip(item_rows.row_items)
         .skip(start)
         .take(item_cap)
     {
@@ -145,8 +143,12 @@ pub(in crate::tui) fn list_picker_frame(
     ListPickerFrame { lines, hits }
 }
 
-fn list_picker_footer_text(picker: &UiPicker, width: usize) -> Vec<String> {
-    let parts = picker.list_footer_parts();
+fn list_picker_footer_text(
+    picker: &UiPicker,
+    width: usize,
+    root_escape: Option<&str>,
+) -> Vec<String> {
+    let parts = picker.list_footer_parts(root_escape);
     let inner_width = width.saturating_sub(2);
     let indent = width > 2;
     wrap_footer_parts(parts.iter().map(String::as_str), inner_width)

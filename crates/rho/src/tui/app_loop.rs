@@ -48,13 +48,15 @@ impl<'a> UserBlock<'a> {
 
 impl App {
     /// Drop task work for overlays that closed without their close path (for
-    /// example an approval replaced the composer), and drain side chat.
+    /// example an approval replaced the composer), keep the setup screen on
+    /// a picker or form, and drain side chat.
     /// Runs in both idle and running loops.
     pub(super) async fn reconcile_overlays(&mut self) -> anyhow::Result<bool> {
         self.cancel_orphaned_doctor_probes().await;
         self.cancel_orphaned_info_refresh().await;
         self.drop_closed_diff_viewer();
-        Ok(self.poll_side_chat())
+        let reopened = self.keep_setup_usable();
+        Ok(self.poll_side_chat() || reopened)
     }
 
     pub(super) fn run<'a>(
