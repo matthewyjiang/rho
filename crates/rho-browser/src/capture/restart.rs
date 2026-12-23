@@ -4,11 +4,12 @@
 //! With `Network` on, the browser keeps something of every request until the
 //! page navigates: 2.2 KB each, still there after a garbage collection
 //! (chrome-headless-shell 158, over 10,000 requests of 2 KB on one page).
-//! Over 30 pages of 300 requests in one tab, by contrast, what it kept did
-//! not grow with their number. Turning `Network` off and on again lets go of
-//! it, and of the bodies kept so far. Requests under way report on, their
-//! ends too, but what happens between the two commands goes unseen, so a
-//! restart waits for a moment without any.
+//! A navigation lets go of it: over 30 pages of 300 requests in one tab, the
+//! renderer grew by 3 to 4 MB with `Network` on and off alike (two runs, with
+//! a garbage collection before each sample). So does turning `Network` off
+//! and on again, which also loses the bodies kept so far. Requests under way
+//! report on, their ends too, but what happens between the two commands goes
+//! unseen, so a restart waits for a moment without any.
 
 use crate::cdp::SessionId;
 use std::collections::HashMap;
