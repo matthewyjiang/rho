@@ -312,6 +312,13 @@ fn ctrl_r_recalls_prompt_from_history_search() {
     assert_pass("prompt_history_search");
 }
 
+// Covers: a paste in the same terminal read as Esc stays one paste.
+// Owner: interactive TUI terminal input.
+#[test]
+fn paste_in_the_same_read_as_esc_is_one_paste() {
+    assert_pass("paste_after_esc");
+}
+
 // Covers: vim editing mode, its mode indicator, and composer undo.
 // Owner: interactive TUI composer.
 #[test]

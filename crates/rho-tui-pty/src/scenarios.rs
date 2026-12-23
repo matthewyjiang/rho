@@ -199,7 +199,7 @@ use mcp::{
 };
 use mermaid::MERMAID_FLOWCHART_RESIZE_SCENARIO;
 use no_save::NO_SAVE_SESSION_SCENARIO;
-use paste::PASTE_MULTILINE_SCENARIO;
+use paste::{PASTE_AFTER_ESC_SCENARIO, PASTE_MULTILINE_SCENARIO};
 use pickers::{
     setup_edit_user_agent, setup_invalid_user_agent, setup_pinned_models,
     CYCLE_AND_PINNED_MODEL_PICKER_STEPS, DELETE_USER_AGENT_STEPS, EDIT_USER_AGENT_STEPS,
@@ -374,6 +374,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(any(target_os = "linux", target_os = "android"))]
     workflow_result_rail::SCENARIO,
     PASTE_MULTILINE_SCENARIO,
+    PASTE_AFTER_ESC_SCENARIO,
     composer_unicode::COMPOSER_UNICODE_SCENARIO,
     composer_vim::COMPOSER_VIM_SCENARIO,
     questionnaire_timeout::TIMEOUT,

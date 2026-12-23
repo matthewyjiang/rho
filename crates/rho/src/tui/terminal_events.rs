@@ -6,10 +6,16 @@ use crossterm::event::{Event, EventStream};
 #[cfg(windows)]
 use futures_util::StreamExt;
 use ratatui::layout::Position;
+#[cfg(not(windows))]
+use tokio::time::Instant;
 
 #[cfg(not(windows))]
 #[path = "wake_gated_stream.rs"]
 mod wake_gated;
+
+#[cfg(not(windows))]
+#[path = "lost_paste.rs"]
+mod lost_paste;
 
 #[cfg(windows)]
 #[path = "windows_input.rs"]
@@ -25,8 +31,12 @@ mod parser;
 mod windows_records;
 
 pub(super) struct TerminalEvents {
+    /// Input read before the stream started, which goes first.
+    read_ahead: VecDeque<io::Result<Event>>,
     #[cfg(not(windows))]
     stream: wake_gated::WakeGated<EventStream>,
+    #[cfg(not(windows))]
+    lost_paste: lost_paste::LostPaste,
     #[cfg(windows)]
     stream: Option<WindowsStream>,
 }
@@ -39,15 +49,66 @@ enum WindowsStream {
 
 impl TerminalEvents {
     pub(super) fn new() -> Self {
+        Self::after(VecDeque::new())
+    }
+
+    /// Continues after `read_ahead`, input that was read without this reader.
+    pub(super) fn after(read_ahead: VecDeque<io::Result<Event>>) -> Self {
         Self {
+            read_ahead,
             #[cfg(not(windows))]
             stream: wake_gated::WakeGated::new(EventStream::new()),
+            #[cfg(not(windows))]
+            lost_paste: lost_paste::LostPaste::default(),
             #[cfg(windows)]
             stream: None,
         }
     }
 
+    /// Stops reading and returns the input it holds but has not handed out.
+    pub(super) fn into_unread(self) -> VecDeque<io::Result<Event>> {
+        #[cfg(not(windows))]
+        {
+            let mut lost_paste = self.lost_paste;
+            lost_paste.pause();
+            std::iter::from_fn(|| lost_paste.pop().map(Ok))
+                .chain(self.read_ahead)
+                .collect()
+        }
+        #[cfg(windows)]
+        self.read_ahead
+    }
+
+    /// The next event. Dropping the future loses no input.
+    #[cfg(not(windows))]
     pub(super) async fn next(&mut self) -> io::Result<Event> {
+        loop {
+            if let Some(event) = self.lost_paste.pop() {
+                return Ok(event);
+            }
+            let Some(deadline) = self.lost_paste.deadline(Instant::now()) else {
+                let event = self.read().await?;
+                self.lost_paste.push(event);
+                continue;
+            };
+            tokio::select! {
+                // Input that is already there is no pause, however late.
+                biased;
+                event = self.read() => self.lost_paste.push(event?),
+                () = tokio::time::sleep_until(deadline) => self.lost_paste.pause(),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) async fn next(&mut self) -> io::Result<Event> {
+        self.read().await
+    }
+
+    async fn read(&mut self) -> io::Result<Event> {
+        if let Some(event) = self.read_ahead.pop_front() {
+            return event;
+        }
         #[cfg(not(windows))]
         {
             event_result(self.stream.next().await)
