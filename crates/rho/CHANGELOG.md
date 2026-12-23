@@ -1,5 +1,37 @@
 # Changelog
 
+## [3.31.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.30.0...rho-coding-agent-v3.31.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** list skills and manage the user's own from a frontend ([#2686](https://github.com/matthewyjiang/rho/issues/2686)) ([bda41e4](https://github.com/matthewyjiang/rho/commit/bda41e417b78c6de10ec5b90b2c345ae51d42201))
+* **daemon:** list, edit and delete per-model prompts from a frontend ([#2685](https://github.com/matthewyjiang/rho/issues/2685)) ([e2352fd](https://github.com/matthewyjiang/rho/commit/e2352fdfc55349189bb095344d45a7bed77c6dcd))
+* **forge:** let adapters offer custom actions and resolve their own links ([#2691](https://github.com/matthewyjiang/rho/issues/2691)) ([86e868c](https://github.com/matthewyjiang/rho/commit/86e868c32d930f7e3f16bb682608a5cbd305df75))
+* **worktrees:** delete kept worktrees after showing what each loses ([#2676](https://github.com/matthewyjiang/rho/issues/2676)) ([f47b0e5](https://github.com/matthewyjiang/rho/commit/f47b0e5b05e04d2abee4d6fe8d9142c6f1b6dbaf))
+
+
+### Bug Fixes
+
+* **agent:** keep concurrent agent launches from failing on the run index ([#2701](https://github.com/matthewyjiang/rho/issues/2701)) ([b04d961](https://github.com/matthewyjiang/rho/commit/b04d961575c73b320a02607dfd091a5cf40f48e0)), refs [#2670](https://github.com/matthewyjiang/rho/issues/2670)
+* **antigravity:** give agy plain run paths on windows ([#2694](https://github.com/matthewyjiang/rho/issues/2694)) ([cb632c0](https://github.com/matthewyjiang/rho/commit/cb632c091ccc3f25e1196d92e5c83dd40445d7f5))
+* **daemon:** open sessions on other runtimes on the model their client names ([#2678](https://github.com/matthewyjiang/rho/issues/2678)) ([fc8454e](https://github.com/matthewyjiang/rho/commit/fc8454e20f12b5e467a50b43c93457a3ad394753))
+* **forge:** link only pull requests, and let no hanging adapter block a session ([#2704](https://github.com/matthewyjiang/rho/issues/2704)) ([86d025a](https://github.com/matthewyjiang/rho/commit/86d025a0581b5686a3f0ee6ef7f31aa813785e46))
+* **mesh:** finish what runs on a link before two machines switch to another ([#2690](https://github.com/matthewyjiang/rho/issues/2690)) ([14b5d50](https://github.com/matthewyjiang/rho/commit/14b5d50f2f7685df9a85e24bbb426fa1f15bbbf7))
+* **sdk:** retry a compaction the provider refuses ([#2697](https://github.com/matthewyjiang/rho/issues/2697)) ([75bb1fe](https://github.com/matthewyjiang/rho/commit/75bb1fe2e4ef9943625d02d76e67bb78a3bbeead))
+* **sessions:** keep one spelling of the home in the session index ([#2696](https://github.com/matthewyjiang/rho/issues/2696)) ([d6c3146](https://github.com/matthewyjiang/rho/commit/d6c3146deb8d3d22b7fb8aa317c426754f2f65d3))
+* **tui:** keep a paste that arrives in the same read as Esc whole ([#2699](https://github.com/matthewyjiang/rho/issues/2699)) ([663c745](https://github.com/matthewyjiang/rho/commit/663c745cd756d8936fa5cc6d1d6fdd06608ed030))
+* **tui:** keep first-run setup off a resumed session with its own model ([#2679](https://github.com/matthewyjiang/rho/issues/2679)) ([680cc97](https://github.com/matthewyjiang/rho/commit/680cc9771281f72a32894ebc5f0c64720b034edf))
+* **worktrees:** keep a worktree from a prune unless nothing in it is lost ([#2703](https://github.com/matthewyjiang/rho/issues/2703)) ([789330a](https://github.com/matthewyjiang/rho/commit/789330a88d564fcbbf300c1658a004c03cdc2fe1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.9.0 to 6.9.1
+    * rho-providers bumped from 3.18.1 to 3.18.2
+
 ## [3.30.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.29.0...rho-coding-agent-v3.30.0) (2026-12-23)
 
 
