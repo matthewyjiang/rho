@@ -217,7 +217,7 @@ impl App {
             .with_layout(PickerLayout::Overlay)
             .with_overlay_chrome(OverlayChrome {
                 nav_label: " TURNS".into(),
-                detail_label: None,
+                detail_label: Some("DETAILS".into()),
                 nav_keys_hint: "↑↓ turns".into(),
             })
             .with_confirm_verb("preview");
@@ -310,7 +310,7 @@ impl App {
             .with_layout(PickerLayout::Overlay)
             .with_overlay_chrome(OverlayChrome {
                 nav_label: " CONFIRM".into(),
-                detail_label: None,
+                detail_label: Some("DETAILS".into()),
                 // One row: nothing to move between.
                 nav_keys_hint: String::new(),
             })
@@ -352,14 +352,12 @@ fn age(at: u64, now: u64) -> String {
 /// `turn`'s row in the list of turns to rewind.
 fn rewind_item(turn: RewindTurn, now: u64) -> PickerItem {
     let RewindTurn { checkpoint, prompt } = turn;
-    let mut blocks = vec![
-        DetailBlock::Muted(format!(
-            "{} · {}",
-            age(checkpoint.finalized_at, now),
-            plural(checkpoint.file_count, "file")
-        )),
-        DetailBlock::Paragraph(prompt.clone()),
-    ];
+    let mut blocks = vec![DetailBlock::Muted(format!(
+        "{} · {}",
+        age(checkpoint.finalized_at, now),
+        plural(checkpoint.file_count, "file")
+    ))];
+    // Above the prompt, which may be long.
     blocks.extend(not_undone(
         checkpoint
             .limitations
@@ -367,6 +365,7 @@ fn rewind_item(turn: RewindTurn, now: u64) -> PickerItem {
             .map(|effect| effect.source.clone())
             .collect(),
     ));
+    blocks.push(DetailBlock::Paragraph(prompt.clone()));
     PickerItem {
         detail: Some(DetailSheet { blocks }.into()),
         badge: (!checkpoint.limitations.is_empty()).then_some(PickerBadge {
