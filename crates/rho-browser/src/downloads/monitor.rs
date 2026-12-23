@@ -60,6 +60,7 @@ impl Incoming {
 #[derive(Debug)]
 pub(crate) struct Monitor {
     _stop: oneshot::Sender<()>,
+    downloads: Downloads,
 }
 
 impl Monitor {
@@ -79,12 +80,21 @@ impl Monitor {
             connection,
             context,
             dir,
-            downloads,
+            downloads: downloads.clone(),
             unclaimed: HashMap::new(),
             running: HashMap::new(),
         };
         tokio::spawn(following.run(events, stopped, keep_open));
-        Self { _stop: stop }
+        Self {
+            _stop: stop,
+            downloads,
+        }
+    }
+
+    /// Tells the downloads that still run that their user is released, for
+    /// their reports to say so. Call it before the context is disposed of.
+    pub(crate) fn release(&self) {
+        self.downloads.release();
     }
 }
 
@@ -162,7 +172,7 @@ impl Following {
             }
         }
         for running in std::mem::take(&mut self.running).into_values() {
-            let failure = running.cancelled.unwrap_or(Failure::BrowserClosed);
+            let failure = self.failure(&running).unwrap_or(Failure::BrowserClosed);
             self.report(running.key, Outcome::Failed(failure));
         }
     }
@@ -301,8 +311,8 @@ impl Following {
         let Some(key) = running.key else {
             return Some(Failure::Interrupted);
         };
-        if self.downloads.tab_closed(key) {
-            return Some(Failure::TabClosed);
+        if let Some(ended) = self.downloads.ended(key) {
+            return Some(ended);
         }
         if running.size() > options.file_limit {
             return Some(Failure::FileTooLarge {
@@ -392,9 +402,15 @@ impl Following {
     /// Reports download `guid`, which the browser cancelled, as failed.
     fn fail(&mut self, guid: &str) {
         if let Some(running) = self.running.remove(guid) {
-            let failure = running.cancelled.unwrap_or(Failure::Interrupted);
+            let failure = self.failure(&running).unwrap_or(Failure::Interrupted);
             self.report(running.key, Outcome::Failed(failure));
         }
+    }
+
+    /// Why rho ended `running`, if it did.
+    fn failure(&self, running: &Running) -> Option<Failure> {
+        let cancelled = running.cancelled.clone();
+        cancelled.or_else(|| self.downloads.ended(running.key?))
     }
 
     /// Catches up from the files after events were missed: a running

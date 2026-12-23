@@ -7,6 +7,7 @@ use crate::browser::config::BrowserConfig;
 use crate::browser::Browsers;
 use crate::permission::{PermissionMode, SessionWriteLog};
 use crate::session_temp_dir::{temp_root, SessionTempDir};
+use crate::tools::sdk_registry::ToolBundle;
 use pretty_assertions::assert_eq;
 use rho_sdk::{SessionId, ToolHost, ToolHostCall, Workspace};
 use serde_json::{json, Value};
@@ -16,8 +17,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// that would leave the directory and hide in it.
 const PAGE: &str = r##"<title>start</title><a href="/file" style="position: absolute; left: 0; top: 0; width: 200px; height: 100px">get</a>"##;
 
-/// Serves [`PAGE`], a file at `/file`, and at `/slow` one that takes longer
-/// than a call waits for.
+/// Serves [`PAGE`], a file at `/file`, at `/slow` one that takes longer than
+/// a call waits for, and at `/hangs` one that never ends.
 async fn serve() -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -45,6 +46,11 @@ async fn serve() -> std::net::SocketAddr {
                 if path == "/slow" {
                     tokio::time::sleep(super::GRACE * 3).await;
                 }
+                if path == "/hangs" {
+                    // Open until the browser lets go.
+                    let _ = stream.read(&mut [0]).await;
+                    return;
+                }
                 let _ = stream.write_all(b"cd").await;
             });
         }
@@ -54,9 +60,10 @@ async fn serve() -> std::net::SocketAddr {
 
 // Covers: the reply to a click or a navigate that downloads says where the
 // file is, under a safe name of its own; one that takes longer is told as
-// still downloading and its end by a later wait; and deleting the session
-// deletes them. Without the path in a reply the agent cannot find a file it
-// was just told it has.
+// still downloading and its end by the wait it finishes in; a session opened
+// again after its unload is told once of the one that cut off, of which no
+// file stays; and deleting the session deletes them. Without the path in a
+// reply the agent cannot find a file it was just told it has.
 // Owner: browser tools, as a session runs them
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
@@ -72,35 +79,55 @@ async fn replies_say_where_downloads_were_saved() {
     let session = SessionId::new();
     let browser = Browsers::session(Some(&browsers), &session).unwrap();
     let bundle = session_tabs(browser).agent_bundle(/*max_output_bytes*/ 50_000, &config);
-    let policy = PermissionMode::Supervised
-        .workspace_policy(SessionWriteLog::default(), None)
-        .expect("a checked mode");
-    let mut host = ToolHost::builder()
-        .workspace(Workspace::new(home.path()).unwrap())
-        .workspace_policy(policy);
-    for tool in crate::tools::sdk_registry::ToolBundle::tools(&bundle) {
-        host = host.tool_shared(std::sync::Arc::clone(tool));
-    }
-    let host = host.build().unwrap();
-    let call = async |name: &str, arguments: Value| {
+    let host_of = |bundle: &dyn ToolBundle| {
+        let policy = PermissionMode::Supervised
+            .workspace_policy(SessionWriteLog::default(), None)
+            .expect("a checked mode");
+        let mut host = ToolHost::builder()
+            .workspace(Workspace::new(home.path()).unwrap())
+            .workspace_policy(policy);
+        for tool in bundle.tools() {
+            host = host.tool_shared(std::sync::Arc::clone(tool));
+        }
+        host.build().unwrap()
+    };
+    let call = async |host: &ToolHost, name: &str, arguments: Value| {
         let mut run = host.start(ToolHostCall::new(name, arguments)).unwrap();
         while run.next_event().await.is_some() {}
         run.outcome().await.unwrap().content().to_owned()
     };
+    let host = host_of(&bundle);
     let site = format!("http://{}", serve().await);
 
-    call("navigate", json!({ "url": site })).await;
+    call(&host, "navigate", json!({ "url": site })).await;
     let clicked = call(
+        &host,
         "left_click",
         json!({ "target": { "type": "coordinate", "x": 50, "y": 50 } }),
     )
     .await;
-    let navigated = call("navigate", json!({ "url": format!("{site}/file") })).await;
-    let slow = call("navigate", json!({ "url": format!("{site}/slow") })).await;
-    let mut done = String::new();
-    while !done.contains("- saved") {
-        done = call("wait", json!({ "duration": 1 })).await;
-    }
+    let navigated = call(&host, "navigate", json!({ "url": format!("{site}/file") })).await;
+    let slow = call(&host, "navigate", json!({ "url": format!("{site}/slow") })).await;
+    // The file is done well before this wait is.
+    let done = call(&host, "wait", json!({ "duration": 5 })).await;
+    let hangs = call(&host, "navigate", json!({ "url": format!("{site}/hangs") })).await;
+    // As when the daemon unloads the session, then opens it again.
+    bundle.shutdown().await;
+    drop((host, bundle));
+    let browser = Browsers::session(Some(&browsers), &session).unwrap();
+    let reopened = session_tabs(browser).agent_bundle(/*max_output_bytes*/ 50_000, &config);
+    let host = host_of(&reopened);
+    let cut_off = call(&host, "wait", json!({ "duration": 1 })).await;
+    let told_once = call(&host, "wait", json!({ "duration": 0 })).await;
+    let unfinished = SessionTempDir::unfinished_downloads(&temp_root(), home.path()).unwrap();
+    let left = std::fs::read_dir(&unfinished)
+        .unwrap()
+        .flat_map(|context| {
+            std::fs::read_dir(context.unwrap().path())
+                .into_iter()
+                .flatten()
+        })
+        .count();
     browsers.close().await;
 
     let dir = SessionTempDir::downloads(&temp_root(), &session).unwrap();
@@ -121,7 +148,17 @@ async fn replies_say_where_downloads_were_saved() {
         navigated.contains("is a download, not a page"),
         "{navigated}"
     );
-    assert!(slow.contains("- still downloading \"profile\""), "{slow}");
+    for reply in [&slow, &hangs] {
+        assert!(reply.contains("- still downloading \"profile\""), "{reply}");
+        assert!(reply.contains("call wait"), "{reply}");
+    }
+    let lost = "- did not save \"profile\", from";
+    assert!(
+        cut_off.contains(lost) && cut_off.contains("unloaded"),
+        "{cut_off}"
+    );
+    assert!(!told_once.contains(lost), "{told_once}");
+    assert_eq!(left, 0);
     assert_eq!(
         std::fs::read_to_string(dir.join("profile (2)")).unwrap(),
         "abcd"

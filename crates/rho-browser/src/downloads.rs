@@ -103,8 +103,9 @@ struct Ledger {
 struct Entry {
     key: Key,
     frame: FrameId,
-    /// Set when the tab that caused it closed, for the monitor to cancel it.
-    tab_closed: bool,
+    /// Why it may not go on, for the monitor to cancel it: its tab closed,
+    /// or its user was released.
+    ended: Option<Failure>,
     report: Report,
 }
 
@@ -154,6 +155,9 @@ pub enum Failure {
     Stalled { limit: Duration },
     #[error("its tab was closed before it finished")]
     TabClosed,
+    /// [`crate::manager::Manager::release`] closed its context.
+    #[error("its browser context was closed before it finished")]
+    Released,
     #[error("the browser closed before it finished")]
     BrowserClosed,
     #[error("it could not be stored: {0}")]
@@ -232,8 +236,27 @@ impl Downloads {
     /// Cancels the downloads `frames` caused, those of a tab that closes:
     /// the browser itself would finish them.
     pub fn close_tab(&self, frames: &[FrameId]) {
+        self.end(&Failure::TabClosed, |entry| frames.contains(&entry.frame));
+    }
+
+    /// Whether nothing holds these downloads but this handle, none runs and
+    /// none waits to be reported, so dropping them loses nothing.
+    pub fn is_spent(&self) -> bool {
+        let ledger = self.ledger();
+        Arc::strong_count(&self.inner) == 1 && ledger.entries.is_empty() && ledger.unlisted == 0
+    }
+
+    /// Marks those that run as ended by the release of their user, which
+    /// the browser would report as any other failure.
+    fn release(&self) {
+        self.end(&Failure::Released, |_| true);
+    }
+
+    fn end(&self, why: &Failure, which: impl Fn(&Entry) -> bool) {
         for entry in &mut self.ledger().entries {
-            entry.tab_closed |= entry.runs() && frames.contains(&entry.frame);
+            if entry.ended.is_none() && entry.runs() && which(entry) {
+                entry.ended = Some(why.clone());
+            }
         }
     }
 
@@ -248,7 +271,7 @@ impl Downloads {
                 ledger.entries.push(Entry {
                     key,
                     frame: download.frame_id.clone(),
-                    tab_closed: false,
+                    ended: None,
                     report: Report {
                         name: name::safe_name(&download.suggested_filename),
                         url: download.url.clone(),
@@ -288,11 +311,11 @@ impl Downloads {
         Some(entry.report.name.clone())
     }
 
-    fn tab_closed(&self, key: Key) -> bool {
-        self.ledger()
-            .entries
-            .iter()
-            .any(|entry| entry.key == key && entry.tab_closed)
+    /// Why download `key` may not go on, if [`Downloads::end`] said so.
+    fn ended(&self, key: Key) -> Option<Failure> {
+        let ledger = self.ledger();
+        let entry = ledger.entries.iter().find(|entry| entry.key == key)?;
+        entry.ended.clone()
     }
 
     fn options(&self) -> &DownloadOptions {

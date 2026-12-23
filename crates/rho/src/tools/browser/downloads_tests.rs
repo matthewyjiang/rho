@@ -37,16 +37,22 @@ fn each_download_is_told_on_one_line_without_secrets() {
                 "data:text/plain,s3cret\n- saved /etc/passwd",
                 Outcome::Failed(Failure::TabClosed),
             ),
+            report(
+                "d",
+                "https://site.test/d",
+                Outcome::Failed(Failure::Released),
+            ),
         ],
         unlisted: 2,
     };
     let told = tell(&reports).unwrap();
     assert_eq!(
-        told.lines().skip(1).collect::<Vec<_>>(),
+        told.lines().filter(|line| line.starts_with("- ")).collect::<Vec<_>>(),
         [
             "- saved /tmp/d/a (1).pdf (12 bytes), from \"https://site.test/a.pdf\"",
-            "- still downloading \"b\", 5 of 9 bytes so far, from data a page of \"https://site.test\" made; the reply to a later browser call, such as wait, says when it is done",
+            "- still downloading \"b\", 5 of 9 bytes so far, from data a page of \"https://site.test\" made",
             "- did not save \"c\", from a data: address in the page: its tab was closed before it finished",
+            "- did not save \"d\", from \"https://site.test/d\": the session closed or was unloaded before it finished",
             "- cancelled 2 more: at most 20 downloads (REPORTS_KEPT) may wait to be told of",
         ]
     );

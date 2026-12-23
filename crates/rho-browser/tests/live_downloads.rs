@@ -394,15 +394,7 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     assert_eq!(tab_closed, [Outcome::Failed(Failure::TabClosed)]);
     assert_eq!(left, Vec::<PathBuf>::new());
     assert_eq!(downloading, Err(LoadError::Download));
-    assert!(
-        matches!(
-            released.as_slice(),
-            [Outcome::Failed(
-                Failure::Interrupted | Failure::BrowserClosed
-            )]
-        ),
-        "{released:?}"
-    );
+    assert_eq!(released, [Outcome::Failed(Failure::Released)]);
     assert_eq!(after, (Vec::new(), Vec::new()));
 }
 

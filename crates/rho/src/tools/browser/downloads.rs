@@ -3,7 +3,7 @@
 //! next one's of those still running then.
 
 use super::text;
-use rho_browser::downloads::{Downloads, Outcome, Report, Reports};
+use rho_browser::downloads::{Downloads, Failure, Outcome, Report, Reports};
 use std::time::Duration;
 use url::Url;
 
@@ -61,6 +61,10 @@ fn tell(reports: &Reports) -> Option<String> {
             rho_browser::downloads::REPORTS_KEPT
         ));
     }
+    let running = |report: &Report| matches!(report.outcome, Outcome::Running { .. });
+    if reports.kept.iter().any(running) {
+        text.push_str("\nA download still running stops, and its file is lost, if this session goes idle with no client following it. If you need the file, call wait before you end your turn, again until the reply says it was saved.");
+    }
     Some(text)
 }
 
@@ -76,8 +80,12 @@ fn line(report: &Report) -> String {
                 Some(total) => format!("{received} of {total} bytes"),
                 None => format!("{received} bytes"),
             };
-            format!("still downloading {name}, {size} so far, from {source}; the reply to a later browser call, such as wait, says when it is done")
+            format!("still downloading {name}, {size} so far, from {source}")
         }
+        // The daemon closes a session's context only as the session closes.
+        Outcome::Failed(Failure::Released) => format!(
+            "did not save {name}, from {source}: the session closed or was unloaded before it finished"
+        ),
         Outcome::Failed(failure) => {
             format!("did not save {name}, from {source}: {failure}")
         }

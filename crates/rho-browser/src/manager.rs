@@ -388,7 +388,7 @@ struct Held {
     id: BrowserContextId,
     generation: u64,
     /// Follows its downloads, when they are saved, until it is let go.
-    _monitor: Option<Monitor>,
+    monitor: Option<Monitor>,
 }
 
 /// What [`Core::unload_if_idle`] found.
@@ -528,7 +528,7 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             Held {
                 id: id.clone(),
                 generation,
-                _monitor: monitor,
+                monitor,
             },
         );
         Ok(Context {
@@ -599,6 +599,9 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
         let Some(held) = state.contexts.remove(user) else {
             return;
         };
+        if let Some(monitor) = &held.monitor {
+            monitor.release();
+        }
         // A context from an earlier launch went with that browser.
         if let Some(browser) = &state.running {
             if state.generation == held.generation {

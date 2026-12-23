@@ -248,7 +248,11 @@ included, say how far it is and where it was saved.
   it takes and whether or not the agent makes more calls. One that gets no new
   bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
   session loaded: a session no client follows
-  [unloads](/daemon#unloading-idle-sessions) once idle, which cancels it.
+  [unloads](/daemon#unloading-idle-sessions) once idle, which cancels it. The
+  agent can keep its turn going with `wait`, whose reply says when the file was
+  saved. If the unload cut a download off, the next browser call after the
+  session opens again says so, unless the daemon restarted in between: then it
+  goes unreported.
 - **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
   when it fails, when its tab is closed, and when the session closes or unloads.
   What a crashed daemon left is deleted before the next one opens a page.

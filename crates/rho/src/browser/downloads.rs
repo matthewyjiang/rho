@@ -5,6 +5,7 @@
 use crate::session_temp_dir::{temp_root, SessionTempDir};
 use rho_browser::downloads::{DownloadOptions, Downloads};
 use rho_sdk::SessionId;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,6 +16,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub(super) struct Unfinished {
     rho_home: PathBuf,
     cleared: Mutex<bool>,
+    /// Each session's downloads, which outlive the session's unload, so one
+    /// opened again is told what the unload cut off.
+    sessions: Mutex<HashMap<SessionId, Downloads>>,
 }
 
 impl Unfinished {
@@ -22,6 +26,7 @@ impl Unfinished {
         Arc::new(Self {
             rho_home: rho_home.to_path_buf(),
             cleared: Mutex::new(false),
+            sessions: Mutex::default(),
         })
     }
 
@@ -42,12 +47,26 @@ impl Unfinished {
         prepare()
     }
 
-    /// Session `session`'s downloads, unfinished here.
+    /// Session `session`'s downloads, unfinished here: those it had when it
+    /// was last open in this daemon, if it was not told of them all.
     pub(super) fn of_session(self: &Arc<Self>, session: &SessionId) -> Downloads {
-        let unfinished = Arc::clone(self);
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.retain(|_, downloads| !downloads.is_spent());
+        sessions
+            .entry(session.clone())
+            .or_insert_with(|| self.new_downloads(session))
+            .clone()
+    }
+
+    fn new_downloads(self: &Arc<Self>, session: &SessionId) -> Downloads {
+        // Weak, as `sessions` holds what this returns.
+        let unfinished = Arc::downgrade(self);
         let session = session.clone();
         Downloads::new(DownloadOptions::new(
-            Arc::new(move || unfinished.prepare()),
+            Arc::new(move || match unfinished.upgrade() {
+                Some(unfinished) => unfinished.prepare(),
+                None => Err(io::Error::other("the browser service is gone")),
+            }),
             Arc::new(move || {
                 SessionTempDir::downloads(&temp_root(), &session).map_err(io::Error::other)
             }),
