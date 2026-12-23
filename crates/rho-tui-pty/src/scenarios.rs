@@ -35,6 +35,8 @@ mod daemon_handoff_confirm;
 #[cfg(unix)]
 mod daemon_handoff_gate;
 #[cfg(unix)]
+mod daemon_jobs_problems;
+#[cfg(unix)]
 mod daemon_jobs_view;
 #[cfg(unix)]
 mod daemon_lazy_session;
@@ -599,6 +601,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_jobs_view::WORKTREE_SCENARIO,
     #[cfg(unix)]
     daemon_jobs_view::CHILD_SCENARIO,
+    #[cfg(unix)]
+    daemon_jobs_problems::REFUSED_SCENARIO,
+    #[cfg(unix)]
+    daemon_jobs_problems::STOPPED_SCENARIO,
     #[cfg(unix)]
     daemon_mcp::SCENARIO,
     #[cfg(unix)]
