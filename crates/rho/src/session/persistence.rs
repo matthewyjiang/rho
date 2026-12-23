@@ -272,6 +272,24 @@ pub(crate) struct StoredDisplayMessage {
     /// (`SessionNode::display_origins`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
+    /// What the row, a tool result, showed that the model did not get
+    /// (`SessionNode::display_outputs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
+}
+
+impl StoredDisplayMessage {
+    /// A row that shows `message`, saved at `timestamp`, with no marks.
+    pub(crate) fn new(timestamp: String, message: Message) -> Self {
+        Self {
+            timestamp,
+            message,
+            key: None,
+            subagent: None,
+            message_origin: None,
+            output: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -761,6 +779,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 display_keys: Default::default(),
                 display_subagents: Default::default(),
                 display_origins: Default::default(),
+                display_outputs: Default::default(),
                 turn_end: None,
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),

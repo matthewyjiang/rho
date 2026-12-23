@@ -33,7 +33,9 @@ use super::{
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
     display_transcript::DisplayTranscript,
-    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, SubagentLink, TurnEnd},
+    session::tree::{
+        DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, SubagentLink, TurnEnd,
+    },
     tools::{
         agent::starts_subagent,
         mcp::exported_name::McpToolNames,
@@ -532,6 +534,9 @@ struct Replay {
     /// Who wrote the row being rendered, a user message, when the person
     /// did not, as saved with it.
     message_origin: Option<MessageOrigin>,
+    /// What the row being rendered, a tool result, showed that the model
+    /// did not get, as saved for it.
+    output: Option<Arc<ShownOutput>>,
     /// The id of the first event that showed the row being rendered, for
     /// [`row_locations`].
     shown: Option<SearchLocation>,
@@ -607,6 +612,7 @@ impl Replay {
             turn_end: None,
             subagent: None,
             message_origin: None,
+            output: None,
             shown: None,
             events: Vec::new(),
         }
@@ -620,6 +626,7 @@ impl Replay {
         self.turn_end = row.turn_end;
         self.subagent = row.subagent.clone();
         self.message_origin = row.message_origin.clone();
+        self.output = row.output.clone();
         self.shown = None;
         self.message(&row.message, calls);
     }
@@ -631,7 +638,7 @@ impl Replay {
         let mut event = event.into();
         event.at = self.saved_at;
         if self.shown.is_none() {
-            self.shown = location(&event.event);
+            self.shown = rows::location(&event.event);
         }
         self.events.push(event);
     }
@@ -790,6 +797,7 @@ impl Replay {
     fn result(&mut self, result: &Arc<ToolResult>, calls: &mut dyn CallSource) {
         let status = result_status(result, self.turn_end);
         let ok = status == ToolStatus::Completed;
+        let output = self.output.as_deref();
         if let Some(call) = self.calls.get_mut(&result.id) {
             call.status = status;
             call.results.push(Arc::clone(result));
@@ -800,7 +808,9 @@ impl Replay {
                     call.subagent = Some(tools::subagent_ref(link));
                 }
             }
-            let shown = self.presenter.historical(&call.call, ok, &result.content);
+            let shown = self
+                .presenter
+                .historical(&call.call, ok, &result.content, output);
             let update = WireEvent::tool_call(ToolCallUpdate {
                 content: Some(call.content()),
                 display: Some(shown.presentation),
@@ -817,7 +827,9 @@ impl Replay {
             "tool".into(),
             serde_json::Value::Object(Default::default()),
         );
-        let shown = self.presenter.historical(&call, ok, &result.content);
+        let shown = self
+            .presenter
+            .historical(&call, ok, &result.content, output);
         let orphan = ToolCallUpdate {
             title: Some(UNNAMED_TOOL_TITLE.to_owned()),
             kind: Some(rho_protocol::ToolKind::Other),
@@ -883,21 +895,6 @@ fn result_status(result: &ToolResult, turn_end: Option<TurnEnd>) -> ToolStatus {
         Some(TurnEnd::Cancelled) if result.is_interrupted() => ToolStatus::Cancelled,
         Some(TurnEnd::Completed | TurnEnd::Cancelled | TurnEnd::Failed | TurnEnd::Unknown)
         | None => ToolStatus::Failed,
-    }
-}
-
-/// The id `event` gives what it shows, as session search names it.
-fn location(event: &WireEvent) -> Option<SearchLocation> {
-    match event {
-        WireEvent::UserMessage { message, .. }
-        | WireEvent::AgentMessageChunk { message, .. }
-        | WireEvent::ThoughtChunk { message, .. } => Some(SearchLocation::Message {
-            id: message.clone(),
-        }),
-        WireEvent::ToolCall(update) => Some(SearchLocation::ToolCall {
-            id: update.id.clone(),
-        }),
-        _ => None,
     }
 }
 

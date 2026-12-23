@@ -21,6 +21,7 @@ use super::{
     persist::TurnCheckpoint,
     prompt_gate::ActiveWork,
     pump::{pump, AppliedDisplays, ApprovalSource, EventSource, PumpSources},
+    shown_outputs::ShownOutputs,
     PromptScope, SessionRuntime,
 };
 use crate::app::background_delivery::BackgroundSources;
@@ -310,6 +311,7 @@ impl SessionRuntime {
                 secret_asks: secret_asks.as_mut(),
                 displays: Some(AppliedDisplays {
                     offered: displays,
+                    outputs: ShownOutputs::default(),
                     checkpoint,
                 }),
                 hooks: self.built.runtime.hooks(),

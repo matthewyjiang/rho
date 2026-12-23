@@ -31,6 +31,7 @@ use super::{
         SessionEvent, TurnControl,
     },
     persist::TurnCheckpoint,
+    shown_outputs::ShownOutputs,
     turn::TurnIo,
     QuestionSupport,
 };
@@ -135,6 +136,7 @@ pub(super) struct PumpSources<'a> {
 /// where the run applied it and saved with the turn so a reload replays it.
 pub(super) struct AppliedDisplays<'a> {
     pub(super) offered: OfferedDisplays,
+    pub(super) outputs: ShownOutputs,
     pub(super) checkpoint: &'a TurnCheckpoint,
 }
 
@@ -146,6 +148,14 @@ impl AppliedDisplays<'_> {
         self.checkpoint
             .record_display(input, transcript.display_message());
         Some(transcript)
+    }
+
+    /// Records what `event` shows of a finished call that the model does
+    /// not get.
+    fn record_output(&mut self, event: &RunEvent) {
+        if let Some(output) = self.outputs.finished_by(event) {
+            self.checkpoint.record_output(output);
+        }
     }
 }
 
@@ -232,6 +242,9 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                     if let Some(transcript) = displays.record(input) {
                         io.emit(SessionEvent::BoundaryApplied { transcript });
                     }
+                }
+                if let Some(displays) = displays.as_mut() {
+                    displays.record_output(&event);
                 }
                 diagnostics.observe_run_event(&event);
                 let asked = match &event {

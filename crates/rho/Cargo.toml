@@ -32,7 +32,7 @@ rho-a2ui = { version = "0.1.1", path = "../rho-a2ui" }
 rho-browser = { version = "0.2.1", path = "../rho-browser", optional = true }
 tokio = { version = "1", features = ["full"] }
 reqwest = { workspace = true }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 clap = { version = "4", features = ["derive"] }

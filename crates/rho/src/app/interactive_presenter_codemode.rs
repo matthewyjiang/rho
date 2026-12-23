@@ -53,7 +53,8 @@ fn script_card(
 
 /// Finished card: the call count, the failure reason when the script failed,
 /// and the script. Live structured output supplies the nested-call count and
-/// full diagnostic; replayed history has only text and omits the count.
+/// full diagnostic; replayed history has the count, unless an older rho saved
+/// it, and finds the diagnostic in the text.
 pub(super) fn finished_card(
     arguments: &Value,
     content: &str,

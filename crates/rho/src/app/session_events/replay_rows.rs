@@ -1,6 +1,8 @@
 //! The events a replay sends for a saved session's display rows.
 
-use rho_protocol::{CompactionCounts, CompactionId, CompactionStatus, SessionEvent as WireEvent};
+use rho_protocol::{
+    CompactionCounts, CompactionId, CompactionStatus, SearchLocation, SessionEvent as WireEvent,
+};
 
 use super::super::{card, FeedEvent};
 use crate::display_transcript::DisplayRow;
@@ -34,5 +36,20 @@ pub(super) fn replayed_row(
             ]
         }
         DisplayRow::Notification(_) | DisplayRow::Notice(_) => vec![card(row)],
+    }
+}
+
+/// The id `event` gives what it shows, as session search names it.
+pub(super) fn location(event: &WireEvent) -> Option<SearchLocation> {
+    match event {
+        WireEvent::UserMessage { message, .. }
+        | WireEvent::AgentMessageChunk { message, .. }
+        | WireEvent::ThoughtChunk { message, .. } => Some(SearchLocation::Message {
+            id: message.clone(),
+        }),
+        WireEvent::ToolCall(update) => Some(SearchLocation::ToolCall {
+            id: update.id.clone(),
+        }),
+        _ => None,
     }
 }
