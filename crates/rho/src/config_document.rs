@@ -107,11 +107,8 @@ impl ConfigDocument {
 
     /// Replaces `path` atomically with this document.
     pub(crate) fn write(&self, path: &Path) -> anyhow::Result<()> {
-        let text = self.text();
-        crate::config_writer::write_bytes_atomically(path, text.as_bytes())
-            .with_context(|| format!("failed to write config file {}", path.display()))?;
-        crate::settled_file::wrote(path, &text);
-        Ok(())
+        crate::settled_file::write(path, &self.text())
+            .with_context(|| format!("failed to write config file {}", path.display()))
     }
 
     /// The item at `key`, if the file sets it.

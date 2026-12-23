@@ -432,7 +432,7 @@ impl super::App {
             self.set_status("enter a shell command after ! or !!");
             return Ok(());
         }
-        let config = self.info.services.config_repository.load()?;
+        let config = self.info.services.config_repository.load_unsettled()?;
         let shell = resolve_shell(&config.inline_shell);
         self.push_input_history(&format!("{}{command}", mode.history_prefix()));
         let cwd = self.info.runtime.cwd.clone();

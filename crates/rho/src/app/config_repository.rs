@@ -41,6 +41,11 @@ impl ConfigRepository {
         Config::load(self.path.clone())
     }
 
+    /// [`Config::load_unsettled`], for the terminal's event loop.
+    pub(crate) fn load_unsettled(&self) -> anyhow::Result<Config> {
+        Config::load_unsettled(&self.configured_path()?)
+    }
+
     /// Opens the credential store this config chooses, as every rho process
     /// does before it reads a secret, and says which it opened.
     pub(crate) fn open_credential_store(

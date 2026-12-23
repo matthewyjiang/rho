@@ -214,14 +214,14 @@ impl ConfigStore {
             }
             _ => return Err(unknown_namespace()),
         }
-        let mut file = self.agent.lock().await;
+        let mut file = self.agent_to_edit().await?;
         let path = &self.agent_path;
         // Locked before the revision check, so the file the client read is
         // the one changed.
         let mut edit = Edit::open(path)?;
         self.refresh_agent(&mut file.seen)
             .await
-            .map_err(|saving| RpcError::new(ErrorCode::ConfigConflict, saving.to_string()))?;
+            .map_err(being_saved)?;
         let current = self.agent_state.borrow().revision.clone();
         let admitted = file.run.admit(current, &revision, writer)?;
         let loaded = apply_agent_changes(&mut edit.doc, &changes).map_err(change_error)?;
@@ -240,7 +240,7 @@ impl ConfigStore {
         &self,
         edit: impl FnOnce(&mut Config),
     ) -> Result<Arc<Config>, RpcError> {
-        let mut file = self.agent.lock().await;
+        let mut file = self.agent_to_edit().await?;
         // Locked before the read, so the change lands on the file as it is.
         let mut opened = Edit::open(&self.agent_path)?;
         let ((), loaded) = apply_config_edit(&mut opened.doc, edit).map_err(change_error)?;
@@ -285,6 +285,11 @@ impl ConfigStore {
         read.map(|()| file)
     }
 
+    /// [`Self::touch_agent`], for an edit, which then finds the file settled.
+    async fn agent_to_edit(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, RpcError> {
+        self.touch_agent().await.map_err(being_saved)
+    }
+
     /// Reads `config.toml` again if it changed since `seen`, the agent
     /// lock's state, and publishes what it holds. A file someone is still
     /// saving publishes nothing and fails with [`ConfigUnloaded::Saving`];
@@ -309,9 +314,17 @@ impl ConfigStore {
         *seen = read.is_ok().then_some(stat);
     }
 
-    /// Publishes what `read`, a read of `config.toml`, gave.
+    /// Publishes what `read`, a read of `config.toml`, gave. One still being
+    /// saved changes nothing, unless no config loaded yet: the defaults
+    /// published until then must not pass for the file's.
     fn take_read(&self, read: Result<ConfigDocument, ReadError>) -> Result<(), ConfigUnloaded> {
         if matches!(read, Err(ReadError::Saving)) {
+            if self.config().is_none() {
+                self.publish_broken(vec![WireError {
+                    key: None,
+                    message: self.saving().to_string(),
+                }]);
+            }
             return Err(self.saving());
         }
         match load_agent(&self.agent_path, read) {
@@ -394,6 +407,12 @@ fn load_agent(
     let (config, warnings) = resolve_document(&doc).map_err(|errors| wire_errors(&errors))?;
     log_warnings(path, &warnings);
     Ok((doc, config))
+}
+
+/// An edit refused as the file is still being saved, which the client can
+/// retry.
+fn being_saved(saving: ConfigUnloaded) -> RpcError {
+    RpcError::new(ErrorCode::ConfigConflict, saving.to_string())
 }
 
 /// Every error of a read, one per line, by setting when it has one.

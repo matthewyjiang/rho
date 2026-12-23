@@ -39,7 +39,7 @@ impl App {
             .info
             .services
             .config_repository
-            .load()?
+            .load_unsettled()?
             .max_output_bytes;
 
         // The mention itself goes away: the message carries the content, so a

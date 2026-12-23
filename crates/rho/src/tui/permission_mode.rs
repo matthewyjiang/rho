@@ -36,16 +36,7 @@ impl App {
     /// for a save under way, which would hold up drawing: a cut-off file can
     /// only name no classifier, and Auto then falls back to Supervised.
     pub(super) fn refresh_permission_classifier_models(&mut self) -> bool {
-        let Ok(path) = self.info.services.config_repository.configured_path() else {
-            return self.permission_classifier_model_configured();
-        };
-        if let Ok((saved, warnings)) = std::fs::read_to_string(&path)
-            .map_err(anyhow::Error::from)
-            .and_then(|text| crate::config::Config::parse_settings_with_warnings(&text))
-        {
-            for warning in warnings {
-                tracing::warn!(path = %path.display(), "{}", warning.message());
-            }
+        if let Ok(saved) = self.info.services.config_repository.load_unsettled() {
             crate::config::take_permission_classifier_models(
                 &mut self.info.runtime.internal_agents,
                 &saved,

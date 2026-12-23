@@ -8,7 +8,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 
-use super::{clock, read, wrote, PATIENCE, QUIET, QUIET_WITHOUT_MODE, STEP};
+use super::{clock, read, write, PATIENCE, QUIET, QUIET_WITHOUT_MODE, STEP};
 
 const SUPERVISED: &str =
     "[model]\nprovider = \"xai\"\n\n[behavior]\npermission_mode = \"supervised\"\n";
@@ -59,25 +59,29 @@ fn an_hour_later() {
     clock::set_now(SystemTime::now() + Duration::from_secs(3600));
 }
 
-// Covers: a file caught empty, cut off, or cut inside a character is read
-// as its finished text, with or without an earlier read to compare with; one
-// that stays that way is what it is.
+// Covers: a file caught missing, empty, cut off, or not yet parsing is read
+// as its finished text, with or without an earlier read to compare with.
 // Owner: settled file reads
 #[test]
 fn a_file_being_saved_is_read_once_whole() {
     for (known, caught) in [
-        (false, CUT),
-        (false, ""),
-        (true, CUT),
-        (true, ""),
-        (true, "[model"),
+        (false, Some(CUT)),
+        (false, Some("")),
+        (false, None),
+        (true, Some(CUT)),
+        (true, Some("")),
+        (true, Some("[model")),
+        (true, None),
     ] {
         let file = File::holding(SUPERVISED);
         if known {
             file.read_alone().0.unwrap();
         }
         let finished = format!("{SUPERVISED}# edited\n");
-        fs::write(&file.path, caught).unwrap();
+        match caught {
+            Some(caught) => fs::write(&file.path, caught).unwrap(),
+            None => fs::remove_file(&file.path).unwrap(),
+        }
         let then = finished.clone();
         let (text, waited) = file.read_while(move |path, pauses| {
             if pauses == 2 {
@@ -93,12 +97,14 @@ fn a_file_being_saved_is_read_once_whole() {
 }
 
 // Covers: a file someone really emptied or shortened takes effect; one that
-// drops a stricter permission mode only after a clearly longer wait.
+// drops a stricter permission mode, rather than name the default one, only
+// after a clearly longer wait.
 // Owner: settled file reads
 #[test]
 fn a_file_left_short_takes_effect() {
     for (left, waits) in [
         ("[behavior]\npermission_mode = \"plan\"\n", QUIET),
+        ("[behavior]\npermission_mode = \"bypass\"\n", QUIET),
         (CUT, QUIET_WITHOUT_MODE),
         ("", QUIET_WITHOUT_MODE),
     ] {
@@ -149,7 +155,6 @@ fn only_a_file_that_may_be_changing_is_waited_for() {
     assert_eq!(future.read_alone(), (Ok(Some(CUT.into())), QUIET));
     assert_eq!(future.read_alone(), (Ok(Some(CUT.into())), none));
 
-    fs::write(&future.path, SUPERVISED).unwrap();
-    wrote(&future.path, SUPERVISED);
+    write(&future.path, SUPERVISED).unwrap();
     assert_eq!(future.read_alone(), (Ok(Some(SUPERVISED.into())), none));
 }

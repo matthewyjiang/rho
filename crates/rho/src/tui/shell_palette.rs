@@ -21,7 +21,7 @@ impl App {
     /// inserted at once, several open the palette, none leaves the composer
     /// alone and says so.
     pub(super) fn open_shell_completion(&mut self) -> anyhow::Result<()> {
-        let config = self.info.services.config_repository.load()?;
+        let config = self.info.services.config_repository.load_unsettled()?;
         let shell = resolve_shell(&config.inline_shell);
         if !ShellFamily::for_executable(&shell).supports_path_completion() {
             self.close_file_palette();

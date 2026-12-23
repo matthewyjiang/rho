@@ -371,7 +371,13 @@ impl TurnTask {
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.
-                        let config = session.config_for_turn(runtime).await;
+                        let global = tokio::select! {
+                            biased;
+                            global = session.settings.agent_config() => global.ok(),
+                            // While a save of the file is waited for.
+                            () = cancel.cancelled() => return Ok(Ran::Cancelled),
+                        };
+                        let config = session.config_for_turn(runtime, global).await;
                         let turn = async {
                             match input {
                                 TurnInput::Prompt {

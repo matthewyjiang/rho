@@ -13,10 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::ConfigDocument,
-    config_writer::{
-        edit_lock::{acquire_edit_lock, EditFileLock},
-        write_bytes_atomically,
-    },
+    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
     daemon::FileIdentity,
     toml_text::TomlProblem,
 };
@@ -114,7 +111,12 @@ impl Edit {
     /// Locks `path`, creating its directory, and reads it. A lock another
     /// writer holds is a conflict the client can retry after reading the
     /// settings again; any other failure is not.
+    ///
+    /// Waits out a save under way before it locks, so that no other writer
+    /// is refused meanwhile; the read under the lock then finds the same
+    /// text, which costs no wait.
     pub(super) fn open(path: &Path) -> Result<Self, RpcError> {
+        read_document(path)?;
         let lock = acquire_edit_lock(path).map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
                 RpcError::new(
@@ -153,10 +155,8 @@ impl Edit {
     /// Writes back the text the file held when it was opened, after
     /// [`Self::write`] changed it.
     pub(super) fn write_original(&self) -> Result<(), RpcError> {
-        write_bytes_atomically(&self.path, self.original.as_bytes())
-            .map_err(|error| write_error(error.into()))?;
-        crate::settled_file::wrote(&self.path, &self.original);
-        Ok(())
+        crate::settled_file::write(&self.path, &self.original)
+            .map_err(|error| write_error(error.into()))
     }
 }
 

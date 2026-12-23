@@ -4,7 +4,7 @@ use std::{cell::Cell, fs, num::NonZeroUsize, path::PathBuf, rc::Rc};
 
 use pretty_assertions::assert_eq;
 
-use super::ConfigStore;
+use super::{ConfigStore, WireError};
 use crate::{
     app::agent_concurrency::{AgentConcurrency, ConcurrencyLimits},
     permission::PermissionMode,
@@ -106,8 +106,9 @@ async fn waiting_together_takes_as_long_as_waiting_alone() {
 }
 
 // Covers: while the file keeps changing, a session refuses to open, naming
-// it, and a loaded one keeps its last good settings; both follow the file
-// once the save is done.
+// it, a loaded one keeps its last good settings, and a daemon that starts
+// says so rather than show the defaults as the file's; all follow the file once
+// the save is done.
 // Owner: daemon settings store
 #[tokio::test]
 async fn nothing_opens_on_a_file_that_keeps_changing() {
@@ -129,6 +130,16 @@ async fn nothing_opens_on_a_file_that_keeps_changing() {
     assert_eq!(
         store.agent_config().await.unwrap().permission_mode,
         PermissionMode::Supervised
+    );
+
+    // One that starts meanwhile has nothing to show but the defaults.
+    let started = home.start_daemon();
+    assert_eq!(
+        started.agent_state.borrow().errors,
+        vec![WireError {
+            key: None,
+            message: refused.to_string()
+        }]
     );
 
     clock::on_pause(|_| {});

@@ -8,6 +8,7 @@ use crate::{
     config::{Config, StreamingMode},
     keybindings::{EditingMode, Keybindings},
     permission::PermissionMode,
+    settled_file::clock,
     tui::TuiSettings,
 };
 
@@ -296,4 +297,31 @@ fn unknown_keys_still_fail_the_load() {
             "{name}"
         );
     }
+}
+
+// Covers: a 2.x file caught cut off in a save is upgraded once whole, rather
+// than saved without its last settings, and a file with nothing to upgrade
+// holds up no command, whatever is saving it.
+// Owner: 2.x config upgrade.
+#[test]
+fn a_config_being_saved_is_upgraded_whole_and_only_when_from_2x() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let (cut, _) = SAVED_BY_2X.split_once("[behavior]").unwrap();
+    std::fs::write(&path, cut).unwrap();
+    let (saving, mut finished) = (path.clone(), false);
+    clock::on_pause(move |_| {
+        if !std::mem::replace(&mut finished, true) {
+            std::fs::write(&saving, SAVED_BY_2X).unwrap();
+        }
+    });
+    assert!(upgrade(home.path()).is_some());
+    assert_eq!(
+        Config::load(Some(path.clone())).unwrap().permission_mode,
+        PermissionMode::Plan
+    );
+
+    std::fs::write(&path, "[web_search]\nmode = \"off\"\n").unwrap();
+    clock::on_pause(|_| panic!("nothing to upgrade, yet it waits"));
+    assert!(upgrade(home.path()).is_none());
 }
