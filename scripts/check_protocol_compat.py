@@ -374,7 +374,7 @@ def breaking_changes(
     for path, new in current.items():
         if path in baseline:
             continue
-        if path[-1] == "{}":
+        if path[-1] == "{}" and new != AnyValue():
             # The object took any other field before, unless it refused them.
             parent = baseline.get(path[:-1])
             if isinstance(parent, Shape) and not parent.closed:
