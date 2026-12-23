@@ -14,9 +14,10 @@ use rho_protocol::{
     Seq, SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
 use super::ControlError;
+use crate::agent::AgentRuntime;
 
 /// How many sessions `list` returns by default.
 //
@@ -107,53 +108,11 @@ impl ListParams {
     }
 }
 
-/// What runs a session `new` opens.
-// Taken as a string, so that a schema holds nobody to the runtimes the text
-// for models names: that text leaves Kiro out while it is experimental, so no
-// agent starts it unasked, and an agent told to use it still can. Doc
-// comments here reach that text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(try_from = "String")]
-pub(crate) enum Runtime {
-    /// Rho's own loop.
-    Rho,
-    /// Claude Code.
-    ClaudeCli,
-    /// Antigravity.
-    Antigravity,
-    /// Devin, on its own Devin Cloud VM.
-    Devin,
-    /// Kiro, through `kiro-cli`.
-    Kiro,
-}
-
-impl TryFrom<String> for Runtime {
-    type Error = String;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        match name.as_str() {
-            "rho" => Ok(Self::Rho),
-            "claude-cli" => Ok(Self::ClaudeCli),
-            "antigravity" => Ok(Self::Antigravity),
-            "devin" => Ok(Self::Devin),
-            "kiro" => Ok(Self::Kiro),
-            _ => Err(format!(
-                "unknown runtime `{name}`; expected `rho`, `claude-cli`, `antigravity` or `devin`"
-            )),
-        }
-    }
-}
-
-impl From<Runtime> for rho_protocol::AgentRuntime {
-    fn from(runtime: Runtime) -> Self {
-        match runtime {
-            Runtime::Rho => Self::Rho,
-            Runtime::ClaudeCli => Self::ClaudeCli,
-            Runtime::Antigravity => Self::Antigravity,
-            Runtime::Devin => Self::Devin,
-            Runtime::Kiro => Self::Kiro,
-        }
-    }
+/// A runtime by its name, as an agent definition names it.
+fn runtime<'de, D: Deserializer<'de>>(from: D) -> Result<Option<AgentRuntime>, D::Error> {
+    Option::<String>::deserialize(from)?
+        .map(|name| name.parse().map_err(D::Error::custom))
+        .transpose()
 }
 
 /// Who opened a session, as far as the daemon records it. It keeps the
@@ -352,11 +311,17 @@ pub(crate) struct NewParams {
     /// What runs the session: `rho`, the default, or `claude-cli`,
     /// `antigravity` or `devin` (a preview), which run it as that runtime's
     /// own agent, with its own tools, model and conversation, when `agent`
-    /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also runs an `agent` that adds instructions
-    /// to rho's, names no model of its own, and lists only tools Claude Code
-    /// or rho can give it there, such as `lead`. `model` is then left out.
-    #[serde(default)]
-    pub(crate) runtime: Option<Runtime>,
+    /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also
+    /// runs an `agent` that adds instructions to rho's, names no model of its
+    /// own, and lists only tools Claude Code or rho can give it there, such
+    /// as `lead`. `model` is then left out.
+    // A plain string in the schema, so that it holds nobody to the runtimes
+    // this text names: text for models leaves Kiro out while it is a
+    // preview, so no agent starts it unasked, and one told to use it still
+    // can.
+    #[serde(default, deserialize_with = "runtime")]
+    #[schemars(with = "Option<String>")]
+    pub(crate) runtime: Option<AgentRuntime>,
     /// The model, as `provider/model` or a model id one provider alone
     /// offers; when absent, the agent's own when it names one, else the
     /// calling session's own for an agent that opens on it, else the one a

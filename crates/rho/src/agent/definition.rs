@@ -437,7 +437,7 @@ const REMOVED_CURSOR_RUNTIME: &str = "cursor";
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum AgentRuntimeError {
-    // Models read this too, so it leaves out Kiro while that is experimental.
+    // Models read this too, so it leaves out Kiro while that is a preview.
     #[error("unknown runtime '{value}'; expected rho, claude-cli, antigravity, or devin")]
     Unknown { value: String },
     #[error("runtime '{value}' was removed in rho 3.10; use claude-cli or antigravity")]

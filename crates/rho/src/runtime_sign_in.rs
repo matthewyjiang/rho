@@ -80,17 +80,20 @@ impl SignIn {
 
     /// Whether nobody is signed in, asked by Rho on its own, as after a run
     /// that failed without saying why. Claude Code can report an ended
-    /// sign-in as another problem, so it is asked. Antigravity asks for a
-    /// sign-in itself, and asking it could renew the stored one, so it is
-    /// not, and nothing is known of it. Kiro asks for one itself too.
+    /// sign-in as another problem, and `kiro-cli` can end before it answers,
+    /// so they are asked. Antigravity asks for a sign-in itself, and asking
+    /// it could renew the stored one, so it is not, and nothing is known of
+    /// it.
     pub(crate) async fn is_known_missing(
         self,
         program: &CliExecutable,
         environment: &Ambient,
     ) -> bool {
         match self {
-            Self::ClaudeCode => self.state(program, environment).await == SignInState::SignedOut,
-            Self::Antigravity | Self::Kiro => false,
+            Self::ClaudeCode | Self::Kiro => {
+                self.state(program, environment).await == SignInState::SignedOut
+            }
+            Self::Antigravity => false,
         }
     }
 

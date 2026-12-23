@@ -87,10 +87,10 @@ pub(crate) enum NestedAgents {
 
 /// What one ACP agent needs from Rho, and how Rho answers agent requests.
 /// Implementors supply synchronous policy; only executable resolution,
-/// `prepare`, `config_seen`, `opened` and `may_reopen` may perform I/O, the
-/// last three briefly. `prepare` must only write per-run configuration
-/// under `run_dir`. Never mutate process environment or await another ACP
-/// request while answering a request.
+/// `prepare`, `config_seen`, `new_session_told`, `opened` and `may_reopen`
+/// may perform I/O, the last four briefly. `prepare` must only write per-run
+/// configuration under `run_dir`. Never mutate process environment or await
+/// another ACP request while answering a request.
 /// The driver owns process supervision, timeout budgets, rendering, and terminal
 /// writes. A policy sends the agent's instructions as its runtime takes a
 /// system prompt, in [`Self::session_meta`].

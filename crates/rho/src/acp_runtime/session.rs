@@ -236,24 +236,26 @@ async fn run_process<P: AcpAgentPolicy>(
         // 200 ms then kills the tree.
         child.terminate().await;
     }
-    let tail = read_log_tail(log_path).await;
+    let source = match outcome {
+        Ok(driven) => return Ok(driven),
+        Err(source) => source,
+    };
+    // Whether or not its exit was seen before the pipe it closed.
     let said = read_log_from(log_path, said_from).await;
-    outcome.map_err(|source| {
-        // Whether or not its exit was seen before the pipe it closed.
-        let explained = policy.lock().expect("ACP policy").explain_exit(&said);
-        if let Some(explained) = explained {
-            return explained;
-        }
-        let source = match exit {
-            Some(Ok(status)) => format!("{source} ({program} exited: {status})"),
-            Some(Err(wait)) => format!("{source} ({program} wait failed: {wait})"),
-            None => source,
-        };
-        if tail.is_empty() {
-            source
-        } else {
-            format!("{source}: {tail}")
-        }
+    let explained = policy.lock().expect("ACP policy").explain_exit(&said);
+    if let Some(explained) = explained {
+        return Err(explained);
+    }
+    let source = match exit {
+        Some(Ok(status)) => format!("{source} ({program} exited: {status})"),
+        Some(Err(wait)) => format!("{source} ({program} wait failed: {wait})"),
+        None => source,
+    };
+    let tail = read_log_tail(log_path).await;
+    Err(if tail.is_empty() {
+        source
+    } else {
+        format!("{source}: {tail}")
     })
 }
 

@@ -34,14 +34,15 @@ fn whoami_is_signed_out_only_when_it_fails_and_says_so() {
 // daemon tests'.
 #[test]
 fn only_a_refusal_that_says_so_wants_a_sign_in() {
-    let refused = |message: &str, error_type: Option<&str>| {
-        let error = agent_client_protocol::Error::new(-32000, message);
+    let coded = |code: i32, message: &str, error_type: Option<&str>| {
+        let error = agent_client_protocol::Error::new(code, message);
         let error = match error_type {
             Some(name) => error.data(serde_json::json!({ "errorType": name })),
             None => error,
         };
         wants_sign_in(&error)
     };
+    let refused = |message: &str, error_type| coded(-32000, message, error_type);
     assert_eq!(
         [
             refused("Authentication required: run kiro-cli login", None),
@@ -50,9 +51,11 @@ fn only_a_refusal_that_says_so_wants_a_sign_in() {
                 Some("ModelRegistryUnauthenticatedError")
             ),
             refused("Sign in to Kiro to continue", None),
+            refused("You are not logged in, please log in", None),
             refused("Session not found", None),
             refused("Invalid model", Some("ModelNotFoundError")),
+            coded(-32603, "docs server: authentication required", None),
         ],
-        [true, true, true, false, false]
+        [true, true, true, true, false, false, false]
     );
 }

@@ -151,7 +151,7 @@ fn every_tool(root: &std::path::Path, edit_tool: crate::config::EditTool) -> (Co
 
 // Covers: what rho's tools tell a model, their schemas, the agents they
 // offer and the errors that list runtimes included, leaves out Kiro while it
-// is experimental, so no agent starts it unasked; yet `kiro` is accepted, by
+// is a preview, so no agent starts it unasked; yet `kiro` is accepted, by
 // the schema too, from one told to use it.
 // Owner: application tool registry (the text for models).
 #[test]

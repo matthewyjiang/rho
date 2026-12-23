@@ -82,6 +82,8 @@ options:
 Review the requested changes.
 ```
 
+Name the file anything but `kiro.md`: the id `kiro` is the built-in session agent's, and Rho skips a definition that takes it.
+
 `mode` and `autopilot` follow the permission mode, so neither can be set as an option.
 
 ## Steering

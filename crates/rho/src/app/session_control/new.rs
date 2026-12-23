@@ -25,12 +25,12 @@ use rho_protocol::{
 
 use super::{
     lead_folder::NewWorkspace,
-    params::{self, NewParams, NewResult},
+    params::{NewParams, NewResult},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, SessionControl,
 };
-use crate::agent::session_agent_runtime;
+use crate::agent::{session_agent_runtime, AgentRuntime};
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},
@@ -68,7 +68,7 @@ impl SessionControl {
         if params.model.is_some()
             && params
                 .runtime
-                .is_some_and(|runtime| runtime != params::Runtime::Rho)
+                .is_some_and(|runtime| runtime != AgentRuntime::Rho)
         {
             return Err(ControlError::Invalid(
                 "model is rho's only: a session on another runtime runs its agent's own model"
@@ -78,7 +78,7 @@ impl SessionControl {
         if !params.options.is_empty()
             && params
                 .runtime
-                .is_none_or(|runtime| runtime == params::Runtime::Rho)
+                .is_none_or(|runtime| runtime == AgentRuntime::Rho)
         {
             return Err(ControlError::Invalid(
                 "options are for a session on another runtime than rho's: name its runtime"
@@ -294,14 +294,14 @@ impl SessionControl {
 /// which refuses any other itself.
 fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
     match params.runtime? {
-        params::Runtime::ClaudeCli => params
+        AgentRuntime::ClaudeCli => params
             .agent
             .as_deref()
             .filter(|agent| session_agent_runtime(agent).is_none()),
-        params::Runtime::Rho
-        | params::Runtime::Antigravity
-        | params::Runtime::Devin
-        | params::Runtime::Kiro => None,
+        AgentRuntime::Rho
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => None,
     }
 }
 

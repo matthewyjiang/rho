@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use agent_client_protocol::Error;
+use agent_client_protocol::{Error, ErrorCode};
 
 use crate::{
     cli_runtime::{run_bounded_probe_in, signed_out::SignedOutHints, CliExecutable},
@@ -37,10 +37,16 @@ pub(crate) const LOGIN_COMMAND: &str = "kiro-cli login";
 const NOT_SIGNED_IN: &str =
     "kiro is not signed in: run /login kiro, or `kiro-cli login` in a shell";
 
+/// `kiro-cli`'s words when nobody is signed in: "error: You are not logged
+/// in, please log in with kiro-cli login" (2.36.0) or "Not logged in. Set the
+/// KIRO_API_KEY …" (3.1.0).
+const NOT_LOGGED_IN: &str = "not logged in";
+
 /// Kiro's own words, or error types, for refusing a request because nobody
 /// is signed in. Its code for it, -32000, also stands for other refusals,
 /// such as a session it does not know.
-const SIGN_IN_WANTED: [&str; 3] = [
+const SIGN_IN_WANTED: [&str; 4] = [
+    NOT_LOGGED_IN,
     "authentication required",
     "not signed in",
     "sign in to kiro",
@@ -54,7 +60,8 @@ pub(super) fn wants_sign_in(refused: &Error) -> bool {
         .data
         .as_ref()
         .and_then(|data| data["errorType"].as_str());
-    SIGN_IN_WANTED.iter().any(|words| said.contains(words))
+    let says_so = SIGN_IN_WANTED.iter().any(|words| said.contains(words));
+    (refused.code == ErrorCode::AUTH_REQUIRED && says_so)
         || error_type.is_some_and(|name| SIGN_IN_ERROR_TYPES.contains(&name))
 }
 
@@ -96,11 +103,9 @@ impl KiroStatus {
 }
 
 /// Reads `kiro-cli whoami`'s outcome. Signed out takes both a failure and
-/// kiro-cli's own words for it: "error: You are not logged in, please log in
-/// with kiro-cli login" (2.36.0) or "Not logged in. Set the KIRO_API_KEY …"
-/// (3.1.0).
+/// kiro-cli's own words for it.
 fn classify(succeeded: bool, output: &str) -> SignIn {
-    let says_signed_out = output.to_lowercase().contains("not logged in");
+    let says_signed_out = output.to_lowercase().contains(NOT_LOGGED_IN);
     match (succeeded, says_signed_out) {
         (true, false) => SignIn::In,
         (false, true) => SignIn::Out,
