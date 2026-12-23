@@ -1,6 +1,9 @@
 //! Requests the TUI sends about the session without waiting for its turn:
 //! each goes to the session's request queue, and what it answers with
-//! arrives as a view.
+//! arrives as a view. Telling the daemon the session was seen goes past the
+//! queue, and nothing shows its answer.
+
+use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
 use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
 
@@ -23,6 +26,23 @@ impl DaemonSession {
             Following::Attached(attachment) if attachment.ended => anyhow::bail!(LOST),
             Following::Attached(_) => Ok(()),
         }
+    }
+
+    /// Tells the daemon the person saw the session, which stops other
+    /// clients from listing it as unread. A failure is not worth showing,
+    /// and a reattach says the session rests again.
+    pub(in crate::tui) fn mark_seen(&self) {
+        let Target::Attached { link, session } = self.target.borrow().clone() else {
+            return;
+        };
+        if !link.names(DaemonFeature::SessionSeen) {
+            return;
+        }
+        tokio::spawn(async move {
+            let _ = link
+                .request::<SessionSeenMethod>(&SessionSeenParams::new(session))
+                .await;
+        });
     }
 
     /// Request live inventory without waiting for the active turn.
