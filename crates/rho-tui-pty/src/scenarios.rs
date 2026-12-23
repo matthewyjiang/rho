@@ -111,6 +111,9 @@ mod plan_exit;
 mod process_rail;
 mod program_status;
 mod prompt_history_search;
+// Unix: its forge adapter is a shell script.
+#[cfg(unix)]
+mod pull_request_status;
 mod questionnaire;
 mod questionnaire_timeout;
 #[cfg(unix)]
@@ -407,6 +410,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     panel_pointer::PANEL_POINTER_SCENARIO,
     panel_pointer::SIDE_POINTER_SCENARIO,
     status_clicks::STATUSLINE_MODEL_CLICK_SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::AT_LAUNCH,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(

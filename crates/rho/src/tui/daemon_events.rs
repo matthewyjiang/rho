@@ -135,6 +135,8 @@ pub(super) enum DaemonView {
         messages: Vec<serde_json::Value>,
         replayed: bool,
     },
+    /// The session's pull requests changed: all of them.
+    PullRequests(Box<rho_protocol::SessionPullRequests>),
     /// A compaction started: its card opens. `command` when a `/compact`
     /// prompt started it, so the turn is the compaction.
     CompactionStarted {
@@ -704,9 +706,9 @@ impl DaemonEvents {
             // The TUI runs sessions on rho's own loop, and offers what that
             // does.
             SessionEvent::Engine { .. } => Vec::new(),
-            // The TUI does not show a session's pull requests; the agent's
-            // tools report them.
-            SessionEvent::PullRequests { .. } => Vec::new(),
+            SessionEvent::PullRequests { pull_requests } => {
+                vec![DaemonView::PullRequests(pull_requests)]
+            }
             // The TUI shows no marks.
             SessionEvent::MarkChanged { .. } => Vec::new(),
             // The TUI shows no browser; the agent's tools report what it
