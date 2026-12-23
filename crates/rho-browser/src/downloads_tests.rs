@@ -378,8 +378,9 @@ async fn a_stalled_download_is_cancelled() {
 }
 
 // Covers: the file of a failed download that the browser still has open,
-// which Windows does not delete, is deleted once it is closed. Otherwise a
-// site could fill the disk with files no limit counts.
+// which Windows does not delete, is deleted once it is closed, and until
+// then does not end a download that began earlier. Otherwise a site could
+// fill the disk with files no limit counts, or end the agent's downloads.
 // Owner: browser downloads
 #[cfg(windows)]
 #[tokio::test]
@@ -387,15 +388,32 @@ async fn a_file_still_open_is_deleted_once_closed() {
     use std::os::windows::fs::OpenOptionsExt;
     const SHARE_READ_AND_WRITE: u32 = 0x1 | 0x2;
     let fixture = Fixture::new();
-    fixture.begin("fails", "a", 1);
+    let saved = fixture.root.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    std::fs::write(saved.join("kept"), body(100)).unwrap();
+
+    fixture.begin("early", "early", 10);
+    fixture.begin("fails", "fails", 70);
     let open = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(SHARE_READ_AND_WRITE)
         .open(fixture.incoming.join("fails.crdownload"))
         .unwrap();
     send(&fixture.browser, &progress("fails", 0, "canceled"));
-    fixture.reports(1).await;
-    assert_eq!(names(&fixture.incoming), ["fails.crdownload"]);
+    // Past the limit together with what is left of the one that failed.
+    fixture.complete("early", 90);
+    let mut ended = fixture.reports(2).await;
+    ended.sort_by(|one, other| one.0.cmp(&other.0));
+    assert_eq!(
+        (ended, names(&fixture.incoming)),
+        (
+            vec![
+                ("early".to_owned(), Ended::Saved("early".to_owned(), 90)),
+                ("fails".to_owned(), Ended::Failed(Failure::Interrupted)),
+            ],
+            vec!["fails.crdownload".to_owned()],
+        )
+    );
     drop(open);
     tokio::time::timeout(Duration::from_secs(10), async {
         while !names(&fixture.incoming).is_empty() {

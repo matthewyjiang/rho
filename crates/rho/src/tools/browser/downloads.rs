@@ -14,13 +14,6 @@ use url::Url;
 /// this time; a longer one is left to a later reply rather than hold up the call.
 const GRACE: Duration = Duration::from_millis(500);
 
-/// How long after a navigation stopped with no page the browser may take to
-/// say a download began instead. In 560 downloads it took at most 4 ms, and
-/// 14 ms with its two cores shared with eight busy processes
-/// (chrome-headless-shell 158, Linux). A link that is refused, or that
-/// another program opens, costs a call this much.
-const BEGIN_WITHIN: Duration = Duration::from_millis(100);
-
 /// A call's look at the session's downloads.
 pub(super) struct Started<'a> {
     downloads: &'a Downloads,
@@ -47,12 +40,6 @@ impl<'a> Started<'a> {
         let until = self.until.get_or_init(|| Instant::now() + GRACE);
         let left = until.saturating_duration_since(Instant::now());
         self.downloads.settled(self.before + 1, left).await;
-    }
-
-    /// Waits up to [`BEGIN_WITHIN`] for a download the call may have started,
-    /// as when it set off a navigation that led to no page, to begin.
-    pub(super) async fn possible(&self) {
-        self.downloads.begins(self.before, BEGIN_WITHIN).await;
     }
 
     /// Waits up to [`GRACE`] for downloads the call started, if any, and

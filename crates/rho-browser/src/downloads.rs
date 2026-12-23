@@ -158,7 +158,7 @@ pub enum Failure {
     #[error("a file may be at most {limit} bytes (FILE_LIMIT), and it has at least {bytes}")]
     FileTooLarge { limit: u64, bytes: u64 },
     #[error(
-        "the downloads directory may hold at most {limit} bytes (TOTAL_LIMIT); it has {held}, and this file and those still downloading that began before it have at least {bytes}"
+        "the downloads directory may hold at most {limit} bytes (TOTAL_LIMIT); it has {held}, and this file and those that began before it and still download, or are not deleted yet, have at least {bytes}"
     )]
     DirectoryFull { limit: u64, held: u64, bytes: u64 },
     #[error("no new bytes came for {limit:?} (STALL_LIMIT)")]
@@ -231,19 +231,12 @@ impl Downloads {
     /// [`Downloads::begun`] counts them, once it is known whose the one the
     /// browser last started is, which takes at most [`CLAIM_WITHIN`].
     pub async fn may_begin(&self, before: u64) -> bool {
+        let mut changes = self.inner.changes.subscribe();
         // Read once: other users' downloads, which move it on, may go on
         // without end.
         let until = self.ledger().unclaimed_until.unwrap_or_else(Instant::now);
-        self.begins(before, until.saturating_duration_since(Instant::now()))
-            .await
-    }
-
-    /// Whether more than `before` downloads begin, as [`Downloads::begun`]
-    /// counts them, within `limit`.
-    pub async fn begins(&self, before: u64, limit: Duration) -> bool {
-        let mut changes = self.inner.changes.subscribe();
         let begun = changes.wait_for(|_| self.begun() > before);
-        let begun = tokio::time::timeout(limit, begun).await;
+        let begun = tokio::time::timeout_at(until, begun).await;
         matches!(begun, Ok(Ok(_)))
     }
 

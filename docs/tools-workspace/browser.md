@@ -272,9 +272,10 @@ the web. A page can start a download without being asked, and the agent can then
 read the file, so its text is as untrusted as the page's.
 
 Deleting the session deletes its downloads, except when `rho sessions rm` runs
-outside a session with another `TMPDIR` than the daemon's, as in a Nix shell. Otherwise they stay
-until the system clears its temp files: Linux and macOS do so on a schedule or at
-a restart, and Windows only when you or Storage Sense clean up.
+with a `TMPDIR` that is neither the daemon's nor a session's, as in a Nix shell.
+Otherwise they stay until the system clears its temp files: Linux and macOS do so
+on a schedule or at a restart, and Windows only when you or Storage Sense clean
+up.
 
 ## Permissions
 
