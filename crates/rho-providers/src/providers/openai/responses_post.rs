@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use crate::{
+    auth::credential_command::{CommandAuth, IssuedCredential},
     credentials::CodexTokens,
     model::ModelError,
     providers::responses_http::{
@@ -54,6 +55,7 @@ pub(crate) async fn post(
             )
             .await
         }
+        Some(Auth::Command(auth)) => post_command(http, auth, endpoint, body, cancellation).await,
         Some(auth) => {
             post_codex(
                 http,
@@ -67,6 +69,36 @@ pub(crate) async fn post(
             .await
         }
     }
+}
+
+/// A credential command's headers, run once more when the host answers `401`.
+async fn post_command(
+    http: &ResponsesHttpTransport<'_>,
+    auth: &CommandAuth,
+    endpoint: ResponsesEndpoint,
+    body: &Value,
+    cancellation: Option<&rho_sdk::CancellationToken>,
+) -> ResponsesHttpResult {
+    let issued = match auth.current().await {
+        Ok(issued) => issued,
+        Err(error) => return ResponsesHttpResult::err(error),
+    };
+    http.post_json_refreshing(
+        &command_http_auth(&issued),
+        || async {
+            let fresh = auth.refresh(&issued).await?;
+            Ok(Some(command_http_auth(&fresh)))
+        },
+        || Ok(()),
+        endpoint,
+        body,
+        cancellation,
+    )
+    .await
+}
+
+fn command_http_auth(issued: &IssuedCredential) -> ResponsesHttpAuth {
+    ResponsesHttpAuth::keyless().with_sensitive_headers(issued.headers())
 }
 
 async fn post_codex(

@@ -23,6 +23,7 @@ mod compaction_metrics;
 mod config;
 mod config_writer;
 mod control_chars;
+mod credential_command;
 mod credential_store;
 mod daemon;
 mod decision;

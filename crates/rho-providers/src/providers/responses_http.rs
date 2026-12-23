@@ -16,6 +16,8 @@ pub(crate) struct ResponsesHttpAuth {
     bearer: Option<String>,
     user_agent: String,
     extra_headers: Vec<(String, String)>,
+    /// Headers that are themselves the credential, kept marked sensitive.
+    sensitive_headers: reqwest::header::HeaderMap,
 }
 
 impl ResponsesHttpAuth {
@@ -25,6 +27,7 @@ impl ResponsesHttpAuth {
             bearer: None,
             user_agent: "rho".into(),
             extra_headers: Vec::new(),
+            sensitive_headers: reqwest::header::HeaderMap::new(),
         }
     }
 
@@ -34,6 +37,7 @@ impl ResponsesHttpAuth {
             bearer: Some(key.into()),
             user_agent: "rho".into(),
             extra_headers: Vec::new(),
+            sensitive_headers: reqwest::header::HeaderMap::new(),
         }
     }
 
@@ -43,7 +47,14 @@ impl ResponsesHttpAuth {
             bearer: Some(token.into()),
             user_agent: user_agent.into(),
             extra_headers: Vec::new(),
+            sensitive_headers: reqwest::header::HeaderMap::new(),
         }
+    }
+
+    /// Adds credential headers, such as a credential command's.
+    pub(crate) fn with_sensitive_headers(mut self, headers: &reqwest::header::HeaderMap) -> Self {
+        self.sensitive_headers.extend(headers.clone());
+        self
     }
 
     /// Adds one extra request header (Codex originator, account id, beta).
@@ -290,6 +301,7 @@ impl<'a> ResponsesHttpTransport<'a> {
         for (name, value) in &auth.extra_headers {
             request = request.header(name, value);
         }
+        request = request.headers(auth.sensitive_headers.clone());
         request.headers(self.headers.clone())
     }
 

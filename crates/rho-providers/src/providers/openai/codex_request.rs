@@ -27,7 +27,7 @@ pub(super) enum ResponsesWireContract {
 impl ResponsesWireContract {
     fn for_auth(auth: &Auth) -> Self {
         match auth {
-            Auth::ApiKey(_) => Self::OpenAiStandard,
+            Auth::ApiKey(_) | Auth::Command(_) => Self::OpenAiStandard,
             Auth::Codex { .. } => Self::CodexStandard,
         }
     }

@@ -11,8 +11,9 @@ use crate::{
 
 use super::{
     aliases::{self, ListedModel},
-    kimi_capabilities, OpenAiModel, OpenAiModelsResponse, ProviderModel, ProviderModelHealth,
-    ProviderModelRecord,
+    kimi_capabilities,
+    request_auth::ModelRequestAuth,
+    OpenAiModel, OpenAiModelsResponse, ProviderModel, ProviderModelHealth, ProviderModelRecord,
 };
 
 pub async fn probe_provider_models(
@@ -109,8 +110,12 @@ async fn fetch_with_mint(
     mint_url: &str,
     muse_env_key: Option<String>,
 ) -> Result<Vec<ProviderModelRecord>, ModelError> {
+    let mut builder = super::provider_models_client_builder();
+    if matches!(auth.auth_kind, ProviderAuthKind::Command { .. }) {
+        builder = builder.redirect(crate::auth::credential_command::same_origin_redirects());
+    }
     let client = descriptor
-        .endpoint_client(super::provider_models_client_builder(), Some(api_base))?
+        .endpoint_client(builder, Some(api_base))?
         .build()?;
     let models_url = Url::parse(&format!(
         "{}/models",
@@ -121,8 +126,16 @@ async fn fetch_with_mint(
         meta_models_response(&client, models_url, store, muse_env_key, mint_url).await?
     } else {
         let auth = super::request_auth::load(auth, store, &client).await?;
-        let request = super::request_auth::authorize_get(&client, models_url, &auth)?;
-        http_error::error_for_status(request.send().await?).await?
+        let request = super::request_auth::authorize_get(&client, models_url.clone(), &auth)?;
+        let mut response = request.send().await?;
+        if let (ModelRequestAuth::Command(command, issued), StatusCode::UNAUTHORIZED) =
+            (&auth, response.status())
+        {
+            let fresh = ModelRequestAuth::Command(command.clone(), command.refresh(issued).await?);
+            let request = super::request_auth::authorize_get(&client, models_url, &fresh)?;
+            response = request.send().await?;
+        }
+        http_error::error_for_status(response).await?
     };
     let response: OpenAiModelsResponse = response.json().await.map_err(|error| {
         ModelError::InvalidResponse(format!(

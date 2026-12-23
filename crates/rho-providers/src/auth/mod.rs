@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod codex_oauth;
+pub mod credential_command;
 mod device_code;
 pub mod github_copilot_device;
 pub mod github_copilot_token;

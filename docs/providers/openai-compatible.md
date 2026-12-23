@@ -137,6 +137,33 @@ auth = "vllm-api-key"
 
 Leave the `/login` key field blank to keep a stored or env-supplied key, or to run keyless when none is set. `/logout <name>` deletes a stored key. The CI/development override is `RHO_<NAME>_API_KEY`, with the provider name uppercased and hyphens turned into underscores (`RHO_VLLM_API_KEY`). The override applies to hosts defined in `config.toml`; Rho also strips those names from agent command environments so a tool cannot read them.
 
+### Credential command
+
+A host whose credential expires, such as a gateway that takes a short-lived token, can name a program that prints it, the way git's credential helpers and kubectl's exec plugins work:
+
+```toml
+[providers.custom.gateway]
+base_url = "https://gateway.example/v1"
+auth = { command = ["~/bin/gateway-token", "--audience", "inference"] }
+```
+
+The command prints one JSON object on standard output, either a bearer token or headers, each with an optional RFC 3339 expiry:
+
+```json
+{"token": "eyJhbGciOi...", "expires_at": "2026-12-23T18:00:00Z"}
+{"headers": {"X-Api-Key": "..."}, "expires_at": "2026-12-23T18:00:00Z"}
+```
+
+A token is sent as `Authorization: Bearer <token>`. `headers` sets 1 to 16 headers. It can't set one Rho writes itself, such as `Host`, `Content-Type` or `User-Agent`.
+
+- **Where it can be set.** Only in `~/.rho/config.toml`. Providers can't be set from a project's `.rho/` folder, a repository's files or a plugin, so Rho only runs programs you named yourself.
+- **How it runs.** Rho runs it the way it runs a [forge adapter](/integrations/forge-adapters): the program and its arguments with no shell, the base environment (`PATH`, `HOME`, locale) and nothing else, from your home folder, with empty input, for at most 30 seconds. The program is an absolute path, a path from your home (`~/bin/token`), or a name on the `PATH`. It can't prompt you, so sign in to whatever it reads from beforehand.
+- **When it runs.** Before the first request that needs a credential, and again 30 seconds before `expires_at`. Without `expires_at`, the value is kept until the host refuses it. A `401` runs the command once more and retries the request once. Concurrent requests wait for one run instead of each starting their own. The value is kept only in the memory of the Rho process that sends requests (the daemon's, when one serves the session) and is shared by its sessions. Changing `command` drops it.
+- **Where it goes.** Only to `base_url`'s origin, for turns and for `/models`. A redirect to another origin fails the request rather than carrying the headers along.
+- **What sees it.** Nothing else. The model can't run the command or read what it printed. Its output isn't written to transcripts, events, logs or session files, and it never enters an agent command's environment. When the command fails, Rho reports its program and exit status, never what it printed on either stream.
+
+A host with `auth.command` has a single auth profile, `{name}-command`, chosen for you. `/login` and `/logout` have nothing to store for it. Restart Rho after you add, change or remove `auth`.
+
 ## Use it
 
 After a restart, or immediately after `/login` onboarding, Rho fetches `/v1/models` in the background for each custom host so the picker can fill in. You can also refresh by hand with `/refresh-models` if the host was down at startup.
