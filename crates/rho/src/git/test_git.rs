@@ -23,6 +23,10 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
             "user.email=rho@example.com",
             "-c",
             "commit.gpgsign=false",
+            // A commit may start it detached: a process still at work in
+            // `dir` after this returns.
+            "-c",
+            "maintenance.auto=false",
         ])
         .args(args)
         .output()
