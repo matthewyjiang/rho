@@ -103,7 +103,9 @@ impl App {
     /// Open the overlay with instant rows and spawn one task per probe. Safe
     /// during a model turn: nothing here awaits a child or the network.
     pub(super) fn start_doctor_command(&mut self) -> anyhow::Result<()> {
-        let config = self.info.services.config_repository.load()?;
+        let Some(config) = self.config_or_error() else {
+            return Ok(());
+        };
         self.refresh_available_auths();
         let config_path = self.info.services.config_repository.configured_path()?;
         let session_root = crate::paths::rho_dir()?.join("sessions");

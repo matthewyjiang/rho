@@ -324,4 +324,7 @@ fn a_config_being_saved_is_upgraded_whole_and_only_when_from_2x() {
     std::fs::write(&path, "[web_search]\nmode = \"off\"\n").unwrap();
     clock::on_pause(|_| panic!("nothing to upgrade, yet it waits"));
     assert!(upgrade(home.path()).is_none());
+    // Cut inside a character.
+    std::fs::write(&path, b"# caf\xc3").unwrap();
+    assert!(upgrade(home.path()).is_none());
 }

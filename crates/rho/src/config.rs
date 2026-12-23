@@ -49,6 +49,10 @@ pub(crate) use document::ConfigDocument;
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
 
+#[path = "config_file_mode.rs"]
+mod file_mode;
+pub(crate) use file_mode::{permission_mode_in, FileMode};
+
 #[path = "config_forges.rs"]
 mod forges;
 pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
@@ -95,33 +99,6 @@ pub(crate) use upgrade_2x::upgrade_2x;
 #[path = "config_upgrade_2x_note.rs"]
 mod upgrade_2x_note;
 pub(crate) use upgrade_2x_note::take_upgrade_note;
-
-/// What a settings file's text says of the permission mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FileMode {
-    /// It does not parse.
-    Unreadable,
-    /// Nothing, so sessions open in the default mode.
-    Unset,
-    /// It names the default mode.
-    Default,
-    /// It names another one, all of which are stricter.
-    Stricter,
-}
-
-pub(crate) fn permission_mode_in(text: &[u8]) -> FileMode {
-    let doc = std::str::from_utf8(text).ok().map(ConfigDocument::parse);
-    let Some(Ok(doc)) = doc else {
-        return FileMode::Unreadable;
-    };
-    match doc.get("behavior.permission_mode") {
-        None => FileMode::Unset,
-        Some(mode) if mode.as_str() == Some(PermissionMode::default().as_str()) => {
-            FileMode::Default
-        }
-        Some(_) => FileMode::Stricter,
-    }
-}
 
 /// `runtime` value that selects the Claude Code CLI for an internal agent.
 /// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
@@ -654,18 +631,6 @@ impl Config {
         load::resolve(&doc).map_err(|errors| {
             load::errors_error(&errors).context(format!("invalid config file {}", path.display()))
         })
-    }
-
-    /// The config `path` holds now, not waiting for a save under way
-    /// ([`crate::settled_file`]), so for code that must not block and that a
-    /// setting at its default cannot harm.
-    pub(crate) fn load_unsettled(path: &Path) -> anyhow::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse_settings(&text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error.into()),
-        }
-        .with_context(|| format!("invalid config file {}", path.display()))
     }
 
     pub(crate) fn parse_settings(text: &str) -> anyhow::Result<Self> {

@@ -374,8 +374,11 @@ impl TurnTask {
                         let global = tokio::select! {
                             biased;
                             global = session.settings.agent_config() => global.ok(),
-                            // While a save of the file is waited for.
-                            () = cancel.cancelled() => return Ok(Ran::Cancelled),
+                            // While a save of the file is waited for. The turn
+                            // goes on to see the cancel, which keeps what its
+                            // prompt carried.
+                            () = cancel.cancelled() => None,
+                            () = stopping.cancelled() => None,
                         };
                         let config = session.config_for_turn(runtime, global).await;
                         let turn = async {

@@ -60,8 +60,19 @@ pub(crate) fn upgrade_2x(
         (!migrated.report.is_empty()).then_some(migrated)
     };
     // Every command passes here, so only a file to upgrade is waited for.
-    if read(config_path)?.as_deref().and_then(from_2x).is_none() {
-        return Ok(None);
+    // One that is not text, as when cut inside a character, is reported or
+    // waited for by loading.
+    match std::fs::read_to_string(config_path) {
+        Ok(text) if from_2x(&text).is_some() => {}
+        Err(error)
+            if !matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            return Err(error).with_context(|| format!("failed to read {}", config_path.display()))
+        }
+        _ => return Ok(None),
     }
     // A half-written file is not upgraded, which would save it cut off.
     let original = match crate::settled_file::read(config_path) {

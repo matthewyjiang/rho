@@ -166,7 +166,7 @@ impl Look {
         };
         let changed = match &text {
             Some(_) => before.filter(|before| last_change(path) == Some(*before)),
-            None => path.parent().and_then(last_change),
+            None => directory(path).and_then(|directory| last_change(&directory)),
         };
         Ok(Self { text, changed })
     }
@@ -200,6 +200,17 @@ impl Look {
                 None | Some(FileMode::Unset | FileMode::Unreadable)
             )
     }
+}
+
+/// The directory the file at `path` is in, past any links, or would be.
+fn directory(path: &Path) -> Option<PathBuf> {
+    let destination = crate::config_writer::link_destination(path);
+    let directory = destination.parent()?;
+    Some(if directory.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        directory.to_owned()
+    })
 }
 
 /// When the file at `path` last changed, by the later of its times: a sync

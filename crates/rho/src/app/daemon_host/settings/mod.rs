@@ -320,7 +320,7 @@ impl ConfigStore {
     fn take_read(&self, read: Result<ConfigDocument, ReadError>) -> Result<(), ConfigUnloaded> {
         if matches!(read, Err(ReadError::Saving)) {
             if self.config().is_none() {
-                self.publish_broken(vec![WireError {
+                self.publish_errors(vec![WireError {
                     key: None,
                     message: self.saving().to_string(),
                 }]);
@@ -366,6 +366,10 @@ impl ConfigStore {
             errors = %listed(&errors),
             "config does not load; new sessions fail to open until it is fixed"
         );
+        self.publish_errors(errors);
+    }
+
+    fn publish_errors(&self, errors: Vec<WireError>) {
         let state = ConfigGetResponse {
             errors,
             ..(**self.agent_state.borrow()).clone()

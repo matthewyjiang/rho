@@ -158,3 +158,15 @@ fn only_a_file_that_may_be_changing_is_waited_for() {
     write(&future.path, SUPERVISED).unwrap();
     assert_eq!(future.read_alone(), (Ok(Some(SUPERVISED.into())), none));
 }
+
+// Covers: a config named without its directory, as `--config rho.toml`, is
+// waited for too when an editor has just removed it.
+// Owner: settled file reads
+#[test]
+fn a_missing_file_named_without_its_directory_is_waited_for() {
+    let waited = Rc::new(Cell::new(Duration::ZERO));
+    let total = Rc::clone(&waited);
+    clock::on_pause(move |step| total.set(total.get() + step));
+    let text = read(Path::new("no-such-rho-config.toml")).unwrap();
+    assert_eq!((text, waited.get()), (None, QUIET));
+}

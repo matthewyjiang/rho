@@ -177,7 +177,7 @@ impl App {
                 .info
                 .services
                 .config_repository
-                .load()
+                .load_unsettled()
                 .is_ok_and(|config| !config.workspace_rewind)
         {
             self.set_status(

@@ -140,7 +140,9 @@ impl App {
         crate::credential_store::AppCredentialStore::reread_external_logins();
         if invocation.args.is_empty() {
             let claude_signed_in = Self::claude_signed_in().await;
-            let config = self.info.services.config_repository.load()?;
+            let Some(config) = self.config_or_error() else {
+                return Ok(());
+            };
             match provider_picker::logout_provider_picker(
                 self.credential_store.as_ref(),
                 &config.providers,
@@ -227,6 +229,18 @@ impl App {
             }
         }
         true
+    }
+
+    /// The saved config, for a command that acts on it, or `None` once the
+    /// transcript says why there is none, as while it is being saved.
+    pub(super) fn config_or_error(&mut self) -> Option<crate::config::Config> {
+        match self.info.services.config_repository.load() {
+            Ok(config) => Some(config),
+            Err(error) => {
+                self.insert_entry(&Entry::Error(format!("could not load config: {error:#}")));
+                None
+            }
+        }
     }
 
     fn load_settings_for_login(&self) -> anyhow::Result<crate::config::Config> {
@@ -565,12 +579,10 @@ impl App {
     pub(super) async fn logout_provider(&mut self, provider: &str) -> anyhow::Result<()> {
         let provider = provider.trim();
         if provider == provider::CliProxyApi::NAME {
-            self.info
-                .services
-                .config_repository
-                .load()?
-                .providers
-                .activate()?;
+            let Some(config) = self.config_or_error() else {
+                return Ok(());
+            };
+            config.providers.activate()?;
         }
         let Some(target) = catalog::login_target_for_provider(provider) else {
             if let Some(group) = catalog::login_group(provider) {
