@@ -458,18 +458,19 @@ impl SessionTree {
         mut visit: impl FnMut(&SessionEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let mut tree = Self::default();
-        let mut line = String::new();
+        // Bytes: a save cut off within a character is no text yet.
+        let mut line = Vec::new();
 
         loop {
             line.clear();
-            if reader.read_line(&mut line)? == 0 {
+            if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
             }
-            if line.trim().is_empty() {
+            if line.trim_ascii().is_empty() {
                 continue;
             }
-            let terminated = line.ends_with('\n');
-            let entry = match serde_json::from_str::<SessionEntry>(&line) {
+            let terminated = line.ends_with(b"\n");
+            let entry = match serde_json::from_slice::<SessionEntry>(&line) {
                 Ok(entry) => entry,
                 Err(error) if !terminated && error.is_eof() => break,
                 Err(error) => return Err(error.into()),

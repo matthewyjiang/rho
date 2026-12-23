@@ -14,6 +14,7 @@
 
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{Arc, OnceLock},
 };
 
@@ -22,6 +23,7 @@ use crate::{
     config::Config,
     prompt::model_prompts::ModelPromptProblem,
     session::{
+        read_saved_tree,
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
         Session as StoredSession, TreeReader,
@@ -39,6 +41,15 @@ pub(crate) struct TreeRow {
     /// later row, and lists here still. Without the ones too old to
     /// rewind.
     pub(crate) checkpoints: Vec<WorkspaceCheckpointSummary>,
+}
+
+impl TreeRow {
+    fn without_checkpoints(item: SessionTreeItem) -> Self {
+        Self {
+            item,
+            checkpoints: Vec::new(),
+        }
+    }
 }
 
 /// Whether [`SavedTree::rows`] reads the turns' workspace checkpoints, or
@@ -85,11 +96,10 @@ impl SavedTree {
             let items = tree.turn_items()?;
             // As the loop below leaves them, without holding up a save.
             if checkpoints.is_empty() {
-                let row = |item| TreeRow {
-                    item,
-                    checkpoints: Vec::new(),
-                };
-                return Ok(items.into_iter().map(row).collect());
+                return Ok(items
+                    .into_iter()
+                    .map(TreeRow::without_checkpoints)
+                    .collect());
             }
             let row_of: HashMap<&NodeId, usize> = items
                 .iter()
@@ -116,6 +126,18 @@ impl SavedTree {
                 .collect())
         })
     }
+}
+
+/// The rows of the tree the session file at `path` holds, whoever has the
+/// session open or nobody, each without checkpoints, as only an open session
+/// rewinds; `None` for a session another runtime runs (see
+/// [`read_saved_tree`]).
+pub(crate) fn rows_in_file(path: &Path) -> anyhow::Result<Option<Vec<TreeRow>>> {
+    let Some(tree) = read_saved_tree(path)? else {
+        return Ok(None);
+    };
+    let items = tree.turn_items()?.into_iter();
+    Ok(Some(items.map(TreeRow::without_checkpoints).collect()))
 }
 
 /// Why [`SessionRuntime::select_node`] left the conversation where it was.

@@ -127,11 +127,13 @@ impl SessionStore {
     /// once on a miss, so a session another process saved before indexing it
     /// is still found.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-        if let Some(cwd) = indexed_workspace(root, id)? {
-            return Ok(Some(cwd));
-        }
-        index::reconcile_all_workspaces(root)?;
-        indexed_workspace(root, id)
+        Ok(find_indexed(root, id)?.map(|(_, cwd)| cwd))
+    }
+
+    /// The file of the session saved under exactly `id`, found as
+    /// [`Self::workspace_of`] finds its workspace.
+    pub(super) fn file_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(find_indexed(root, id)?.map(|(path, _)| path))
     }
 
     /// [`Self::workspace_of`] of each of `ids`, in order, each with its own
@@ -567,11 +569,25 @@ impl Session {
 /// The workspace the index names for the session saved under exactly `id`,
 /// without reconciling it; `None` when it names none.
 fn indexed_workspace(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(indexed(root, id)?.map(|(_, cwd)| cwd))
+}
+
+/// [`indexed`], the index reconciled once on a miss.
+fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    index::reconcile_all_workspaces(root)?;
+    indexed(root, id)
+}
+
+/// The file and the workspace of the session indexed under exactly `id`.
+fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
         .into_iter()
         .filter(|(path, _)| session_id_from_path(path).as_deref() == Some(id))
         .collect();
-    Ok(single_workspace(&exact, id)?.map(|(_, cwd)| cwd.clone()))
+    Ok(single_workspace(&exact, id)?.cloned())
 }
 
 /// Workspace directory recorded on the session header line.

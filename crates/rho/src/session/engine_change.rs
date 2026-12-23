@@ -217,6 +217,18 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
     }))
 }
 
+/// Whether Rho's own loop runs the turns of the session whose parsed file
+/// is `tree` and whose header records `header`, as [`engine_after`] says.
+pub(super) fn runs_on_rho(
+    header: Option<&SessionEngine>,
+    tree: &SessionTree,
+) -> anyhow::Result<bool> {
+    Ok(match tree.latest_handoff()? {
+        Some(handoff) => handoff.to.runtime == AgentRuntime::Rho,
+        None => header.is_none(),
+    })
+}
+
 /// The engine that runs the turns of the session whose file is at `path`
 /// under `rho_home`, whose header records `header`, once `latest`, the
 /// latest handoff on its active branch, if any, moved them.

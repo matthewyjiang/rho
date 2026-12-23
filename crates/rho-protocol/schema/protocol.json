@@ -24477,7 +24477,7 @@
       "description": "One row of a session's tree: a prompt and all its turn saved, a\ncompaction, or where the session started.\n\nA turn may save several nodes, one for each step, and a save that shows\nno new message, such as a settings change, joins the row before it while\nnothing branches between them. The row is named after its last node, the\nconversation as it then stood, so selecting it continues after that\nturn's reply.",
       "properties": {
         "checkpoints": {
-          "description": "The workspace checkpoints of the turns that started on this row,\noldest first, which [`super::SessionChange::RewindWorkspace`]\nrewinds: a prompt's turn, then any turn that carried it on without\na prompt of its own, such as one delivering background results.\nEmpty when they took none, or only ones too old to rewind, and on\nevery row of a tree answered while a turn runs ([`SESSION_TREE`]):\nask again once it ends.",
+          "description": "The workspace checkpoints of the turns that started on this row,\noldest first, which [`super::SessionChange::RewindWorkspace`]\nrewinds: a prompt's turn, then any turn that carried it on without\na prompt of its own, such as one delivering background results.\nEmpty when they took none, or only ones too old to rewind, and on\nevery row of a tree answered while a turn runs or while the session\nis not loaded ([`SESSION_TREE`]): ask again once it ended, or loaded.",
           "items": {
             "$ref": "#/$defs/TurnCheckpoint"
           },

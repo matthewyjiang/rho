@@ -248,7 +248,7 @@ pub(super) async fn saved_to_read(id: &SessionId) -> Result<StoredSession, RpcEr
 }
 
 /// What a failed lookup of a saved session could not do.
-const LOOK_UP: &str = "look the session up";
+pub(super) const LOOK_UP: &str = "look the session up";
 
 /// Why [`open_exact`] could not open a session.
 enum NotOpened {
