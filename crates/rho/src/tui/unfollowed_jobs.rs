@@ -1,5 +1,5 @@
-//! Reads the daemon's jobs for an open `/jobs` or list of sessions once this
-//! TUI follows no session any more, as after the daemon stopped: the rails' reads
+//! Reads the daemon's jobs for an open list of sessions once this TUI
+//! follows no session any more, as after the daemon stopped: the rails' reads
 //! (`daemon_jobs.rs`) go with the followed session's requests, which ended
 //! with it.
 

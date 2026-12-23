@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         mpsc::{self, Receiver, Sender},
         Arc,
@@ -16,6 +16,7 @@ enum Op {
     /// An empty draft drops the owner's.
     Save(DraftOwner, Draft),
     Leave(DraftOwner, Draft),
+    Add(DraftOwner, Draft),
     Take(DraftOwner, Sender<Option<Draft>>),
     /// Tries once more to save those the file could not take, and answers
     /// whether it has every draft now.
@@ -46,6 +47,11 @@ impl DraftWriter {
     /// [`Self::take`], whatever another rho saves there meanwhile.
     pub(super) fn leave(&self, owner: DraftOwner, draft: Draft) {
         let _ = self.ops.send(Op::Leave(owner, draft));
+    }
+
+    /// Adds `draft` to what waits for the next [`Self::take`] of `owner`.
+    pub(super) fn add(&self, owner: DraftOwner, draft: Draft) {
+        let _ = self.ops.send(Op::Add(owner, draft));
     }
 
     /// `owner`'s draft for a message box that opens it, once every save asked
@@ -107,6 +113,7 @@ impl DraftFile {
                     self.save(owner, draft);
                 }
                 Op::Leave(owner, draft) => self.leave(owner, draft),
+                Op::Add(owner, draft) => self.add(owner, draft),
                 Op::Take(owner, reply) => {
                     let _ = reply.send(self.take(&owner));
                 }
@@ -151,10 +158,7 @@ impl DraftFile {
         let Some(path) = &self.path else {
             return Ok(false);
         };
-        let store = match &mut self.store {
-            Some(store) => store,
-            empty @ None => empty.insert(DraftStore::open(path)?),
-        };
+        let store = open(&mut self.store, path)?;
         let written = self.attachments.get(owner);
         let revision = match written {
             Some((revision, same)) if Arc::ptr_eq(same, &draft.attachments) => revision.clone(),
@@ -186,6 +190,25 @@ impl DraftFile {
         }
     }
 
+    /// Unlike [`Self::leave`], of a draft that was never on screen, so
+    /// nothing saved it before.
+    fn add(&mut self, owner: DraftOwner, draft: Draft) {
+        if let Some(waiting) = self.unsaved.get(&owner) {
+            // The whole draft is here, not in the file.
+            let whole = stacked(waiting.clone(), draft);
+            return self.save(owner, whole);
+        }
+        let Some(path) = &self.path else {
+            self.unsaved.insert(owner, draft);
+            return;
+        };
+        let added = open(&mut self.store, path).and_then(|store| store.leave(&owner, &draft));
+        if let Err(error) = added {
+            self.report("save drafts; they last until you quit", &error);
+            self.unsaved.insert(owner, draft);
+        }
+    }
+
     fn take(&mut self, owner: &DraftOwner) -> Option<Draft> {
         if let Some(draft) = self.unsaved.get(owner) {
             return Some(draft.clone());
@@ -213,4 +236,15 @@ impl DraftFile {
             let _ = failed.send(format!("could not {what}: {error}"));
         }
     }
+}
+
+/// The store at `path`, made if there is none yet.
+fn open<'a>(
+    store: &'a mut Option<DraftStore>,
+    path: &Path,
+) -> Result<&'a mut DraftStore, DraftError> {
+    Ok(match store {
+        Some(store) => store,
+        empty @ None => empty.insert(DraftStore::open(path)?),
+    })
 }

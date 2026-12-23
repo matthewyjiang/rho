@@ -233,7 +233,7 @@ impl DaemonSession {
             queued,
         } = attached?;
         // `/new` opens in the followed session's workspace, where the TUI
-        // moves to follow a session found elsewhere (`/jobs`, `--resume`).
+        // moves to follow a session found elsewhere (`Ctrl+T`, `--resume`).
         let launch = DaemonLaunch {
             cwd: attachment.workspace.clone(),
             ..launch

@@ -1,6 +1,6 @@
 //! The rows a daemon session's agent rail gives the sessions it started
 //! with the `sessions` tool, from their jobs (`daemon_jobs`): named as
-//! `/jobs` names them, with what each is doing and how long its turn ran.
+//! the list of sessions names them, with what each is doing and how long its turn ran.
 //! A click on one follows that session (`pointer_actions.rs`). `/attach`
 //! lists every session it started, the rail's and those it no longer shows
 //! (`attach_picker.rs`).

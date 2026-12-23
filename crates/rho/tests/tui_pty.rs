@@ -1369,8 +1369,7 @@ fn approval_double_click_allows_and_resumes_turn() {
 }
 
 // Covers: a click focuses an inline choice option without resolving it, and a
-// double click confirms it like Enter, deleting a session the TUI just left,
-// which the daemon still holds open.
+// double click confirms it like Enter.
 // Owner: interactive TUI
 #[test]
 fn inline_choice_click_focuses_and_double_click_confirms() {
@@ -1688,27 +1687,17 @@ fn daemon_resume_shows_the_saved_conversation() {
     assert_pass("daemon_resume");
 }
 
-// Covers: `/resume` lists a session by its Markdown prompt as plain text;
-// typing `d` and a space into its filter deletes nothing; and Delete removes
-// the filtered session after a cancelled confirm.
-// Owner: interactive TUI resume picker
+// Covers: `/resume` lists this folder's sessions, by their Markdown prompts as
+// plain text, and deletes one once confirmed; `/sessions` lists every
+// folder's.
+// Owner: interactive TUI
 #[test]
-fn resume_picker_shows_plain_prompts_and_deletes() {
-    assert_pass("resume_picker_delete");
-}
-
-// Covers: the sessions hub names an untitled session by its Markdown first
-// message's first line as plain text; refuses to resume a foreign session;
-// browses, resumes and deletes locally, keeping the current session; and
-// cleans up sessions whose workspace is gone.
-// Owner: interactive TUI sessions hub
-#[test]
-fn sessions_hub_browses_resumes_and_deletes() {
-    assert_pass("sessions_hub");
+fn session_commands_list_one_folder_or_all() {
+    assert_pass("session_commands");
 }
 
 // Covers: a pre-1.11 session file is refused naming rho 2.x when resumed, and
-// leaves the resume picker working.
+// leaves the list of sessions working.
 // Owner: session persistence, through the TUI
 #[test]
 fn pre_tree_session_is_refused_naming_the_release_that_opens_it() {
@@ -1749,14 +1738,6 @@ fn daemon_build_skew_shows_at_launch() {
     assert_pass("daemon_build_skew");
 }
 
-// Covers: `/jobs` lists jobs running in two projects, and a permission
-// prompt the other project's job waits on is answered from the view (#1668).
-// Owner: interactive TUI as a daemon client
-#[test]
-fn daemon_jobs_view_lists_projects_and_answers_a_prompt() {
-    assert_pass("daemon_jobs_view");
-}
-
 // Covers: Ctrl+T lists every session beside a turn, answers another
 // project's ask only once Tab was pressed, and opens that session.
 // Owner: interactive TUI as a daemon client
@@ -1780,44 +1761,36 @@ fn daemon_sessions_list_opens_nothing_under_no_save() {
     assert_pass("daemon_sessions_list_no_save");
 }
 
-// Covers: `/jobs` starts a session, cancels its turn, messages it, filters
-// the list, and attaches to it (#1668).
+// Covers: the list starts a session in its own git worktree, and finds it by
+// the worktree's branch (#1673).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_starts_cancels_messages_and_attaches() {
-    assert_pass("daemon_jobs_view_actions");
+fn daemon_sessions_list_starts_a_session_in_a_worktree() {
+    assert_pass("daemon_sessions_list_worktree");
 }
 
-// Covers: `/jobs` starts a session in its own git worktree, and its row
-// shows the worktree's branch (#1673).
+// Covers: the list unfolds the subagent a session started, and Enter on it
+// opens its run read-only.
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_starts_a_session_in_a_worktree() {
-    assert_pass("daemon_jobs_view_worktree");
+fn daemon_sessions_list_opens_a_subagents_run() {
+    assert_pass("daemon_sessions_list_child");
 }
 
-// Covers: `/jobs` lists a session's subagent by its agent and title, and
-// Enter on it opens its run read-only.
+// Covers: the list says a session failed and why, and keeps what was typed for
+// a start the daemon refused (#2710).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
-    assert_pass("daemon_jobs_view_child");
+fn daemon_sessions_list_shows_failures_and_keeps_a_refused_start() {
+    assert_pass("daemon_sessions_list_failures");
 }
 
-// Covers: `/jobs` says a session failed and why, keeps what was typed for a
-// start the daemon refused, and never cuts a key hint (#2710).
+// Covers: the list says that the daemon stopped, and lists sessions again once
+// one runs (#2710).
 // Owner: interactive TUI as a daemon client
 #[test]
-fn daemon_jobs_view_shows_failures_and_keeps_a_refused_start() {
-    assert_pass("daemon_jobs_view_failures");
-}
-
-// Covers: `/jobs` says that the daemon stopped, and lists jobs again once one
-// runs (#2710).
-// Owner: interactive TUI as a daemon client
-#[test]
-fn daemon_jobs_view_says_when_the_daemon_stopped() {
-    assert_pass("daemon_jobs_view_stopped");
+fn daemon_sessions_list_says_when_the_daemon_stopped() {
+    assert_pass("daemon_sessions_list_stopped");
 }
 
 // Covers: a prompt sent while a restarted daemon connects the session's MCP
@@ -2052,7 +2025,7 @@ fn daemon_restores_an_earlier_turn_from_the_tree() {
     assert_pass("daemon_tree");
 }
 
-// Covers: `/new`, `/resume`, and the `--resume` picker switch the daemon
+// Covers: `/new`, `/resume`, and the `--resume` list switch the daemon
 // session the TUI follows; a launch flag's setting carries into `/new`.
 // Owner: interactive TUI as a daemon client (#1667)
 #[test]

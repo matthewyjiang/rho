@@ -1,7 +1,8 @@
 //! `/attach` overlay: pick a child to watch, a workspace subagent by role,
 //! title, and activity, which opens read-only in place, or a session the
-//! followed session started, which attaching follows as `/jobs` does. In a
-//! started session the first row is the one that started it: the way back.
+//! followed session started, which attaching follows as the list of
+//! sessions does. In a started session the first row is the one that started
+//! it: the way back.
 
 use std::path::Path;
 
@@ -14,7 +15,7 @@ use super::{
     agent_rail::{ChildTarget, RailState, StartedSession, SubagentAttachTarget},
     daemon_started::StartedSessions,
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, OverlayChrome},
-    session_picker::short_session_id,
+    session_labels::short_session_id,
     usage_cost::format_token_count,
     App, ComposerMode, DefaultTerminal, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout,
     UiPicker,
@@ -417,7 +418,7 @@ fn elapsed_field(candidate: &AttachCandidate, now: u64) -> DetailField {
     match candidate.status.finished_at {
         Some(finished_at) if candidate.state().is_terminal() => field.with_note(format!(
             "finished {}",
-            super::session_picker::format_updated_ago(finished_at, now)
+            super::session_labels::format_updated_ago(finished_at, now)
         )),
         _ => field,
     }

@@ -1,10 +1,12 @@
-//! `/jobs` when something went wrong: a turn that failed, a start the daemon
-//! refused, a terminal too narrow for its hints, and a daemon that stopped
-//! (#2710).
+//! The list of sessions when something went wrong: a turn that failed, a
+//! start the daemon refused, and a daemon that stopped (#2710).
 
 use anyhow::{ensure, Result};
 
-use super::{daemon_resume::write_daemon_config, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
+use super::{
+    daemon_resume::{write_daemon_config, write_daemon_config_in_mode},
+    DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
+};
 use crate::{
     artifacts::ArtifactWriter,
     env::{IsolatedHome, RhoLaunchPlan},
@@ -15,15 +17,17 @@ use crate::{
 
 const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
 
-// Covers: in `/jobs` a session whose turn failed reads `failed` with why,
-// and the filter finds it by that word; a start the daemon refuses keeps the
-// folder, too long for its field, the worktree choice and the prompt for the
-// next `n`, or the prompt alone for `m` once the session opened; and a narrow
-// terminal drops whole key hints and keeps the most useful.
+// Covers: in the list a session whose turn failed reads `failed`, the pane
+// says why, in a small window all of it with PgDn, and the filter finds it
+// by that word; a start the daemon refuses keeps the folder, the worktree
+// choice and the prompt for the next `n`, or the prompt alone for `m` once
+// the session opened; text the list still holds as it closes is in the
+// message box of the session it was for, and a refused start's, whose folder
+// is not there, in the one on screen.
 // Owner: interactive TUI as a daemon client
 pub(super) const REFUSED_SCENARIO: Scenario = Scenario::new(
-    "daemon_jobs_view_failures",
-    "Show a failed session, a refused start and whole key hints in /jobs",
+    "daemon_sessions_list_failures",
+    "Show a failed session and keep what a refused start was given",
     DEFAULT_SIZE,
     REFUSED_STEPS,
     /*smoke*/ false,
@@ -39,141 +43,185 @@ const REFUSED_STEPS: &[Step] = &[
     },
     Step::SubmitText("/jobs"),
     Step::WaitText {
-        text: "No jobs are running",
+        text: "no sessions",
         timeout: SETTLE,
     },
     // The session opens, and only its prompt is refused: `m` on it has the
     // prompt, since `n` would open another.
     Step::Phase("refused_prompt"),
+    Step::Key(Key::Tab),
     Step::Key(Key::Char('n')),
     Step::WaitText {
-        text: "Workspace:",
+        text: "Folder  >",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "Prompt:",
+        text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::TypeText("/agent:planner"),
+    Step::TypeIntoField("/agent:planner"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "could not send the prompt",
         timeout: STREAM,
     },
     Step::WaitText {
-        text: "▸ failed",
+        text: "→ failed",
         timeout: STREAM,
     },
     Step::Key(Key::Char('m')),
     Step::WaitText {
-        text: "Message: /agent:planner█",
+        text: "Message > /agent:planner",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
     Step::WaitTextGone {
-        text: "Message:",
+        text: "Message >",
         timeout: SETTLE,
     },
     Step::Phase("failed_turn"),
     Step::Key(Key::Char('n')),
     Step::WaitText {
-        text: "Workspace:",
+        text: "Folder  >",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "Prompt:",
+        text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::TypeText("fixture provider diagnostic"),
+    Step::TypeIntoField("fixture provider diagnostic"),
     Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Search  >",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::TypeIntoField("failed diagnostic"),
     Step::WaitText {
         text: "deterministic provider failure",
         timeout: STREAM,
     },
-    Step::Key(Key::Char('/')),
-    Step::TypeText("failed"),
+    Step::AssertText("→ failed"),
+    // Too long for a small window, whose last line says so until its end
+    // shows.
+    Step::Resize { rows: 11, cols: 40 },
     Step::WaitText {
-        text: "Filter: failed",
-        timeout: SETTLE,
-    },
-    Step::AssertText("▸ failed"),
-    Step::Key(Key::Esc),
-    Step::WaitTextGone {
-        text: "Filter:",
-        timeout: SETTLE,
-    },
-    Step::Phase("refused_start"),
-    Step::Key(Key::Char('n')),
-    Step::WaitText {
-        text: "Worktree: off",
-        timeout: SETTLE,
-    },
-    // Longer than the field, which keeps the end and the cursor in view.
-    Step::TypeText(
-        "/a-long-folder-name/another-long-folder-name/one-more-long-folder-name/missing",
-    ),
-    Step::WaitText {
-        text: "/missing█",
+        text: "PgDn for",
         timeout: SETTLE,
     },
     Step::Key(Key::Tab),
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "Prompt:",
+    Step::Key(Key::PageDown),
+    Step::Key(Key::PageDown),
+    Step::Key(Key::PageDown),
+    Step::WaitTextGone {
+        text: "PgDn for",
         timeout: SETTLE,
     },
-    Step::TypeText("keep this prompt"),
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "could not start session",
-        timeout: STREAM,
+    Step::Resize {
+        rows: DEFAULT_SIZE.rows,
+        cols: DEFAULT_SIZE.cols,
     },
+    Step::Key(Key::Esc),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "failed diagnostic",
+        timeout: SETTLE,
+    },
+    Step::Phase("refused_start"),
+    Step::Key(Key::Tab),
     Step::Key(Key::Char('n')),
     Step::WaitText {
-        text: "/missing█",
+        text: "Folder  >",
         timeout: SETTLE,
     },
-    Step::AssertText("Worktree: new git worktree and branch"),
+    Step::TypeIntoField("/missing"),
+    Step::Key(Key::Tab),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "Prompt: keep this prompt█",
+        text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::AssertText("Worktree: new git worktree and branch"),
+    Step::TypeIntoField("keep this prompt"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "could not start the session",
+        timeout: STREAM,
+    },
+    // The daemon's reason names the folder.
+    Step::AssertText("missing:"),
+    Step::Key(Key::Char('n')),
+    Step::WaitText {
+        text: "/missing",
+        timeout: SETTLE,
+    },
+    Step::AssertText("Tab no worktree"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Prompt  > keep this prompt",
+        timeout: SETTLE,
+    },
+    Step::AssertText("Tab no worktree"),
+    Step::Phase("close_with_unsent_text"),
+    // Back to the row, and to the filter.
     Step::Key(Key::Esc),
-    Step::Phase("narrow"),
-    Step::Resize { rows: 24, cols: 80 },
+    Step::Key(Key::Esc),
+    Step::TypeIntoField("failed diagnostic"),
     Step::WaitText {
-        text: "│ Enter attach · m message · c cancel · Tab next ask · Esc close ",
+        text: "→ failed",
         timeout: SETTLE,
     },
-    Step::Resize { rows: 24, cols: 60 },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Char('m')),
     Step::WaitText {
-        text: "│ Enter attach · m message · Tab next ask · Esc close│",
+        text: "Message >",
+        timeout: SETTLE,
+    },
+    Step::TypeIntoField("for the failed one"),
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Message >",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitTextGone {
+        text: "Search  >",
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: "for the failed one",
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: "keep this prompt",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Ctrl('c')),
+    Step::WaitTextGone {
+        text: "for the failed one",
         timeout: SETTLE,
     },
     Step::ExitCommand,
 ];
 
 pub(super) const STOPPED_SCENARIO: Scenario = Scenario::new(
-    "daemon_jobs_view_stopped",
-    "Say in /jobs that the daemon stopped, and list its jobs once one runs again",
+    "daemon_sessions_list_stopped",
+    "Say in the list that the daemon stopped, and list its sessions once one runs again",
     DEFAULT_SIZE,
     &[],
     /*smoke*/ false,
 );
 
-// Covers: once the daemon this TUI's session ran in stops, an open `/jobs`
-// says so in place of the jobs it listed, as one opened after does, without
-// starting a daemon; once one runs again, it lists that one's jobs.
+// Covers: once the daemon this TUI's session ran in stops, an open list says
+// so, as one opened after does, without starting a daemon; once one runs
+// again, it lists that one's sessions, and answers what they ask.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
-    const STOPPED: &str = "could not list jobs: rho daemon is not running";
+    const STOPPED: &str = "could not list sessions: rho daemon is not running";
 
     let home = IsolatedHome::new()?;
-    write_daemon_config(&home)?;
+    write_daemon_config_in_mode(&home, "supervised")?;
     let rho = |args: &[&str]| -> Result<()> {
         let ran = home
             .command(&runner.binary)
@@ -205,26 +253,27 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("hello")?;
         harness.wait_for_text("fixture response", STREAM)?;
         harness.submit_text("/jobs")?;
-        harness.wait_for_text("▸ completed", STREAM)?;
+        harness.wait_for_text("→ here", STREAM)?;
 
         harness.set_phase("stop_while_open");
         rho(&["daemon", "stop"])?;
         harness.wait_for_text(STOPPED, STREAM)?;
-        ensure!(
-            !harness.screen().contents().contains("▸ completed"),
-            "/jobs still lists a job of the stopped daemon"
-        );
 
         harness.set_phase("open_while_stopped");
-        // Nothing is listed to attach to, so Enter only closes the view.
-        harness.inject_key(&Key::Enter)?;
+        harness.inject_key(&Key::Esc)?;
         harness.wait_for_text_gone(STOPPED, SETTLE)?;
         harness.submit_text("/jobs")?;
         harness.wait_for_text(STOPPED, STREAM)?;
 
         harness.set_phase("start_again");
-        rho(&["run", "--detach", "fixture gated reply"])?;
-        harness.wait_for_text("▸ running", STREAM)?;
+        rho(&["run", "--detach", "fixture tool"])?;
+        harness.wait_for_text("→ needs you", STREAM)?;
+        harness.inject_key(&Key::Tab)?;
+        harness.wait_for_text("y allow once", SETTLE)?;
+        harness.inject_key(&Key::Char('y'))?;
+        harness.wait_for_text_gone("needs you", STREAM)?;
+        harness.inject_key(&Key::Ctrl('t'))?;
+        harness.wait_for_text_gone("Search  >", SETTLE)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the TUI exited with code {code}");
         Ok(())

@@ -248,10 +248,12 @@ impl App {
 
     /// Puts unsent text that has to show in the message box, before a frame:
     /// what was set aside for the launch's prompt, once that left the box
-    /// and does not wait there for a login, say; and the folder's draft,
-    /// once the followed session was deleted.
+    /// and does not wait there for a login, say; the folder's draft, once
+    /// the followed session was deleted; and what a closed list of sessions
+    /// left.
     pub(super) fn settle_draft(&mut self) {
         self.join_folder_draft();
+        self.keep_leftovers();
         if self.drafts.aside.is_some() && self.input_ui.text().is_empty() {
             let aside = self.drafts.aside.take().unwrap_or_default();
             self.show_draft(aside);
@@ -340,6 +342,22 @@ impl App {
         self.show_draft(draft);
     }
 
+    /// Keeps `text`, typed outside the message box, as `owner`'s draft, or
+    /// without one in the message box. Returns whether it became a draft.
+    pub(super) fn keep_unsent(&mut self, owner: Option<DraftOwner>, text: &str) -> bool {
+        let draft = unsent(text, &[], &[]);
+        if let Some(owner) = owner {
+            self.drafts.writer.add(owner, draft);
+            return true;
+        }
+        match self.drafts.aside.take() {
+            // The launch's prompt is in the box, and must not send this too.
+            Some(aside) => self.drafts.aside = Some(stacked(aside, draft)),
+            None => self.show_draft(draft),
+        }
+        false
+    }
+
     /// The messages that still wait to be sent, which are part of the draft.
     pub(super) fn queued_messages(&self) -> usize {
         self.held_turns.len() + self.pending.unsent().count()
@@ -400,7 +418,13 @@ impl App {
         // Quitting cannot wait on: what no turn said it applied is unsent, as
         // it is once a turn ended.
         self.preserve_unapplied_steering_as_follow_ups();
+        // An open list of sessions leaves its text too.
+        if self.sessions_view_open() {
+            drop(self.input_ui.take_composer());
+        }
+        self.sessions_leftovers.settle().await;
         self.join_folder_draft();
+        self.keep_leftovers();
         self.keep_draft();
         self.leave_draft();
         let queued = self.queued_messages();

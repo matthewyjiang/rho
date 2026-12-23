@@ -8,7 +8,7 @@ use rho_protocol::{
     PullRequestSummary, SessionId, SessionPullRequests, SessionSeen, SessionSummary,
 };
 
-use super::{nodes, Sources};
+use super::{super::Scope, nodes, Sources};
 
 /// Session `id`'s job, started by `starter`'s, whose turn is in `state` or
 /// ended so unseen, last changed at `updated_at` and titled by its id.
@@ -156,6 +156,7 @@ fn what_the_daemon_says_of_a_session_is_one_entry() {
     );
 
     let entries: Vec<String> = nodes(&Sources {
+        scope: &Scope::All,
         jobs: &jobs,
         saved: &saved,
         pull_requests: &pull_requests,

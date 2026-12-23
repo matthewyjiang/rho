@@ -566,7 +566,7 @@ impl PanelBody for SessionsView {
     }
 
     fn title(&self) -> &str {
-        "Sessions"
+        &self.title
     }
 
     fn footer(&self, width: usize) -> std::borrow::Cow<'_, str> {
@@ -630,8 +630,12 @@ impl PanelBody for SessionsView {
         PanelMouseOutcome::Handled
     }
 
-    fn close(self: Box<Self>, app: &mut App) {
-        app.jobs_view_attach = self.opens;
+    fn close(mut self: Box<Self>, app: &mut App) {
+        let stays = self.opens.is_none();
+        app.sessions_view_opens = self.opens.take();
         app.resume_after_sessions();
+        if stays {
+            app.gate_unstarted_session();
+        }
     }
 }

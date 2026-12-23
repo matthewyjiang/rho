@@ -226,9 +226,9 @@ pub(super) struct SubagentAttachTarget {
     pub(super) agent_id: String,
 }
 
-/// A child to attach, from the rail, `/attach`, or `/jobs`: a subagent run,
-/// which opens read-only in place, or a session the followed session
-/// started, which attaching follows (`session_attach.rs`).
+/// A child to attach, from the rail, `/attach`, or the list of sessions: a
+/// subagent run, which opens read-only in place, or a session, which
+/// attaching follows (`session_attach.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ChildTarget {
     Run(SubagentAttachTarget),

@@ -89,7 +89,7 @@ impl App {
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {
                 let handled = self.handle_panel_overlay_key(key, terminal);
-                self.attach_from_jobs_view(terminal).await;
+                self.open_from_sessions_view(terminal).await;
                 Ok(handled)
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),

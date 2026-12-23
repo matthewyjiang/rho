@@ -49,7 +49,7 @@ fn queued_messages_join_the_draft_above_the_message_box() {
 }
 
 // Covers: a draft that cannot be saved still comes back while the TUI runs,
-// and the person hears of it once.
+// with what was added to it, and the person hears of it once.
 // Owner: composer drafts
 #[test]
 fn an_unsavable_draft_lasts_until_quit() {
@@ -64,10 +64,27 @@ fn an_unsavable_draft_lasts_until_quit() {
     writer.save(owner.clone(), draft.clone());
     writer.save(DraftOwner::session("two"), draft.clone());
 
-    assert_eq!(writer.take(&owner), Some(draft));
+    writer.add(owner.clone(), draft.clone());
+
+    assert_eq!(writer.take(&owner), Some(stacked(draft.clone(), draft)));
     assert!(!writer.flush());
     assert!(errors.try_recv().is_ok());
     assert!(errors.try_recv().is_err());
+}
+
+// Covers: text typed for a session that was never on screen is its draft
+// later, though nothing saved a draft before.
+// Owner: composer drafts
+#[test]
+fn text_added_for_another_session_waits_there() {
+    let home = tempfile::tempdir().unwrap();
+    let (writer, _errors) = DraftWriter::spawn(Some(home.path().join("drafts.sqlite")));
+    let owner = DraftOwner::session("one");
+    let draft = unsent("typed", &[], &[]);
+
+    writer.add(owner.clone(), draft.clone());
+
+    assert_eq!(writer.take(&owner), Some(draft));
 }
 
 // Covers: a prompt that could not be sent, held while its session's MCP

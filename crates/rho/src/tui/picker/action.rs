@@ -19,8 +19,6 @@ pub(in crate::tui) enum PickerAction {
     /// Read-only MCP server inventory. Distinct from `Dismiss` so background
     /// refreshes can tell this picker apart without reading its title.
     ViewMcpServers,
-    ResumeSession,
-    ManageSessions,
     SelectTreeNode,
     CopyOutput,
     SelectRewindCheckpoint,
@@ -86,8 +84,6 @@ impl PickerAction {
             | PickerAction::InsertSkillCommand
             | PickerAction::ViewAgent
             | PickerAction::ViewMcpServers
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -118,8 +114,6 @@ impl PickerAction {
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectTreeNode
             | PickerAction::SelectRewindCheckpoint
             | PickerAction::ConfirmRewindCheckpoint
@@ -148,11 +142,8 @@ impl PickerAction {
                     | PickerAction::SelectRewindCheckpoint
                     | PickerAction::ConfirmRewindCheckpoint
                     | PickerAction::Workflow
-                    | PickerAction::ManageSessions
             ),
-            PickerTurn::DuringTurn => {
-                matches!(self, PickerAction::Config | PickerAction::ManageSessions)
-            }
+            PickerTurn::DuringTurn => matches!(self, PickerAction::Config),
         }
     }
 
@@ -163,8 +154,6 @@ impl PickerAction {
             | PickerAction::CopyOutput
             | PickerAction::AttachAgent
             | PickerAction::Config
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
             PickerAction::Dismiss
@@ -204,8 +193,6 @@ impl PickerAction {
             | PickerAction::RecallPrompt
             | PickerAction::ViewAgent
             | PickerAction::ViewMcpServers
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint

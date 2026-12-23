@@ -1,5 +1,5 @@
 //! Follow another daemon session without leaving the TUI: `/new`,
-//! `/resume <id>`, and the `--resume` picker.
+//! `/resume <id>`, and the `--resume` list.
 
 use anyhow::{ensure, Result};
 
@@ -23,7 +23,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 // Covers: `/new` and `/resume` replace the daemon session the TUI follows:
 // the screen shows only the followed session's conversation, the next
 // prompt runs in it, a new session takes settings at once and keeps those
-// of the one before it, the `--resume` picker switches from the session it
+// of the one before it, the `--resume` list switches from the session it
 // opened over, and a launch flag changes the session it resumes.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
@@ -77,8 +77,8 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         ensure!(code == 0, "the session exited with code {code}");
 
         harness = spawn(&plan.clone().with_arg("--resume"))?;
-        harness.set_phase("startup_picker");
-        harness.wait_for_text("Resume session", STARTUP)?;
+        harness.set_phase("list_at_start");
+        harness.wait_for_text("Enter open", STARTUP)?;
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text("fixture response: hello", STREAM)?;
         harness.wait_for_text("Type a message", SETTLE)?;
