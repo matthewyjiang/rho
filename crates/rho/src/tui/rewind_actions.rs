@@ -1,19 +1,22 @@
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 use anyhow::Context as _;
-use rho_protocol::{RewindConversation, SessionRewindPreviewResponse, TreeNodeId};
+use rho_protocol::{
+    RewindAction, RewindConversation, RewindFile, SessionRewindPreviewResponse, TreeNodeId,
+};
 
 use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
 use crate::{
-    app::workspace_rewind::{action_label, uncaptured_line, untracked_label},
     commands::CommandInvocation,
-    session::{tree::SessionTree, workspace_checkpoint::WorkspaceCheckpointStore},
+    session::workspace_checkpoint::{WorkspaceCheckpointStore, WorkspaceCheckpointSummary},
+    subagent::unix_now_secs,
 };
 
 use super::{
     daemon_events::{Moved, PreviewAsked},
-    picker::OverlayChrome,
+    picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayChrome},
+    sessions_hub_tasks::plural,
     App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 
@@ -41,6 +44,12 @@ impl RewindConfirmation {
             tip: TreeNodeId::new(tip),
         })
     }
+}
+
+/// A turn of the conversation's current branch that `/rewind` can undo.
+struct RewindTurn {
+    checkpoint: WorkspaceCheckpointSummary,
+    prompt: String,
 }
 
 impl Moved {
@@ -128,11 +137,30 @@ impl App {
         }
     }
 
-    /// The followed session's saved tree, or `None` when it has none.
-    fn session_tree(&self) -> anyhow::Result<Option<SessionTree>> {
-        self.current_session_id()
-            .map(|id| crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id))
-            .transpose()
+    /// The turns `/rewind` can undo, oldest first. A rewind undoes turns of
+    /// the conversation's current branch, so only those are listed.
+    ///
+    /// The daemon holds the session open; its checkpoints and tree are read
+    /// from the files both share.
+    fn rewind_turns(&self) -> anyhow::Result<Vec<RewindTurn>> {
+        let (Some(id), Some(store)) = (self.current_session_id(), self.checkpoint_store()?) else {
+            return Ok(Vec::new());
+        };
+        let tree = crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id)?;
+        let path = tree.active_path_ids()?;
+        Ok(store
+            .list()?
+            .into_iter()
+            .filter(|checkpoint| path.contains(&checkpoint.node_id))
+            .map(|checkpoint| RewindTurn {
+                // A turn's checkpoint names the node the turn ended on,
+                // which later saves, such as a settings change, may follow.
+                prompt: tree
+                    .turn_prompt(&checkpoint.node_id)
+                    .unwrap_or_else(|| "turn".into()),
+                checkpoint,
+            })
+            .collect())
     }
 
     pub(super) fn execute_rewind_command(
@@ -143,36 +171,12 @@ impl App {
             self.set_status("workspace rewind unavailable with --no-save");
             return Ok(());
         }
-        // The daemon holds the session open; its checkpoints and tree are
-        // read from the files both share. A rewind undoes the turns of the
-        // conversation's current branch, so only its checkpoints are listed.
-        let tree = self.session_tree()?;
-        let path = match &tree {
-            Some(tree) => tree.active_path_ids()?,
-            None => Vec::new(),
-        };
-        let checkpoints: Vec<_> = match self.checkpoint_store()? {
-            Some(store) => store
-                .list()?
-                .into_iter()
-                .filter(|checkpoint| path.contains(&checkpoint.node_id))
-                .collect(),
-            None => Vec::new(),
-        };
-        // A turn's checkpoint names the node the turn ended on, which later
-        // saves, such as a settings change, may follow.
-        let prompts: HashMap<_, _> = checkpoints
-            .iter()
-            .filter_map(|checkpoint| {
-                let prompt = tree.as_ref()?.turn_prompt(&checkpoint.node_id)?;
-                Some((checkpoint.node_id.clone(), prompt))
-            })
-            .collect();
+        let turns = self.rewind_turns()?;
         // The session takes the setting when it opens, so one opened after
         // a change may have checkpoints the configured setting would not
         // expect: the setting only explains an empty list. A config that
         // cannot be read explains nothing.
-        if checkpoints.is_empty()
+        if turns.is_empty()
             && self
                 .info
                 .services
@@ -185,59 +189,40 @@ impl App {
             );
             return Ok(());
         }
-        if checkpoints.is_empty() {
-            self.set_status("this branch of the session has no workspace checkpoints");
+        if turns.is_empty() {
+            self.set_status("no turns to rewind on this branch");
             return Ok(());
         }
         if !invocation.args.is_empty() {
-            let matching = checkpoints
+            let matching = turns
                 .iter()
-                .filter(|checkpoint| checkpoint.node_id.as_str().starts_with(&invocation.args))
+                .map(|turn| turn.checkpoint.node_id.as_str())
+                .filter(|id| id.starts_with(&invocation.args))
                 .collect::<Vec<_>>();
             anyhow::ensure!(
                 matching.len() == 1,
                 "turn '{}' must match exactly one workspace checkpoint",
                 invocation.args
             );
-            return self.submit_rewind_preview(matching[0].node_id.as_str());
+            return self.submit_rewind_preview(matching[0]);
         }
 
-        let items = checkpoints
+        let now = unix_now_secs();
+        let items = turns
             .into_iter()
             .rev()
-            .map(|checkpoint| {
-                let id = checkpoint.node_id.to_string();
-                let short_id = &id[..id.len().min(8)];
-                let preview = prompts
-                    .get(&checkpoint.node_id)
-                    .cloned()
-                    .unwrap_or_else(|| format!("turn {short_id}"));
-                PickerItem {
-                    detail: Some(
-                        format!(
-                            "checkpoint time: {}\ntracked files: {}\noutcome: {:?}",
-                            checkpoint.finalized_at, checkpoint.file_count, checkpoint.outcome
-                        )
-                        .into(),
-                    ),
-                    badge: (!checkpoint.limitations.is_empty()).then_some(PickerBadge {
-                        text: "limited".into(),
-                        tone: PickerBadgeTone::Warning,
-                    }),
-                    ..PickerItem::new(preview, id)
-                }
-            })
+            .map(|turn| rewind_item(turn, now))
             .collect();
         let picker = UiPicker::rewind_checkpoint("Workspace rewind", items)
             .with_layout(PickerLayout::Overlay)
             .with_overlay_chrome(OverlayChrome {
-                nav_label: " REWIND".into(),
-                detail_label: Some("CHECKPOINT".into()),
+                nav_label: " TURNS".into(),
+                detail_label: None,
                 nav_keys_hint: "↑↓ turns".into(),
             })
             .with_confirm_verb("preview");
         self.input_ui.set_composer(ComposerMode::Picker(picker));
-        self.set_status("select workspace checkpoint");
+        self.set_status("select a turn");
         Ok(())
     }
 
@@ -300,7 +285,14 @@ impl App {
             return;
         }
         let root = self.info.runtime.cwd.clone();
-        let detail = rewind_preview_text(&checkpoint, &preview, &root);
+        // The preview stands without the turn's prompt and time, if its
+        // files cannot be read now.
+        let turn = self.rewind_turns().ok().and_then(|turns| {
+            turns
+                .into_iter()
+                .find(|turn| turn.checkpoint.node_id.as_str() == checkpoint.as_str())
+        });
+        let detail = rewind_preview_detail(turn.as_ref(), &preview, &root, unix_now_secs());
         let blocked = !matches!(preview.conversation, RewindConversation::Moves { .. });
         let confirmation = RewindConfirmation {
             checkpoint,
@@ -312,21 +304,15 @@ impl App {
                 text: "partial".into(),
                 tone: PickerBadgeTone::Warning,
             }),
-            ..PickerItem::new(
-                if blocked {
-                    "Confirm safe paths; conflicts stay unchanged".into()
-                } else {
-                    "Confirm workspace rewind".into()
-                },
-                confirmation.value(),
-            )
+            ..PickerItem::new("Rewind".into(), confirmation.value())
         };
         let picker = UiPicker::confirm_rewind("Confirm workspace rewind", vec![item])
             .with_layout(PickerLayout::Overlay)
             .with_overlay_chrome(OverlayChrome {
                 nav_label: " CONFIRM".into(),
-                detail_label: Some("RESTORE PREVIEW".into()),
-                nav_keys_hint: "Esc cancel".into(),
+                detail_label: None,
+                // One row: nothing to move between.
+                nav_keys_hint: String::new(),
             })
             .with_confirm_verb("rewind");
         self.input_ui.set_composer(ComposerMode::Picker(picker));
@@ -352,62 +338,130 @@ impl App {
     }
 }
 
-/// The confirmation's detail: what the daemon's `preview` of the rewind
-/// of `checkpoint` would do, with paths shown relative to `workspace`.
-fn rewind_preview_text(
-    checkpoint: &TreeNodeId,
+/// How long before `now` the unix second `at` was: `3 min ago`.
+fn age(at: u64, now: u64) -> String {
+    let past = usize::try_from(now.saturating_sub(at)).unwrap_or(usize::MAX);
+    match past {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", past / 60),
+        3600..86_400 => format!("{} ago", plural(past / 3600, "hour")),
+        _ => format!("{} ago", plural(past / 86_400, "day")),
+    }
+}
+
+/// `turn`'s row in the list of turns to rewind.
+fn rewind_item(turn: RewindTurn, now: u64) -> PickerItem {
+    let RewindTurn { checkpoint, prompt } = turn;
+    let mut blocks = vec![
+        DetailBlock::Muted(format!(
+            "{} · {}",
+            age(checkpoint.finalized_at, now),
+            plural(checkpoint.file_count, "file")
+        )),
+        DetailBlock::Paragraph(prompt.clone()),
+    ];
+    blocks.extend(not_undone(
+        checkpoint
+            .limitations
+            .iter()
+            .map(|effect| effect.source.clone())
+            .collect(),
+    ));
+    PickerItem {
+        detail: Some(DetailSheet { blocks }.into()),
+        badge: (!checkpoint.limitations.is_empty()).then_some(PickerBadge {
+            text: "limited".into(),
+            tone: PickerBadgeTone::Warning,
+        }),
+        ..PickerItem::new(prompt, checkpoint.node_id.to_string())
+    }
+}
+
+/// The confirmation's detail: what the daemon's `preview` of rewinding
+/// `turn` would do, with paths shown relative to `workspace`.
+fn rewind_preview_detail(
+    turn: Option<&RewindTurn>,
     preview: &SessionRewindPreviewResponse,
     workspace: &Path,
-) -> String {
-    let short_id: String = checkpoint.as_str().chars().take(8).collect();
-    let mut lines = vec![
-        format!("target turn: {short_id}"),
-        match preview.turns.len().saturating_sub(1) {
-            0 => "turns undone: this one".into(),
-            later => format!("turns undone: this one and {later} later on this branch"),
-        },
+    now: u64,
+) -> DetailSheet {
+    let mut blocks = Vec::new();
+    let mut facts = Vec::new();
+    if let Some(turn) = turn {
+        blocks.push(DetailBlock::Title {
+            text: turn.prompt.clone(),
+            tag: None,
+        });
+        facts.push(age(turn.checkpoint.finalized_at, now));
+    }
+    facts.push(format!("undoes {}", plural(preview.turns.len(), "turn")));
+    facts.push(plural(preview.files.len(), "file"));
+    blocks.push(DetailBlock::Muted(facts.join(" · ")));
+    blocks.push(DetailBlock::Paragraph(
         match preview.conversation {
-            RewindConversation::Moves { .. } => {
-                "conversation: return to before this turn and preserve the existing branch".into()
-            }
-            RewindConversation::Stays => {
-                "conversation: unchanged, because some paths will not be restored".into()
-            }
-            _ => "conversation: this rho cannot tell where the rewind leaves it".into(),
-        },
-    ];
-    let display = |path: &Path| rho_tools::compact_display_path(workspace, &path.to_string_lossy());
-    for file in &preview.files {
-        lines.push(format!(
-            "{}  {}",
-            action_label(file.action),
-            display(&file.path)
-        ));
-    }
-    for file in &preview.files {
-        if let Some(budget) = file.over_budget {
-            lines.push(format!(
-                "warning  per-file capture budget: limit {} bytes, asked {} bytes ({})",
-                budget.limit,
-                budget.asked,
-                display(&file.path)
-            ));
+            RewindConversation::Moves { .. } => "Conversation returns to before this prompt",
+            RewindConversation::Stays => "Conversation stays where it is",
+            _ => "Unknown where the conversation goes",
         }
-    }
-    if preview.files.is_empty() {
-        lines.push("skip  no native file changes were captured".into());
-    }
-    lines.extend(uncaptured_line(
-        usize::try_from(preview.uncaptured_turns).unwrap_or(usize::MAX),
+        .into(),
     ));
-    for effect in &preview.untracked {
-        lines.push(format!(
-            "warning  {} effects from '{}' cannot be restored",
-            untracked_label(effect.kind),
-            effect.tool
+    blocks.push(DetailBlock::Fields(
+        preview
+            .files
+            .iter()
+            .map(|file| file_field(file, workspace))
+            .collect(),
+    ));
+    let mut left: Vec<_> = preview
+        .untracked
+        .iter()
+        .map(|effect| effect.tool.clone())
+        .collect();
+    if preview.uncaptured_turns > 0 {
+        left.push(format!(
+            "file changes of {}",
+            plural(
+                usize::try_from(preview.uncaptured_turns).unwrap_or(usize::MAX),
+                "later turn"
+            )
         ));
     }
-    lines.join("\n")
+    blocks.extend(not_undone(left));
+    DetailSheet { blocks }
+}
+
+/// What a rewind would do to `file`.
+fn file_field(file: &RewindFile, workspace: &Path) -> DetailField {
+    let path = rho_tools::compact_display_path(workspace, &file.path.to_string_lossy());
+    let field = |action, tone| DetailField::new(action, path, tone).keep_end();
+    match file.action {
+        RewindAction::Restore => field("restore", DetailTone::Normal),
+        RewindAction::Recreate => field("recreate", DetailTone::Normal),
+        RewindAction::Delete => field("delete", DetailTone::Normal),
+        RewindAction::Conflict => field("keep", DetailTone::Warning).with_note("changed since"),
+        RewindAction::Unsupported => {
+            field("keep", DetailTone::Warning).with_note(match file.over_budget {
+                Some(budget) => format!(
+                    "too large to restore: {} bytes, limit {}",
+                    budget.asked, budget.limit
+                ),
+                None => "can't be restored".into(),
+            })
+        }
+        RewindAction::Unchanged => field("keep", DetailTone::Muted).with_note("already restored"),
+        _ => field("unknown", DetailTone::Warning),
+    }
+}
+
+/// The line naming what a rewind leaves as it is, when anything.
+fn not_undone(left: Vec<String>) -> Option<DetailBlock> {
+    (!left.is_empty()).then(|| {
+        DetailBlock::Fields(vec![DetailField::new(
+            "Not undone",
+            left.join(", "),
+            DetailTone::Warning,
+        )])
+    })
 }
 
 #[cfg(test)]
