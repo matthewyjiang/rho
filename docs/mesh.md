@@ -123,6 +123,10 @@ A linked machine reaches this one over the link the two keep ([Staying connected
 
 An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `steer`, `cancel`, `wait`, `read` and `answer` take. `list` takes `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
 
+If you chose Plan for a session's children, a child it starts on a linked machine opens in **at most** Plan, even if that machine and the link both allow Bypass. The same goes for an inherited choice. The other machine uses its own settings within that limit. If the runtime offers no mode within it, the start fails.
+
+The limit goes with the start, not with later prompts or steers. It also limits sessions the child starts there. Changing the starter's choice later doesn't reach a child already on another machine. A person there can still raise the child's own mode.
+
 The other machine holds each call to what it lets this one do. A session it starts for this machine carries this machine as its **origin**: it and every session it starts may use sessions on their own machine only, within the grant's folders and mode. So links never chain: a session one machine started on a second can't reach a third, or back. This machine keeps a record of each session its sessions started on another, in `daemon/remote-children.json` in its rho home, and lists them with its own sessions, so a client shows a worker on an asleep machine under the session that started it.
 
 A call to a machine whose link is down fails at once with why the two aren't connected, as `rho machines` lists it.

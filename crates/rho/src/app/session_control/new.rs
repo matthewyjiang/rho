@@ -18,9 +18,9 @@ use std::collections::BTreeSet;
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
-    DaemonFeature, DaemonId, DaemonIdentity, MachineStarter, ModelListParams, ModelRef,
-    SessionAddress, SessionChange, SessionConfigureParams, SessionNewParams, SessionNewQuery,
-    SessionSetup, SetupModel,
+    ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
+    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
+    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
 };
 
 use super::{
@@ -28,16 +28,21 @@ use super::{
     params::{self, NewParams, NewResult},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
-    Caller, ControlError, SessionControl,
+    Caller, ControlError, DaemonError, SessionControl,
 };
 use crate::agent::session_agent_runtime;
 use crate::app::{
+    daemon_host::linked_starts,
     mesh::{
         children::{ChildStarter, RemoteChild},
         reach::MeshReach,
     },
     pull_requests::unix_ms,
     session_options::OfferedModels,
+};
+use crate::{
+    caller_context::{CallerContext, ModeCap},
+    permission::PermissionMode,
 };
 
 /// What a session started on another machine names as its starter there.
@@ -132,6 +137,14 @@ impl SessionControl {
         };
         let folder = workspace.ready().await?;
         let workspace = folder.path().to_path_buf();
+        let mut grant = caller.child_context();
+        let chosen = match &started_by {
+            Some(PeerStarter::Session(address)) => linked_starts::child_mode(&address.session)
+                .await
+                .map_err(ControlError::Invalid)?
+                .and_then(|mode| tighten(&mut grant, mode)),
+            Some(PeerStarter::Machine { .. }) | None => None,
+        };
         let mut query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: workspace.clone(),
@@ -147,7 +160,7 @@ impl SessionControl {
                     Reached::Local(_) => caller.session.clone(),
                     Reached::Peer { .. } => None,
                 },
-                grant: Some(caller.child_context().into()),
+                grant: Some(grant.into()),
                 worktree: params.worktree,
             },
             params.runtime.map(Into::into),
@@ -166,8 +179,11 @@ impl SessionControl {
             .await
         {
             Ok(opened) => opened,
-            Err(error) => {
+            Err(mut error) => {
                 folder.discard_unopened(&error).await;
+                if let Some(mode) = chosen {
+                    explain_limit(&mut error, mode);
+                }
                 return Err(error);
             }
         };
@@ -285,6 +301,33 @@ impl SessionControl {
             updated_at: unix_ms() / 1000,
             detached_since: None,
         });
+    }
+}
+
+/// Only a choice that tightens the start grant can explain a refusal.
+fn tighten(grant: &mut CallerContext, mode: PermissionMode) -> Option<PermissionMode> {
+    if grant
+        .scope
+        .max_mode
+        .is_some_and(|cap| ModeCap(mode).allows(cap.0))
+    {
+        return None;
+    }
+    grant.scope.max_mode = Some(ModeCap(mode));
+    Some(mode)
+}
+
+/// A 3.30 peer names the effective cap only in this refusal's message.
+/// Leave a stricter link's refusal and unrelated open errors alone.
+fn explain_limit(error: &mut ControlError, mode: PermissionMode) {
+    let ControlError::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })) = error else {
+        return;
+    };
+    let mode = mode.as_str();
+    if error.error_code() == Some(ErrorCode::SessionOpenFailed)
+        && error.message == format!("could not open the session: it would open in a mode more permissive than {mode}, the most its grant allows, and offers none within it")
+    {
+        error.message = format!("could not open the session: this runtime offers no mode at or below {mode}, the mode chosen for child sessions");
     }
 }
 

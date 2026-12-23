@@ -3,6 +3,33 @@ use rho_protocol::ModelChoice;
 
 use super::*;
 
+// Covers: a child choice cannot raise an existing cap on a linked start.
+// Owner: session control's outgoing grant.
+#[test]
+fn a_linked_start_sends_the_stricter_mode() {
+    use PermissionMode::{Bypass, Plan, Supervised};
+
+    let sent = |prior: Option<PermissionMode>, choice| {
+        let mut grant = CallerContext::ROOT;
+        grant.scope.max_mode = prior.map(ModeCap);
+        let tightened = tighten(&mut grant, choice);
+        let wire = rho_protocol::SessionGrant::from(grant);
+        (wire.max_permission_mode, tightened)
+    };
+    assert_eq!(
+        [
+            sent(None, Plan),
+            sent(Some(Bypass), Supervised),
+            sent(Some(Plan), Bypass)
+        ],
+        [
+            (Some(Plan.into()), Some(Plan)),
+            (Some(Supervised.into()), Some(Supervised)),
+            (Some(Plan.into()), None)
+        ]
+    );
+}
+
 fn choice(provider: &str, model: &str) -> ModelChoice {
     ModelChoice {
         model: ModelRef {

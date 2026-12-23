@@ -63,6 +63,7 @@ mod job_feed;
 mod job_records;
 mod jobs;
 mod limits;
+pub(super) mod linked_starts;
 mod logins;
 mod machine;
 mod machine_forge;
@@ -182,6 +183,7 @@ impl DaemonHost {
         let login = Arc::new(UserLogin::of_this_account());
         let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
+        linked_starts::serve(&sessions);
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);

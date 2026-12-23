@@ -221,16 +221,16 @@ impl Sessions {
         &self,
         id: &SessionId,
         cwd: Option<PathBuf>,
-    ) -> Result<wire::StartedSessionDefaults, RpcError> {
+    ) -> Result<Option<wire::StartedSessionDefaults>, RpcError> {
         let _change = self.choices.changes.lock().await;
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let id = id.clone();
         store_blocking("read the starter's choice", move || {
             let Some(choice) = sessions.resolve(id, cwd)? else {
-                return Ok(wire::StartedSessionDefaults::default());
+                return Ok(None);
             };
             choice.readable()?;
-            Ok(options::started_session_defaults(&choice.value))
+            Ok(Some(options::started_session_defaults(&choice.value)))
         })
         .await
         .map_err(|e| RpcError::new(ErrorCode::SessionOpenFailed, e.message))

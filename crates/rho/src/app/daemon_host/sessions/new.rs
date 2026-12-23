@@ -317,7 +317,7 @@ impl Sessions {
         };
         // One value for preflight, binding and setup, even across awaits.
         let chosen = match &choosing {
-            Some(choosing) => Some(self.chosen_by(choosing).await?),
+            Some(choosing) => Some(self.chosen_by(choosing).await?.unwrap_or_default()),
             None => None,
         };
         // The session job whose turn runs the parent: the parent's own, or,
@@ -624,10 +624,34 @@ impl Sessions {
         })
     }
 
+    /// A linked start must have a real starter. Its choice, unlike the
+    /// starter itself, may be empty.
+    pub(in crate::app::daemon_host) async fn linked_child_mode(
+        &self,
+        starter: &wire::SessionId,
+    ) -> Result<Option<PermissionMode>, RpcError> {
+        let parent = reopen::parse_session(starter)?;
+        let writer = self.job_writing(&parent);
+        let choosing = self.choosing_session(&parent, writer.as_ref()).await?;
+        let chosen = self.chosen_by(&choosing).await?.ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::SessionOpenFailed,
+                format!(
+                    "could not find session {} to read its child settings",
+                    choosing.id
+                ),
+            )
+        })?;
+        chosen
+            .permission_mode
+            .map(|mode| readable_mode(&choosing.id, mode))
+            .transpose()
+    }
+
     async fn chosen_by(
         &self,
         choosing: &Choosing,
-    ) -> Result<wire::StartedSessionDefaults, RpcError> {
+    ) -> Result<Option<wire::StartedSessionDefaults>, RpcError> {
         let cwd = match &choosing.owner {
             Owner::Saved(cwd) => Some(cwd.clone()),
             Owner::Job | Owner::Missing => None,
