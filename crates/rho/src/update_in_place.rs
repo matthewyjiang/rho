@@ -28,7 +28,7 @@ use crate::daemon;
 
 const RELEASE_DOWNLOAD_URL: &str = "https://github.com/matthewyjiang/rho/releases/download";
 /// The archive each release publishes for Windows, as `install.ps1` names it.
-const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
+pub(super) const ARCHIVE: &str = "rho-x86_64-pc-windows-msvc.zip";
 /// The executable in [`ARCHIVE`].
 const ARCHIVE_EXECUTABLE: &str = "rho.exe";
 
