@@ -86,6 +86,9 @@ impl App {
         if let Some(note) = self.info.services.config_upgrade_note.take() {
             self.insert_entry(&super::Entry::Notice(note));
         }
+        if let Some(problem) = super::Theme::problem(&self.info.services.settings.theme) {
+            self.insert_entry(&super::Entry::Error(problem));
+        }
         self.start_catalog_hydrate();
         self.start_github_pr_fetch();
         // A first launch opens the full-screen setup instead of a session.

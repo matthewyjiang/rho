@@ -10,8 +10,10 @@
 //! Every write goes to the daemon with the revision the TUI last saw
 //! (`DaemonSession::set_config`), which names the TUI as its writer, so a
 //! write sent before `rho/config/changed` for the last one arrives is not
-//! refused for it; nothing changes here until that notification says so. Then an open page re-renders with its
-//! selection kept, and a `tui` client change takes effect live.
+//! refused for it; nothing changes here until that notification says so, nor
+//! reads as saved until the daemon answered. Then an open page re-renders
+//! with its selection kept, and a `tui` client change takes effect live. A
+//! refusal shows on the open page, which may cover the transcript.
 
 use rho_protocol::{
     Applies, ConfigLayer, ConfigSetParams, SettingChange, SettingKey, SettingKind, SettingSpec,
@@ -20,10 +22,12 @@ use rho_protocol::{
 
 use super::{
     config_row::ConfigRow,
+    daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
     text_input::TextInput,
     App, ComposerMode, Entry, PickerItem, TuiSettings, UiPicker,
 };
+use crate::config::SearchBackend;
 
 /// A settings page, rebuilt from the cached settings whenever they change,
 /// so returning to it shows what a child page saved.
@@ -164,6 +168,7 @@ impl App {
             .map(|item| item.value.clone())
             .unwrap_or_default();
         Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
+        fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
             None => fresh,
@@ -212,6 +217,9 @@ impl App {
         let Some(row) = ConfigRow::parse(value) else {
             anyhow::bail!("unknown settings row");
         };
+        if let ComposerMode::Picker(page) = self.input_ui.composer_mut() {
+            page.clear_error();
+        }
         match row {
             ConfigRow::ChildPage { field } => {
                 self.open_config_page(ConfigPage::ChildSessions(Some(field)))
@@ -241,7 +249,6 @@ impl App {
                 key,
                 value,
             } => {
-                // Closed first, so the write's status is the one left.
                 self.close_value_page();
                 self.write_setting(namespace, SettingChange::Set { key, value });
             }
@@ -451,7 +458,7 @@ impl App {
         self.save_setting(namespace, change);
     }
 
-    /// Sends `change` to the daemon and says what it will do.
+    /// Sends `change` to the daemon, to say what it does once saved.
     pub(super) fn save_setting(&mut self, namespace: SettingsNamespace, change: SettingChange) {
         let Some(settings) = self.daemon_settings.as_ref() else {
             return;
@@ -464,13 +471,18 @@ impl App {
             SettingChange::Set { value, .. } => settings.display_value(spec, Some(value)),
             SettingChange::Reset { .. } => "default".into(),
         };
-        let status = match applies_status(spec.applies) {
+        let saved = match applies_status(spec.applies) {
             Some(when) => format!("{label}: {shown}; {when}"),
             None => format!("{label}: {shown}"),
         };
-        if self.send_settings(namespace, vec![change], &label) {
-            self.set_status(status);
-        }
+        self.send_settings(
+            namespace,
+            vec![change],
+            SettingsWords {
+                label,
+                saved: Some(saved),
+            },
+        );
     }
 
     /// Saves `model`, chosen on setup's model step, as the conversation
@@ -495,18 +507,25 @@ impl App {
                 model: model.model.clone(),
             }),
         };
-        self.send_settings(SettingsNamespace::Agent, vec![change], "the model");
+        self.send_settings(
+            SettingsNamespace::Agent,
+            vec![change],
+            SettingsWords {
+                label: "the model".into(),
+                saved: None,
+            },
+        );
     }
 
-    /// Sends `changes` as one write; `false` once the TUI cannot.
+    /// Sends `changes` as one write, whose end `words` says.
     pub(super) fn send_settings(
         &mut self,
         namespace: SettingsNamespace,
         changes: Vec<SettingChange>,
-        label: &str,
-    ) -> bool {
+        words: SettingsWords,
+    ) {
         let Some(settings) = &self.daemon_settings else {
-            return false;
+            return;
         };
         let params = ConfigSetParams {
             namespace: namespace.wire(),
@@ -516,17 +535,20 @@ impl App {
             writer: None,
             changes,
         };
-        match self
-            .info
-            .session
-            .daemon
-            .set_config(params, label.to_owned())
-        {
-            Ok(()) => true,
-            Err(error) => {
-                self.insert_entry(&Entry::Error(format!("could not save {label}: {error}")));
-                false
+        let failure = format!("could not save {}", words.label);
+        if let Err(error) = self.info.session.daemon.set_config(params, words) {
+            self.show_settings_error(format!("{failure}: {error}"));
+        }
+    }
+
+    /// Says what could not be saved: on the open `/config` page, else in
+    /// the transcript.
+    pub(super) fn show_settings_error(&mut self, message: String) {
+        match self.input_ui.composer_mut() {
+            ComposerMode::Picker(picker) if picker.config_page().is_some() => {
+                picker.show_error(message);
             }
+            _ => self.insert_entry(&Entry::Error(message)),
         }
     }
 
@@ -579,6 +601,10 @@ impl App {
                 else {
                     return;
                 };
+                if applied.namespace == SettingsNamespace::Agent {
+                    // A session not opened yet will open on these.
+                    self.info.session.daemon.config_changed();
+                }
                 (
                     (applied.namespace == SettingsNamespace::Tui).then_some(applied.changed),
                     applied.new_problems,
@@ -688,10 +714,14 @@ fn lowered_prompt_history_limit(
 }
 
 /// `label` as status text names it: lowercase, unless its first word is a
-/// name such as `OpenAI` or `RTK`.
-pub(super) fn status_label(label: &str) -> String {
+/// name: a search backend, or a word with an inner capital such as `RTK`.
+fn status_label(label: &str) -> String {
     let first = label.split_whitespace().next().unwrap_or_default();
-    if first.chars().skip(1).any(char::is_uppercase) {
+    if first.chars().skip(1).any(char::is_uppercase)
+        || SearchBackend::ALL
+            .iter()
+            .any(|backend| backend.label() == first)
+    {
         return label.to_owned();
     }
     let mut chars = label.chars();

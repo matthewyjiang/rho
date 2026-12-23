@@ -224,6 +224,8 @@ impl App {
                         text: "limited".into(),
                         tone: PickerBadgeTone::Warning,
                     }),
+                    // `/rewind` takes the turn id too.
+                    search_terms: vec![id.clone()],
                     ..PickerItem::new(preview, id)
                 }
             })
