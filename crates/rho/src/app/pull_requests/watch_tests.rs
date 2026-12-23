@@ -39,6 +39,8 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),

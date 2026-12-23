@@ -28,10 +28,12 @@ use crate::{
         pull_requests::{
             gh::{Forge as _, ReadError},
             inbox::PullRequestError,
-            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
+            model::{
+                BranchId, CheckStatus, FetchPlan, Found, Mergeable, PrId, PrState, RepoId, Review,
+            },
             record::LinkOrigin,
             registry::ForgeRegistry,
-            service::{Detailed, PullRequests},
+            service::{Detailed, PullRequests, Snapshot},
             target,
         },
         user_login::{Login, UserLogin},
@@ -1198,4 +1200,50 @@ fn what_an_adapter_leaves_out_is_sent_as_not_said() {
             (rollup, review, counts, incomplete)
         );
     }
+}
+
+// Covers: a list shows whether an adapter's open pull request merges and
+// where its review is from the summary. One that gives them only in the
+// detail has them listed while that detail answers for the summaries after
+// it, and not once the pull request changed; one that gives neither has
+// neither, nor has a merged one. Otherwise a list shows a conflict that
+// comes and goes with each kind of read, or an old one.
+// Owner: forge adapters
+#[test]
+fn a_list_shows_how_an_adapters_pull_request_stands() {
+    let offers = offers(true, &[]);
+    let summary = |more: Value| {
+        let read = read_summary(answer(1, more).to_string().as_bytes()).unwrap();
+        summary(About::This(&pr(1)), read, &offers).unwrap()
+    };
+    let detail = |more: Value| {
+        let read = read_detail(answer(1, more).to_string().as_bytes()).unwrap();
+        detail(&pr(1), read, &offers).unwrap()
+    };
+    let stands = json!({ "mergeable": "conflicting", "review": "approved" });
+    let said = (Some(Mergeable::Conflicting), Some(Review::Approved));
+    let mut merged = stands.clone();
+    merged["state"] = json!("merged");
+
+    let mut snapshot = Snapshot::default();
+    let mut listed = Vec::new();
+    let mut list = |snapshot: &Snapshot| {
+        let summary = snapshot.summary.as_ref().unwrap();
+        listed.push((summary.mergeable, summary.review));
+    };
+    snapshot.saw_summary(summary(stands.clone()), NOW);
+    list(&snapshot);
+    snapshot.saw_summary(summary(json!({})), NOW);
+    list(&snapshot);
+    snapshot.saw_detail(detail(stands), NOW);
+    list(&snapshot);
+    snapshot.saw_summary(summary(json!({})), NOW);
+    list(&snapshot);
+    snapshot.saw_summary(summary(json!({ "rollup": "failing" })), NOW);
+    list(&snapshot);
+    snapshot.saw_summary(summary(merged), NOW);
+    list(&snapshot);
+
+    let unsaid = (None, None);
+    assert_eq!(listed, [said, unsaid, said, said, unsaid, unsaid]);
 }

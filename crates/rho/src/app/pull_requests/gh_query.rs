@@ -19,16 +19,19 @@ use super::{
 };
 
 /// The most summary lookups, branches and links together, that one query
-/// asks: a tripwire at the largest batch measured. On 2026-11-22
-/// (matthewyjiang/rho, gh 2.99.0), 25 summaries cost 1 point in 1.2 s, and
-/// 100 summary aliases still cost 1 point, in 3.0 s (35 KB).
+/// asks: a tripwire at the largest batch measured. On 2026-12-23
+/// (matthewyjiang/rho), 100 links cost 1 point, and 100 branches, each of
+/// which reads up to [`BRANCH_PRS`], cost 6 points in 2.0 to 3.2 s (51 KB).
+/// Whether each merges cleanly and its review cost no point of these.
 pub(crate) const SUMMARIES_PER_QUERY: usize = 100;
 
 /// The most full details one query asks: a tripwire at the largest batch
-/// measured. On 2026-11-22 (matthewyjiang/rho, gh 2.99.0, each detail with
-/// `isRequired`), 3 details cost 1 point in 1.6 s, 10 cost 4 points in
-/// 2.9 s, and 25 cost 10 points in 4.9 s (812 KB), a twelfth of
-/// [`super::gh::DEADLINE`].
+/// measured. On 2026-12-23 (matthewyjiang/rho), 1 detail cost 1 point, 10
+/// cost 7, and 25 cost 17 in 3.2 s (443 KB); with 100 branches in the same
+/// query, the most [`split`] puts in one, 23 points in 6.2 s (494 KB), a
+/// tenth of [`super::gh::DEADLINE`]. GitHub counts the lists a query asks
+/// for, 100 to a point, and the newest comments of each of [`DETAIL`]'s 30
+/// threads (`latest`) are 30 of a detail's: without them 25 cost 10.
 pub(crate) const DETAILS_PER_QUERY: usize = 25;
 
 /// `plan` as the plans to send it in, each within [`SUMMARIES_PER_QUERY`]
@@ -71,6 +74,7 @@ const BRANCH_PRS: usize = 5;
 /// What a summary reads of each PR.
 const SUMMARY: &str = "fragment Summary on PullRequest {
   number title url state isDraft isCrossRepository createdAt mergedAt updatedAt headRefOid
+  mergeable reviewDecision
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }
 ";
@@ -79,10 +83,8 @@ const SUMMARY: &str = "fragment Summary on PullRequest {
 /// (far past the 2 rho-ui's CI runs) and its newest 30 comments, 30
 /// reviews and 30 threads of 10 comments each at one point a query, on
 /// rust-lang/rust#137944 (210 comments, 129 reviews, 84 threads), read in
-/// 1.5 s; whether it merges cleanly cost nothing more. Batches of it with
-/// `viewer` and `isRequired` were measured on 2026-11-22 (see
-/// [`DETAILS_PER_QUERY`]). Comment ids and `publishedAt`, `authorAssociation`, the merge
-/// fields and each thread's `latest` five came after those measurements:
+/// 1.5 s; whether it merges cleanly cost nothing more. Batches of all it
+/// asks now were measured on 2026-12-23 (see [`DETAILS_PER_QUERY`]), and
 /// the poller logs each query's `rateLimit.cost`. How the repository lets
 /// it merge cost nothing more (rho-ui measured it on matthewyjiang/rho-ui#35:
 /// still 1 point, 0.46 s). A new comment updates the PR's `updatedAt`
@@ -95,8 +97,8 @@ const SUMMARY: &str = "fragment Summary on PullRequest {
 /// without, each head having at most 12 suites.
 const DETAIL: &str = "fragment Detail on PullRequest {
   ...Summary
-  body author { login } headRefName baseRefName additions deletions changedFiles reviewDecision
-  mergeable mergedBy { login } mergeCommit { oid }
+  body author { login } headRefName baseRefName additions deletions changedFiles
+  mergedBy { login } mergeCommit { oid }
   repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }
   commits(last: 1) { nodes { commit {
     checkSuites(first: 100) { totalCount nodes { id status workflowRun { id } } }
@@ -393,6 +395,8 @@ struct GhSummary {
     merged_at: Option<String>,
     updated_at: String,
     head_ref_oid: String,
+    mergeable: String,
+    review_decision: Option<String>,
     commits: Nodes<CommitNode>,
 }
 
@@ -520,8 +524,6 @@ struct GhDetail {
     additions: u32,
     deletions: u32,
     changed_files: u32,
-    review_decision: Option<String>,
-    mergeable: String,
     repository: GhMergeSettings,
     #[serde(default)]
     merged_by: Option<Login>,
@@ -772,6 +774,23 @@ impl GhSummary {
             .as_ref()
     }
 
+    fn mergeable(&self) -> Mergeable {
+        match self.mergeable.as_str() {
+            "MERGEABLE" => Mergeable::Yes,
+            "CONFLICTING" => Mergeable::Conflicting,
+            _ => Mergeable::Unknown,
+        }
+    }
+
+    fn review(&self) -> Review {
+        match self.review_decision.as_deref() {
+            Some("APPROVED") => Review::Approved,
+            Some("CHANGES_REQUESTED") => Review::ChangesRequested,
+            Some("REVIEW_REQUIRED") => Review::Required,
+            _ => Review::None,
+        }
+    }
+
     fn into_summary(self, repo: &RepoId) -> PrSummary {
         let rollup = match self.rollup().map(|rollup| rollup.state.as_str()) {
             None => Rollup::None,
@@ -785,6 +804,9 @@ impl GhSummary {
             (_, true) => PrState::Draft,
             _ => PrState::Open,
         };
+        // GitHub answers `UNKNOWN` for each one merged or closed.
+        let mergeable = state.is_open().then(|| self.mergeable());
+        let review = state.is_open().then(|| self.review());
         PrSummary {
             id: PrId {
                 repo: repo.clone(),
@@ -800,6 +822,8 @@ impl GhSummary {
             },
             opened_at: self.created_at.as_deref().and_then(unix_seconds),
             merged_at: self.merged_at.as_deref().and_then(unix_seconds),
+            mergeable,
+            review,
         }
     }
 }
@@ -853,18 +877,9 @@ impl GhDetail {
             None => (Vec::new(), 0),
         };
         checks.sort_by_key(|check: &CheckRun| check.status);
-        let review = match self.review_decision.as_deref() {
-            Some("APPROVED") => Review::Approved,
-            Some("CHANGES_REQUESTED") => Review::ChangesRequested,
-            Some("REVIEW_REQUIRED") => Review::Required,
-            _ => Review::None,
-        };
+        let review = self.summary.review();
+        let mergeable = self.summary.mergeable();
         let (posts, older_posts) = timeline(self.comments, self.reviews);
-        let mergeable = match self.mergeable.as_str() {
-            "MERGEABLE" => Mergeable::Yes,
-            "CONFLICTING" => Mergeable::Conflicting,
-            _ => Mergeable::Unknown,
-        };
         let older_threads = self.review_threads.unread();
         PrDetail {
             posts,

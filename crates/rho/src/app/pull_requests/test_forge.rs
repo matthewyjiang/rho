@@ -91,6 +91,8 @@ impl ScriptedForge {
                 },
                 opened_at: None,
                 merged_at: None,
+                mergeable: Some(Mergeable::Yes),
+                review: Some(Review::None),
             },
             author: "me".into(),
             head: "feature".into(),
@@ -129,6 +131,8 @@ impl ScriptedForge {
             .expect("the pull request was set open");
         detail.summary.state = PrState::Merged;
         detail.summary.change.updated_at = "2026-11-22T01:00:00Z".into();
+        detail.summary.mergeable = None;
+        detail.summary.review = None;
         detail.mergeable = Mergeable::Unknown;
     }
 

@@ -9,7 +9,7 @@ use super::{
     adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
     gh_query,
-    model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
+    model::{Batch, BranchId, FetchPlan, Found, Mergeable, PrDetail, PrId, PrSummary, RepoId},
     reader::Reader,
     service::{DefaultBranch, State, Trouble},
 };
@@ -34,6 +34,8 @@ pub(super) struct Reads {
     pub(super) prs: HashMap<PrId, Read>,
     pub(super) branches: HashMap<BranchId, Result<Found, Trouble>>,
     pub(super) default_branches: HashMap<RepoId, Option<String>>,
+    /// The PRs read ahead of their cadence ([`super::due::Due::early`]).
+    pub(super) early: HashSet<PrId>,
 }
 
 impl Reads {
@@ -102,7 +104,8 @@ pub(super) async fn read_into(reader: &mut Reader, plan: FetchPlan, now: u64, re
 }
 
 /// Keeps what `reads` learned at `now` in `state`, each PR and branch
-/// counted as asked at `now`.
+/// counted as asked at `now`, but for a PR read early: its cadence counts
+/// from the read before, so it stays in one query with the others.
 pub(super) fn keep(state: &mut State, reads: &Reads, now: u64) {
     for (repo, name) in &reads.default_branches {
         let observed = DefaultBranch {
@@ -124,7 +127,13 @@ pub(super) fn keep(state: &mut State, reads: &Reads, now: u64) {
     }
     for (pr, read) in &reads.prs {
         let snapshot = state.snapshots.entry(pr.clone()).or_default();
-        snapshot.asked_at = Some(now);
+        let early = reads.early.contains(pr);
+        if !early {
+            snapshot.asked_at = Some(now);
+        }
+        snapshot.second_read = !early
+            && matches!(read, Read::Summary(summary)
+                if summary.mergeable == Some(Mergeable::Unknown));
         match read {
             Read::Summary(summary) => snapshot.saw_summary(summary.clone(), now),
             Read::Detail(detail) => snapshot.saw_detail(PrDetail::clone(detail), now),

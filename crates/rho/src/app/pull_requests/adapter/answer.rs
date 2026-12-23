@@ -96,7 +96,7 @@ impl Offers {
 
     /// Whether it can merge a pull request in `state`.
     pub(crate) fn merges_in(&self, state: PrState) -> bool {
-        self.merges() && matches!(state, PrState::Open | PrState::Draft)
+        self.merges() && state.is_open()
     }
 
     /// Whether the head of a pull request in `state` must be known: to
@@ -156,6 +156,7 @@ pub(crate) fn summary(
             state.word()
         ));
     }
+    let open = state.is_open();
     Ok(PrSummary {
         id,
         title: answer.title,
@@ -168,6 +169,8 @@ pub(crate) fn summary(
         },
         opened_at: answer.opened_at.map(|at| at.unix_seconds()),
         merged_at: answer.merged_at.map(|at| at.unix_seconds()),
+        mergeable: answer.mergeable.filter(|_| open).map(mergeable),
+        review: answer.review.filter(|_| open).map(review),
     })
 }
 
@@ -197,6 +200,24 @@ fn rollup(rollup: Option<format::Rollup>) -> Rollup {
     }
 }
 
+fn mergeable(mergeable: format::Mergeable) -> Mergeable {
+    match mergeable {
+        format::Mergeable::Clean => Mergeable::Yes,
+        format::Mergeable::Conflicting => Mergeable::Conflicting,
+        _ => Mergeable::Unknown,
+    }
+}
+
+fn review(review: format::Review) -> Review {
+    match review {
+        format::Review::None => Review::None,
+        format::Review::Required => Review::Required,
+        format::Review::ChangesRequested => Review::ChangesRequested,
+        format::Review::Approved => Review::Approved,
+        _ => Review::Unsaid,
+    }
+}
+
 /// The detail of the pull request `summary` is about, for an adapter that
 /// has no `detail`.
 pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
@@ -204,6 +225,8 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
     let custom = custom::offered(offers, summary.state, &[], Vec::new());
     PrDetail {
         custom,
+        review: summary.review.unwrap_or(Review::Unsaid),
+        mergeable: summary.mergeable.unwrap_or(Mergeable::Unknown),
         summary,
         author: String::new(),
         head: String::new(),
@@ -212,7 +235,6 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
         additions: None,
         deletions: None,
         changed_files: None,
-        review: Review::Unsaid,
         checks: checks.listed,
         checks_total: checks.total,
         queued_workflows: checks.to_come,
@@ -221,7 +243,6 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Unknown,
         merge_methods: Vec::new(),
         viewer: None,
         merged_by: None,
@@ -235,7 +256,13 @@ pub(crate) fn detail(
     answer: format::Detail,
     offers: &Offers,
 ) -> Result<PrDetail, String> {
-    let summary = summary(About::This(pr), answer.summary, offers)?;
+    // A detail's own `mergeable` and `review` leave its summary's absent.
+    // `undetermined` may be an adapter that doesn't say, so its summary
+    // doesn't either.
+    let mut said = answer.summary;
+    said.mergeable = Some(answer.mergeable).filter(|&said| said != format::Mergeable::Undetermined);
+    said.review = answer.review;
+    let summary = summary(About::This(pr), said, offers)?;
     let custom = custom::offered(
         offers,
         summary.state,
@@ -255,13 +282,7 @@ pub(crate) fn detail(
         additions: answer.additions,
         deletions: answer.deletions,
         changed_files: answer.changed_files,
-        review: match answer.review {
-            Some(format::Review::None) => Review::None,
-            Some(format::Review::Required) => Review::Required,
-            Some(format::Review::ChangesRequested) => Review::ChangesRequested,
-            Some(format::Review::Approved) => Review::Approved,
-            None | Some(_) => Review::Unsaid,
-        },
+        review: answer.review.map_or(Review::Unsaid, review),
         checks: checks.listed,
         checks_total: checks.total,
         queued_workflows: checks.to_come,
@@ -285,11 +306,7 @@ pub(crate) fn detail(
             })
             .collect(),
         older_threads: answer.older_threads,
-        mergeable: match answer.mergeable {
-            format::Mergeable::Clean => Mergeable::Yes,
-            format::Mergeable::Conflicting => Mergeable::Conflicting,
-            _ => Mergeable::Unknown,
-        },
+        mergeable: mergeable(answer.mergeable),
         merge_methods: answer
             .merge_methods
             .into_iter()

@@ -196,8 +196,10 @@ impl From<&PrSummary> for wire::PullRequestSummary {
                 },
             opened_at: _,
             merged_at: _,
+            mergeable,
+            review,
         } = summary;
-        Self::new(
+        let mut sent = Self::new(
             id.into(),
             title,
             url,
@@ -205,7 +207,10 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             (*rollup).into(),
             head_oid,
             updated_at,
-        )
+        );
+        sent.mergeable = mergeable.map(Into::into);
+        sent.review = review.map(Into::into);
+        sent
     }
 }
 

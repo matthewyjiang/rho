@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
-    CommitId, CustomAction, CustomGroup, LinkHost, OrLater, Repo, Timestamp, WebUrl, PROTOCOL,
+    CommitId, CustomAction, CustomGroup, LinkHost, Mergeable, OrLater, Repo, Review, Timestamp,
+    WebUrl, PROTOCOL,
 };
 
 /// What `describe` answers: who the adapter is and what it can do.
@@ -103,7 +104,8 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_oid: Option<CommitId>,
     /// When it last changed, which a new comment does too. rho reads the
-    /// detail again when this, `head_oid` or `rollup` changes.
+    /// detail again when this, `head_oid` or `rollup` changes, or when
+    /// `mergeable` or `review` says something else than the detail did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +113,17 @@ pub struct Summary {
     /// When it merged. Absent while it has not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<Timestamp>,
+    // NEXT_MAJOR(rho-protocol): drop forge_adapter::Detail::{review, mergeable}, which Summary has.
+    // Until then a detail read by `read_detail` holds them in its own
+    // fields, and its summary's are `None`.
+    /// Whether it merges into its base, which a list of pull requests
+    /// shows. Absent when the adapter does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<Mergeable>,
+    /// Where its review is, which a list of pull requests shows. Absent when
+    /// the adapter does not say, which is not the same as `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
 }
 
 /// Where a pull request is.

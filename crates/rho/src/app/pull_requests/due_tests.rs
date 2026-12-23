@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::SessionId;
@@ -68,6 +71,8 @@ fn quiet(number: u32) -> PrDetail {
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
@@ -139,6 +144,7 @@ fn read_quiet(state: &mut State, number: u32, at: u64) {
             unjudged: None,
             read_at: Some(at),
             asked_at: Some(at),
+            second_read: false,
             show_failed_at: None,
             trouble: None,
         },
@@ -191,7 +197,24 @@ fn asks(
         },
         wants_detail: wants_detail.iter().copied().map(pr).collect(),
         shown_branches: shown.iter().copied().map(branch).collect(),
+        early: HashSet::new(),
     })
+}
+
+/// What a tick asks github.com when it only reads PR `number` again, ahead
+/// of its cadence.
+fn asks_early(number: u32) -> Option<Due> {
+    let mut due = asks(&[], &[number], &[], &[], &[])?;
+    due.early.insert(pr(number));
+    Some(due)
+}
+
+/// PR `number`'s summary was read at `at`, when the forge was still working
+/// out whether it merges.
+fn read_undetermined(state: &mut State, number: u32, at: u64) {
+    read_summary(state, number, at);
+    let snapshot = state.snapshots.get_mut(&pr(number)).unwrap();
+    snapshot.second_read = true;
 }
 
 struct Case {
@@ -206,7 +229,8 @@ struct Case {
 // link's summary, at its own slower cadence, until a read found its pull
 // request merged or closed, so a merge nobody asks about is found; a
 // listed session's links get summaries and its branch a lookup, never a
-// detail, once their cadence is due; a shown PR gets its detail when it needs one,
+// detail, once their cadence is due, and once more a minute after a read
+// that found the merge undetermined; a shown PR gets its detail when it needs one,
 // else its summary, and a shown branch's PR comes with its lookup; the
 // default branch is not looked up while its observation is younger than the
 // reread period (else a default that moved is never seen), and a checkout on
@@ -293,6 +317,45 @@ fn a_lease_decides_what_a_tick_reads() {
                 read_summary(state, 12, ago(290));
             },
             asked: asks(&[], &[12], &[], &[], &[]),
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "listed, undetermined at its read a minute ago: once more",
+            given: |state| {
+                link(state, 12);
+                state.interest.list(&session(), Checkout::NotGit, ago(60));
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: asks_early(12),
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "listed, undetermined at its read moments ago: not yet",
+            given: |state| {
+                link(state, 12);
+                state.interest.list(&session(), Checkout::NotGit, ago(10));
+                read_undetermined(state, 12, ago(10));
+            },
+            asked: None,
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "linked, no lease, undetermined at its read: no one sees it",
+            given: |state| {
+                link_read(state, 12, Stood::Open);
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: None,
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "a listed branch's pull request, undetermined a minute ago: by its number",
+            given: |state| {
+                state.interest.list(&session(), on("feature"), ago(60));
+                looked_up(state, Found::Pr(Box::new(quiet(12).summary)), ago(60));
+                read_undetermined(state, 12, ago(60));
+            },
+            asked: asks_early(12),
             period: WATCH_POLL,
         },
         Case {

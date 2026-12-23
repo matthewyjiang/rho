@@ -111,6 +111,8 @@ fn open(number: u32, ci: CheckStatus) -> PrDetail {
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
@@ -144,10 +146,20 @@ fn edited(mut detail: PrDetail) -> PrDetail {
     detail
 }
 
+/// `detail`, open, once the forge says `mergeable`: nothing in its
+/// summary's change key moves, as after a push to its base.
+fn merging(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
+    detail.summary.mergeable = Some(mergeable);
+    detail.mergeable = mergeable;
+    detail
+}
+
 /// `detail`, merged by bob.
 fn merged(detail: PrDetail) -> PrDetail {
     let mut detail = edited(detail);
     detail.summary.state = PrState::Merged;
+    detail.summary.mergeable = None;
+    detail.summary.review = None;
     detail.mergeable = Mergeable::Unknown;
     detail.merged_by = Some("bob".into());
     detail.merge_commit = Some("9f8e7d6".into());
@@ -219,7 +231,61 @@ async fn a_tick_reads_a_detail_only_when_the_watch_may_have_news() {
         queued_workflows: 1,
         ..passing.clone()
     };
+    let undetermined = merging(passing.clone(), Mergeable::Unknown);
+    let conflicting = merging(passing.clone(), Mergeable::Conflicting);
+    let mut approved = passing.clone();
+    approved.summary.review = Some(Review::Approved);
+    approved.review = Review::Approved;
     let cases = [
+        (
+            "its base moved: whether it merges is being worked out",
+            passing.clone(),
+            undetermined.clone(),
+            TICK,
+            vec![summaries(&[12])],
+        ),
+        (
+            "it merges cleanly, once worked out",
+            undetermined.clone(),
+            passing.clone(),
+            TICK,
+            vec![summaries(&[12])],
+        ),
+        (
+            "it conflicts, once worked out",
+            undetermined.clone(),
+            conflicting.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
+        (
+            "it conflicts now",
+            passing.clone(),
+            conflicting.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
+        (
+            "it conflicted, and its base moved",
+            conflicting.clone(),
+            undetermined,
+            TICK,
+            vec![summaries(&[12])],
+        ),
+        (
+            "it conflicts no more",
+            conflicting,
+            passing.clone(),
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
+        (
+            "it was approved, and nothing else moved",
+            passing.clone(),
+            approved,
+            TICK,
+            vec![summaries(&[12]), details(&[12])],
+        ),
         (
             "quiet, its detail a minute old",
             passing.clone(),
@@ -919,6 +985,54 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
             (Vec::new(), found),
         )
     );
+}
+
+// Covers: a listed session's link says whether it merges as the forge last
+// answered, without a detail read. One the forge was still working out is
+// read once more a minute later, and only once, and its cadence stays where
+// it was. Otherwise a list loses its conflicts for 5 minutes after each push
+// to the base, or a pull request that stays undetermined is read each minute.
+// Owner: PR service
+#[tokio::test]
+async fn a_listed_link_says_whether_it_merges() {
+    use wire::PullRequestMergeable::{Clean, Conflicting, Undetermined};
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    let passing = open(12, CheckStatus::Passed);
+    fixture.forge.set(passing.clone());
+    let linked = inbox.link(&target(12), LinkOrigin::User, NOW).await;
+    linked.unwrap();
+    // The minute, how the pull request merges by then, what the list says,
+    // and whether that took a read.
+    let ticks = [
+        (0, Mergeable::Yes, Clean, true),
+        (5, Mergeable::Unknown, Undetermined, true),
+        (6, Mergeable::Conflicting, Conflicting, true),
+        (7, Mergeable::Conflicting, Conflicting, false),
+        (10, Mergeable::Unknown, Undetermined, true),
+        (11, Mergeable::Unknown, Undetermined, true),
+        (12, Mergeable::Unknown, Undetermined, false),
+        (15, Mergeable::Yes, Clean, true),
+    ];
+    for (minute, mergeable, says, reads) in ticks {
+        let at = NOW + minute * MINUTE;
+        fixture.forge.set(merging(passing.clone(), mergeable));
+        fixture.service.list(&session, Checkout::NotGit, at);
+        fixture.service.tick(at).await;
+        let link = fixture.service.view(&session, at).linked.remove(0);
+        let said = link.summary.and_then(|summary| summary.mergeable);
+        let expected = if reads {
+            vec![summaries(&[12])]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            (said, fixture.forge.take_asked()),
+            (Some(says), expected),
+            "minute {minute}"
+        );
+    }
 }
 
 /// What a case's session does to PR 12 once its branch was looked up.

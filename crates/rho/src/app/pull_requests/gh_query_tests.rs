@@ -321,7 +321,8 @@ fn a_branch_takes_its_own_open_pr() {
         json!({
             "number": number, "title": "t", "url": "u", "state": state, "isDraft": false,
             "isCrossRepository": fork, "updatedAt": "2026-11-15T00:00:00Z",
-            "headRefOid": "abc", "commits": { "nodes": [] }
+            "headRefOid": "abc", "mergeable": "UNKNOWN", "reviewDecision": null,
+            "commits": { "nodes": [] }
         })
     };
     let picked = |nodes: Value| {
@@ -348,6 +349,53 @@ fn a_branch_takes_its_own_open_pr() {
     ];
     for (nodes, expected) in cases {
         assert_eq!(picked(nodes.clone()), expected, "{nodes}");
+    }
+}
+
+// Covers: a summary says whether an open pull request or a draft merges
+// and where its review is, one GitHub has not worked out as undetermined;
+// one merged or closed says neither, though GitHub answers `UNKNOWN` and
+// its last review for it. Otherwise a list shows a conflict or an approval
+// that is not there.
+// Owner: pure unit (wire contract)
+#[test]
+fn a_summary_says_how_an_open_pr_stands() {
+    let cases = [
+        (
+            ("OPEN", false, "CONFLICTING", None),
+            (Some(Mergeable::Conflicting), Some(Review::None)),
+        ),
+        (
+            ("OPEN", false, "MERGEABLE", Some("APPROVED")),
+            (Some(Mergeable::Yes), Some(Review::Approved)),
+        ),
+        (
+            ("OPEN", true, "UNKNOWN", Some("REVIEW_REQUIRED")),
+            (Some(Mergeable::Unknown), Some(Review::Required)),
+        ),
+        (("MERGED", false, "UNKNOWN", Some("APPROVED")), (None, None)),
+        (("CLOSED", false, "UNKNOWN", None), (None, None)),
+    ];
+    let plan = FetchPlan {
+        links: vec![pr("rho", 7)],
+        ..FetchPlan::default()
+    };
+    for (given, expected) in cases {
+        let (state, draft, mergeable, review) = given;
+        let answer = json!({ "data": { "r0": {
+            "defaultBranchRef": { "name": "main" },
+            "l0": {
+                "number": 7, "title": "t", "url": "u", "state": state, "isDraft": draft,
+                "updatedAt": "2026-11-15T00:00:00Z", "headRefOid": "abc",
+                "mergeable": mergeable, "reviewDecision": review,
+                "commits": { "nodes": [] }
+            }
+        } } });
+        let batch = parse(&plan, answer.to_string().as_bytes(), "").unwrap();
+        let [(_, Found::Pr(found))] = batch.links.as_slice() else {
+            panic!("the linked PR: {:?}", batch.links);
+        };
+        assert_eq!((found.mergeable, found.review), expected, "{given:?}");
     }
 }
 
@@ -498,6 +546,8 @@ fn a_full_read_takes_what_the_watch_needs() {
             },
             opened_at: None,
             merged_at: None,
+            mergeable: None,
+            review: None,
         },
         author: "alice".to_owned(),
         head: "widgets".to_owned(),

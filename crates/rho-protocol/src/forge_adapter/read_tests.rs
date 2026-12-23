@@ -52,6 +52,8 @@ fn absent_and_null_fields_take_their_defaults() {
         updated_at: None,
         opened_at: None,
         merged_at: None,
+        mergeable: None,
+        review: None,
     };
     let detail = Detail {
         summary: summary.clone(),

@@ -111,7 +111,9 @@ It prints:
   "rollup": "passing",
   "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
   "updated_at": "2026-12-21T21:22:00Z",
-  "opened_at": "2026-12-20T09:00:00Z"
+  "opened_at": "2026-12-20T09:00:00Z",
+  "mergeable": "clean",
+  "review": "approved"
 }
 ```
 
@@ -123,9 +125,11 @@ It prints:
 | `state` | Required. `open`, `draft`, `merged` or `closed`. |
 | `rollup` | Its checks together: `none`, `pending`, `passing` or `failing`. `none` says it has no checks, so leave `rollup` out if you don't read them. |
 | `head_oid` | Its head commit. Required to [merge](#merging). |
-| `updated_at` | When it last changed, which a new comment does too. rho reads the detail again when this, `head_oid` or `rollup` changes. |
+| `updated_at` | When it last changed, which a new comment does too. rho reads the detail again when this, `head_oid` or `rollup` changes, or when `mergeable` or `review` says something else than the detail did. |
 | `opened_at` | When it was opened. |
 | `merged_at` | When it merged. |
+| `mergeable` | Whether it merges into its base: `clean`, `conflicting` or `undetermined`. A list of pull requests shows this and `review` from the summary, so give both here if one call reads them. |
+| `review` | `none`, `required`, `changes_requested` or `approved`. `none` says that none is required or given, so leave `review` out if you don't read it. |
 
 ### `detail`
 
@@ -137,8 +141,7 @@ It prints:
 | `head`, `base` | The branch it merges from, and the one it merges into. |
 | `body` | Its description, in Markdown. |
 | `additions`, `deletions`, `changed_files` | Counts. Leave out one the forge doesn't give. |
-| `review` | `none`, `required`, `changes_requested` or `approved`. `none` says that none is required or given, so leave `review` out if you don't read it. |
-| `mergeable` | `clean`, `conflicting` or `undetermined`. Default `undetermined`. |
+| `mergeable`, `review` | As in [`summary`](#summary), with the same values. `mergeable` defaults to `undetermined`. |
 | `merge_methods` | Any of `merge`, `squash` and `rebase`, the repository's default first. |
 | `checks` | The checks on its head commit. If there are too many, give the ones that need a look first: failed, running, pending, cancelled. |
 | `checks_total` | How many checks it has, when `checks` leaves some out. |
@@ -499,7 +502,7 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 - **rho's own URL.** For a pull request named by `#12`, `owner/name#12`, an id, or a link that `resolve` reads and that has a query or fragment, rho makes up a URL, `https://git.example.com/owner/name#12`, until it has read the one your adapter gives. In the owner and the name it percent-encodes all but ASCII letters, digits, `-`, `.`, `_`, `~` and the owner's `/`. That URL names the pull request in any session on the machine while one of them has it linked. Otherwise rho reads it as any other URL, and it is refused or, when `resolve` answers `null`, not found: it may as well be line 12 of a file.
 - **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
-- **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
+- **How often.** rho reads a watched pull request's summary every minute, one on screen every 30 seconds, and one in a list every 5 minutes, once more a minute later when `mergeable` was `undetermined`. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
 - **When the forge is down.** rho reads up to 100 summaries and 25 details of a host in one go. A call that takes 5 seconds or more and then fails may mean that the forge is down, unless its answer was `not_found`, `signed_out` or JSON that breaks the format. Once every running call has failed that way, rho tries one call for each of up to 8 other repositories. If those fail that way too, or there are none, the rest of that go fails without a call, until the next read. Give your requests a timeout: giving up takes one or two times that long, and without one up to 2 minutes.
 
 ### Addresses rho misreads

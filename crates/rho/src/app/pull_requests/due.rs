@@ -4,7 +4,8 @@
 //! at their leases' cadences ([`super::interest`]), each at the fastest
 //! cadence anything wants it at, and only once that cadence is due.
 //!
-//! A listed pull request gets its summary only, as does one read only
+//! A listed pull request gets its summary only, once more a minute later
+//! when the forge had yet to work out whether it merges, as does one read only
 //! because it is linked. A watched or shown one gets
 //! its detail when [`detail_due`] says so, else its summary, and its detail
 //! in the tick's second query when the summary moved; so does the PR a
@@ -21,7 +22,7 @@ use std::{
 
 use super::{
     interest::{Cadence, Shown, SHOWN_POLL},
-    model::{BranchId, FetchPlan, Found, PrId, PrSummary, Rollup},
+    model::{BranchId, FetchPlan, Found, Mergeable, PrId, PrSummary, Rollup},
     poller::WATCH_POLL,
     service::{ShowRead, Snapshot, State},
     state::Baseline,
@@ -32,10 +33,10 @@ use super::{
 /// reads it in full again although its summary did not change.
 ///
 /// Receipt: t3's `QUIET_REREAD_MS` (`PullRequestWatchReactor.ts:53`). The
-/// summary's change key misses a base-branch push that makes the PR
-/// conflict, and an edit to branch protection; this bounds how late such a
-/// wake can be. 6 details an hour per quiet watch; 25 watches are 150
-/// details, about 60 points an hour.
+/// summary misses an edit to branch protection that makes a check required;
+/// this bounds how late such a wake can be. 6 details an hour per quiet
+/// watch; 25 watches are 150 details, 102 points an hour at the 17 points
+/// for 25 measured on 2026-12-23 (`gh_query::DETAILS_PER_QUERY`).
 ///
 /// Also how long an observed default branch stops lookups of a session
 /// on it: past this, its lookup runs and observes the default again, at
@@ -55,6 +56,16 @@ pub(super) struct Due {
     /// wants its detail too, though this plan did not know it. A listed
     /// branch's lookup stays summary-only.
     pub(super) shown_branches: HashSet<BranchId>,
+    /// The listed PRs of `plan.links` read once more ahead of their cadence,
+    /// about a minute after a read that found the forge still working out
+    /// whether they merge.
+    ///
+    /// Receipt (2026-12-23, matthewyjiang/rho-ui, 17 and 18 open): a minute
+    /// after a push to the base, 5 and 6 of them read so, among them those
+    /// that conflict, and none 30 s later. Without this a list would lose
+    /// its conflicts for 5 minutes after each push. One point a query,
+    /// at most one for each query at the listed cadence.
+    pub(super) early: HashSet<PrId>,
 }
 
 /// Why a tick may read one pull request.
@@ -170,6 +181,17 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
                 let (prs, any_due) = linked.entry(host).or_default();
                 prs.push(pr);
                 *any_due |= is_due;
+            }
+            Cadence::Listed
+                if !is_due
+                    && snapshot.is_some_and(|snapshot| {
+                        snapshot.second_read && Cadence::Watched.due(snapshot.asked_at, now)
+                    }) =>
+            {
+                // By its number, also when a branch's lookup found it.
+                let due = hosts.entry(host.to_owned()).or_default();
+                due.plan.links.push(pr.clone());
+                due.early.insert(pr.clone());
             }
             Cadence::Shown | Cadence::Watched | Cadence::Listed if !is_due => {}
             Cadence::Shown | Cadence::Watched => {
@@ -354,10 +376,30 @@ pub(super) fn moved_since_detail(snapshot: Option<&Snapshot>, summary: &PrSummar
 }
 
 /// Whether a detail whose summary was `last` reads as `summary` does: the
-/// same change key and state, so a detail read now would not differ in
-/// what either shows.
+/// same change key and state, and no other word on whether it merges or on
+/// its review, so a detail read now would not differ in what either shows.
+///
+/// A push to the base can make it conflict, and moves nothing in its change
+/// key. After each such push the forge says for a while that it has not
+/// worked the merge out, for every pull request of that base: that differs
+/// from nothing, nor does the clean answer after it, or each push would
+/// read every detail again.
 pub(super) fn reads_as(last: &PrSummary, summary: &PrSummary) -> bool {
-    last.change == summary.change && last.state == summary.state
+    let merge_moved = match (last.mergeable, summary.mergeable) {
+        (Some(Mergeable::Yes | Mergeable::Unknown), Some(Mergeable::Conflicting))
+        | (Some(Mergeable::Conflicting), Some(Mergeable::Yes)) => true,
+        (Some(Mergeable::Yes | Mergeable::Unknown), Some(Mergeable::Yes))
+        | (Some(Mergeable::Conflicting), Some(Mergeable::Conflicting))
+        | (_, Some(Mergeable::Unknown))
+        // An adapter that doesn't say in one of the two.
+        | (None, _)
+        | (_, None) => false,
+    };
+    let review_moved = last
+        .review
+        .zip(summary.review)
+        .is_some_and(|(last, now)| last != now);
+    last.change == summary.change && last.state == summary.state && !merge_moved && !review_moved
 }
 
 /// Orders PRs by repository, then number.

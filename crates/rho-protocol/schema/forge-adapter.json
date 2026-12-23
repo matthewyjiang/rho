@@ -800,7 +800,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` or `review` says something else than the detail did."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",
@@ -1236,6 +1236,17 @@
           ],
           "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
+        "mergeable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mergeable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether it merges into its base, for a list of pull requests. Absent\nwhen the adapter does not say. A [`super::Detail`] has its own, and\nthis one is absent there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop forge_adapter::Detail::{review, mergeable}, which Summary has."
+        },
         "merged_at": {
           "anyOf": [
             {
@@ -1267,6 +1278,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its review is, for a list of pull requests. As `mergeable`."
+        },
         "rollup": {
           "anyOf": [
             {
@@ -1293,7 +1315,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` or `review` says something else than the detail did."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",

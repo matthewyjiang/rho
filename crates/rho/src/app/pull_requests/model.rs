@@ -161,6 +161,14 @@ impl PrState {
             Self::Closed => "closed",
         }
     }
+
+    /// Whether it can still merge: a draft can too.
+    pub(crate) fn is_open(self) -> bool {
+        match self {
+            Self::Open | Self::Draft => true,
+            Self::Merged | Self::Closed => false,
+        }
+    }
 }
 
 /// What a PR's checks come to, together.
@@ -178,7 +186,8 @@ pub(crate) enum Rollup {
 /// What changes when anything about a PR does: its last update, its head
 /// commit, and its checks, which change neither. A detail read with the
 /// same key would read the same, except for what GitHub works out on its
-/// own, such as whether it still merges cleanly.
+/// own, such as whether it still merges cleanly: [`super::due::reads_as`]
+/// compares that beside the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChangeKey {
     /// Empty when an adapter didn't say.
@@ -202,6 +211,10 @@ pub(crate) struct PrSummary {
     /// When it merged, in unix seconds; `None` while it has not, or when
     /// the answer did not say.
     pub(crate) merged_at: Option<i64>,
+    /// Whether it merges cleanly and where its review is; `None` when the
+    /// answer did not say, and once it merged or closed.
+    pub(crate) mergeable: Option<Mergeable>,
+    pub(crate) review: Option<Review>,
 }
 
 /// Whether a PR's reviews let it merge.
