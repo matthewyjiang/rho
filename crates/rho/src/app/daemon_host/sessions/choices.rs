@@ -34,8 +34,15 @@ pub(super) struct Transactions {
     pub(super) changes: Mutex<()>,
 }
 
+pub(super) enum LocalStarter {
+    /// Admission must still find this starter to seed the first copy.
+    New(SessionId),
+    /// A saved follower can outlive its starter.
+    Saved(SessionId),
+}
+
 pub(super) struct Local {
-    starter: Option<SessionId>,
+    starter: Option<LocalStarter>,
     record: Record,
 }
 
@@ -45,7 +52,7 @@ enum Record {
 }
 
 impl Local {
-    pub(super) fn new(starter: Option<SessionId>, engine: &Engine) -> Self {
+    pub(super) fn new(starter: Option<LocalStarter>, engine: &Engine) -> Self {
         let record = match engine {
             Engine::Rho(runtime) => Record::Rho(runtime.choice_editor()),
             Engine::Acp(turns) => Record::Agent(
@@ -55,6 +62,12 @@ impl Local {
             ),
         };
         Self { starter, record }
+    }
+
+    fn starter(&self) -> Option<&SessionId> {
+        self.starter.as_ref().map(|starter| match starter {
+            LocalStarter::New(id) | LocalStarter::Saved(id) => id,
+        })
     }
 
     fn read(&self) -> ChildChoice {
@@ -111,7 +124,7 @@ impl Sessions {
         if let Some(session) = loaded {
             return Ok(Some((
                 session.choice.read(),
-                session.choice.starter.clone(),
+                session.choice.starter().cloned(),
             )));
         }
         let cwd = match saved_in {
@@ -187,14 +200,26 @@ impl Sessions {
         .await
     }
 
-    pub(super) async fn seed_choice(&self, session: &LoadedSession) {
+    pub(super) async fn seed_choice(&self, session: &LoadedSession) -> Result<(), RpcError> {
         let local = Arc::clone(&session.choice);
         let sessions = self.myself.upgrade().expect("daemon sessions");
-        let projection =
-            tokio::task::spawn_blocking(move || Projection::new(&sessions).loaded(&local))
-                .await
-                .expect("child settings lookup");
+        let projection = store_blocking("read child settings", move || {
+            let mut projection = Projection::new(&sessions);
+            // Even a CLI delete can race admission. Only a reopened session
+            // can have a settled fallback. Check the same cached parent
+            // that seeds the follower, not a separate existence lookup.
+            if let Some(LocalStarter::New(id)) = &local.starter {
+                anyhow::ensure!(
+                    projection.parent(id)?.is_some(),
+                    "starter {id} disappeared while opening the session"
+                );
+            }
+            Ok(projection.loaded(&local))
+        })
+        .await
+        .map_err(|e| RpcError::new(ErrorCode::SessionOpenFailed, e.message))?;
         session.feed.seed_choices(projection);
+        Ok(())
     }
 
     pub(super) async fn seed_unloaded(
@@ -206,9 +231,14 @@ impl Sessions {
         let sessions = self.myself.upgrade().expect("daemon sessions");
         let id = id.clone();
         let projection = store_blocking("read child settings", move || {
-            let (local, starter) = sessions
-                .choice_record(&id, None)?
-                .context("session disappeared")?;
+            let (local, starter) = match sessions.choice_record(&id, None) {
+                Ok(found) => found.context("session disappeared")?,
+                Err(error) => {
+                    // A damaged choice must not hide the conversation.
+                    tracing::warn!(%id, %error, "could not replay child settings");
+                    (ChildChoice::Own(StartedSessions::Unreadable(None)), None)
+                }
+            };
             Ok(Projection::new(&sessions).view(local, starter.as_ref(), None))
         })
         .await?;
@@ -267,7 +297,7 @@ impl<'a> Projection<'a> {
     }
 
     fn loaded(&mut self, local: &Local) -> View {
-        self.view(local.read(), local.starter.as_ref(), Some(local))
+        self.view(local.read(), local.starter(), Some(local))
     }
 
     fn parent(&mut self, id: &SessionId) -> anyhow::Result<Option<Resolved>> {

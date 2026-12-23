@@ -99,30 +99,40 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
     let root = TempDir::new().unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
     let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
-    let lead = load(&sessions, &root, Load::Saved).await;
-    let id = lead.id.clone();
-    drop(lead);
-    let session = session_to_wire(id.clone());
-    let edit = |mode| {
-        sessions.configure(SessionConfigureParams {
-            session: session.clone(),
-            change: SessionChange::StartedSessionPermissionMode { mode: Some(mode) },
-        })
-    };
-    edit(wire::PermissionMode::Bypass).await.unwrap();
-    let choice = sessions.resolve_start(&id, None).await.unwrap();
-    assert_eq!(choice.permission_mode, Some(wire::PermissionMode::Bypass));
-    edit(wire::PermissionMode::Plan).await.unwrap();
-    sessions
-        .delete(wire::SessionDeleteParams {
-            session,
-            unless_attached: false,
-            work: wire::DeleteWork::Refuse,
-        })
-        .await
-        .unwrap();
+    let id = rho_sdk::SessionId::new();
+    super::StoredSession::create_with_id_in_root_for_test(
+        &home.join("sessions"),
+        root.path(),
+        id.as_str(),
+    )
+    .unwrap();
+    let owner = super::owning_session(id.clone()).unwrap();
+    assert_ne!(owner.owner, super::Owner::Missing);
+    sessions.chosen_by(&owner).await.unwrap();
+    let _opening = sessions.choices.opening.read().await;
+    let (job, mut opened) = super::super::test_sessions::opened_unadded(
+        &sessions,
+        &root,
+        Load::Unsaved,
+        Arc::new(crate::app::session_runtime::HangUntilCancel),
+        /*parent*/ None,
+    )
+    .await;
+    opened.local_starter = Some(super::super::choices::LocalStarter::New(id.clone()));
+    // An independent store caller takes no daemon locks.
+    assert!(matches!(
+        super::StoredSession::delete_exact(id.as_str()).unwrap(),
+        crate::session::ExactDelete::Deleted(_)
+    ));
+    let result = sessions
+        .add(
+            super::SessionJobRecord::Register(job),
+            opened,
+            super::FirstTurn::Daemon,
+        )
+        .await;
     assert_eq!(
-        sessions.admit_follower(&id).await.unwrap_err().error_code(),
+        result.err().and_then(|error| error.error_code()),
         Some(wire::ErrorCode::SessionOpenFailed)
     );
 }

@@ -338,7 +338,7 @@ pub(super) async fn opened_unadded(
         OpenedSession {
             local_starter: parent
                 .and_then(|job| sessions.jobs.runs_under(job))
-                .map(|owner| owner.session),
+                .map(|owner| super::choices::LocalStarter::New(owner.session)),
             engine: super::engine::Engine::Rho(Box::new(runtime)),
             config,
             global: Arc::new(Config::with_test_model()),
