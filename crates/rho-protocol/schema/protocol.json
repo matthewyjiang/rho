@@ -5809,7 +5809,7 @@
       "properties": {
         "client_id": {
           "$ref": "#/$defs/DeviceClientId",
-          "description": "The client's id, which it sent when it redeemed its code here: the\ndevice vouched for. It must have been paired with this machine\ndirectly, by a person, not vouched for to it."
+          "description": "The id the client will send when redeeming the code. Through the\nbridge it must also identify a device paired here directly. On the\ndaemon's own socket no local pairing is needed."
         },
         "machine": {
           "description": "The linked machine to pair with, by [`super::LinkedMachine::name`]\nor its daemon's id. One not linked is\n[`crate::ErrorCode::MachineNotLinked`].",
@@ -28369,7 +28369,7 @@
           "type": "object"
         },
         {
-          "description": "The device was itself vouched for to the vouching machine, by\n`vouched_by`; only a machine a person paired it with vouches for\nit, so vouches never chain.",
+          "description": "Through the bridge, the only devices with this id were themselves\nvouched for here. `vouched_by` names the first one's origin.",
           "properties": {
             "kind": {
               "const": "vouched_device",
