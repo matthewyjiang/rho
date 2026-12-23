@@ -32,7 +32,7 @@ struct Machine {
     client: Client,
     /// Where its bridge listens.
     address: String,
-    _bridge: tokio::process::Child,
+    bridge: tokio::process::Child,
 }
 
 impl Machine {
@@ -44,7 +44,7 @@ impl Machine {
             sandbox,
             client,
             address,
-            _bridge: bridge,
+            bridge,
         }
     }
 
@@ -233,6 +233,25 @@ async fn a_client_paired_with_one_machine_pairs_with_a_linked_one_through_it() {
                 vouched_by: a.identity().id
             }),
         )
+    );
+}
+
+// Covers: while machine A isn't accepting connections, an app on A's
+// socket gets no code, and B isn't asked to mint one.
+// Owner: daemon mesh vouching, before the linked machine mints.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_socket_vouch_requires_a_running_local_bridge_before_minting() {
+    let (mut a, b) = linked().await;
+    a.bridge.kill().await.unwrap();
+    let app = App::new("laptop-ui");
+    let error = a
+        .client
+        .request::<DeviceVouch>(&app.vouch(&b.identity()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.error_code(), b.codes_kept()),
+        (Some(ErrorCode::BridgeNotSetUp), 0)
     );
 }
 

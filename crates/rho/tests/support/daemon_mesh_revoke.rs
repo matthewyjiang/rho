@@ -437,14 +437,13 @@ async fn a_device_revoked_everywhere_while_the_bridge_is_stopped_stays_revoked()
     );
 }
 
-// Covers: an app on A's socket needs neither a device nor a running
-// bridge on A. Revoking its id everywhere from A still cancels both its
-// token and its unredeemed code on B.
+// Covers: an app on A's socket needs no device row on A. Revoking its
+// id everywhere from A still cancels both its token and its unredeemed
+// code on B.
 // Owner: daemon mesh revoke, through the other machine's bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_on_the_socket_can_join_and_be_revoked_without_a_local_device() {
-    let (mut a, b) = linked().await;
-    a.stop_bridge().await;
+    let (a, b) = linked().await;
     let app = App::new("laptop-ui");
     let first = vouch(&a.client, &b.identity(), &app).await;
     let on_b = app.pair(&code_pairing(&first.pairing)).await;

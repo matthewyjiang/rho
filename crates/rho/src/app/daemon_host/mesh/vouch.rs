@@ -2,11 +2,13 @@
 //! sides of it.
 //!
 //! On the vouching machine, `rho/device/vouch` ([`vouch`]): a person's
-//! client on our own socket needs no pairing here. Through the bridge
-//! the client must have paired here directly, not by vouch. The linked machine
-//! must be connected and take vouches ([`DaemonFeature::JoinOnce`]). It is
-//! then asked over the live link for a code, which is handed to the client
-//! as that machine's pairing string; its token never passes through here.
+//! client on our own socket needs no pairing here, but our bridge must be
+//! running, before the other machine is asked and still when its code is
+//! handed out. Through the bridge the client must have paired here
+//! directly, not by vouch. The linked machine must be connected and take
+//! vouches ([`DaemonFeature::JoinOnce`]). It is then asked over the live
+//! link for a code, which is handed to the client as that machine's
+//! pairing string; its token never passes through here.
 //! A device paired here keeps that this machine vouched for it there, so its
 //! row says so ([`DeviceOrigins::vouched_to`]).
 //!
@@ -185,8 +187,9 @@ enum Source<'a> {
     Bridge,
 }
 
-/// Update the device list even for socket calls (`rho machines pair --all`).
-/// Only a bridge call depends on the paired device still being there.
+/// Update the device list even for socket calls (`rho machines pair --all`),
+/// and refuse a vouch that no longer stands: a bridge call's once the paired
+/// device is gone, a socket call's once the bridge stopped.
 async fn keep_vouched_to(
     source: Source<'_>,
     client_id: DeviceClientId,
@@ -210,7 +213,8 @@ async fn keep_vouched_to(
         (Source::Socket(_), Err(error))
             if error.error_code() == Some(ErrorCode::BridgeNotSetUp) =>
         {
-            Ok(())
+            // Stopped here while the other machine minted.
+            Err(error)
         }
         (_, Err(error)) => {
             tracing::warn!(why = %error.message, "could not keep where this machine vouched for a device; its row leaves that machine out");
@@ -273,7 +277,11 @@ async fn vouch_over(
         }
     };
     let device = match source {
-        Source::Socket(name) => name.to_owned(),
+        Source::Socket(name) => {
+            off_workers(|| open_bridge_store("this machine cannot vouch for an app").map(drop))
+                .await??;
+            name.to_owned()
+        }
         Source::Bridge => direct_device(links, &peer.name, client_id.clone()).await?,
     };
     let unavailable = || {

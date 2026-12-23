@@ -1869,10 +1869,10 @@ So each daemon is a client of the other, whichever dialed, and each holds the ot
 
 ### Vouching for a device
 
-A client paired with one machine pairs with each machine linked with it through that one, without a person pairing it there again ([Machines](/mesh#vouching-for-a-device)). A daemon serves this once it names `join_once`; the client drives it, one machine at a time, and the machine that vouches keeps nothing of it.
+A client connected to one machine pairs with each machine linked with it through that one, without a person pairing it there again ([Machines](/mesh#vouching-for-a-device)). A daemon serves this once it names `join_once`; the client drives it, one machine at a time.
 
 1. The client sends `client_id` each time it redeems a code at `POST /pair` ([redeeming a code](/bridge#redeeming-a-code)): a stable id it makes once, at random, 1 to 64 ASCII letters, digits, `-` or `_`. Each machine keeps it with the device's token, in the credential-store account `device-origins`, never among the bridge's tokens, which an earlier rho rewrites. `rho/device/list` shows it as the device's `client_id`.
-2. The client calls `rho/device/vouch` with `machine`, a machine `rho/mesh/list` lists, by name or daemon `id`, and its `client_id`. The daemon vouches only for a live device a person paired with it directly, never one vouched for to it, so vouches never chain on the ordinary path. A device's token controls its machine fully, so this tracks where a device came from; it doesn't fence in a device that could pair itself again directly.
+2. The client calls `rho/device/vouch` with `machine`, a machine `rho/mesh/list` lists, by name or daemon `id`, and its `client_id`. On the daemon's own socket, including over ssh, the client needs no pairing with this machine, but this machine's bridge must be running, both before the daemon asks the other machine and when it hands out the code; otherwise the call gets `BridgeNotSetUp`. Through the bridge, the daemon vouches only for a live device a person paired with it directly, never one vouched for to it, so vouches never chain on the ordinary path. A daemon that still requires that on its own socket too answers `unknown_client` there for an unpaired `client_id`. A device's token controls its machine fully, so this tracks where a device came from; it doesn't fence in a device that could pair itself again directly.
 3. It asks that machine, over their live link, with `rho/mesh/device/mint` (`client_id`, and `label`, what it calls the device, for the other's log), waiting at most 10 seconds, but only once that machine's hello on the link names `join_once`.
 4. That machine mints an ordinary one-time device code, good for 10 minutes, and answers `{pairing, expires_at, machine}`: its own device pairing string, which names its bridge as its setup recorded it, and its `identity`. The daemon checks that `machine` is the one it asked and hands the answer to the client.
 5. The client redeems the code at that machine's bridge itself, sending the same `client_id`, for a token of that machine's own. That machine lists the device with `vouched_by`, the vouching daemon's `id`. A vouched code pairs only the client it was minted for, and only while that machine still takes the vouching machine's vouches, as below: one redeemed with another `client_id` or none, or after the setting was turned off, the grant lowered, the two unlinked or the client revoked everywhere, gets `403`, and is spent; it never pairs as a device paired directly.
@@ -1883,8 +1883,8 @@ Each refusal is `VouchRefused`, with a message for a person and `data` naming it
 
 - `not_accepted`: the machine's setting is off; pair directly on it.
 - `grant_lowered`: the machine lets the vouching machine do less than a new link may; pair directly on it.
-- `unknown_client`: no live device paired with the vouching machine sent that `client_id`.
-- `vouched_device` (`vouched_by`): the device was vouched for to the vouching machine, by that daemon `id`; pair directly on the machine.
+- `unknown_client`: through the bridge, no live device paired with the vouching machine sent that `client_id`.
+- `vouched_device` (`vouched_by`): through the bridge, the device was vouched for to the vouching machine, by that daemon `id`; pair directly on the machine.
 - `not_a_link`: `rho/mesh/device/mint`, `rho/mesh/vouch_link` or `rho/mesh/link/mint` came from a connection other than a linked machine's own.
 - `needs_update`: the machine's rho doesn't take vouches, as it names no `join_once`, or refuses the call as one before it would; update rho there.
 - `unavailable` (`state`, the link's, as `rho/mesh/list` lists it): the two aren't connected now, as when the machine is asleep; ask again once it is online.

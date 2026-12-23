@@ -232,7 +232,7 @@ unpaired iPad
 
 ## Vouching for a device
 
-If your app connects to workstation on its own socket, locally or over ssh, workstation can **vouch** for it to a linked machine like mac. You don't have to pair the app with workstation or even run a bridge there. If the app connects through workstation's bridge instead, it must first pair directly with workstation.
+If your app connects to workstation on its own socket, locally or over ssh, workstation can **vouch** for it to a linked machine like mac. This works only while workstation accepts connections itself: its bridge must be running when it asks mac for a code, and still when it hands the code to the app. The app doesn't have to pair with workstation or reach its bridge. If the app connects through workstation's bridge instead, it must first pair directly with workstation.
 
 The app asks workstation for each linked machine in turn. Each machine that accepts the vouch gives the app a pairing code of its own. The app must reach that machine's bridge to redeem the code, so each machine makes its own token for the device, and no token passes through workstation. Each code pairs once, within 10 minutes; a machine that's asleep mints none until it's online again.
 
@@ -270,7 +270,7 @@ The device's app must send a client id when it pairs, which older apps don't; fo
 
 **What vouching trusts.** A device's token gives full control of mac, not just permission to start sessions there. Leave vouching on only if you trust the accounts that run Rho on your linked machines.
 
-- **The socket trusts the OS account.** An agent's connection can't ask for a vouch. But Rho can't tell a person's app from another program running as the same user, including one an agent starts. A program that can open workstation's socket can declare itself a frontend. It can now get a vouch even when workstation's bridge is off or unreachable from workstation, without leaving a paired device on workstation.
+- **The socket trusts the OS account.** An agent's connection can't ask for a vouch. But Rho can't tell a person's app from another program running as the same user, including one an agent starts. A program that can open workstation's socket can declare itself a frontend. While workstation accepts connections, such a program can get a vouch without pairing with workstation, so no device row there shows it.
 - **A lowered link.** If someone on mac lowered what workstation may do there, to fewer folders, a lower mode, or no sessions, a device workstation vouches for would get more on mac than workstation's agents. mac then refuses every vouch from workstation, even a code it minted before and the device hasn't redeemed yet, and says to pair directly on mac. So does turning **Accept devices vouched for by linked machines** off, or unlinking.
 - **No chains.** Through workstation's bridge, the client id must belong to a device paired there directly. A device vouched for to workstation can't use that pairing to get another vouch. A linked machine can't request one either: only workstation's own link can ask mac to mint a code. This keeps the ordinary path one hop. It doesn't fence in a device that already controls workstation and can pair again there.
 
