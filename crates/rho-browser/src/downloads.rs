@@ -32,6 +32,13 @@ pub const FILE_LIMIT: u64 = 2 << 30;
 /// files of [`FILE_LIMIT`].
 pub const TOTAL_LIMIT: u64 = 2 * FILE_LIMIT;
 
+/// How long a download may go without a new byte before it is cancelled, so
+/// one whose site hangs does not keep the browser open for good. The longest
+/// pause in eight downloads of 1 to 315 MB from GitHub, kernel.org, PyPI and
+/// arXiv was 0.9 s. nginx, a common server, gives up on a client that takes
+/// nothing for this long (`send_timeout`).
+pub const STALL_LIMIT: Duration = Duration::from_secs(60);
+
 /// How many downloads may wait to be reported; more are cancelled and only
 /// counted. A tripwire for a page that starts one after another in a loop,
 /// which would otherwise fill the directory and the report without end.
@@ -54,6 +61,9 @@ pub struct DownloadOptions {
     pub file_limit: u64,
     /// The most `saved` may hold; [`TOTAL_LIMIT`] unless a test lowers it.
     pub total_limit: u64,
+    /// How long one may go without a new byte; [`STALL_LIMIT`] unless a
+    /// test lowers it.
+    pub stall_limit: Duration,
 }
 
 impl DownloadOptions {
@@ -63,6 +73,7 @@ impl DownloadOptions {
             saved,
             file_limit: FILE_LIMIT,
             total_limit: TOTAL_LIMIT,
+            stall_limit: STALL_LIMIT,
         }
     }
 }
@@ -139,6 +150,8 @@ pub enum Failure {
         "the downloads directory may hold at most {limit} bytes (TOTAL_LIMIT); it has {held}, and the files still downloading have at least {bytes}"
     )]
     DirectoryFull { limit: u64, held: u64, bytes: u64 },
+    #[error("no new bytes came for {limit:?} (STALL_LIMIT)")]
+    Stalled { limit: Duration },
     #[error("its tab was closed before it finished")]
     TabClosed,
     #[error("the browser closed before it finished")]

@@ -194,7 +194,8 @@ The daemon runs one browser, started on the first browser call and closed
 once no session has used it for [`browser.unload_idle_after`](/configuration#browser)
 (5 minutes by default). A client watching one of a session's tabs, such as
 Rho UI's browser panel, counts as using it, so the browser stays open while
-you watch. A person who has taken it over counts as using it too. Each session gets a browser context of its own, so
+you watch. A person who has taken it over counts as using it too, and so does a
+[download](#downloads) that is still running. Each session gets a browser context of its own, so
 sessions share no cookies or storage with each other, and the browser's
 profile is fresh and empty, so nothing is shared with your own browser.
 Closing the session closes its tabs.
@@ -243,6 +244,11 @@ included, say how far it is and where it was saved.
   still downloading. A download that passes either is cancelled, and the reply
   names the limit. Delete files from `downloads` to make room. When 20 downloads
   wait to be reported, further ones are cancelled.
+- **Long downloads:** a running download keeps the browser open, however long
+  it takes and whether or not the agent makes more calls. One that gets no new
+  bytes for 60 seconds is cancelled, and the reply says so. It doesn't keep the
+  session loaded: a session no client follows
+  [unloads](/daemon#unloading-idle-sessions) once idle, which cancels it.
 - **Unfinished downloads** stay out of `downloads`. One is cancelled and deleted
   when it fails, when its tab is closed, and when the session closes or unloads.
   What a crashed daemon left is deleted before the next one opens a page.

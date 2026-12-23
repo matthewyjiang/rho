@@ -23,6 +23,10 @@ impl Fixture {
     /// A context's monitor, over a browser that answers every command with
     /// `{}`, and reports a download it is told to cancel as cancelled.
     fn new() -> Self {
+        Self::with_stall_limit(STALL_LIMIT)
+    }
+
+    fn with_stall_limit(stall_limit: Duration) -> Self {
         let (browser_reads, to_browser) = std::io::pipe().unwrap();
         let (from_browser, browser_writes) = std::io::pipe().unwrap();
         let browser = Arc::new(Mutex::new(browser_writes));
@@ -57,6 +61,7 @@ impl Fixture {
         let downloads = Downloads::new(DownloadOptions {
             file_limit: FILE,
             total_limit: TOTAL,
+            stall_limit,
             ..DownloadOptions::new(dir("incoming"), dir("saved"))
         });
         let incoming = Incoming::prepare(&connection, &downloads).unwrap();
@@ -285,6 +290,23 @@ async fn an_unfinished_download_leaves_nothing() {
             ended("b", Failure::TabClosed),
             ended("c", Failure::BrowserClosed),
             Vec::new(),
+        )
+    );
+}
+
+// Covers: a download whose site stops sending is cancelled and says which
+// limit it hit. Otherwise it would hold the browser open for good.
+// Owner: browser downloads
+#[tokio::test]
+async fn a_stalled_download_is_cancelled() {
+    let limit = Duration::from_millis(100);
+    let fixture = Fixture::with_stall_limit(limit);
+    fixture.begin("stalls", "a", 1);
+    assert_eq!(
+        (fixture.reports(1).await, fixture.saved()),
+        (
+            vec![("a".to_owned(), Ended::Failed(Failure::Stalled { limit }))],
+            Vec::new()
         )
     );
 }

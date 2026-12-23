@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 /// How often the files of running downloads are measured. The browser says
 /// how far one is only twice a second, in which 770 MB came over loopback
@@ -62,9 +63,9 @@ pub(crate) struct Monitor {
 }
 
 impl Monitor {
-    /// Follows `context`'s downloads into `incoming`. While one runs it
-    /// holds what `keep_open` returns, which keeps the browser from closing
-    /// as unused.
+    /// Follows `context`'s downloads into `incoming`. While one runs that
+    /// rho has not cancelled, it holds what `keep_open` returns, which keeps
+    /// the browser from closing as unused.
     pub(crate) fn start<L: Send + 'static>(
         connection: Connection,
         context: BrowserContextId,
@@ -103,6 +104,8 @@ struct Running {
     /// `None` for one that is only counted.
     key: Option<Key>,
     received: u64,
+    /// When `received` last grew, or the download began.
+    grew: Instant,
     total: Option<u64>,
     /// Why rho cancelled it, once it has: whatever the browser still saves
     /// of it is deleted.
@@ -110,6 +113,14 @@ struct Running {
 }
 
 impl Running {
+    /// Notes that `bytes` have come so far.
+    fn reached(&mut self, bytes: u64) {
+        if bytes > self.received {
+            self.received = bytes;
+            self.grew = Instant::now();
+        }
+    }
+
     /// The size it has or is known to get.
     fn size(&self) -> u64 {
         self.received.max(self.total.unwrap_or(0))
@@ -142,7 +153,9 @@ impl Following {
                     self.measure().await;
                 }
             }
-            if self.running.is_empty() {
+            // One rho cancelled holds nothing, should the browser never say
+            // it ended.
+            if self.running.values().all(|one| one.cancelled.is_some()) {
                 open = None;
             } else if open.is_none() {
                 open = Some(keep_open());
@@ -168,7 +181,7 @@ impl Following {
         self.claim(guid);
         if let Some(running) = self.running.get_mut(guid) {
             // A count of bytes, which CDP sends as a double.
-            running.received = running.received.max(progress.received_bytes as u64);
+            running.reached(progress.received_bytes as u64);
             running.total = (progress.total_bytes > 0.0).then_some(progress.total_bytes as u64);
         }
         match progress.state {
@@ -201,6 +214,7 @@ impl Following {
                 Running {
                     key,
                     received: 0,
+                    grew: Instant::now(),
                     total: None,
                     cancelled: None,
                 },
@@ -234,7 +248,7 @@ impl Following {
         let dir = self.dir.path();
         for (guid, running) in &mut self.running {
             if let Ok(file) = std::fs::metadata(dir.join(partial_name(guid))) {
-                running.received = running.received.max(file.len());
+                running.reached(file.len());
             }
         }
         self.enforce().await;
@@ -252,7 +266,10 @@ impl Following {
             if running.cancelled.is_some() {
                 continue;
             }
-            match self.refusal(running, held) {
+            let refusal = self
+                .refusal(running, held)
+                .or_else(|| self.stalled(running));
+            match refusal {
                 Some(refusal) => cancelled.push((guid.clone(), refusal)),
                 None => self.report(
                     running.key,
@@ -304,6 +321,12 @@ impl Following {
             held,
             bytes,
         })
+    }
+
+    /// The failure of `running`, if no byte of it came for too long.
+    fn stalled(&self, running: &Running) -> Option<Failure> {
+        let limit = self.downloads.options().stall_limit;
+        (running.grew.elapsed() >= limit).then_some(Failure::Stalled { limit })
     }
 
     /// Stores download `guid`, whose file is complete.

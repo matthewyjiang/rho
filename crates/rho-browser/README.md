@@ -66,7 +66,8 @@ rewrites `src/install/pin.rs`.
   `Manager::context_saving` saves them to a directory of the user's under safe
   names, never over another file, and within limits on each file and on the
   directory (`downloads`). It reports each one, keeps the browser open while one
-  runs, and deletes what did not finish.
+  runs, ends one that gets no new bytes for `STALL_LIMIT`, and deletes what did
+  not finish.
 - **Diagnosed when it won't start.** When the browser exits before it
   answers, the error carries the problems `diagnose::diagnose` found that
   could explain that exit. A browser that could not be run, or that hung,

@@ -4,7 +4,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::runtime::Evaluate;
-use rho_browser::downloads::{DownloadOptions, Downloads, Failure, Outcome, PrepareDir, Reports};
+use rho_browser::downloads::{
+    DownloadOptions, Downloads, Failure, Outcome, PrepareDir, Reports, STALL_LIMIT,
+};
 use rho_browser::manager::{Context, Executable, Manager, ManagerOptions};
 use rho_browser::proxy::Destination;
 use rho_browser::tab::{LoadError, Tab, Viewport};
@@ -27,14 +29,23 @@ const PAGE: &str = r##"<title>links</title>
 <a id="blob" download="blob.txt">a</a>
 <a id="data" download="data.txt" href="data:text/plain,data">a</a>
 <a id="endless" href="/endless">a</a>
+<a id="slow" href="/slow">a</a>
+<a id="stalled" href="/stalled">a</a>
 <a id="refused" href="http://refused.test/file/x">a</a>
 <a id="refused-attribute" download href="http://refused.test/file/x">a</a>
 <a id="refused-popup" target="_blank" href="http://refused.test/file/x">a</a>
 <a id="refused-redirect" download href="/redirect-out">a</a>
 <script>document.getElementById("blob").href = URL.createObjectURL(new Blob(["blob"]))</script>"##;
 
-/// Serves [`PAGE`], and files at `/file/`, `/redirect/file/` and
-/// `/endless`, which sends until its reader goes.
+/// How long the browser goes unused before it closes, and a download may
+/// stall, where a test needs either short: `/slow` outlasts both.
+const SHORT: Duration = Duration::from_secs(1);
+/// How many bytes `/slow` sends, one each tenth of [`SHORT`].
+const SLOW_BYTES: u64 = 30;
+
+/// Serves [`PAGE`], and files at `/file/`, `/redirect/file/`, `/endless`,
+/// which sends until its reader goes, `/slow`, and `/stalled`, which stops
+/// partway without closing.
 async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -65,6 +76,22 @@ async fn answer(mut stream: TcpStream) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         return;
+    } else if path == "/slow" || path == "/stalled" {
+        let head = format!(
+            "HTTP/1.1 {attachment}\r\ncontent-length: {SLOW_BYTES}\r\nconnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(head.as_bytes()).await;
+        let bytes = match path {
+            "/slow" => SLOW_BYTES,
+            _ => 1,
+        };
+        for _ in 0..bytes {
+            let _ = stream.write_all(b"x").await;
+            tokio::time::sleep(SHORT / 10).await;
+        }
+        // Open until the browser lets go.
+        let _ = stream.read(&mut [0]).await;
+        return;
     } else if let Some(name) = path.strip_prefix("/file/") {
         reply(attachment, name)
     } else if path == "/redirect-out" {
@@ -83,15 +110,33 @@ async fn answer(mut stream: TcpStream) {
 struct Fixture {
     root: tempfile::TempDir,
     manager: Manager<&'static str>,
-    context: Context,
+    /// The hold on the browser of a call that uses it.
+    context: Option<Context>,
     downloads: Downloads,
     tab: Tab,
     /// The hosts the browser asked to connect to.
     asked: Arc<Mutex<Vec<String>>>,
 }
 
+/// The limits a test sets.
+struct Limits {
+    file: u64,
+    stall: Duration,
+    unload_idle_after: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            file: 1 << 20,
+            stall: STALL_LIMIT,
+            unload_idle_after: Duration::from_secs(3600),
+        }
+    }
+}
+
 impl Fixture {
-    async fn new(file_limit: u64) -> Self {
+    async fn new(limits: Limits) -> Self {
         let server = serve().await;
         let asked = Arc::new(Mutex::new(Vec::new()));
         let root = tempfile::tempdir().unwrap();
@@ -108,7 +153,7 @@ impl Fixture {
             executable: Executable::Path(executable.into()),
             profiles_dir: root.path().join("profiles"),
             sandbox: Sandbox::Enabled,
-            unload_idle_after: Duration::from_secs(3600),
+            unload_idle_after: limits.unload_idle_after,
             // Everything passes, so what is refused is refused by the proxy.
             navigation: Arc::new(|_| Box::pin(async { Ok(()) })),
             connect: Arc::new({
@@ -126,7 +171,8 @@ impl Fixture {
             }),
         });
         let downloads = Downloads::new(DownloadOptions {
-            file_limit,
+            file_limit: limits.file,
+            stall_limit: limits.stall,
             ..DownloadOptions::new(dir("incoming"), dir("saved"))
         });
         let context = manager.context_saving(&"me", &downloads).await.unwrap();
@@ -141,7 +187,7 @@ impl Fixture {
         Self {
             root,
             manager,
-            context,
+            context: Some(context),
             downloads,
             tab,
             asked,
@@ -209,7 +255,7 @@ fn contents(dir: &Path) -> Vec<(String, String)> {
     files
 }
 
-fn failures(reports: Reports) -> Vec<Outcome> {
+fn outcomes(reports: Reports) -> Vec<Outcome> {
     reports
         .kept
         .into_iter()
@@ -226,7 +272,7 @@ fn failures(reports: Reports) -> Vec<Outcome> {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn every_download_goes_through_the_proxy() {
-    let fixture = Fixture::new(1 << 20).await;
+    let fixture = Fixture::new(Limits::default()).await;
     let navigated = fixture.tab.load("http://site.test/file/typed", LIMIT).await;
     fixture.ended(0).await;
     let title = fixture.tab.info().await.unwrap().title;
@@ -306,9 +352,13 @@ async fn every_download_goes_through_the_proxy() {
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_download_that_may_not_finish_leaves_no_file() {
     const FILE_LIMIT: u64 = 50_000;
-    let fixture = Fixture::new(FILE_LIMIT).await;
+    let fixture = Fixture::new(Limits {
+        file: FILE_LIMIT,
+        ..Limits::default()
+    })
+    .await;
     fixture.click("endless").await;
-    let too_large = failures(fixture.ended(0).await);
+    let too_large = outcomes(fixture.ended(0).await);
 
     fixture.click("endless").await;
     fixture.running(1).await;
@@ -316,12 +366,13 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
         .downloads
         .close_tab(std::slice::from_ref(fixture.tab.frame()));
     fixture.tab.close().await.unwrap();
-    let tab_closed = failures(fixture.ended(1).await);
+    let tab_closed = outcomes(fixture.ended(1).await);
     let left = fixture.unfinished();
 
+    let context = fixture.context.as_ref().unwrap();
     let tab = Tab::open(
-        fixture.context.connection(),
-        fixture.context.id(),
+        context.connection(),
+        context.id(),
         Viewport {
             width: 800,
             height: 600,
@@ -332,7 +383,7 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
     let downloading = tab.load("http://site.test/endless", LIMIT).await;
     fixture.running(2).await;
     fixture.manager.release(&"me").await;
-    let released = failures(fixture.ended(2).await);
+    let released = outcomes(fixture.ended(2).await);
     let after = (fixture.files(), fixture.unfinished());
     fixture.manager.close().await;
 
@@ -353,4 +404,54 @@ async fn a_download_that_may_not_finish_leaves_no_file() {
         "{released:?}"
     );
     assert_eq!(after, (Vec::new(), Vec::new()));
+}
+
+// Covers: with no call using the browser, a download longer than both the
+// idle limit and the stall limit finishes, since it runs and bytes keep
+// coming; one that stops partway is ended. The browser stays open for each
+// and closes as idle after it.
+// Owner: browser downloads, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_download_holds_the_browser_until_it_ends_or_stalls() {
+    let mut ended = Vec::new();
+    for link in ["slow", "stalled"] {
+        // The one that stalls does so for longer than the idle limit.
+        let mut fixture = Fixture::new(Limits {
+            stall: SHORT * 2,
+            unload_idle_after: SHORT,
+            ..Limits::default()
+        })
+        .await;
+        fixture.click(link).await;
+        fixture.running(0).await;
+        let connection = fixture.context.take().unwrap().connection().clone();
+        let outcomes = outcomes(fixture.ended(0).await);
+        let open = connection.closed().is_none();
+        tokio::time::timeout(LIMIT, connection.wait_closed())
+            .await
+            .expect("the browser should close once idle");
+        ended.push((outcomes, open, fixture.files()));
+        fixture.manager.close().await;
+    }
+
+    let [(slow, true, saved), (stalled, true, none)] = ended.as_slice() else {
+        panic!("{ended:?}");
+    };
+    assert!(
+        matches!(
+            slow.as_slice(),
+            [Outcome::Saved {
+                bytes: SLOW_BYTES,
+                ..
+            }]
+        ),
+        "{slow:?}"
+    );
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        *stalled,
+        [Outcome::Failed(Failure::Stalled { limit: SHORT * 2 })]
+    );
+    assert!(none.is_empty(), "{none:?}");
 }
