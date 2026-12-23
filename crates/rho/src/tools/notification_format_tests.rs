@@ -15,7 +15,8 @@ fn join_budgeted_sections_reserves_omission_marker() {
     assert_eq!(body, "aaaa\n...2");
 }
 
-/// The notification that quotes each of `texts`, named by its place.
+/// The notification that quotes each of `texts`, fenced as a session's
+/// output is: by more backticks than it holds.
 fn quoting(texts: &[String]) -> String {
     bounded_notification(
         "header\n",
@@ -25,57 +26,71 @@ fn quoting(texts: &[String]) -> String {
         "\nexcerpts:",
         texts
             .iter()
-            .enumerate()
-            .map(|(name, text)| Excerpt {
-                label: format!("\n{name}:\n<<"),
-                text,
-                close: ">>".into(),
+            .map(|text| {
+                let fence = "`".repeat(text.matches('`').count());
+                Excerpt {
+                    label: format!("\n<<{fence}"),
+                    text,
+                    close: format!("{fence}>>"),
+                }
             })
             .collect(),
     )
 }
 
 // Covers: results too long for one notification share it: a short one shows
-// whole after a long one, long ones are each cut with a mark, and the last
-// of more than fit are counted. Every summary still shows and every excerpt
-// that starts also closes. Otherwise one long result hides what another
-// said or how it ended, the wake overflows its budget, or an open fence
-// swallows the footer.
+// whole wherever it stands among long ones, long ones are each cut with a
+// mark, and those that do not fit are counted, as is one whose fence alone
+// is too long. The text stays within the budget, shows every summary, and
+// closes every excerpt it starts. Otherwise one long result hides what
+// another said or how it ended, the wake overflows its budget, or an open
+// fence swallows the footer.
 // Owner: notification format
 #[test]
 fn long_excerpts_share_the_notification_budget() {
     let long = || "x".repeat(MODEL_NOTIFICATION_BYTES);
-    // (texts, those quoted, those quoted whole, whether the rest are counted)
+    let short = || "which way?".to_owned();
+    let many = |count: usize| (0..count).map(|_| long()).collect::<Vec<_>>();
+    // (texts, whether the short one is quoted whole, whether every text is
+    // quoted)
     let cases = [
-        (vec![long()], 1, 0, false),
-        (vec![long(), "which way?".to_owned()], 2, 1, false),
-        (vec![long(), long(), long()], 3, 0, false),
-        ((0..200).map(|_| long()).collect(), 27, 0, true),
+        (many(1), false, true),
+        (vec![long(), short()], true, true),
+        (many(3), false, true),
+        ([many(200), vec![short()]].concat(), true, false),
+        (vec!["`".repeat(8_000), short()], true, false),
+        (vec!["`".repeat(60_000)], false, false),
     ];
-    for (texts, quoted, whole, counted) in cases {
+    for (texts, whole, all) in cases {
         let model = quoting(&texts);
-        let excerpts: Vec<&str> = model
-            .split("<<")
-            .skip(1)
-            .filter_map(|rest| rest.split_once(">>"))
-            .map(|(text, _)| text)
-            .collect();
-        let cut = excerpts
-            .iter()
-            .filter(|text| text.ends_with(TRUNCATION_MARKER))
-            .count();
+        let quoted = model.matches("<<").count();
+        let counted = model
+            .lines()
+            .find_map(|line| line.strip_prefix("... ")?.split_once(' ')?.0.parse().ok())
+            .unwrap_or(0);
         let summaries = model.lines().filter(|line| line.starts_with("summary "));
 
         assert_eq!(
             (
-                excerpts.len(),
-                excerpts.len() - cut,
-                model.contains("more not quoted"),
+                model.contains("<<which way?>>"),
+                counted == 0,
+                quoted + counted,
+                model.matches(">>").count(),
+                model.matches(TRUNCATION_MARKER).count(),
                 summaries.count(),
                 model.len() <= MODEL_NOTIFICATION_BYTES,
                 model.ends_with("\nfooter"),
             ),
-            (quoted, whole, counted, texts.len(), true, true),
+            (
+                whole,
+                all,
+                texts.len(),
+                quoted,
+                quoted - usize::from(whole),
+                texts.len(),
+                true,
+                true,
+            ),
             "{} texts, {} bytes",
             texts.len(),
             model.len()

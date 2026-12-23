@@ -7,10 +7,10 @@ pub(crate) const MODEL_NOTIFICATION_BYTES: usize = 16 * 1024;
 /// The most of one result a notification quotes.
 pub(crate) const RESULT_EXCERPT_BYTES: usize = 16 * 1024;
 
-/// The least of the budget a quoted result is given, label and all, however
-/// many share it: about a paragraph, so that what is quoted still says
-/// something. Those past the last that fits are counted instead.
-const LEAST_SHARE_BYTES: usize = 512;
+/// The least of a longer text a notification quotes, however many share it:
+/// about a paragraph, so that what is quoted still says something. A text
+/// there is no room for is counted instead.
+const LEAST_EXCERPT_BYTES: usize = 512;
 
 /// A result a notification quotes: `text` between `label` and `close`.
 pub(crate) struct Excerpt<'a> {
@@ -21,10 +21,13 @@ pub(crate) struct Excerpt<'a> {
 
 /// One notification within [`MODEL_NOTIFICATION_BYTES`]: `header`, the
 /// `summaries`, one after another until the budget is spent and then a line
-/// `omit` makes of how many were left out, then, after `heading`, each of
-/// `excerpts`, its text cut to [`RESULT_EXCERPT_BYTES`] and to its share of
-/// the room left ([`share_of`]), then `footer`. Summaries take priority, so a
-/// large result cannot hide the state of a later one, nor its text.
+/// `omit` makes of how many were left out, then, after `heading`, the
+/// `excerpts`, then `footer`. Summaries take priority, so a large result
+/// cannot hide the state of a later one.
+///
+/// Nor can it hide a later one's text: those that need least room are
+/// quoted first, and long ones are each cut to an even share of the rest,
+/// at most [`RESULT_EXCERPT_BYTES`]. A last line counts those not quoted.
 pub(crate) fn bounded_notification(
     header: &str,
     footer: &str,
@@ -33,59 +36,62 @@ pub(crate) fn bounded_notification(
     heading: &str,
     excerpts: Vec<Excerpt<'_>>,
 ) -> String {
-    let body_bytes = MODEL_NOTIFICATION_BYTES.saturating_sub(header.len() + footer.len());
+    let not_quoted = |count: usize| match count {
+        0 => String::new(),
+        count => format!("\n\n... {count} result(s) not quoted"),
+    };
+    // Room for the count is kept whether or not it is needed, so no text is
+    // left out silently.
+    let body_bytes = MODEL_NOTIFICATION_BYTES
+        .saturating_sub(header.len() + footer.len() + not_quoted(excerpts.len()).len());
     let mut body = join_budgeted_sections(summaries, "\n", body_bytes, omit);
-    if !excerpts.is_empty() {
-        if body.len() + heading.len() > body_bytes {
-            return format!("{header}{body}{footer}");
-        }
+    let room = body_bytes.saturating_sub(body.len() + heading.len());
+    let quoted = quoted_bytes(&excerpts, room);
+    if quoted.iter().any(Option::is_some) {
         body.push_str(heading);
     }
-    let room = body_bytes - body.len();
-    let mut needs: Vec<usize> = excerpts.iter().map(Excerpt::len).collect();
-    let (share, left_out) = loop {
-        let left_out = match excerpts.len() - needs.len() {
-            0 => String::new(),
-            count => format!("\n\n... {count} more not quoted"),
-        };
-        let share = share_of(&needs, room.saturating_sub(left_out.len()));
-        if share >= LEAST_SHARE_BYTES || needs.pop().is_none() {
-            break (share, left_out);
+    let left_out = quoted.iter().filter(|bytes| bytes.is_none()).count();
+    for (Excerpt { label, text, close }, bytes) in excerpts.into_iter().zip(quoted) {
+        if let Some(bytes) = bytes {
+            body.push_str(&label);
+            push_excerpt(&mut body, text, bytes);
+            body.push_str(&close);
         }
-    };
-    for Excerpt { label, text, close } in excerpts.into_iter().take(needs.len()) {
-        let available = share.saturating_sub(label.len() + close.len());
-        body.push_str(&label);
-        push_excerpt(&mut body, text, available.min(RESULT_EXCERPT_BYTES));
-        body.push_str(&close);
     }
-    if left_out.len() <= body_bytes.saturating_sub(body.len()) {
-        body.push_str(&left_out);
-    }
+    body.push_str(&not_quoted(left_out));
     format!("{header}{body}{footer}")
 }
 
-impl Excerpt<'_> {
-    fn len(&self) -> usize {
-        self.label.len() + self.text.len() + self.close.len()
-    }
-}
+/// How much of each of `excerpts`' texts to quote for all to fit in `room`,
+/// or `None` for one there is no room to quote [`LEAST_EXCERPT_BYTES`] of,
+/// or all of if it is shorter.
+fn quoted_bytes(excerpts: &[Excerpt<'_>], mut room: usize) -> Vec<Option<usize>> {
+    let frame = |at: usize| excerpts[at].label.len() + excerpts[at].close.len();
+    let least = |at: usize| excerpts[at].text.len().min(LEAST_EXCERPT_BYTES);
+    let mut quoted = vec![None; excerpts.len()];
 
-/// The most each of `needs` may take for all to fit in `room`: what those
-/// that need less than an even share leave goes to the rest. No limit when
-/// all fit whole.
-fn share_of(needs: &[usize], room: usize) -> usize {
-    let mut needs = needs.to_vec();
-    needs.sort_unstable();
-    let mut room = room;
-    for (index, need) in needs.iter().enumerate() {
-        let share = room / (needs.len() - index);
-        if *need > share {
-            return share;
+    let mut fitting: Vec<usize> = (0..excerpts.len()).collect();
+    fitting.sort_by_key(|&at| frame(at) + least(at));
+    fitting.retain(|&at| {
+        let fits = frame(at) + least(at) <= room;
+        if fits {
+            room -= frame(at) + least(at);
+            quoted[at] = Some(least(at));
         }
-        room -= need;
+        fits
+    });
+
+    // Shortest first, so what one leaves of its share goes to the longer.
+    fitting.sort_by_key(|&at| excerpts[at].text.len());
+    let mut sharing = fitting.len();
+    for at in fitting {
+        let wanted = excerpts[at].text.len().min(RESULT_EXCERPT_BYTES) - least(at);
+        let more = wanted.min(room / sharing);
+        quoted[at] = Some(least(at) + more);
+        room -= more;
+        sharing -= 1;
     }
-    usize::MAX
+    quoted
 }
 
 /// Appends `result` to `output`, cut with [`TRUNCATION_MARKER`] to at most
