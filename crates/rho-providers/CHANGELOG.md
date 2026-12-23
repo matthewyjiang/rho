@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.18.2](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.1...rho-providers-v3.18.2) (2026-12-23)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.9.0 to 6.9.1
+
 ## [3.18.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.18.0...rho-providers-v3.18.1) (2026-12-23)
 
 

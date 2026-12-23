@@ -35,6 +35,8 @@ mod daemon_handoff_confirm;
 #[cfg(unix)]
 mod daemon_handoff_gate;
 #[cfg(unix)]
+mod daemon_jobs_problems;
+#[cfg(unix)]
 mod daemon_jobs_view;
 #[cfg(unix)]
 mod daemon_lazy_session;
@@ -116,6 +118,8 @@ mod quiet_subagent;
 #[cfg(unix)]
 mod reasoning_output;
 mod remember;
+#[cfg(unix)]
+mod request_draft;
 mod resume_delete;
 mod resume_scrollback;
 mod run_events;
@@ -389,6 +393,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     questionnaire::QUESTIONNAIRE_SCENARIO,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
+    #[cfg(unix)]
+    request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
+    #[cfg(unix)]
+    request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
     palette_click::SLASH_PALETTE_CLICK_SCENARIO,
     palette_click::FILE_PALETTE_CLICK_SCENARIO,
@@ -593,6 +601,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_jobs_view::WORKTREE_SCENARIO,
     #[cfg(unix)]
     daemon_jobs_view::CHILD_SCENARIO,
+    #[cfg(unix)]
+    daemon_jobs_problems::REFUSED_SCENARIO,
+    #[cfg(unix)]
+    daemon_jobs_problems::STOPPED_SCENARIO,
     #[cfg(unix)]
     daemon_mcp::SCENARIO,
     #[cfg(unix)]

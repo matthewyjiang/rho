@@ -130,6 +130,8 @@ mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
 mod proxy_monitor;
+mod request_band;
+mod request_focus;
 pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;

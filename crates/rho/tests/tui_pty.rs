@@ -972,6 +972,8 @@ fn bare_skill_command_starts_a_model_turn() {
             WaitTimeout::secs(10, "unknown skill"),
         )
         .unwrap();
+    // It stays in the composer, so clear it.
+    harness.inject_key(&Key::Ctrl('c')).unwrap();
     harness.submit_text("/goal ship it").unwrap();
     harness
         .wait_for_text(
@@ -979,6 +981,7 @@ fn bare_skill_command_starts_a_model_turn() {
             WaitTimeout::secs(10, "removed command"),
         )
         .unwrap();
+    harness.inject_key(&Key::Ctrl('c')).unwrap();
     harness.submit_text("/skill:test-skill").unwrap();
     harness
         .wait_for_text(
@@ -1260,6 +1263,23 @@ fn surface_stays_in_zen_mode() {
 #[test]
 fn questionnaire_choice_hover_click_and_double_click_submit() {
     assert_pass("questionnaire_click");
+}
+
+// Covers: a question that opens over a draft leaves it, its cursor and undo,
+// and the keyboard; Enter sends the message, not the form's default, and Tab
+// goes to the form and back.
+// Owner: interactive UX (PTY).
+#[test]
+fn a_request_leaves_the_draft_and_its_keys_alone() {
+    assert_pass("request_keeps_draft");
+}
+
+// Covers: a message that starts with a path or another word that is no
+// command is sent as typed; a mistyped command is named and kept.
+// Owner: interactive UX (PTY).
+#[test]
+fn a_message_starting_with_a_slash_word_is_sent_or_kept() {
+    assert_pass("slash_word_message");
 }
 
 // Covers: a single click never resolves an approval; a double click allows it
@@ -1657,6 +1677,22 @@ fn daemon_jobs_view_starts_a_session_in_a_worktree() {
 #[test]
 fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
     assert_pass("daemon_jobs_view_child");
+}
+
+// Covers: `/jobs` says a session failed and why, keeps what was typed for a
+// start the daemon refused, and never cuts a key hint (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_shows_failures_and_keeps_a_refused_start() {
+    assert_pass("daemon_jobs_view_failures");
+}
+
+// Covers: `/jobs` says that the daemon stopped, and lists jobs again once one
+// runs (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_says_when_the_daemon_stopped() {
+    assert_pass("daemon_jobs_view_stopped");
 }
 
 // Covers: a prompt sent while a restarted daemon connects the session's MCP

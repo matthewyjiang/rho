@@ -72,3 +72,38 @@ fn reconcile_applies_pending_startup_demote() {
         PermissionMode::Supervised
     );
 }
+
+// Covers: the Supervised fallback of Auto without a classifier reports a
+// config it cannot save, as while someone else keeps saving it, rather than
+// close the terminal, and still asks the session for Supervised.
+// Owner: permission mode startup gate
+#[test]
+fn a_demote_that_cannot_be_saved_keeps_the_terminal_open() {
+    let mut app = test_app();
+    app.info.runtime.permission_mode = PermissionMode::Auto;
+    app.info.runtime.internal_agents.clear();
+    app.pending_auto_classifier_demote = true;
+    let path = app
+        .info
+        .services
+        .config_repository
+        .configured_path()
+        .unwrap();
+    std::fs::write(&path, "").unwrap();
+    let mut lines = 0;
+    crate::settled_file::clock::on_pause(move |_| {
+        lines += 1;
+        std::fs::write(&path, format!("# {lines}\n")).unwrap();
+    });
+
+    app.reconcile_auto_classifier_gate().unwrap();
+
+    let errors = app
+        .history
+        .entries()
+        .iter()
+        .filter(|entry| matches!(entry, super::super::Entry::Error(_)))
+        .count();
+    // The failed save, and the change the ended test session refuses.
+    assert_eq!(errors, 2);
+}

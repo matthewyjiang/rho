@@ -115,6 +115,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_jobs_view::run(runner);
     }
     #[cfg(unix)]
+    if name == super::daemon_jobs_problems::STOPPED_SCENARIO.id {
+        return super::daemon_jobs_problems::run_stopped(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_mcp::SCENARIO.id {
         return super::daemon_mcp::run(runner);
     }

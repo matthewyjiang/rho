@@ -62,6 +62,13 @@ impl JobsFollow {
             return view;
         }
         *followed = None;
+        // No session follows the daemon yet, so nothing else says why it
+        // cannot be reached.
+        if matches!(*target.borrow(), Target::Unopened) {
+            if let Err(error) = daemon.link().await {
+                return DaemonView::Jobs(Err(error.reason().to_owned()));
+            }
+        }
         let answer = on_connection(&mut target, daemon, |link| ask(daemon, link, views)).await;
         DaemonView::Jobs(match answer {
             Some(Ok(Listed::Followed(follow))) => {

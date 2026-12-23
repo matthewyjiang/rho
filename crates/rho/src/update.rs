@@ -12,10 +12,9 @@ use crate::installation::{
     ManagedInstallation, Probe, ScoopInstallScope, ThisProcess,
 };
 use anyhow::Context;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT};
 #[cfg(not(windows))]
 use rho_protocol::ClientEnvironment;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 #[cfg(not(windows))]
 use tokio::process::Command;
 
@@ -23,6 +22,8 @@ use tokio::process::Command;
 mod check;
 #[path = "update_in_place.rs"]
 mod in_place;
+#[path = "update_lookup.rs"]
+mod lookup;
 #[path = "update_scoop.rs"]
 mod scoop;
 pub(crate) use scoop::ScoopFolder;
@@ -32,14 +33,11 @@ pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
 pub(crate) use in_place::process_runs;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
+pub(crate) use lookup::latest_release_tag;
 pub(crate) use unattended::{
     check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
 };
 
-const RELEASES_URL: &str = "https://api.github.com/repos/matthewyjiang/rho/releases";
-// GitHub documents 100 as the maximum releases page size. Use it so old drafts
-// or releases for sibling workspace crates cannot hide the latest app release.
-const RELEASES_PER_PAGE: u64 = 100;
 const CRATE_NAME: &str = "rho-coding-agent";
 const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
 const PACMAN_PACKAGE_TARGET: &str = "mjiang-extras/rho-coding-agent";
@@ -259,24 +257,6 @@ impl Printed {
             }
         }
     }
-}
-
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
-}
-
-fn latest_app_release_tag(releases: &[Release]) -> Option<&str> {
-    releases
-        .iter()
-        .find(|release| {
-            !release.draft
-                && !release.prerelease
-                && release_tag_to_version(&release.tag_name).is_some()
-        })
-        .map(|release| release.tag_name.as_str())
 }
 
 /// Looks up the newest published release. `rho update`, `rho update --check`,
@@ -826,37 +806,6 @@ fn powershell_quote(value: &str) -> String {
 #[cfg(windows)]
 fn powershell_quote_path(path: &Path) -> String {
     powershell_quote(&path.to_string_lossy())
-}
-
-pub(crate) async fn latest_release_tag() -> anyhow::Result<String> {
-    let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static("rho-coding-agent"));
-    headers.insert(
-        ACCEPT,
-        HeaderValue::from_static("application/vnd.github+json"),
-    );
-    let client = crate::reqwest_client_builder()
-        .default_headers(headers)
-        .timeout(Duration::from_secs(10))
-        .build()?;
-    let mut page = 1_u64;
-    loop {
-        let releases = client
-            .get(RELEASES_URL)
-            .query(&[("per_page", RELEASES_PER_PAGE), ("page", page)])
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Vec<Release>>()
-            .await?;
-        if let Some(tag) = latest_app_release_tag(&releases) {
-            return Ok(tag.to_string());
-        }
-        if releases.len() < RELEASES_PER_PAGE as usize {
-            anyhow::bail!("GitHub releases did not include a published {CRATE_NAME} release");
-        }
-        page += 1;
-    }
 }
 
 pub(crate) fn release_tag_to_version(tag: &str) -> Option<String> {

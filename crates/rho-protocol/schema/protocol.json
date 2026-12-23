@@ -16957,7 +16957,7 @@
       "description": "Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who\nwaits on what it answers. Protocol minors may add kinds."
     },
     "ProtocolVersion": {
-      "description": "A protocol version. Major 0 is the unstable protocol: every minor may\nchange anything. From major 1 on, minors add optional fields, methods,\nand error codes, and only majors may change anything.",
+      "description": "A protocol version. Within a major, 0 included, each rho release only\nadds to the protocol of the one before: optional fields, methods, error\ncodes, and values of open enums. From major 1 on, additions raise the\nminor.",
       "properties": {
         "major": {
           "format": "uint16",
