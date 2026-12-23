@@ -2,12 +2,14 @@
 //! opens (see `crate::worktree`), and names it in the error of a session
 //! that then fails to open, since it stays.
 //!
-//! Cleanup removes a worktree only when nothing could lose by it: no session
-//! loaded in it and no job in it under way, no uncommitted or untracked
-//! change, and what it has checked out merged into its origin's `HEAD` or
-//! the remote's default branch. If the origin disappeared, the verified
-//! main checkout stands in for it. Cleanup records the Git directory, commit
-//! and branch it removed. A session reopened later gets its worktree back on that
+//! Cleanup removes a worktree only when nothing could lose by it: the check a
+//! delete makes ([`super::worktree_delete`]) finds nothing using it, nothing
+//! rho can't account for, and no uncommitted or untracked change, and what it
+//! has checked out is merged into its origin's `HEAD` or the remote's default
+//! branch. It goes by a delete's steps, which check it again where nothing
+//! reaches it by its path. If the origin disappeared, the verified main
+//! checkout stands in for it. Cleanup records the Git directory, commit and
+//! branch it removed. A session reopened later gets its worktree back on that
 //! branch, made again at that commit when someone deleted it since. Reading the session does the same, or,
 //! when the branch is checked out elsewhere, checks the commit out alone
 //! for the read and removes it again after, so a read never fails on the
@@ -32,9 +34,8 @@
 //! worktree add`, by the same rules. With no lock to hold, it keeps one
 //! whose checkout moved within [`QUIET_BEFORE_DAILY`], every pass alike:
 //! a session's worktree has no job naming it until the session opens, and
-//! an agent works in its own between commands. It also keeps one a process
-//! works in, checked again just before removing it. Nothing gives one of
-//! those back once removed.
+//! an agent works in its own between commands. Nothing gives one of those
+//! back once removed.
 
 use std::{
     path::{Path, PathBuf},
@@ -42,12 +43,19 @@ use std::{
 };
 
 use futures_util::future::join_all;
-use rho_protocol::{ErrorCode, RpcError, SessionWorktree, WorktreeReport, WorktreeVerdict};
+use rho_protocol::{
+    ErrorCode, RpcError, SessionWorktree, WorktreeRefusal, WorktreeReport, WorktreeVerdict,
+};
 
-use super::{keyed_locks::KeyedLocks, open::Workspace, Sessions};
+use super::{
+    keyed_locks::KeyedLocks,
+    open::Workspace,
+    worktree_delete::{Checked, NotTaken},
+    Sessions,
+};
 use crate::{
     app::daemon_host::jobs::{unix_now, JobId, JobRecord, JobSubject, RemovedWorktree},
-    worktree::{Checkout, Holds, Opening, Start, Started, Unowned},
+    worktree::{Checkout, Folder, Merge, Opening, Start, Started, Unowned},
 };
 
 /// How long a worktree sits on disk unused before it is stale: no change
@@ -410,7 +418,11 @@ impl Sessions {
                 Prune::DryRun => false,
             };
             let report = match again {
-                true => self.check_target(&target, pass.prune, Act::Remove).await,
+                true => {
+                    // The stop waits for it, as for a delete.
+                    let _unloading = self.unloading.read().await;
+                    self.check_target(&target, pass.prune, Act::Remove).await
+                }
                 false => Some(surveyed),
             };
             let Some(report) = report else { continue };
@@ -508,23 +520,7 @@ impl Sessions {
                 error: error.to_string(),
             },
             Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
-            Ok(_) => match crate::worktree::for_prune(worktree).await {
-                Err(error) => WorktreeVerdict::Failed {
-                    error: error.to_string(),
-                },
-                Ok((resolved, git_dir)) => {
-                    let checked = check_and_remove(&resolved, act, Guard::None).await;
-                    if let Some(Removed { commit, branch }) = checked.removed {
-                        let removed = RemovedWorktree {
-                            commit,
-                            branch,
-                            git_dir: Some(git_dir),
-                        };
-                        self.record_removed(&record.id, Some(removed));
-                    }
-                    checked.verdict
-                }
-            },
+            Ok(_) => self.prune_folder(worktree, Some(record), act).await,
         };
         // A removed worktree is no longer on disk, so it is not stale.
         let stale = worktree_stale(record, &in_use, unix_now());
@@ -548,27 +544,15 @@ impl Sessions {
     }
 
     /// Checks a worktree no session owns, and removes it when `act` says so
-    /// and it may; `None` when it is not on disk. With no session's reopen
-    /// lock to hold, it keeps one [`Guard::Unowned`] keeps, checked again
-    /// just before removing it.
-    pub(super) async fn prune_unowned(
-        &self,
-        unowned: &Unowned,
-        act: Act,
-    ) -> Option<WorktreeReport> {
+    /// and it may; `None` when it is not on disk. The caller holds the lock
+    /// for it.
+    async fn prune_unowned(&self, unowned: &Unowned, act: Act) -> Option<WorktreeReport> {
         let worktree = &unowned.worktree;
         // Gone since the pass listed it.
         if matches!(crate::worktree::present(&worktree.path), Ok(false)) {
             return None;
         }
-        let guard = Guard::Unowned {
-            sessions: self,
-            path: &worktree.path,
-        };
-        let verdict = match guard.verdict().await {
-            Some(verdict) => verdict,
-            None => check_and_remove(worktree, act, guard).await.verdict,
-        };
+        let verdict = self.prune_folder(worktree, /*job*/ None, act).await;
         Some(WorktreeReport {
             job: None,
             worktree: worktree.clone(),
@@ -577,6 +561,157 @@ impl Sessions {
             stale: false,
             bytes: None,
         })
+    }
+
+    /// Checks `worktree`, which the caller holds and `job`'s session, if any,
+    /// owns, and removes it when `act` says so and it may.
+    async fn prune_folder(
+        &self,
+        worktree: &SessionWorktree,
+        job: Option<&JobRecord>,
+        act: Act,
+    ) -> WorktreeVerdict {
+        let path = &worktree.path;
+        let checked = self.check_folder(path, job).await;
+        let Removable { base, folder, seen } = match self.removable(worktree, job, &checked).await {
+            Ok(removable) => removable,
+            Err(kept) => return kept,
+        };
+        match act {
+            Act::Report => return WorktreeVerdict::Merged { base },
+            Act::Remove => {}
+        }
+        // The check can take seconds.
+        if let Some(kept) = self.keeps_unowned(path, job, folder) {
+            return kept;
+        }
+        let deleted = match self.take_folder(path, folder, seen, job).await {
+            Ok(deleted) => deleted,
+            Err(NotTaken::Refused(why)) => return kept_by(&why),
+            Err(NotTaken::Changed(survey)) if survey.has_changes() => {
+                return WorktreeVerdict::Dirty;
+            }
+            Err(NotTaken::Changed(_)) => {
+                return failed("what it has checked out changed while rho was removing it");
+            }
+            Err(NotTaken::Failed(error)) => return failed(error),
+        };
+        tracing::info!(
+            branch = %worktree.branch,
+            path = %path.display(),
+            %base,
+            "removed a merged worktree"
+        );
+        self.sweep_deleted(deleted).await;
+        WorktreeVerdict::Merged { base }
+    }
+
+    /// Whether cleanup may remove `worktree`, which `job`'s session, if any,
+    /// owns, as `checked`, or the verdict that keeps it.
+    pub(super) async fn removable<'a>(
+        &self,
+        worktree: &SessionWorktree,
+        job: Option<&JobRecord>,
+        checked: &'a Checked,
+    ) -> Result<Removable<'a>, WorktreeVerdict> {
+        if let Err(why @ WorktreeRefusal::InUse) = &checked.deletion {
+            return Err(kept_by(why));
+        }
+        if let Some(kept) = checked
+            .folder
+            .as_ref()
+            .and_then(|folder| self.keeps_unowned(&worktree.path, job, folder))
+        {
+            return Err(kept);
+        }
+        let survey = checked.deletion.as_ref().map_err(kept_by)?;
+        let Some(folder @ Folder::Worktree(linked, head)) = &checked.folder else {
+            return Err(failed("it is no longer a git worktree"));
+        };
+        self.place_of(&worktree.path).map_err(failed)?;
+        if survey.has_changes() {
+            return Err(WorktreeVerdict::Dirty);
+        }
+        let merge = async {
+            let origin = match job {
+                Some(_) => crate::worktree::merge_origin(worktree, linked).await?,
+                None => worktree.origin.clone(),
+            };
+            crate::worktree::merge_of(&origin, head.commit()).await
+        };
+        match merge.await {
+            Ok(Merge::Merged { base }) => Ok(Removable {
+                base,
+                folder,
+                seen: &survey.seen,
+            }),
+            Ok(Merge::Unmerged { base }) => Err(WorktreeVerdict::Unmerged { base }),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
+    /// The verdict that keeps the worktree at `path`, found to be `folder`,
+    /// when no session, and so no `job`, owns it: a job uses it; its checkout
+    /// or a job in it changed within [`QUIET_BEFORE_DAILY`], as they have for
+    /// a session still opening in it, before its job names it; or rho can't
+    /// see whether a process works in it.
+    fn keeps_unowned(
+        &self,
+        path: &Path,
+        job: Option<&JobRecord>,
+        folder: &Folder,
+    ) -> Option<WorktreeVerdict> {
+        let (None, Folder::Worktree(linked, _)) = (job, folder) else {
+            return None;
+        };
+        let records = self.jobs.list();
+        if self.worktrees_in_use(&records).holds(path) {
+            return Some(WorktreeVerdict::InUse);
+        }
+        let used_at = used_at(&records, path, linked.moved_at());
+        if used_at.is_some_and(|at| unix_now().saturating_sub(at) < QUIET_BEFORE_DAILY.as_secs()) {
+            return Some(WorktreeVerdict::Recent);
+        }
+        // Elsewhere the check of the folder refuses one it can't see that of.
+        cfg!(windows).then(|| {
+            failed(
+                "rho cannot see which processes work in it on this platform, \
+                 so it keeps worktrees no session owns",
+            )
+        })
+    }
+}
+
+/// A worktree cleanup may remove.
+pub(super) struct Removable<'a> {
+    /// What has its changes.
+    pub(super) base: String,
+    folder: &'a Folder,
+    /// Stands for what the check found in it, as [`super::worktree_delete`]
+    /// says.
+    seen: &'a str,
+}
+
+fn failed(error: impl ToString) -> WorktreeVerdict {
+    WorktreeVerdict::Failed {
+        error: error.to_string(),
+    }
+}
+
+/// The verdict of a worktree a delete would refuse.
+fn kept_by(why: &WorktreeRefusal) -> WorktreeVerdict {
+    match why {
+        WorktreeRefusal::InUse => WorktreeVerdict::InUse,
+        WorktreeRefusal::Occupied => WorktreeVerdict::Occupied,
+        WorktreeRefusal::Locked => WorktreeVerdict::Locked,
+        WorktreeRefusal::HoldsRepository { path } => failed(format!(
+            "it holds another git repository, or a submodule's, at {}",
+            path.display()
+        )),
+        WorktreeRefusal::Unreadable { error } => failed(error),
+        // `WorktreeRefusal` is non-exhaustive; no check of a folder gives
+        // the others.
+        _ => failed("rho can't tell what removing it would lose"),
     }
 }
 
@@ -637,121 +772,6 @@ pub(super) fn used_at(
         .map(|record| record.updated_at)
         .chain(moved_at)
         .max()
-}
-
-/// What must still hold right before a worktree is removed.
-#[derive(Clone, Copy)]
-enum Guard<'a> {
-    /// Nothing more: the caller holds the session's reopen lock.
-    None,
-    /// For one no session owns: no job uses it; neither its checkout nor a
-    /// job in it changed within [`QUIET_BEFORE_DAILY`], as they have for a
-    /// session still opening in it, before its job names it; and no process
-    /// works in it.
-    Unowned {
-        sessions: &'a Sessions,
-        path: &'a Path,
-    },
-}
-
-impl Guard<'_> {
-    /// The verdict that keeps the worktree now, if one does.
-    async fn verdict(self) -> Option<WorktreeVerdict> {
-        let Self::Unowned { sessions, path } = self else {
-            return None;
-        };
-        let records = sessions.jobs.list();
-        if sessions.worktrees_in_use(&records).holds(path) {
-            return Some(WorktreeVerdict::InUse);
-        }
-        let admin = match crate::worktree::admin(path).await {
-            Ok(admin) => admin,
-            Err(error) => {
-                let error = error.to_string();
-                return Some(WorktreeVerdict::Failed { error });
-            }
-        };
-        let used_at = used_at(&records, path, admin.moved_at);
-        if used_at.is_some_and(|at| unix_now().saturating_sub(at) < QUIET_BEFORE_DAILY.as_secs()) {
-            return Some(WorktreeVerdict::Recent);
-        }
-        match crate::process_cwds::scan().await {
-            Some(cwds) if cwds.iter().any(|cwd| cwd.starts_with(path)) => {
-                Some(WorktreeVerdict::Occupied)
-            }
-            Some(_) => None,
-            None => Some(WorktreeVerdict::Failed {
-                error: "rho cannot see which processes work in it on this platform, \
-                        so it keeps worktrees no session owns"
-                    .to_owned(),
-            }),
-        }
-    }
-}
-
-/// What [`check_and_remove`] found and did.
-struct Checked {
-    verdict: WorktreeVerdict,
-    /// What it removed the worktree at, when it did.
-    removed: Option<Removed>,
-}
-
-/// What a removed worktree had checked out.
-struct Removed {
-    commit: String,
-    branch: Option<String>,
-}
-
-/// Inspects `worktree`, which nothing uses, and removes it when `act` says
-/// so, it holds nothing unmerged and `guard` still lets it; the
-/// inspection can take seconds, so the guard is checked again after.
-async fn check_and_remove(worktree: &SessionWorktree, act: Act, guard: Guard<'_>) -> Checked {
-    let kept = |verdict| Checked {
-        verdict,
-        removed: None,
-    };
-    let failed = |error: crate::worktree::WorktreeError| {
-        kept(WorktreeVerdict::Failed {
-            error: error.to_string(),
-        })
-    };
-    let (base, commit) = match crate::worktree::inspect(worktree).await {
-        Ok(Holds::Changes) => return kept(WorktreeVerdict::Dirty),
-        Ok(Holds::Unmerged { base }) => return kept(WorktreeVerdict::Unmerged { base }),
-        Ok(Holds::Merged { base, commit }) => (base, commit),
-        Err(error) => return failed(error),
-    };
-    // `git worktree remove` would refuse it, so a dry run says so too.
-    match crate::worktree::admin(&worktree.path).await {
-        Ok(admin) if admin.locked => return kept(WorktreeVerdict::Locked),
-        Ok(_) => {}
-        Err(error) => return failed(error),
-    }
-    match act {
-        Act::Report => return kept(WorktreeVerdict::Merged { base }),
-        Act::Remove => {}
-    }
-    if let Some(verdict) = guard.verdict().await {
-        return kept(verdict);
-    }
-    let branch = match crate::worktree::branch_of(worktree).await {
-        Ok(branch) => branch,
-        Err(error) => return failed(error),
-    };
-    if let Err(error) = crate::worktree::remove(worktree).await {
-        return failed(error);
-    }
-    tracing::info!(
-        branch = %worktree.branch,
-        path = %worktree.path.display(),
-        %base,
-        %commit,
-        "removed a merged worktree"
-    );
-    Checked {
-        verdict: WorktreeVerdict::Merged { base },
-        removed: Some(Removed { commit, branch }),
-    }
 }
 
 #[cfg(test)]

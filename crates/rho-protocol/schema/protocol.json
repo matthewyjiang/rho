@@ -29115,7 +29115,7 @@
           "type": "object"
         },
         {
-          "description": "No daemon session owns it, and a process works in it, such as a\nshell or a foreground `rho run --worktree`.",
+          "description": "A process works in it, such as a shell or a foreground `rho run\n--worktree`.",
           "properties": {
             "kind": {
               "const": "occupied",
@@ -29184,7 +29184,7 @@
           "type": "object"
         },
         {
-          "description": "Rho could not check or remove it, saying `error`: git failed, or,\nfor one no session owns, rho cannot see which processes work in it\non this platform.",
+          "description": "Rho could not check or remove it, or can't tell all that removing it\nwould lose, saying `error`: git failed, it holds another repository,\nor rho cannot see which processes work in it on this platform.",
           "properties": {
             "error": {
               "type": "string"

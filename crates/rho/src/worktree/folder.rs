@@ -1,7 +1,7 @@
 //! What a folder of the worktree directory is, and what deleting it loses.
 //!
-//! The counts are what a person agrees to lose, so whatever git would not
-//! show is either counted (edits hidden with `assume-unchanged` or
+//! The counts are what a person agrees to lose, and what cleanup, which asks
+//! nobody, takes to be all there is, so whatever git would not show is either counted (edits hidden with `assume-unchanged` or
 //! `skip-worktree`) or keeps the folder ([`Unfit`]): commits of another
 //! repository inside it, or anything unreadable. The exceptions are what is
 //! inside a folder git ignores, which goes unread, and commits only the
@@ -26,7 +26,7 @@ use tokio::io::AsyncWriteExt as _;
 use super::{answered, canonical, command, mounts, repository, succeeded, WorktreeError};
 
 /// What a folder of the worktree directory is.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Folder {
     /// A git worktree, and what it had checked out when last read: by
     /// [`identify`], then by each [`survey`].
@@ -37,10 +37,10 @@ pub(crate) enum Folder {
 }
 
 /// A git worktree, by what its repository keeps of it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Linked {
     /// The directory in the repository that holds its `HEAD` and index.
-    admin: PathBuf,
+    pub(super) admin: PathBuf,
     /// The Git directory all the repository's worktrees share.
     pub(crate) common: PathBuf,
 }
@@ -89,6 +89,20 @@ pub(crate) struct Survey {
     /// Stands for everything [`Self::loss`] counts: a digest of what is
     /// checked out, and of each lost file's name, size and times.
     pub(crate) seen: String,
+}
+
+impl Survey {
+    /// Whether the folder holds anything no commit does.
+    pub(crate) fn has_changes(&self) -> bool {
+        !matches!(
+            self.loss,
+            WorktreeLoss::Worktree {
+                changed: 0,
+                untracked: 0,
+                ..
+            }
+        )
+    }
 }
 
 /// What the folder at `dir`, canonical and in its place, is.

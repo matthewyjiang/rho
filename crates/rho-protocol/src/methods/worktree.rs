@@ -84,8 +84,8 @@ pub enum WorktreeVerdict {
     Merged { base: String },
     /// Its session is loaded, or a job in it is under way.
     InUse,
-    /// No daemon session owns it, and a process works in it, such as a
-    /// shell or a foreground `rho run --worktree`.
+    /// A process works in it, such as a shell or a foreground `rho run
+    /// --worktree`.
     Occupied,
     /// No daemon session owns it, and its checkout moved, or a job in it
     /// changed, within the last day, as one a session is still opening in,
@@ -98,9 +98,9 @@ pub enum WorktreeVerdict {
     Dirty,
     /// Its branch has commits `base` does not.
     Unmerged { base: String },
-    /// Rho could not check or remove it, saying `error`: git failed, or,
-    /// for one no session owns, rho cannot see which processes work in it
-    /// on this platform.
+    /// Rho could not check or remove it, or can't tell all that removing it
+    /// would lose, saying `error`: git failed, it holds another repository,
+    /// or rho cannot see which processes work in it on this platform.
     Failed { error: String },
     /// A verdict a newer daemon sends that this crate does not know.
     #[serde(other)]

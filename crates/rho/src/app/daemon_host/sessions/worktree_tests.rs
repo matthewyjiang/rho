@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::SessionWorktree;
@@ -7,10 +10,14 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::{
-        daemon_host::jobs::{JobRegistry, JobStore},
+        daemon_host::{
+            jobs::{JobRegistry, JobStore},
+            sessions::worktree_delete::Step,
+        },
         pull_requests::ScriptedForge,
     },
     git::test_git::git,
+    worktree::Aside,
 };
 
 // Covers: a kept worktree turns stale once its session's job has not
@@ -134,7 +141,8 @@ fn repository_and_sessions(home: &TempDir) -> (PathBuf, Arc<Sessions>) {
 }
 
 /// The path of a worktree added for a session opened in `workspace`, not
-/// loaded, whose job was created at `created_at`, which orders the reports.
+/// loaded, whose job was created, and last changed, at `created_at`, which
+/// orders the reports.
 async fn session_worktree(sessions: &Sessions, workspace: &Path, created_at: u64) -> PathBuf {
     let added = crate::worktree::add(&sessions.worktrees.root, workspace, Start::Head)
         .await
@@ -145,6 +153,7 @@ async fn session_worktree(sessions: &Sessions, workspace: &Path, created_at: u64
         .register(JobRecord {
             worktree: Some(added.worktree),
             created_at,
+            updated_at: created_at,
             ..JobRecord::new_session(JobId::generate(), added.cwd, rho_sdk::SessionId::new())
         })
         .unwrap();
@@ -245,4 +254,239 @@ async fn a_prune_removes_a_worktree_and_the_merged_one_added_from_it() {
             (inner, merged(), false),
         ]
     );
+}
+
+/// The `kind` of each report's verdict.
+fn kinds(reports: &[WorktreeReport]) -> Vec<String> {
+    reports
+        .iter()
+        .map(|report| {
+            let verdict = serde_json::to_value(&report.verdict).unwrap();
+            verdict["kind"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+/// Every file under `dir`, by its path there, `.git` folders inside it too,
+/// and what it holds.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![dir.to_owned()];
+    while let Some(at) = pending.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let entry = entry.unwrap();
+            match entry.file_type().unwrap().is_dir() {
+                true => pending.push(entry.path()),
+                false => {
+                    let inside = entry.path().strip_prefix(dir).unwrap().to_owned();
+                    files.insert(inside, std::fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+    }
+    files
+}
+
+/// Commits files and a submodule's place on `main`, for worktrees to have.
+fn commit_files_and_submodule(repository: &Path) {
+    std::fs::create_dir(repository.join("folder")).unwrap();
+    for name in ["tracked.txt", "folder/tracked.txt"] {
+        std::fs::write(repository.join(name), "tracked").unwrap();
+    }
+    git(repository, &["config", "core.autocrlf", "false"]);
+    git(repository, &["add", "."]);
+    let head = git(repository, &["rev-parse", "HEAD"]);
+    let link = format!("160000,{head},vendor/lib");
+    git(
+        repository,
+        &["update-index", "--add", "--cacheinfo", link.as_str()],
+    );
+    git(repository, &["commit", "--quiet", "-m", "files"]);
+}
+
+/// The path of a worktree no session owns, unused for days.
+fn unowned_worktree(sessions: &Sessions, repository: &Path, name: &str) -> PathBuf {
+    let root = crate::paths::canonicalize(&sessions.worktrees.root).unwrap();
+    let path = root.join(name);
+    let at = path.to_str().unwrap();
+    git(repository, &["worktree", "add", "--quiet", "-b", name, at]);
+    unused_for_days(&path);
+    path
+}
+
+fn unused_for_days(worktree: &Path) {
+    let admin = PathBuf::from(git(worktree, &["rev-parse", "--absolute-git-dir"]));
+    for file in ["HEAD", "logs/HEAD"] {
+        std::fs::File::options()
+            .write(true)
+            .open(admin.join(file))
+            .and_then(|file| file.set_modified(SystemTime::now() - 2 * QUIET_BEFORE_DAILY))
+            .unwrap();
+    }
+}
+
+// Covers: work `git status` says nothing of keeps a merged worktree, a
+// session's or one no session owns, whole, in every pass: edits marked
+// `assume-unchanged` or `skip-worktree`, files where a submodule is not
+// checked out, a repository there or in a tracked folder, a bisect, and
+// untracked files the repository's config hides. The
+// same worktree without any goes.
+// Owner: daemon worktree cleanup (what a removal would lose).
+#[tokio::test]
+async fn a_prune_keeps_work_git_status_hides() {
+    fn hide(path: &Path, mark: &str) {
+        git(path, &["update-index", mark, "tracked.txt"]);
+        std::fs::write(path.join("tracked.txt"), "an edit").unwrap();
+    }
+    fn repository_at(path: &Path) {
+        std::fs::create_dir_all(path).unwrap();
+        git(path, &["init", "--quiet"]);
+        git(path, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+    }
+    let cases: [(&str, fn(&Path), &str); 8] = [
+        ("nothing", |_| {}, "merged"),
+        ("assumed", |path| hide(path, "--assume-unchanged"), "dirty"),
+        ("skipped", |path| hide(path, "--skip-worktree"), "dirty"),
+        (
+            "untracked, hidden by config",
+            |path| {
+                git(path, &["config", "status.showUntrackedFiles", "no"]);
+                std::fs::write(path.join("draft.txt"), "draft").unwrap();
+            },
+            "dirty",
+        ),
+        (
+            "submodule-file",
+            |path| std::fs::write(path.join("vendor/lib/draft.txt"), "draft").unwrap(),
+            "dirty",
+        ),
+        (
+            "submodule-repository",
+            |path| repository_at(&path.join("vendor/lib/deeper")),
+            "failed",
+        ),
+        (
+            "tracked-repository",
+            |path| repository_at(&path.join("folder")),
+            "failed",
+        ),
+        (
+            "bisect",
+            |path| {
+                git(path, &["bisect", "start"]);
+            },
+            "failed",
+        ),
+    ];
+    let mut found = Vec::new();
+    let mut wanted = Vec::new();
+    for (case, hide, expected) in cases {
+        let home = TempDir::new().unwrap();
+        let (repository, sessions) = repository_and_sessions(&home);
+        commit_files_and_submodule(&repository);
+        let owned = session_worktree(&sessions, &repository, 1).await;
+        let unowned = unowned_worktree(&sessions, &repository, "unowned");
+        for path in [&owned, &unowned] {
+            hide(path);
+            assert_eq!(git(path, &["status", "--porcelain"]), "", "{case}");
+        }
+        let before = [&owned, &unowned].map(|path| files(path));
+        // Rho removes none of those on Windows, whatever they hold.
+        let expected_unowned = match cfg!(windows) {
+            true => "failed",
+            false => expected,
+        };
+
+        for prune in [Prune::DryRun, Prune::Daily] {
+            let pass = Pass {
+                prune,
+                measure: false,
+            };
+            let reports = sessions.prune_worktrees(pass).await;
+            let after = [&owned, &unowned].map(|path| match path.exists() {
+                true if files(path) == before[usize::from(path == &unowned)] => "whole",
+                true => "changed",
+                false => "gone",
+            });
+            found.push((case, prune, kinds(&reports), after));
+            let expected = [expected, expected_unowned];
+            let after = expected.map(|kind| match (kind, prune) {
+                ("merged", Prune::Daily) => "gone",
+                _ => "whole",
+            });
+            wanted.push((case, prune, expected.map(str::to_owned).to_vec(), after));
+        }
+    }
+    assert_eq!(found, wanted);
+}
+
+// Covers: what changes once a prune checked a worktree keeps it as it then
+// is, whether before or after it is set aside: an edit git hides, a file, and
+// another branch at the same commit, which the prune would have recorded as
+// the branch it had before. Its session's job says it is there.
+// Owner: daemon worktree cleanup (the check right before a removal).
+#[tokio::test]
+async fn work_done_once_a_prune_checked_a_worktree_keeps_it() {
+    type Edit = fn(&Path);
+    let hide: Edit = |at| {
+        // Set aside, git finds it only by being told where its files are.
+        let pointer = std::fs::read_to_string(at.join(".git")).unwrap();
+        let admin = pointer.trim_end().strip_prefix("gitdir: ").unwrap();
+        let at_str = at.to_str().unwrap();
+        let mark = ["update-index", "--assume-unchanged", "tracked.txt"];
+        let there = ["--git-dir", admin, "--work-tree", at_str];
+        git(at, &[&there[..], &mark[..]].concat());
+        std::fs::write(at.join("tracked.txt"), "an edit").unwrap();
+    };
+    let write: Edit = |at| std::fs::write(at.join("notes.txt"), "work").unwrap();
+    let switch: Edit = |at| {
+        git(at, &["checkout", "--quiet", "-b", "switched"]);
+    };
+    let mut found = Vec::new();
+    let mut wanted = Vec::new();
+    for (case, changes_at, edit, kind) in [
+        ("hidden", Step::Checked, hide, "dirty"),
+        ("hidden", Step::SetAside, hide, "dirty"),
+        ("untracked", Step::Checked, write, "dirty"),
+        ("untracked", Step::SetAside, write, "dirty"),
+        ("switched", Step::Checked, switch, "failed"),
+    ] {
+        let home = TempDir::new().unwrap();
+        let (repository, sessions) = repository_and_sessions(&home);
+        commit_files_and_submodule(&repository);
+        let path = session_worktree(&sessions, &repository, 1).await;
+        let aside = Aside::checking(
+            path.parent().unwrap(),
+            path.file_name().unwrap().to_str().unwrap(),
+        );
+        let edited = Arc::new(Mutex::new(None));
+        let (now, at) = (Arc::clone(&edited), path.clone());
+        *sessions.worktrees.at_delete_step.lock().unwrap() = Some(Box::new(move |step| {
+            if step == changes_at {
+                let at = match step == Step::SetAside {
+                    true => &aside,
+                    false => &at,
+                };
+                edit(at);
+                *now.lock().unwrap() = Some(files(at));
+            }
+        }));
+
+        let pass = Pass {
+            prune: Prune::Now,
+            measure: false,
+        };
+        let reports = sessions.prune_worktrees(pass).await;
+
+        let edited = edited.lock().unwrap().take();
+        found.push((
+            case,
+            changes_at,
+            kinds(&reports),
+            path.exists() && Some(files(&path)) == edited,
+            sessions.jobs.list()[0].removed_worktree(),
+        ));
+        wanted.push((case, changes_at, vec![kind.to_owned()], true, None));
+    }
+    assert_eq!(found, wanted);
 }
