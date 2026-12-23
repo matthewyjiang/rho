@@ -66,6 +66,8 @@ fn wait_for_approval_notification(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn deny_and_wait_for_finished_notification(harness: &mut PtyHarness) -> Result<()> {
+    // The key hints show once the prompt takes keys.
+    harness.wait_for_text("Enter confirm", STREAM)?;
     // Deny is the default choice; Enter resolves it and the turn continues.
     harness.inject_key(&crate::keys::Key::Enter)?;
     harness.wait_for_raw_sequence_occurrences(FINISHED, 1, STREAM)?;

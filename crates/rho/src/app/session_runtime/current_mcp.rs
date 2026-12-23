@@ -28,12 +28,17 @@ impl CurrentMcp {
             },
             // Names the command rather than list every problem of the file,
             // most of which do not concern `[mcp]`.
-            Err(_) => {
+            Err(error) => {
                 let path = crate::paths::without_verbatim_prefix(config_path.to_path_buf());
                 let path = path.display();
-                let notice = format!(
-                    "could not start the config's MCP servers: {path} does not load; run `rho --config \"{path}\" mcp list` to see why"
-                );
+                let why = if crate::settled_file::is_still_saving(&error) {
+                    format!("{path} is still being saved")
+                } else {
+                    format!(
+                        "{path} does not load; run `rho --config \"{path}\" mcp list` to see why"
+                    )
+                };
+                let notice = format!("could not start the config's MCP servers: {why}");
                 tracing::warn!("{notice}");
                 Self {
                     servers: McpConfig::default(),

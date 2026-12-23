@@ -123,7 +123,14 @@ impl Client {
         if self.seen == Some(stat) {
             return self.state.borrow().revision.clone();
         }
-        self.publish(stat, file::read(path), path)
+        let read = file::read(path);
+        let saving = matches!(read, Err(file::ReadError::Saving));
+        let revision = self.publish(stat, read, path);
+        if saving {
+            // Read again at the next touch, whatever its `stat` says.
+            self.seen = None;
+        }
+        revision
     }
 
     /// Publishes the values of `read`, the file at `path` as of `stat`, or

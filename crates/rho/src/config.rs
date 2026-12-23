@@ -49,6 +49,10 @@ pub(crate) use document::ConfigDocument;
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
 
+#[path = "config_file_mode.rs"]
+mod file_mode;
+pub(crate) use file_mode::{permission_mode_in, FileMode};
+
 #[path = "config_forges.rs"]
 mod forges;
 pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
@@ -646,6 +650,8 @@ impl Config {
     /// another writer holds it. Nothing is written when the file does not
     /// load before the edit, or would not load after it.
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
+        // Waits out a save under way before the lock, which refuses others.
+        ConfigDocument::read(path)?;
         let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;

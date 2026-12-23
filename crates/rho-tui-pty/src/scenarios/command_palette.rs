@@ -190,11 +190,13 @@ const PROMPT_TEMPLATE_HOT_RELOAD_STEPS: &[Step] = &[
     Step::Phase("refuse_missing_template"),
     Step::SubmitText("/prompt:review alpha"),
     Step::WaitText {
-        text: "/prompt:review is not available",
+        text: "unknown command '/prompt:review'",
         timeout: SETTLE,
     },
     Step::Phase("write_template_after_startup"),
     Step::Custom(write_review_template),
+    // The refused message stays in the composer, so clear it.
+    Step::Key(Key::Ctrl('c')),
     Step::SubmitText("/prompt:review alpha \"beta gamma\""),
     Step::WaitText {
         text: "fixture response: Review beta gamma then alpha.",

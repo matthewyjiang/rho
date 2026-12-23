@@ -148,6 +148,8 @@ Suggestions reflect the current model's capabilities. `/fast` and its argument s
 
 A single `/` as the first character opens the command palette. Any later `/` characters are treated as normal message text and do not reopen the palette.
 
+A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. A command that cannot run during a turn stays there too.
+
 | Command | Action |
 | --- | --- |
 | `/add-dir [path]` | Add a directory to this session's workspace scope. See [additional workspace directories](/tools-workspace#additional-workspace-directories). Without a path, lists the added directories. Unavailable during a running turn. |
@@ -255,6 +257,12 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 
 Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want in your prompt. [Upgrading to Rho 3](/upgrading-to-3#removed) lists everything else that changed.
 
+## Requests while you write
+
+A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
+
+With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
+
 ## Questionnaires
 
 A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc cancels the form. The footer under the choices lists the keys that apply.
@@ -274,7 +282,7 @@ default). A form it truly needs you for has no fallback and waits until you
 submit or cancel it. A preselected default is never a fallback.
 
 Any keyboard, paste, or mouse interaction pauses the countdown permanently for
-that form. Nothing automatically submits while you edit. Mouse movement counts
+that form. Typing a message under the form does not; going to it with `Tab` does. Nothing automatically submits while you edit. Mouse movement counts
 as interaction, even without a click. Explicit submit still returns your answers
 with `source: "user"`. Expiry returns the fallback with
 `source: "timeout_fallback"` and a note telling the model you did not answer,

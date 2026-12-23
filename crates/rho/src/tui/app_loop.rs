@@ -174,6 +174,7 @@ impl App {
                 || self.history.images().has_pending()
                 || self.loading_active()
                 || self.side_chat_busy()
+                || self.input_ui.request_awaits_keys()
             {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
@@ -283,7 +284,9 @@ impl App {
                     self.agent_rail.clear_pointer_state();
                     self.process_panel.clear_pointer_state();
                     self.workflow_panel.clear_pointer_state();
-                    self.handle_key(key, terminal).await?;
+                    if !self.settle_request_key(key, Instant::now()) {
+                        self.handle_key(key, terminal).await?;
+                    }
                 }
                 Event::Paste(text) => {
                     self.input_ui.cancel_pointer_click_sequence();
@@ -357,6 +360,7 @@ impl App {
 
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
+            || self.input_ui.request_awaits_keys()
             || self.transcript_search_indexing()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
@@ -530,7 +534,7 @@ impl App {
     }
 
     fn resting_wait(&self) -> Option<UserBlock<'_>> {
-        let prompt = match self.input_ui.composer() {
+        let prompt = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => Some(UserWait::Approval),
             ComposerMode::Questionnaire(questionnaire) => match questionnaire.attention() {
                 Attention::User => Some(UserWait::Questionnaire),
@@ -571,14 +575,14 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.composer() {
+        let phase = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 ActivityPhase::WaitingForInput
             }
             _ => self.turn.activity_phase(),
         };
-        let retry = match self.input_ui.composer() {
+        let retry = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::SecretAsk(_) => None,

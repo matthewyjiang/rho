@@ -13,10 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::ConfigDocument,
-    config_writer::{
-        edit_lock::{acquire_edit_lock, EditFileLock},
-        write_bytes_atomically,
-    },
+    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
     daemon::FileIdentity,
     toml_text::TomlProblem,
 };
@@ -45,6 +42,8 @@ impl Stat {
 /// Why a settings file could not be read as a document.
 #[derive(Debug)]
 pub(super) enum ReadError {
+    /// Someone else is still saving it, so what it holds is not settings.
+    Saving,
     Io(io::Error),
     /// Not valid TOML, so no change can be merged into it.
     Parse(TomlProblem),
@@ -53,25 +52,44 @@ pub(super) enum ReadError {
 impl ReadError {
     pub(super) fn message(&self, path: &Path) -> String {
         match self {
+            Self::Saving => still_saving(&path.display().to_string()),
             Self::Io(error) => format!("could not read {}: {error}", path.display()),
             Self::Parse(error) => format!("{} is not valid TOML: {error}", path.display()),
         }
     }
 }
 
-/// The document at `path`; a missing file is an empty one.
+/// The document at `path`, once no save of it is under way
+/// ([`crate::settled_file`]); a missing file is an empty one.
 pub(super) fn read(path: &Path) -> Result<ConfigDocument, ReadError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => ConfigDocument::parse(&text).map_err(ReadError::Parse),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ConfigDocument::default()),
+    parsed(crate::settled_file::read(path))
+}
+
+/// [`read`], waiting out a save without blocking the thread.
+pub(super) async fn read_async(path: &Path) -> Result<ConfigDocument, ReadError> {
+    parsed(crate::settled_file::read_async(path).await)
+}
+
+fn parsed(text: io::Result<Option<String>>) -> Result<ConfigDocument, ReadError> {
+    match text {
+        Ok(Some(text)) => ConfigDocument::parse(&text).map_err(ReadError::Parse),
+        Ok(None) => Ok(ConfigDocument::default()),
+        Err(error) if error.kind() == io::ErrorKind::ResourceBusy => Err(ReadError::Saving),
         Err(error) => Err(ReadError::Io(error)),
     }
 }
 
+/// Why nothing can start on the settings file shown as `path`, for a person.
+pub(super) fn still_saving(path: &str) -> String {
+    format!("{path} is still being saved; try again")
+}
+
 /// The document at `path`, as a request reads it: a file that is not valid
-/// TOML is `ConfigInvalid`.
+/// TOML is `ConfigInvalid`, and one still being saved is a conflict the
+/// client can retry.
 pub(super) fn read_document(path: &Path) -> Result<ConfigDocument, RpcError> {
     read(path).map_err(|error| match error {
+        ReadError::Saving => RpcError::new(ErrorCode::ConfigConflict, error.message(path)),
         ReadError::Parse(_) => RpcError::new(ErrorCode::ConfigInvalid, error.message(path)),
         ReadError::Io(_) => RpcError::new(ErrorCode::InternalError, error.message(path)),
     })
@@ -93,7 +111,12 @@ impl Edit {
     /// Locks `path`, creating its directory, and reads it. A lock another
     /// writer holds is a conflict the client can retry after reading the
     /// settings again; any other failure is not.
+    ///
+    /// Waits out a save under way before it locks, so that no other writer
+    /// is refused meanwhile; the read under the lock then finds the same
+    /// text, which costs no wait.
     pub(super) fn open(path: &Path) -> Result<Self, RpcError> {
+        read_document(path)?;
         let lock = acquire_edit_lock(path).map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
                 RpcError::new(
@@ -132,7 +155,7 @@ impl Edit {
     /// Writes back the text the file held when it was opened, after
     /// [`Self::write`] changed it.
     pub(super) fn write_original(&self) -> Result<(), RpcError> {
-        write_bytes_atomically(&self.path, self.original.as_bytes())
+        crate::settled_file::write(&self.path, &self.original)
             .map_err(|error| write_error(error.into()))
     }
 }
