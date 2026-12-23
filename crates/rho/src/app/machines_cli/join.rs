@@ -368,14 +368,17 @@ pub(super) async fn link_all(
                 // during the wait, so check this end now, once.
                 let local = match &current {
                     Some(local) => local,
-                    None => current.insert(machines(client, "check existing links").await?),
+                    None => current.insert(machines(client, "check existing links").await),
                 };
-                if let Some(local) = by_id(&local.machines, &machine.id) {
-                    println!("{this} and {} were linked already", local.name);
-                } else {
-                    eprintln!("could not link {}: it already lists {this}; check `rho machines` on both machines", machine.name);
-                    not_linked.push(machine.name);
+                match local.as_ref().map(|list| by_id(&list.machines, &machine.id)) {
+                    Ok(Some(link)) => {
+                        println!("{this} and {} were linked already", link.name);
+                        continue;
+                    }
+                    Ok(None) => eprintln!("could not link {}: it already lists {this}; check `rho machines` on both machines", machine.name),
+                    Err(error) => eprintln!("could not verify the link with {}: {error}", machine.name),
                 }
+                not_linked.push(machine.name);
             }
             // Each message names the machine, why, and what to do.
             JoinOutcome::Refused { message, .. } | JoinOutcome::Failed { message } => {
@@ -401,7 +404,7 @@ pub(super) async fn link_all(
         return Ok(());
     }
     anyhow::bail!(
-        "could not link {}: see the reasons above",
+        "could not confirm links with {}: see the reasons above",
         text::and_list(not_linked.into_iter())
     )
 }

@@ -142,10 +142,11 @@ async fn mint_over_ssh(host: &str, rho: Option<&str>) -> Result<MeshLinkCodeResp
             .kill_on_drop(true)
             .output()
     };
+    let command = remote_command(rho.unwrap_or("rho"));
     let started = Instant::now();
     let output = tokio::time::timeout(SSH_TIMEOUT, async {
         // A native Windows ssh host may have rho but no POSIX shell.
-        let output = ssh(&remote_command(rho.unwrap_or("rho"))).await?;
+        let output = ssh(&command).await?;
         if rho.is_none() && output.status.code() == Some(127) && output.stdout.is_empty() {
             ssh(FIND_RHO).await
         } else {
@@ -155,7 +156,7 @@ async fn mint_over_ssh(host: &str, rho: Option<&str>) -> Result<MeshLinkCodeResp
         .await
         .map_err(|_| {
             tracing::warn!(%host, limit = ?SSH_TIMEOUT, waited = ?started.elapsed(), "timed out linking over ssh");
-            format!("ssh to {host} didn't finish; check that you can log in and run `rho machines link --json` there")
+            format!("ssh to {host} didn't finish; check that you can log in and run `{command}` there")
         })?
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => "no `ssh` on this machine's PATH".to_owned(),
@@ -173,7 +174,7 @@ async fn mint_over_ssh(host: &str, rho: Option<&str>) -> Result<MeshLinkCodeResp
     }
     serde_json::from_slice(&output.stdout).map_err(|error| {
         tracing::warn!(%host, %error, "could not read the link string from ssh");
-        format!("could not read the link code from {host}; check that `rho machines link --json` prints only the code and its expiry")
+        format!("could not read the link code from {host}; check that `{command}` prints only the code and its expiry")
     })
 }
 
