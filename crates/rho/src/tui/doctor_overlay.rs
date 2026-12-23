@@ -6,7 +6,7 @@
 //! spawned, never awaited inline, so the event loop and stream draining stay
 //! responsive while a child process or endpoint is slow.
 
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use ratatui::{
     style::Style,
@@ -63,8 +63,8 @@ impl PanelBody for DoctorOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, now: Instant) -> Vec<Line<'static>> {

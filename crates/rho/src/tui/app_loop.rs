@@ -134,6 +134,7 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels()?;
+            needs_redraw |= self.read_jobs_unfollowed(terminal);
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {

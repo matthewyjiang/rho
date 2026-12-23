@@ -1659,6 +1659,22 @@ fn daemon_jobs_view_lists_a_subagent_by_its_agent_and_title() {
     assert_pass("daemon_jobs_view_child");
 }
 
+// Covers: `/jobs` says a session failed and why, keeps what was typed for a
+// start the daemon refused, and never cuts a key hint (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_shows_failures_and_keeps_a_refused_start() {
+    assert_pass("daemon_jobs_view_failures");
+}
+
+// Covers: `/jobs` says that the daemon stopped, and lists jobs again once one
+// runs (#2710).
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_jobs_view_says_when_the_daemon_stopped() {
+    assert_pass("daemon_jobs_view_stopped");
+}
+
 // Covers: a prompt sent while a restarted daemon connects the session's MCP
 // servers again is held, as at startup, and runs once they have.
 // Owner: interactive TUI as a daemon client
