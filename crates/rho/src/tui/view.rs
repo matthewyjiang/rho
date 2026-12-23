@@ -405,6 +405,7 @@ impl App {
         let DrawSurface {
             area,
             width,
+            now,
             layout,
             ..
         } = surface;
