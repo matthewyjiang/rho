@@ -106,13 +106,9 @@ fn tree_preview(item: &SessionTreeItem) -> String {
 }
 
 fn tree_label(row: &OutlineRow) -> String {
-    let indent = " ".repeat(INDENT * row.indent.min(MAX_INDENT).saturating_sub(1));
-    let connector = match (row.indent, row.starts_branch) {
-        (0, _) => "",
-        (_, true) => "└ ",
-        (_, false) => "  ",
-    };
-    format!("{indent}{connector}{}", tree_preview(&row.item))
+    let columns = INDENT * row.indent.min(MAX_INDENT);
+    let connector = if row.starts_branch { "└ " } else { "" };
+    format!("{connector:>columns$}{}", tree_preview(&row.item))
 }
 
 impl App {

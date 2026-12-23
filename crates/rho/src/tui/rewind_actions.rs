@@ -9,7 +9,10 @@ use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
 use crate::{
     commands::CommandInvocation,
-    session::workspace_checkpoint::{WorkspaceCheckpointStore, WorkspaceCheckpointSummary},
+    session::{
+        tree::NodeId,
+        workspace_checkpoint::{WorkspaceCheckpointStore, WorkspaceCheckpointSummary},
+    },
     subagent::unix_now_secs,
 };
 
@@ -163,6 +166,17 @@ impl App {
             .collect())
     }
 
+    /// The prompt of the turn `checkpoint` was taken of, from the session's
+    /// file; `None` when it has none or the file cannot be read, as a
+    /// preview stands without it.
+    fn turn_prompt(&self, checkpoint: &TreeNodeId) -> Option<String> {
+        let id = self.current_session_id()?;
+        let node = NodeId::from_string(checkpoint.as_str()).ok()?;
+        crate::session::Session::tree_by_id(&self.info.runtime.cwd, &id)
+            .ok()?
+            .turn_prompt(&node)
+    }
+
     pub(super) fn execute_rewind_command(
         &mut self,
         invocation: CommandInvocation,
@@ -285,14 +299,8 @@ impl App {
             return;
         }
         let root = self.info.runtime.cwd.clone();
-        // The preview stands without the turn's prompt and time, if its
-        // files cannot be read now.
-        let turn = self.rewind_turns().ok().and_then(|turns| {
-            turns
-                .into_iter()
-                .find(|turn| turn.checkpoint.node_id.as_str() == checkpoint.as_str())
-        });
-        let detail = rewind_preview_detail(turn.as_ref(), &preview, &root, unix_now_secs());
+        let prompt = self.turn_prompt(&checkpoint);
+        let detail = rewind_preview_detail(prompt, &preview, &root);
         let blocked = !matches!(preview.conversation, RewindConversation::Moves { .. });
         let confirmation = RewindConfirmation {
             checkpoint,
@@ -376,29 +384,24 @@ fn rewind_item(turn: RewindTurn, now: u64) -> PickerItem {
     }
 }
 
-/// The confirmation's detail: what the daemon's `preview` of rewinding
-/// `turn` would do, with paths shown relative to `workspace`.
+/// The confirmation's detail: what the daemon's `preview` of rewinding the
+/// turn that asked `prompt` would do, with paths shown relative to
+/// `workspace`.
 fn rewind_preview_detail(
-    turn: Option<&RewindTurn>,
+    prompt: Option<String>,
     preview: &SessionRewindPreviewResponse,
     workspace: &Path,
-    now: u64,
 ) -> DetailSheet {
     let mut blocks = Vec::new();
-    let mut facts = Vec::new();
-    if let Some(turn) = turn {
-        blocks.push(DetailBlock::Title {
-            text: turn.prompt.clone(),
-            tag: None,
-        });
-        facts.push(age(turn.checkpoint.finalized_at, now));
-    }
-    facts.push(format!("undoes {}", plural(preview.turns.len(), "turn")));
-    facts.push(plural(preview.files.len(), "file"));
-    blocks.push(DetailBlock::Muted(facts.join(" · ")));
+    blocks.extend(prompt.map(|text| DetailBlock::Title { text, tag: None }));
+    blocks.push(DetailBlock::Muted(format!(
+        "undoes {} · {}",
+        plural(preview.turns.len(), "turn"),
+        plural(preview.files.len(), "file")
+    )));
     blocks.push(DetailBlock::Paragraph(
         match preview.conversation {
-            RewindConversation::Moves { .. } => "Conversation returns to before this prompt",
+            RewindConversation::Moves { .. } => "Conversation returns to before this turn",
             RewindConversation::Stays => "Conversation stays where it is",
             _ => "Unknown where the conversation goes",
         }
@@ -432,12 +435,14 @@ fn rewind_preview_detail(
 /// What a rewind would do to `file`.
 fn file_field(file: &RewindFile, workspace: &Path) -> DetailField {
     let path = rho_tools::compact_display_path(workspace, &file.path.to_string_lossy());
-    let field = |action, tone| DetailField::new(action, path, tone).keep_end();
+    let field = |action, tone| DetailField::new(action, path, tone);
     match file.action {
         RewindAction::Restore => field("restore", DetailTone::Normal),
         RewindAction::Recreate => field("recreate", DetailTone::Normal),
         RewindAction::Delete => field("delete", DetailTone::Normal),
-        RewindAction::Conflict => field("keep", DetailTone::Warning).with_note("changed since"),
+        RewindAction::Conflict => {
+            field("keep", DetailTone::Warning).with_note("changed outside these turns")
+        }
         RewindAction::Unsupported => {
             field("keep", DetailTone::Warning).with_note(match file.over_budget {
                 Some(budget) => format!(
@@ -447,7 +452,7 @@ fn file_field(file: &RewindFile, workspace: &Path) -> DetailField {
                 None => "can't be restored".into(),
             })
         }
-        RewindAction::Unchanged => field("keep", DetailTone::Muted).with_note("already restored"),
+        RewindAction::Unchanged => field("skip", DetailTone::Muted).with_note("nothing to undo"),
         _ => field("unknown", DetailTone::Warning),
     }
 }
