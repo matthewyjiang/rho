@@ -50,6 +50,7 @@ pub(crate) enum Verb {
     Summary,
     Detail,
     Status,
+    Resolve,
     Act,
 }
 
@@ -61,6 +62,7 @@ impl Verb {
             Self::Summary => "summary",
             Self::Detail => "detail",
             Self::Status => "status",
+            Self::Resolve => "resolve",
             Self::Act => "act",
         }
     }

@@ -4,8 +4,8 @@ use super::{evaluate, failed_read, refused_read, Report, COMMENT_WAKE_LIMIT, REA
 use crate::app::pull_requests::{
     gh::ReadError,
     model::{
-        ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
-        PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+        ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post, PrDetail,
+        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
     },
     state::{Baseline, Change, CheckRef, End, Failure, Gate, Owed, Remark, Reviewed, WatchState},
 };
@@ -62,6 +62,7 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
+        custom: CustomOffers::default(),
     }
 }
 

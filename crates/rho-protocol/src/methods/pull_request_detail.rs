@@ -6,7 +6,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::PullRequestSummary;
+use super::{
+    PullRequestCustomAction, PullRequestCustomGroup, PullRequestScheduled, PullRequestSummary,
+};
 
 /// One pull request as the daemon last read it whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -67,6 +69,19 @@ pub struct PullRequestDetail {
     /// from a daemon that does not name [`super::DaemonFeature::Forges`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PullRequestActionKind>,
+    /// What the forge offers beyond `actions`, as its adapter named it, in
+    /// the order a client shows it. `actions` then holds `custom`. Empty
+    /// for a forge with none, such as `gh`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_actions: Vec<PullRequestCustomAction>,
+    /// The menus `custom_actions` name as their `group`, each with at least
+    /// one, lowest `order` first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_groups: Vec<PullRequestCustomGroup>,
+    /// What the forge will do to it on its own, such as a merge once its
+    /// pipeline passes. Empty when nothing is set or the forge doesn't say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scheduled: Vec<PullRequestScheduled>,
 }
 
 impl PullRequestDetail {
@@ -97,6 +112,9 @@ impl PullRequestDetail {
             merged_by: None,
             merge_commit: None,
             actions: Vec::new(),
+            custom_actions: Vec::new(),
+            custom_groups: Vec::new(),
+            scheduled: Vec::new(),
         }
     }
 }
@@ -111,6 +129,8 @@ pub enum PullRequestActionKind {
     Ready,
     Draft,
     Merge,
+    /// Any of [`PullRequestDetail::custom_actions`].
+    Custom,
     /// A value a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

@@ -654,7 +654,9 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (RUNTIME_SIGN_IN_STATUS, None, CAPABILITY_REQUIRED),
                 (FORGE_STATUS, None, CAPABILITY_REQUIRED),
                 (FORGE_LIST, None, CAPABILITY_REQUIRED),
-                (FORGE_ACT, None, CAPABILITY_REQUIRED),
+                // Above all a forge's own actions, which forge text an agent
+                // reads could otherwise talk it into.
+                (FORGE_ACT, Some(custom_act_params()), CAPABILITY_REQUIRED),
                 (HOST_SHELL_OPEN, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_INPUT, None, CAPABILITY_REQUIRED),
                 (HOST_SHELL_RESIZE, None, CAPABILITY_REQUIRED),
@@ -2962,6 +2964,13 @@ fn frame(seq: u64) -> BrowserFrameParams {
         400,
         1_792_133_984_000 + seq,
     )
+}
+
+fn custom_act_params() -> serde_json::Value {
+    serde_json::json!({
+        "pull_request": {"host": "git.example.com", "owner": "team", "name": "app", "number": 12},
+        "action": {"kind": "custom", "id": "merge_without_approvals"},
+    })
 }
 
 fn watch_params() -> serde_json::Value {

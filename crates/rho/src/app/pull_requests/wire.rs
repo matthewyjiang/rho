@@ -239,6 +239,7 @@ impl From<&Detailed> for wire::PullRequestDetail {
             merged_by,
             merge_commit,
             actions,
+            custom,
         } = detail;
         let mut sent = Self::new(summary.into(), at / 1000);
         sent.author.clone_from(author);
@@ -263,6 +264,9 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
         sent.actions.clone_from(actions);
+        sent.custom_actions.clone_from(&custom.actions);
+        sent.custom_groups.clone_from(&custom.groups);
+        sent.scheduled.clone_from(&custom.scheduled);
         sent
     }
 }

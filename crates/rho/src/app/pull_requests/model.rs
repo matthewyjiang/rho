@@ -3,7 +3,9 @@
 //! asks and answers. Plain data, read by [`super::gh_query`] and consumed by
 //! the PR service.
 
-use rho_protocol::methods::PullRequestActionKind;
+use rho_protocol::methods::{
+    PullRequestActionKind, PullRequestCustomAction, PullRequestCustomGroup, PullRequestScheduled,
+};
 use serde::{Deserialize, Serialize};
 
 use super::gh::ReadError;
@@ -287,6 +289,19 @@ pub(crate) struct PrDetail {
     pub(crate) merge_commit: Option<String>,
     /// What the forge that read it can do to it.
     pub(crate) actions: Vec<PullRequestActionKind>,
+    /// What its adapter offers beyond `actions`.
+    pub(crate) custom: CustomOffers,
+}
+
+/// What a forge's adapter offers a PR beyond the actions rho knows, and
+/// what the forge will do to it on its own, as clients get them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CustomOffers {
+    /// In the order a client shows them.
+    pub(crate) actions: Vec<PullRequestCustomAction>,
+    /// The groups of `actions`, each with at least one.
+    pub(crate) groups: Vec<PullRequestCustomGroup>,
+    pub(crate) scheduled: Vec<PullRequestScheduled>,
 }
 
 impl PrDetail {
