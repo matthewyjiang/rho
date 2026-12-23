@@ -19,7 +19,8 @@ mod external;
 mod links;
 pub(crate) mod run;
 
-pub(crate) use external::{ExternalForge, Look};
+pub(crate) use external::{Claim, ExternalForge, Look};
+pub(crate) use links::{too_long, web_host, Links};
 
 #[cfg(all(test, unix))]
 #[path = "adapter_tests.rs"]

@@ -3,7 +3,7 @@
 //! those, and never reads them as another forge's.
 
 use regex::{Regex, RegexBuilder};
-use rho_protocol::forge_adapter::{LinkHost, PATTERN_MAX_CHARS};
+use rho_protocol::forge_adapter::{LinkHost, PATTERN_MAX_CHARS, REFERENCE_MAX_CHARS};
 
 /// The most bytes a compiled `reference_pattern` takes, so that a pattern
 /// can't make every reference costly to read.
@@ -40,13 +40,17 @@ impl Links {
                 ))
             }
             Some(pattern) => {
-                let anchored = format!("^(?:{pattern})$");
-                let compiled = RegexBuilder::new(&anchored)
-                    .size_limit(PATTERN_MAX_BYTES)
-                    .dfa_size_limit(PATTERN_MAX_BYTES)
-                    .build()
-                    .map_err(|error| format!("`reference_pattern`: {error}"))?;
-                Some(Pattern(compiled))
+                let compile = |pattern: &str| {
+                    RegexBuilder::new(pattern)
+                        .size_limit(PATTERN_MAX_BYTES)
+                        .dfa_size_limit(PATTERN_MAX_BYTES)
+                        .build()
+                        .map_err(|error| format!("`reference_pattern`: {error}"))
+                };
+                // By itself first: one such as `a)|(?:b` compiles only
+                // between the anchors, and gets out of them.
+                compile(pattern)?;
+                Some(Pattern(compile(&format!("^(?:{pattern})$"))?))
             }
         };
         Ok(Self { hosts, pattern })
@@ -62,13 +66,28 @@ impl Links {
                 .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
         });
         if web {
-            let host = url::Url::parse(reference)
-                .ok()
-                .and_then(|url| url.host_str().map(str::to_ascii_lowercase));
-            return host.is_some_and(|host| self.hosts.iter().any(|link| link.matches(&host)));
+            return web_host(reference)
+                .is_some_and(|host| self.hosts.iter().any(|link| link.matches(&host)));
         }
         self.pattern
             .as_ref()
             .is_some_and(|pattern| pattern.0.is_match(reference))
     }
+}
+
+/// Why rho asks no `resolve` about `reference`, when it is too long.
+pub(crate) fn too_long(reference: &str) -> Option<String> {
+    let chars = reference.chars().count();
+    (chars > REFERENCE_MAX_CHARS).then(|| {
+        format!("That reference has {chars} characters, over the limit of {REFERENCE_MAX_CHARS} (REFERENCE_MAX_CHARS).")
+    })
+}
+
+/// The host of `reference`, in lowercase and less a port, when it is an
+/// `http` or `https` URL.
+pub(crate) fn web_host(reference: &str) -> Option<String> {
+    let url = url::Url::parse(reference.trim()).ok()?;
+    matches!(url.scheme(), "http" | "https")
+        .then(|| url.host_str().map(str::to_ascii_lowercase))
+        .flatten()
 }

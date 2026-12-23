@@ -98,7 +98,8 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollup: Option<Rollup>,
     /// The commit its head branch is at. Required while it is open or a
-    /// draft when the adapter can `merge`.
+    /// draft when the adapter can `merge`, and in each state the adapter
+    /// offers a `pinned` custom action for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_oid: Option<CommitId>,
     /// When it last changed, which a new comment does too. rho reads the

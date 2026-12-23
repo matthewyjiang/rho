@@ -4,13 +4,19 @@
 
 use std::path::Path;
 
-use rho_protocol::forge_adapter::{WebUrl, REFERENCE_MAX_CHARS};
+use futures_util::future::join_all;
+use rho_protocol::forge_adapter::WebUrl;
 
 #[cfg(doc)]
 use super::adapter::ExternalForge;
 use super::{
-    adapter::run::FailedAs, checkout::origin, inbox::PullRequestError, model::PrId, model::RepoId,
-    record::Link, registry::ForgeRegistry,
+    adapter::{run::FailedAs, too_long, web_host, Claim},
+    checkout::origin,
+    inbox::PullRequestError,
+    model::PrId,
+    model::RepoId,
+    record::Link,
+    registry::ForgeRegistry,
 };
 use crate::git::remote::without_user;
 
@@ -25,12 +31,13 @@ pub(crate) struct Named {
 }
 
 /// The PR `target` names in `workspace`, for a session linked to `links`:
-/// one of those by its URL, a URL or `owner/name#N` as it is, and `#N` in
-/// the repository of the workspace's `origin`, whatever its checkout. Only a
-/// PR on a host `forges` trusts or on the host of the workspace's `origin`
-/// is read: a read sends that host the user's sign-in for it, so neither the
-/// agent nor a client can pick the host. Git is asked for `origin` only when
-/// nothing before settles it.
+/// one of those by its URL, what an adapter claims as its `resolve` reads
+/// it, a URL or `owner/name#N` as it is, and `#N` in the repository of the
+/// workspace's `origin`, whatever its checkout. Only a PR on a host
+/// `forges` trusts or on the host of the workspace's `origin` is read: a
+/// read sends that host the user's sign-in for it, so neither the agent nor
+/// a client can pick the host. Git is asked for `origin` only when nothing
+/// before settles it.
 pub(super) async fn resolve(
     forges: &ForgeRegistry,
     target: &str,
@@ -39,16 +46,41 @@ pub(super) async fn resolve(
 ) -> Result<Named, PullRequestError> {
     let target = target.trim();
     // Clients name a linked PR by its link's URL, whose form only the
-    // forge that gave it may know.
-    if let Some(link) = links.iter().find(|link| link.url == target) {
+    // forge that gave it may know, or by the one rho made up for it before
+    // a read gave that.
+    let names = |link: &&Link| link.url == target || stand_in(&link.pr).as_deref() == Some(target);
+    if let Some(link) = links.iter().find(names) {
         return Ok(Named {
             pr: link.pr.clone(),
             url: link.url.clone(),
         });
     }
-    if let Some(named) = claimed(forges, target).await? {
-        return Ok(named);
+    match claimed(forges, target).await? {
+        Claimed::By(named) => Ok(named),
+        Claimed::ByNone => by_form(forges, target, workspace).await,
+        Claimed::Unsaid(why) => match web_host(target) {
+            // rho's own forms may read it as another repository's, which a
+            // link would then keep.
+            Some(host) if forges.adapter(&host).await.is_some() => Err(PullRequestError::Read(why)),
+            // It names its host, so they can't read it as another forge's.
+            Some(_) => {
+                let named = by_form(forges, target, workspace).await;
+                named.map_err(|error| PullRequestError::InvalidTarget(format!("{error} {why}")))
+            }
+            None => Err(PullRequestError::Read(format!(
+                "{why} Give the pull request's URL instead."
+            ))),
+        },
     }
+}
+
+/// The PR `target`, which no adapter claims, names in one of rho's own
+/// forms.
+async fn by_form(
+    forges: &ForgeRegistry,
+    target: &str,
+    workspace: &Path,
+) -> Result<Named, PullRequestError> {
     let invalid = |why: &str| PullRequestError::InvalidTarget(why.to_owned());
     if let Some((host, _)) = split_url(target) {
         if forges.adapter(&host).await.is_some() {
@@ -93,18 +125,48 @@ pub(super) async fn resolve(
     )))
 }
 
-/// The PR `target` names when an adapter claims it as one of its forge's
-/// links or ids ([`ExternalForge::claims`]): its `resolve` says which, and
-/// nothing else may. `None` when no adapter claims it.
-async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Option<Named>, PullRequestError> {
+/// What the adapters say of a text.
+enum Claimed {
+    /// One claims it, and its `resolve` says which PR it names.
+    By(Named),
+    ByNone,
+    /// None that says claims it, and one that may didn't say: which and why,
+    /// for people.
+    Unsaid(String),
+}
+
+/// Asks the adapters, all at once, whether `target` is one of their forge's
+/// links or ids ([`ExternalForge::claims`]), and the `resolve` of the one
+/// that claims it, which alone may say what it names. A URL on a trusted
+/// host is that host's own: no other adapter may claim it, so none is asked.
+async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRequestError> {
+    let adapters = match web_host(target) {
+        Some(host) if forges.trusts(&host).await => {
+            let own = forges.adapter(&host).await;
+            own.map(|adapter| (host, adapter)).into_iter().collect()
+        }
+        Some(_) | None => forges.adapters().await,
+    };
+    let asked = adapters.iter().map(|(_, adapter)| adapter.claims(target));
+    let said = join_all(asked).await;
     let mut claims = Vec::new();
-    for (host, adapter) in forges.adapters().await {
-        if adapter.claims(target).await {
-            claims.push((host, adapter));
+    let mut unsaid = None;
+    for ((host, adapter), claim) in adapters.into_iter().zip(said) {
+        match claim {
+            Claim::Yes => claims.push((host, adapter)),
+            Claim::No => {}
+            Claim::Unsaid(failed) => {
+                unsaid.get_or_insert_with(|| {
+                    format!(
+                        "The forge adapter for {host} may know it, but doesn't say what it can do: {}",
+                        failed.message
+                    )
+                });
+            }
         }
     }
     let (host, adapter) = match claims.len() {
-        0 => return Ok(None),
+        0 => return Ok(unsaid.map_or(Claimed::ByNone, Claimed::Unsaid)),
         1 => claims.remove(0),
         _ => {
             let hosts: Vec<&str> = claims.iter().map(|(host, _)| host.as_str()).collect();
@@ -114,21 +176,31 @@ async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Option<Named>, 
             )));
         }
     };
-    if target.chars().count() > REFERENCE_MAX_CHARS {
-        return Err(PullRequestError::InvalidTarget(format!(
-            "That reference is longer than {REFERENCE_MAX_CHARS} characters."
-        )));
+    if let Some(why) = too_long(target) {
+        return Err(PullRequestError::InvalidTarget(why));
     }
     match adapter.resolve(target).await {
-        Ok(Some(pr)) => Ok(Some(Named {
-            url: page(target)
-                .or_else(|| made_up(&pr.repo, pr.number))
-                .ok_or_else(|| PullRequestError::InvalidTarget(SHORT_FORMS.to_owned()))?,
-            pr,
-        })),
-        Ok(None) => Err(PullRequestError::NotFound(format!(
-            "The forge adapter for {host} says that is none of its pull requests."
-        ))),
+        Ok(Some(pr)) => {
+            // A query or fragment may be all that tells its link from
+            // another's, and `page` cuts it.
+            let whole = Some(target).filter(|target| !target.contains(['?', '#']));
+            let url = whole
+                .and_then(page)
+                .or_else(|| stand_in(&pr))
+                .ok_or_else(|| PullRequestError::InvalidTarget(SHORT_FORMS.to_owned()))?;
+            Ok(Claimed::By(Named { pr, url }))
+        }
+        // One rho made up, such as for another session's link, is no URL of
+        // the forge's.
+        Ok(None) => adapter_url(target)
+            .filter(|named| named.pr.repo.host == host)
+            .filter(|named| stand_in(&named.pr).as_deref() == Some(target))
+            .map(Claimed::By)
+            .ok_or_else(|| {
+                PullRequestError::NotFound(format!(
+                    "The forge adapter for {host} says that is none of its pull requests."
+                ))
+            }),
         Err(failed) => Err(match failed.kind {
             FailedAs::NotFound => PullRequestError::NotFound(failed.message),
             FailedAs::NoProgram
@@ -241,6 +313,21 @@ fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
 fn made_up(repo: &RepoId, number: u32) -> Option<String> {
     let RepoId { host, owner, name } = repo;
     web(format!("https://{host}/{owner}/{name}#{number}"))
+}
+
+/// The URL of `pr` until a read gives its forge's, when `resolve` named it
+/// by a text that is none. As [`made_up`], with what a URL can't hold
+/// encoded: an adapter's owner and name may be any text.
+fn stand_in(pr: &PrId) -> Option<String> {
+    let RepoId { host, owner, name } = &pr.repo;
+    let mut url = url::Url::parse(&format!("https://{host}")).ok()?;
+    url.path_segments_mut()
+        .ok()?
+        .clear()
+        .extend(owner.split('/'))
+        .push(name);
+    url.set_fragment(Some(&pr.number.to_string()));
+    web(url.into())
 }
 
 fn number_of(text: &str) -> Option<u32> {

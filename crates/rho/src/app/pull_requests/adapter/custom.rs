@@ -2,6 +2,8 @@
 //! the ones its state allows, whether each is available, in which group and
 //! order, and what the forge has scheduled.
 
+use std::collections::HashSet;
+
 use rho_protocol::{
     forge_adapter::{self as format, PullRequestState, MERGE_GROUP},
     methods::{PullRequestCustomAction, PullRequestCustomGroup, PullRequestScheduled},
@@ -14,8 +16,10 @@ use crate::app::pull_requests::model::{CustomOffers, PrState};
 /// actions' availability (`said`) and of what is `scheduled`.
 ///
 /// An action naming a group `describe` doesn't list is on its own, and a
-/// group with no available action is left out with its actions. Actions
-/// and groups go lowest `order` first, then as `describe` gave them.
+/// group with no available action is left out with its actions. The merge
+/// control of a pull request the adapter can merge isn't: rho's own
+/// methods show it anyway, and its actions say why they can't be done. Actions and groups
+/// go lowest `order` first, then as `describe` gave them.
 pub(crate) fn offered(
     offers: &Offers,
     state: PrState,
@@ -50,30 +54,31 @@ pub(crate) fn offered(
             sent
         })
         .collect();
-    let shown = |group: &str| {
-        actions
-            .iter()
-            .any(|action| action.available && action.group.as_deref() == Some(group))
-    };
-    let mut groups: Vec<PullRequestCustomGroup> = offers
-        .groups
+    let mut shown: HashSet<String> = actions
         .iter()
-        .filter(|group| shown(group.id.as_str()))
-        .map(|group| {
-            PullRequestCustomGroup::new(group.id.as_str(), group.label.as_str(), group.order)
-        })
-        .collect();
-    let hidden: Vec<String> = actions
-        .iter()
+        .filter(|action| action.available)
         .filter_map(|action| action.group.clone())
-        .filter(|group| !shown(group.as_str()))
         .collect();
+    if offers.merges_in(state) {
+        shown.insert(MERGE_GROUP.to_owned());
+    }
     actions.retain(|action| {
         action
             .group
             .as_ref()
-            .is_none_or(|group| !hidden.contains(group))
+            .is_none_or(|group| shown.contains(group))
     });
+    let mut groups: Vec<PullRequestCustomGroup> = offers
+        .groups
+        .iter()
+        .filter(|group| {
+            let id = Some(group.id.as_str());
+            actions.iter().any(|action| action.group.as_deref() == id)
+        })
+        .map(|group| {
+            PullRequestCustomGroup::new(group.id.as_str(), group.label.as_str(), group.order)
+        })
+        .collect();
     actions.sort_by_key(|action| action.order);
     groups.sort_by_key(|group| group.order);
     let scheduled = scheduled

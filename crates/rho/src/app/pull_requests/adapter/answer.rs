@@ -37,9 +37,7 @@ pub(crate) struct Offers {
     pub(crate) custom: Vec<format::CustomAction>,
     /// The groups of `custom`, each id once.
     pub(crate) groups: Vec<format::CustomGroup>,
-    /// Whether it answers `resolve`.
-    pub(crate) resolve: bool,
-    /// The references `resolve` is asked about: none without it.
+    /// The references `resolve` is asked about: none without that verb.
     pub(crate) links: Links,
 }
 
@@ -71,7 +69,6 @@ impl TryFrom<Description> for Offers {
         let mut groups = description.groups;
         let mut seen = HashSet::new();
         groups.retain(|group| seen.insert(group.id.clone()));
-        let resolve = has(OptionalVerb::Resolve);
         let links = Links::read(
             description.link_hosts,
             description.reference_pattern.as_deref(),
@@ -82,8 +79,11 @@ impl TryFrom<Description> for Offers {
             actions,
             custom,
             groups,
-            resolve,
-            links: if resolve { links } else { Links::default() },
+            links: if has(OptionalVerb::Resolve) {
+                links
+            } else {
+                Links::default()
+            },
             name: description.name,
         })
     }
@@ -94,10 +94,16 @@ impl Offers {
         self.actions.contains(&PullRequestActionKind::Merge)
     }
 
-    /// Whether an open pull request's head must be known: to merge, or to
-    /// do a pinned custom action.
-    pub(crate) fn pins(&self) -> bool {
-        self.merges() || self.custom.iter().any(|action| action.pinned)
+    /// Whether it can merge a pull request in `state`.
+    pub(crate) fn merges_in(&self, state: PrState) -> bool {
+        self.merges() && matches!(state, PrState::Open | PrState::Draft)
+    }
+
+    /// Whether the head of a pull request in `state` must be known: to
+    /// merge it, or to do a pinned custom action offered for it.
+    fn pins(&self, state: PrState) -> bool {
+        let mut pinned = self.custom.iter().filter(|action| action.pinned);
+        self.merges_in(state) || pinned.any(|action| custom::allows(action, state))
     }
 
     /// The custom action `id`, if it offers one.
@@ -144,12 +150,11 @@ pub(crate) fn summary(
         format::PullRequestState::Closed => PrState::Closed,
         _ => return Err("`state`: rho doesn't know that state".to_owned()),
     };
-    let open = matches!(state, PrState::Open | PrState::Draft);
-    if open && offers.pins() && answer.head_oid.is_none() {
-        return Err(
-            "`head_oid`: missing, and an adapter that can merge, or offers a pinned action, gives it for every open pull request"
-                .to_owned(),
-        );
+    if offers.pins(state) && answer.head_oid.is_none() {
+        return Err(format!(
+            "`head_oid`: missing, and the adapter can merge a pull request that is {}, or offers a pinned action for it",
+            state.word()
+        ));
     }
     Ok(PrSummary {
         id,
@@ -163,6 +168,22 @@ pub(crate) fn summary(
         },
         opened_at: answer.opened_at.map(|at| at.unix_seconds()),
         merged_at: answer.merged_at.map(|at| at.unix_seconds()),
+    })
+}
+
+/// The pull request on `host` that `resolve` named.
+pub(crate) fn resolved(host: &str, answer: format::Resolved) -> Result<PrId, String> {
+    let format::Resolved { repo, number, .. } = answer;
+    if repo.owner.is_empty() || repo.name.is_empty() || number == 0 {
+        return Err("it names no repository and number of a pull request".to_owned());
+    }
+    Ok(PrId {
+        repo: RepoId {
+            host: host.to_owned(),
+            owner: repo.owner,
+            name: repo.name,
+        },
+        number,
     })
 }
 

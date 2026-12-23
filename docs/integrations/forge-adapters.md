@@ -240,7 +240,7 @@ Print `{}` once the forge has taken the action. That includes a merge the forge 
 
 rho merges only the commit the person saw:
 
-1. An adapter that lists `merge`, or a `pinned` custom action, gives `head_oid` for every pull request that is `open` or `draft`. rho reports an error when it is missing. It also answers `detail`, whose `merge_methods` are the methods rho offers.
+1. An adapter that lists `merge` gives `head_oid` for every pull request that is `open` or `draft`, and one with a `pinned` custom action for every one in a state it offers that action for. rho reports an error when it is missing. An adapter that lists `merge` also answers `detail`, whose `merge_methods` are the methods rho offers.
 2. Just before a merge, rho reads the summary again and refuses if `head_oid` has changed.
 3. rho runs `act`:
 
@@ -273,8 +273,8 @@ rho reads a pull request's URL in its own forms on the forge's host ([below](#wh
 }
 ```
 
-- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself.
-- `reference_pattern` is a regular expression, of up to 512 characters, in the syntax of Rust's `regex` crate. rho matches it against the whole reference, trimmed, as if it began with `^` and ended with `$`, and refuses a `describe` whose pattern doesn't compile or is too large.
+- `link_hosts` are the hosts of its links, in lowercase, with no scheme, port or path. `*.review.example.com` is each subdomain of `review.example.com`, not that host itself. A link on github.com, or on a host with an entry of its own in `[forges]`, is that forge's alone: rho never asks another adapter about it.
+- `reference_pattern` is a regular expression, of up to 512 characters, in the syntax of Rust's `regex` crate. rho matches it against the whole reference, trimmed, as if it began with `^` and ended with `$`, and refuses a `describe` whose pattern doesn't compile by itself or is too large.
 
 rho asks `resolve` about each link on one of `link_hosts`, and each text the pattern matches, wherever a pull request is named: by a person, a client, or a session's agent. It reads:
 
@@ -288,7 +288,7 @@ rho asks `resolve` about each link on one of `link_hosts`, and each text the pat
 { "repo": { "owner": "team", "name": "app" }, "number": 123 }
 ```
 
-The pull request is then on the entry's host, and the other verbs read it by that `repo` and `number`. A reference an adapter claims is never read as GitHub's or another forge's: when `resolve` answers `null` or fails, rho says so. When two adapters claim one reference, rho refuses it and names both. Claims come only from the adapters in your own `config.toml`, never from a repository.
+The pull request is then on the entry's host, and the other verbs read it by that `repo` and `number`. A reference an adapter claims is never read as GitHub's or another forge's: when `resolve` answers `null` or fails, rho says so. While `describe` fails, what it last answered still holds. If it hasn't answered since the daemon started or its entry changed, rho can't tell what the adapter claims, so it refuses `#12`, `owner/name#12` and URLs on the entry's host. rho asks a failing adapter again after 30 seconds. When two adapters claim one reference, rho refuses it and names both. Claims come only from the adapters in your own `config.toml`, never from a repository.
 
 ## Custom actions
 
@@ -350,7 +350,7 @@ The actions come from the adapter in your own `config.toml`, never from a reposi
 
 ### Groups
 
-A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions.
+A group is a menu, such as a split button. Each in `groups` has an `id`, spelled as an action's, a `label` and an `order` among the groups and the actions on their own. An action naming a group that `groups` doesn't list shows on its own. rho leaves out a group whose actions are all unavailable, with those actions. It keeps those in `merge` when the adapter lists `merge`, with each `reason`, because the merge control shows anyway.
 
 The group `merge` is the merge control: its actions show in one menu with the methods of `merge_methods`. It needs no entry in `groups`, and an entry names its button. rho's own methods are at `order` 0, so they come first unless an action's `order` is below 0. In the example, the Merge menu holds the repository's merge methods, then "Merge when the pipeline succeeds" and "Merge without approvals".
 
@@ -503,7 +503,7 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 
 ### Addresses rho misreads
 
-rho takes everything between the host and the repository's name as the owner. That is wrong in two cases:
+Without `resolve`, rho takes everything between the host and the repository's name as the owner. That is wrong in two cases:
 
 | Address | rho reads the owner as | It should be |
 | --- | --- | --- |
@@ -512,7 +512,7 @@ rho takes everything between the host and the repository's name as the owner. Th
 
 rho then asks your adapter for a repository that normally doesn't exist. rho still links the pull request, and clients get your adapter's error for it, not its state. `watch_pull_request` refuses with that error.
 
-Name the pull request as `team/app#12` instead, in a workspace whose `origin` is on that host. This works in both cases. Unlink the misread one if it was linked: it never reads as merged, so it keeps rho from marking the session done.
+To have them read right, list the forge's own host in `link_hosts` and answer [`resolve`](#links-and-references). Otherwise, name the pull request as `team/app#12`, in a workspace whose `origin` is on that host. This works in both cases. Unlink the misread one if it was linked: it never reads as merged, so it keeps rho from marking the session done.
 
 An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/app.git` or Bitbucket's `https://git.example.com/scm/team/app.git`, is misread the same way. `#12` alone then fails too, and `branch` gets the wrong owner. An `origin` without the path, as SSH ones usually are, is read correctly. Your adapter can also drop the path from the owner `branch` gives it, and answer with the right `repo`: rho uses that one for this pull request from then on.
 
@@ -524,7 +524,7 @@ An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/ap
 rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
 ```
 
-It runs `describe`, then each verb that `describe` lists. It takes a link that only your `resolve` reads, too, when the link is on the entry's host. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
+It runs `describe`, then each verb that `describe` lists, `resolve` only when the adapter claims what you give. When the adapter claims what you give, the check reads the pull request through `resolve`, as the daemon does. For a link on another host, or an id, name the entry's host: `rho forge check --host git.example.com PR-123 -- <command>`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
 
 It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
 

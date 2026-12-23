@@ -299,7 +299,7 @@ pub(crate) struct PrDetail {
 pub(crate) struct CustomOffers {
     /// In the order a client shows them.
     pub(crate) actions: Vec<PullRequestCustomAction>,
-    /// The groups of `actions`, each with one available.
+    /// The groups of `actions`, each with at least one.
     pub(crate) groups: Vec<PullRequestCustomGroup>,
     pub(crate) scheduled: Vec<PullRequestScheduled>,
 }

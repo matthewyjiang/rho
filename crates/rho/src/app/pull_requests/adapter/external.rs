@@ -5,7 +5,7 @@ use std::{
     future::Future,
     path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -14,7 +14,7 @@ use rho_protocol::{
     forge_adapter::{
         read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
         read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
-        PullRequestRequest, Repo, ResolveRequest, Resolved, Status, REFERENCE_MAX_CHARS,
+        PullRequestRequest, Repo, ResolveRequest, Status,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -29,6 +29,7 @@ use crate::{
     app::{
         pull_requests::{
             gh::{Forge, ReadError},
+            interest::SHOWN_POLL,
             model::{
                 Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrState, PrSummary, RepoId,
             },
@@ -57,15 +58,36 @@ pub(super) const CALLS_AT_ONCE: usize = 8;
 pub(super) const SLOW_FAILURE: Duration = Duration::from_secs(5);
 
 /// How long rho believes what an adapter's `describe` said. Listing the
-/// forges asks it anew, and so does any edit of `[forges]`.
-const DESCRIBED_FOR: Duration = Duration::from_secs(10 * 60);
+/// forges asks it anew, and so does an edit of its entry.
+pub(super) const DESCRIBED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How long a failed `describe` answers for the next references. Chosen: the
+/// time between reads of a pull request on screen, so an adapter that works
+/// again claims its references about when its pull requests show again.
+const FAILED_FOR: Duration = SHOWN_POLL;
 
 /// The forge of a host whose entry has a `command`: it runs that adapter
 /// once for each branch, summary and detail a read asks.
 pub(crate) struct ExternalForge {
     adapter: Adapter,
-    /// What `describe` last answered, and when.
-    described: Mutex<Option<(Instant, Arc<Offers>)>>,
+    described: Mutex<Described>,
+}
+
+/// What `describe` last did, and when.
+#[derive(Default)]
+struct Described {
+    /// Its last answer.
+    last: Option<(Instant, Arc<Offers>)>,
+    /// Why a reference got no answer since then.
+    failed: Option<(Instant, AdapterFailed)>,
+}
+
+/// Whether an adapter claims a reference.
+pub(crate) enum Claim {
+    Yes,
+    No,
+    /// It has never said what it claims, and this is why it didn't now.
+    Unsaid(AdapterFailed),
 }
 
 /// How an adapter is, for `rho/forge/list`.
@@ -242,67 +264,59 @@ impl ExternalForge {
     }
 
     /// Whether `reference` is one of its forge's links or ids, which only
-    /// its `resolve` reads. An adapter that doesn't answer `describe`
-    /// claims none.
-    pub(crate) async fn claims(&self, reference: &str) -> bool {
-        let Ok(ready) = self.adapter.ready().await else {
-            return false;
+    /// its `resolve` reads. While it doesn't answer `describe`, what it last
+    /// said still holds.
+    pub(crate) async fn claims(&self, reference: &str) -> Claim {
+        let offers = match self.offers_or_recent_failure().await {
+            Ok(offers) => offers,
+            Err(failed) => match self.described().last.clone() {
+                Some((_, offers)) => offers,
+                None => return Claim::Unsaid(failed),
+            },
         };
-        match self.offers(&ready).await {
-            Ok(offers) => offers.links.claims(reference),
-            Err(_) => false,
+        if offers.links.claims(reference) {
+            Claim::Yes
+        } else {
+            Claim::No
         }
     }
 
-    /// The pull request `reference` names, as `resolve` reads it: `None`
-    /// when it is none of the forge's. The reference is at most
-    /// [`REFERENCE_MAX_CHARS`] characters.
+    /// [`Self::offers`], or why it failed when that is less than
+    /// [`FAILED_FOR`] ago: an adapter that hangs doesn't hold up each
+    /// reference anew.
+    async fn offers_or_recent_failure(&self) -> Result<Arc<Offers>, AdapterFailed> {
+        if let Some((at, failed)) = &self.described().failed {
+            if at.elapsed() < FAILED_FOR {
+                return Err(failed.clone());
+            }
+        }
+        let asked = async { self.offers(&self.adapter.ready().await?).await }.await;
+        if let Err(failed) = &asked {
+            self.described().failed = Some((Instant::now(), failed.clone()));
+        }
+        asked
+    }
+
+    /// The pull request `reference`, which it claims, names as `resolve`
+    /// reads it: `None` when it is none of the forge's. The reference is at
+    /// most [`rho_protocol::forge_adapter::REFERENCE_MAX_CHARS`] characters.
     pub(crate) async fn resolve(&self, reference: &str) -> Result<Option<PrId>, AdapterFailed> {
         let ready = self.adapter.ready().await?;
-        let offers = self.offers(&ready).await?;
-        if !offers.resolve {
-            return Err(AdapterFailed::new(
-                FailedAs::Failed,
-                "The adapter has no resolve.",
-            ));
-        }
-        if reference.chars().count() > REFERENCE_MAX_CHARS {
-            return Err(AdapterFailed::new(
-                FailedAs::Failed,
-                format!("The reference is longer than {REFERENCE_MAX_CHARS} characters."),
-            ));
-        }
         let host = self.adapter.host();
         let request = ResolveRequest::new(host, reference);
         let answer = ready
             .ask(Verb::Resolve, "", &request, read_resolved)
             .await?;
-        let Some(answer) = answer else {
-            return Ok(None);
-        };
-        let Resolved { repo, number, .. } = answer;
-        if repo.owner.is_empty() || repo.name.is_empty() || number == 0 {
-            let why = "it names no repository and number of a pull request";
-            return Err(AdapterFailed::bad_answer(Verb::Resolve, why.to_owned()));
-        }
-        Ok(Some(PrId {
-            repo: RepoId {
-                host: host.to_owned(),
-                owner: repo.owner,
-                name: repo.name,
-            },
-            number,
-        }))
+        answer
+            .map(|answer| answer::resolved(host, answer))
+            .transpose()
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Resolve, why))
     }
 
     /// What it said it can do, asked again once that is
     /// [`DESCRIBED_FOR`] old.
     async fn offers(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
-        let kept = self
-            .described
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let kept = self.described().last.clone();
         match kept {
             Some((at, offers)) if at.elapsed() < DESCRIBED_FOR => Ok(offers),
             Some(_) | None => self.describe(ready).await,
@@ -315,12 +329,17 @@ impl ExternalForge {
         let offers = Offers::try_from(asked.await?)
             .map_err(|why| AdapterFailed::bad_answer(Verb::Describe, why))?;
         let offers = Arc::new(offers);
-        let mut described = self
-            .described
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *described = Some((Instant::now(), Arc::clone(&offers)));
+        *self.described() = Described {
+            last: Some((Instant::now(), Arc::clone(&offers))),
+            failed: None,
+        };
         Ok(offers)
+    }
+
+    fn described(&self) -> MutexGuard<'_, Described> {
+        self.described
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn summary(

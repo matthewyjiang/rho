@@ -19,6 +19,7 @@ use tempfile::TempDir;
 use super::{
     answer::{detail, detail_of, summary, About, Offers},
     custom::offered,
+    links::Links,
     run::{AdapterFailed, FailedAs, ANSWER_MAX_BYTES, CALL_DEADLINE},
     *,
 };
@@ -28,7 +29,7 @@ use crate::{
             gh::{Forge as _, ReadError},
             inbox::PullRequestError,
             model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
-            record::LinkOrigin,
+            record::{LinkOrigin, SessionRecord},
             registry::ForgeRegistry,
             service::{Detailed, PullRequests},
             target,
@@ -136,7 +137,6 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
         actions: actions.to_vec(),
         custom: Vec::new(),
         groups: Vec::new(),
-        resolve: false,
         links: Default::default(),
     }
 }
@@ -593,6 +593,47 @@ esac"#,
     }
 }
 
+// Covers: the merge control keeps an action that can't be done, with why,
+// while the adapter can merge the pull request, as rho's own methods show it
+// anyway; without them it is a group like any other, left out with nothing to do in it.
+// Owner: forge adapters
+#[test]
+fn the_merge_control_says_why_its_actions_are_unavailable() {
+    let said = json!({ "custom_actions": [
+        { "id": "force", "available": false, "reason": "Maintainers only." },
+    ] });
+    let said = read_detail(answer(1, said).to_string().as_bytes()).unwrap();
+    for (actions, state, reasons, groups) in [
+        (
+            json!(["merge"]),
+            PrState::Open,
+            vec![Some("Maintainers only.")],
+            1,
+        ),
+        (json!(["merge"]), PrState::Merged, vec![], 0),
+        (json!([]), PrState::Open, vec![], 0),
+    ] {
+        let described = json!({
+            "protocol": 1, "name": "Fake", "verbs": ["detail"], "actions": actions,
+            "groups": [{ "id": "merge", "label": "Merge" }],
+            "custom_actions": [{ "id": "force", "label": "Force", "group": "merge", "states": ["open", "merged"] }],
+        });
+        let described = read_description(described.to_string().as_bytes()).unwrap();
+        let offers = Offers::try_from(described).unwrap();
+        let custom = offered(&offers, state, &said.custom_actions, Vec::new());
+        let shown: Vec<_> = custom
+            .actions
+            .iter()
+            .map(|action| action.reason.as_deref())
+            .collect();
+        assert_eq!(
+            (shown, custom.groups.len()),
+            (reasons, groups),
+            "{actions} {state:?}"
+        );
+    }
+}
+
 // Covers: clients get each custom action in its place: one naming a group
 // `describe` doesn't list is on its own, `merge` is the merge control's
 // group without being listed, a group whose actions are all unavailable is
@@ -680,11 +721,12 @@ fn custom_actions_take_their_groups_and_order() {
     assert!(offers.actions.contains(&PullRequestActionKind::Custom));
 }
 
-// Covers: an adapter that can merge must give an open pull request's head,
-// which one that can't, or a merged pull request, may leave out.
+// Covers: an adapter must give the head of an open pull request it can
+// merge, and of one in a state it offers a pinned action for, which can't
+// be done without it; and may leave out any other.
 // Owner: forge adapters
 #[test]
-fn an_adapter_that_merges_gives_every_open_head() {
+fn an_adapter_gives_each_head_it_acts_at() {
     let merge = &[PullRequestActionKind::Merge][..];
     for (actions, more, reads) in [
         (merge, json!({}), false),
@@ -696,6 +738,21 @@ fn an_adapter_that_merges_gives_every_open_head() {
         let read = read_summary(answer(1, more.clone()).to_string().as_bytes()).unwrap();
         let read = summary(About::This(&pr(1)), read, &offers(true, actions));
         assert_eq!(read.is_ok(), reads, "{actions:?} {more}: {read:?}");
+    }
+    let described = json!({
+        "protocol": 1, "name": "Fake",
+        "custom_actions": [{ "id": "reopen", "label": "Reopen", "pinned": true, "states": ["closed"] }],
+    });
+    let described = read_description(described.to_string().as_bytes()).unwrap();
+    let offers = Offers::try_from(described).unwrap();
+    for (state, reads) in [("closed", false), ("open", true)] {
+        let read = answer(1, json!({ "state": state })).to_string();
+        let read = summary(
+            About::This(&pr(1)),
+            read_summary(read.as_bytes()).unwrap(),
+            &offers,
+        );
+        assert_eq!(read.is_ok(), reads, "{state}: {read:?}");
     }
 }
 
@@ -836,7 +893,9 @@ async fn a_linked_pull_request_reads_through_its_hosts_adapter() {
 // names the pull request its `resolve` gives, on the adapter's host; a
 // look-alike host isn't claimed; a claimed reference `resolve` answers null
 // for is not found, never read as GitHub's; one two adapters claim is
-// refused; other references keep rho's own forms.
+// refused; other references keep rho's own forms. The link keeps the URL
+// given only when no query or fragment, which may name the pull request, is
+// cut from it.
 // Owner: PR service
 #[tokio::test]
 async fn an_adapter_resolves_the_references_it_claims() {
@@ -867,20 +926,25 @@ esac"#
         Box::pin(std::future::ready(config.clone()))
     }));
     let workspace = TempDir::new().unwrap();
-    let at =
-        |host: &str, owner: &str, name: &str, number| Ok(format!("{host}/{owner}/{name}#{number}"));
-    let resolved = at(HOST, "team", "app", 123);
+    let at = |pr: &str, url: &str| Ok((pr.to_owned(), url.to_owned()));
+    // Named by what may be all that tells two links apart, it can't keep the
+    // link less that.
+    let made_up = at(
+        "git.example.com/team/app#123",
+        "https://git.example.com/team/app#123",
+    );
 
     for (reference, expected) in [
         (
-            "https://review.example.com/reviews/PR-123/revisions/1#/details",
-            resolved.clone(),
+            " https://code.review.example.com/reviews/PR-123 ",
+            at(
+                "git.example.com/team/app#123",
+                "https://code.review.example.com/reviews/PR-123",
+            ),
         ),
-        (
-            " https://code.review.example.com/reviews/PR-123/revisions/1?x#/commits ",
-            resolved.clone(),
-        ),
-        ("PR-123", resolved.clone()),
+        ("https://review.example.com/#/PR-123", made_up.clone()),
+        ("https://review.example.com/?id=PR-123", made_up.clone()),
+        ("PR-123", made_up),
         (
             "https://evilreview.example.com/team/app/pull/5",
             Err("invalid"),
@@ -889,23 +953,152 @@ esac"#
         ("PR-95", Err("invalid")),
         (
             "https://github.com/acme/rho/pull/5",
-            at("github.com", "acme", "rho", 5),
+            at(
+                "github.com/acme/rho#5",
+                "https://github.com/acme/rho/pull/5",
+            ),
         ),
     ] {
         let named = target::resolve(&forges, reference, workspace.path(), &[]).await;
         let found = match named {
             Ok(named) => {
                 let PrId { repo, number } = named.pr;
-                Ok(format!(
-                    "{}/{}/{}#{number}",
-                    repo.host, repo.owner, repo.name
-                ))
+                let RepoId { host, owner, name } = repo;
+                Ok((format!("{host}/{owner}/{name}#{number}"), named.url))
             }
             Err(PullRequestError::NotFound(_)) => Err("not found"),
             Err(PullRequestError::InvalidTarget(_)) => Err("invalid"),
             Err(other) => panic!("{reference}: {other}"),
         };
         assert_eq!(found, expected, "{reference}");
+    }
+}
+
+// Covers: when `describe` fails, a reference the adapter may claim is never
+// read as another forge's or repository's: what it last said still holds,
+// and before it said anything rho refuses what may be its. A URL on a host with a forge of its own is that forge's alone: no other
+// adapter is asked, or can claim it.
+// Owner: PR service
+#[tokio::test]
+async fn a_failing_adapter_never_gives_its_references_away() {
+    let offers = r#","verbs":["resolve"],"link_hosts":["review.example.com","github.com","ghe.example.com"],"reference_pattern":"team/[a-z]+#[0-9]+""#;
+    let fake = Fake::new(
+        offers,
+        r#"echo '{"repo":{"owner":"team","name":"app"},"number":7}'"#,
+    );
+    let text = format!("\"{HOST}\".command = [\"~/adapter\"]\n\"ghe.example.com\".gh = \"gh\"");
+    let read = |text: &str| -> ForgesConfig { toml_edit::de::from_str(text).unwrap() };
+    let config = Arc::new(Mutex::new(read(&text)));
+    let registry = || {
+        let config = Arc::clone(&config);
+        ForgeRegistry::for_daemon(fake.login()).following(Box::new(move || {
+            Box::pin(std::future::ready(config.lock().unwrap().clone()))
+        }))
+    };
+    let workspace = TempDir::new().unwrap();
+    let host_of = |forges: ForgeRegistry, reference: &'static str| {
+        let workspace = workspace.path();
+        async move {
+            let named = target::resolve(&forges, reference, workspace, &[]).await;
+            let host = named.map(|named| named.pr.repo.host);
+            (forges, host.map_err(|error| error.to_string()))
+        }
+    };
+
+    let (told, host) = host_of(registry(), "team/app#7").await;
+    assert_eq!(host.as_deref(), Ok(HOST));
+    for (url, host) in [
+        ("https://github.com/acme/rho/pull/5", "github.com"),
+        ("https://ghe.example.com/acme/rho/pull/5", "ghe.example.com"),
+    ] {
+        let (_, found) = host_of(registry(), url).await;
+        assert_eq!(found.as_deref(), Ok(host), "{url}");
+    }
+
+    let broken = "#!/bin/sh\ncat >/dev/null\necho x >> \"$HOME/asked\"\nexit 1\n";
+    write_program(&fake.dir.path().join("adapter"), broken);
+    let asked = || {
+        std::fs::read_to_string(fake.dir.path().join("asked")).map_or(0, |all| all.lines().count())
+    };
+    tokio::time::pause();
+    tokio::time::advance(external::DESCRIBED_FOR).await;
+    tokio::time::resume();
+    // An edit of another entry forgets nothing.
+    *config.lock().unwrap() = read(&format!("{text}\n\"new.example.com\".gh = \"gh\""));
+    // `resolve` fails, and rho says so.
+    let (told, host) = host_of(told, "team/app#7").await;
+    assert!(host.is_err(), "{host:?}");
+    let (_, host) = host_of(told, "acme/rho#5").await;
+    assert_eq!(host.as_deref(), Ok("github.com"));
+
+    let (_, host) = host_of(registry(), "team/app#7").await;
+    assert!(host.is_err_and(|why| why.contains(HOST)));
+    for url in [
+        "https://git.example.com/projects/team/repos/app/pull-requests/7",
+        "https://review.example.com/7",
+    ] {
+        let (_, host) = host_of(registry(), url).await;
+        assert!(host.is_err_and(|why| why.contains(HOST)), "{url}");
+    }
+    let before = asked();
+    let (_, host) = host_of(registry(), "https://github.com/acme/rho/pull/5").await;
+    assert_eq!(host.as_deref(), Ok("github.com"));
+    assert_eq!(asked(), before, "a github.com link asked an adapter");
+}
+
+// Covers: the URL rho makes up for a link names it again after a read gave
+// its forge's, though the adapter claims its own host and `resolve` doesn't
+// know that URL; and it is one for an owner no URL can hold as it is.
+// Owner: PR service
+#[tokio::test]
+async fn a_made_up_url_names_its_link_after_a_read() {
+    let fake = Fake::new(
+        &format!(r#","verbs":["resolve"],"link_hosts":["{HOST}"]"#),
+        r#"case "$request" in
+*pullrequest/7*) echo '{"repo":{"owner":"org/My Project","name":"app"},"number":7}' ;;
+*) echo null ;;
+esac"#,
+    );
+    let config: ForgesConfig =
+        toml_edit::de::from_str(&format!("\"{HOST}\".command = [\"~/adapter\"]")).unwrap();
+    let forges = ForgeRegistry::for_daemon(fake.login()).following(Box::new(move || {
+        Box::pin(std::future::ready(config.clone()))
+    }));
+    let workspace = TempDir::new().unwrap();
+    let given = format!("https://{HOST}/org/_git/app/pullrequest/7?_a=files");
+    let named = target::resolve(&forges, &given, workspace.path(), &[])
+        .await
+        .unwrap();
+    let mut record = SessionRecord::default();
+    record.link(named.pr.clone(), named.url.clone(), LinkOrigin::Agent, 1);
+    let read = format!("https://{HOST}/org/_git/app/pullrequest/7");
+    assert!(record.keep_urls(|_| Some(&read)));
+
+    let again = target::resolve(&forges, &named.url, workspace.path(), record.links()).await;
+    assert_eq!(again.unwrap().pr, named.pr);
+    // In a session without the link too.
+    let made_up = format!("https://{HOST}/team/app#8");
+    let other = target::resolve(&forges, &made_up, workspace.path(), &[]).await;
+    assert_eq!(other.unwrap().pr.to_string(), "team/app#8");
+}
+
+// Covers: a `reference_pattern` that is no expression by itself is refused,
+// even when the anchors rho puts around it would make it one that matches
+// part of a reference.
+// Owner: forge adapters
+#[test]
+fn a_reference_pattern_is_whole_by_itself() {
+    for (pattern, claimed) in [
+        ("PR-[0-9]+", Some((true, false))),
+        ("PR-1|PR-12", Some((true, false))),
+        ("PR-12)|(?:x", None),
+        ("PR-(", None),
+    ] {
+        let links = Links::read(Vec::new(), Some(pattern));
+        let claims = links
+            .ok()
+            .map(|links| (links.claims("PR-12"), links.claims("PR-12 and more")));
+        assert_eq!(claims, claimed, "{pattern}");
     }
 }
 

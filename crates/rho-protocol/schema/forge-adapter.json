@@ -627,7 +627,7 @@
               "type": "null"
             }
           ],
-          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`."
+          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
         "merge_commit": {
           "anyOf": [
@@ -1234,7 +1234,7 @@
               "type": "null"
             }
           ],
-          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`."
+          "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
         "merged_at": {
           "anyOf": [

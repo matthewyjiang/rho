@@ -211,7 +211,7 @@ impl ForgeRegistry {
         };
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(config) = config.filter(|config| *config != entries.config) {
-            *entries = Arc::new(Entries::of(config, &self.login));
+            *entries = Arc::new(entries.edited(config, &self.login));
         }
         Arc::clone(&entries)
     }
@@ -235,10 +235,18 @@ impl ForgeRegistry {
 }
 
 impl Entries {
-    fn of(config: ForgesConfig, login: &Arc<UserLogin>) -> Self {
+    /// These, as `config` has them. An entry it doesn't change stays, with
+    /// what its adapter last said it claims, which must outlast an edit of
+    /// another while the adapter fails.
+    fn edited(&self, config: ForgesConfig, login: &Arc<UserLogin>) -> Self {
         let by_host = config
             .iter()
             .map(|(host, entry)| {
+                let mut before = self.config.iter();
+                let same = before.any(|before| before == (host, entry));
+                if let Some(kept) = self.by_host.get(host).filter(|_| same) {
+                    return (host.to_owned(), kept.clone());
+                }
                 let entry = match entry.clone() {
                     ForgeConfig::Gh(program) => Entry {
                         forge: Arc::new(GhCli::for_daemon(program.clone())),
