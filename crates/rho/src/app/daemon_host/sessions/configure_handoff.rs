@@ -122,13 +122,14 @@ async fn hand_off_and_install(
 /// on now, which has its own window and may have its own system prompt. A
 /// session that has reported no usage yet still reports none.
 async fn report_context(session: &LoadedSession, runtime: &SessionRuntime) {
-    if session.feed.live().usage.is_none() {
-        return;
-    }
+    // First, so that session's turns report against this model's window.
     let usage = session.live().context_usage(
         runtime.configured_context_window(),
         runtime.context_estimate(),
     );
+    if session.feed.live().usage.is_none() {
+        return;
+    }
     let usage = cost::priced(vec![usage], &session.id).await;
     session.feed.publish(usage);
 }

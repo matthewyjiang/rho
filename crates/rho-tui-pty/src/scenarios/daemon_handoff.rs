@@ -5,7 +5,7 @@ use anyhow::{ensure, Result};
 
 use super::{
     context_overlay::meter_agrees_with_context, fixture_release::release_summary_fixture,
-    pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP, STREAM,
+    pickers::OPENAI_AND_XAI_KEY_ENV, SETTLE, STARTUP, STREAM, TURN_IDLE,
 };
 use crate::{
     env::IsolatedHome,
@@ -21,7 +21,8 @@ use crate::{
 // which runs on the new model. `/handoff` starts the
 // session over on its own model as the same card, without its command row or
 // reply. A handoff that fails says why and which model the session is still
-// on. A switch sent during a turn says it hands off once the turn ends.
+// on. A switch sent during a turn says it hands off once the turn ends. A
+// model picked before anything is said has the meter use its window.
 // Owner: interactive TUI as a daemon client
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "daemon_handoff",
@@ -142,6 +143,20 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "still on openai/gpt-5.5",
             timeout: SETTLE,
         },
+        Step::Phase("meter_after_a_switch_with_nothing_said"),
+        Step::SubmitText("/new"),
+        Step::SubmitText("/model xai/grok-4.6"),
+        Step::WaitText {
+            text: "model switched to xai/grok-4.6",
+            timeout: SETTLE,
+        },
+        Step::SubmitText("first on grok"),
+        Step::WaitText {
+            text: "fixture response: first on grok",
+            timeout: STREAM,
+        },
+        TURN_IDLE,
+        Step::Custom(meter_agrees_with_context),
         Step::ExitCommand,
     ],
     /*smoke*/ false,
