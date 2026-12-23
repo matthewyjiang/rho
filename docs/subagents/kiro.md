@@ -6,7 +6,7 @@ Parent: [Agents and delegation](/subagents).
 
 > **Preview.** Nobody has checked Plan and Supervised, or anything else here, on real Kiro yet. Rho's side is tested against a scripted stand-in built from Kiro's documentation and other clients' recordings. Expect rough edges.
 
-Rho can run an agent on [Kiro](https://kiro.dev), AWS's coding agent, instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Kiro runs the turns on your machine with its own tools, and Rho shows the run, answers its permission requests, attaches to it, and cancels it. Model choice and runtime choice stay separate: `runtime: kiro` is not a Rho provider.
+Rho can run an agent on [Kiro](https://kiro.dev), a coding agent, instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Kiro runs the turns on your machine with its own tools, and Rho shows the run, answers its permission requests, attaches to it, and cancels it. Model choice and runtime choice stay separate: `runtime: kiro` is not a Rho provider.
 
 Rho runs your own `kiro-cli acp` and speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) to it over stdio. That is the only way Rho reaches Kiro, and sessions and subagents that other agents start on Kiro run it too.
 
