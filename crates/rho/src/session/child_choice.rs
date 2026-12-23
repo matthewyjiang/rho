@@ -196,6 +196,18 @@ impl SavedChoice {
     }
 
     pub(crate) fn in_folder(dir: &Path) -> anyhow::Result<Option<Self>> {
+        let Some(mut copy) = Self::read_copy(dir)? else {
+            return Ok(None);
+        };
+        if let Some(record) = &mut copy.record {
+            if record.ends_with('\n') {
+                record.pop();
+            }
+        }
+        Ok(Some(copy))
+    }
+
+    fn read_copy(dir: &Path) -> anyhow::Result<Option<Self>> {
         let record = match std::fs::read_to_string(dir.join(COPY_FILE)) {
             Ok(record) => record,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -207,7 +219,7 @@ impl SavedChoice {
             Err(error) => return Err(error.into()),
         };
         Ok(Some(Self {
-            record: Some(record.strip_suffix('\n').unwrap_or(&record).to_owned()),
+            record: Some(record),
             follows,
         }))
     }
@@ -219,7 +231,7 @@ impl SavedChoice {
             crate::config_writer::write_bytes_atomically(&path, bytes)
                 .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
         };
-        let old = match Self::in_folder(dir) {
+        let old = match Self::read_copy(dir) {
             Ok(old) => old.unwrap_or_default(),
             // A mode replacement repairs an unreadable copy. Never treat
             // it as missing when adopting an inherited value.
@@ -255,13 +267,17 @@ impl SavedChoice {
         }
         // The old copy retains its meaning until the replacement commits.
         // A change that only toggles inheritance commits with the mark.
-        if old.follows && old.record != self.record {
+        let same = old.record.as_ref() == Some(&copy);
+        if old.follows && !same {
             if let Some(previous) = old.record {
-                marked.push(format!("{previous}\n"));
+                marked.push(previous);
             }
         }
         write(MARK_FILE, &serde_json::to_vec(&marked)?)?;
-        write(COPY_FILE, copy.as_bytes())
+        if !same {
+            write(COPY_FILE, copy.as_bytes())?;
+        }
+        Ok(())
     }
 }
 

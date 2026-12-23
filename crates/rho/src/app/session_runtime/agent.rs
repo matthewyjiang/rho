@@ -294,22 +294,12 @@ impl SessionRuntime {
             }
             .decorate(built.session.snapshot())
         };
-        // The next display save carries the rebound agent's settings in
-        // place of the launch settings preserved on the baseline.
-        if let Err(error) = built.session.advance_revision() {
-            built.teardown().await;
-            return Err(error.into());
-        }
         // An ephemeral session has no file to record the rebind on.
         let choice = self.started_sessions.clone();
         let rebound = self.stored().and_then(|stored| {
             stored.map_or(Ok(()), |stored| {
                 choice.commit(initial_snapshot, |snapshot| {
-                    let keep = task.model_override.is_some()
-                        || snapshot.metadata().contains_key(
-                            crate::session::child_choice::STARTED_SESSION_DEFAULTS_METADATA,
-                        );
-                    stored.rebind_fresh_delegated_agent(&bound.saved(), keep.then_some(snapshot))
+                    stored.rebind_fresh_delegated_agent(&bound.saved(), Some(snapshot))
                 })
             })
         });

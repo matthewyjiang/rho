@@ -97,6 +97,19 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
         })
         .await
         .unwrap();
+    // A settings-only edit on the old leaf must neither advance that
+    // leaf nor prevent the next display-only save on this branch.
+    let selected = tree().await.unwrap();
+    sessions
+        .configure(SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(wire::PermissionMode::Plan),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(tree().await.unwrap(), selected);
     prompt(&session, "other", None).await;
     let after_branch = replayed(&session);
 

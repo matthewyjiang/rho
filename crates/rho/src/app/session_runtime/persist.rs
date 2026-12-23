@@ -259,10 +259,13 @@ impl SessionRuntime {
             )
         };
         let rows: Vec<Message> = std::iter::once(user).chain(following).collect();
-        let snapshot = self.durable_snapshot();
         let Some(stored) = self.stored()?.cloned() else {
             return Ok(unreplayed());
         };
+        // The display save precedes the SDK's next message. After a rewind
+        // or rebind, its session-wide metadata can differ from the leaf's.
+        self.built.session.advance_revision()?;
+        let snapshot = self.durable_snapshot();
         let marks = DisplayMarks {
             keys: user_key.iter().map(|key| (0, key.clone())).collect(),
             origins: origin.into_iter().map(|origin| (0, origin)).collect(),

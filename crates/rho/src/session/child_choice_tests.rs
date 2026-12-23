@@ -14,10 +14,12 @@ fn an_interrupted_folder_save_keeps_the_previous_choice() {
     for (old, next) in [(&bypass, &plan), (&plan, &bypass)] {
         let dir = tempfile::tempdir().unwrap();
         old.save_folder(dir.path()).unwrap();
-        let refused = next.replace_folder(old.clone(), |name, bytes| {
+        let current = || SavedChoice::read_copy(dir.path()).unwrap().unwrap();
+        let mark_only = |name: &str, bytes: &[u8]| -> anyhow::Result<()> {
             anyhow::ensure!(name != COPY_FILE, "interrupted before copy replacement");
             Ok(std::fs::write(dir.path().join(name), bytes)?)
-        });
+        };
+        let refused = next.replace_folder(current(), mark_only);
         assert!(refused.is_err());
         assert_eq!(
             SavedChoice::in_folder(dir.path()).unwrap().as_ref(),
@@ -28,6 +30,12 @@ fn an_interrupted_folder_save_keeps_the_previous_choice() {
             SavedChoice::in_folder(dir.path()).unwrap().as_ref(),
             Some(next)
         );
+        let toggled = SavedChoice {
+            follows: !next.follows,
+            ..next.clone()
+        };
+        toggled.replace_folder(current(), mark_only).unwrap();
+        assert_eq!(SavedChoice::in_folder(dir.path()).unwrap(), Some(toggled));
     }
 }
 
