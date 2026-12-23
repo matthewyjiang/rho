@@ -10,11 +10,10 @@
 //! cargo run -p rho-protocol --example protocol_schema > crates/rho-protocol/schema/protocol.json
 //! ```
 //!
-//! CI compares it with the last release's (`scripts/check_protocol_compat.py`):
-//! a change a protocol minor does not allow fails unless the major rises, and
-//! any other change needs the minor to rise. While the major is 0, CI also
-//! compares each change with the commit before it, where any change to the
-//! wire needs the minor to rise.
+//! CI compares each change with the last release's
+//! (`scripts/check_protocol_compat.py`): anything but an addition fails unless
+//! the major rises. While the major is 0 the version stays put; from major 1
+//! on, an addition needs the minor to rise.
 
 use schemars::{generate::SchemaSettings, JsonSchema, SchemaGenerator};
 use serde::{ser::SerializeMap, Serialize, Serializer};

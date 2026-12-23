@@ -1,30 +1,38 @@
 #!/usr/bin/env python3
-"""Check rho-protocol's schema against the last release's (#1657).
+"""Check that rho-protocol only added to the last release's schema (#1657).
 
-A protocol minor may add methods, notifications, error codes, optional
-fields, and values of open enums: those with a variant marked `x-rho-other`,
-which matches every value the enum does not list. Anything else needs a new protocol major:
-removing, retyping, or constraining a field, making a field required,
-optional, or nullable, adding a required field to an existing object,
-removing a value, or adding one to a closed enum. Any change at all needs a
-new minor, so a client can tell from `rho/hello` what it may receive.
+Since the last release, the protocol may add methods, notifications, error
+codes, optional fields, and values of open enums: those with a variant marked
+`x-rho-other`, which matches every value the enum does not list. Anything
+else fails, because released clients and daemons rely on what they have:
+removing, retyping, or constraining a field, making one required, adding a
+required field to an existing object, or removing a value. Add a new field,
+method or value instead, and keep the old one.
 
-Major 0 is the unstable protocol (#1776): it may change anything, and a
-change needs no new minor. Nothing of it is released while 3.0 is built, so
-its minor may not rise: it stays put and is set once, at the beta. It may
-fall, to reset the version earlier changes raised. The exception is the
-handshake a client and daemon of different versions still exchange, which
-may only gain optional fields at any major, a new one included: the
-version, role, capabilities and client `rho/hello` names, the data of the
-error that refuses it, and the methods a person's frontend may still make
-on a refused connection (`x-rho-refused-methods`).
+Who sends a value decides the rest. What the daemon sends (results,
+notifications, error data) reaches clients that never asked for anything
+new, so there a closed enum may gain no value, an object that refuses
+unknown fields no field, and no field may become optional or nullable. In
+the params a client sends, all of these pass: a client first reads in the
+hello's answer what the daemon supports. The exceptions are `rho/hello`
+itself and the methods of a refused connection, which a client calls
+without that answer.
+
+This holds at every major, 0 included. Only a higher major in
+PROTOCOL_VERSION lifts it, and even then the handshake that a client and
+daemon of different versions still exchange may only gain optional fields:
+the version, role, capabilities and client `rho/hello` names, the data of
+the error that refuses it, and the methods a person's frontend may still
+make on a refused connection (`x-rho-refused-methods`).
+
+At major 0 (#1776) a client and daemon need equal versions, so the version
+stays put: another one would part every released client from newer daemons.
+From major 1 on, any change needs a new minor, so a client can tell from
+`rho/hello` what it may receive.
 
 The baseline is the schema the last `rho-coding-agent` release shipped:
 compatibility matters between released daemons and clients, not between
-commits. Before the first release with a schema there is nothing to compare.
-An unstable protocol has no release to hold it yet, and its users run builds
-of any commit, so CI also compares each change with the commit before it
-(`--baseline-ref HEAD^1 --unstable-only`).
+commits. So what no release has shipped yet may still change or go.
 Descriptions and Rust names are not part of the contract, so changing them
 needs nothing.
 """
@@ -57,6 +65,24 @@ HANDSHAKE = (
     ("error -32001",),
 )
 REFUSED_METHODS = "x-rho-refused-methods"
+# The members of a schema and of its methods, notifications and errors.
+# Anything else fails the check: a new kind of message, such as a request
+# from the daemon to a client, needs a decision here on who sends it.
+DOCUMENT = {
+    "$schema",
+    "$defs",
+    "title",
+    "protocol",
+    "methods",
+    "notifications",
+    "errors",
+    REFUSED_METHODS,
+}
+MEMBERS = {
+    "methods": {"params", "result"},
+    "notifications": {"params"},
+    "errors": {"name", "data"},
+}
 # Keys that describe a schema without constraining the wire.
 ANNOTATIONS = {"description", "title", "default", "examples", "$comment", "deprecated"}
 # Keys that narrow a type; any change to them is a change of the type.
@@ -134,6 +160,12 @@ def facts(document: dict) -> dict[Where, Fact]:
     """Every wire constraint in `document`, keyed by where it applies, as
     clients see it: by method, notification, and field name, and errors by
     code, never by the Rust names in `$defs`."""
+    unhandled = document.keys() - DOCUMENT
+    for group, members in MEMBERS.items():
+        for name, entry in document.get(group, {}).items():
+            unhandled |= {f"{group} {name} {key}" for key in entry.keys() - members}
+    if unhandled:
+        raise ValueError(f"the check does not model {', '.join(sorted(unhandled))}")
     defs = document.get("$defs", {})
     out: dict[Where, Fact] = {}
     for name, method in document.get("methods", {}).items():
@@ -309,16 +341,30 @@ def variant_labels(variant: object, index: int) -> list[str]:
     return [f"#{index}"]
 
 
-def breaking_changes(baseline: dict[Where, Fact], current: dict[Where, Fact]) -> list[str]:
-    """What `current` changed that a protocol minor may not."""
+def breaking_changes(
+    baseline: dict[Where, Fact], current: dict[Where, Fact], unasked: frozenset[str]
+) -> list[str]:
+    """What `current` changed other than by adding. `unasked` names the
+    methods a client calls before it knows what the daemon supports."""
+
+    def accepts_more(path: Where) -> bool:
+        """Whether a wider value is fine at `path`: only a client that knows
+        the daemon reads it sends it. Every method is a client's request; the
+        daemon only answers and notifies."""
+        method = path[0].removeprefix("method ").removesuffix(" params")
+        return path[0] == f"method {method} params" and method not in unasked
+
     problems = []
     for path, old in baseline.items():
         new = current.get(path)
         if new is None:
             problems.append(f"{render(path)}: removed")
-        elif old == new:
             continue
-        elif isinstance(old, Values) and isinstance(new, Values) and old._replace(labels=new.labels) == new:
+        if accepts_more(path):
+            old = loosened(old, new)
+        if old == new:
+            continue
+        if isinstance(old, Values) and isinstance(new, Values) and old._replace(labels=new.labels) == new:
             removed, added = old.labels - new.labels, new.labels - old.labels
             if removed:
                 problems.append(f"{render(path)}: removed {', '.join(sorted(removed))}")
@@ -335,9 +381,27 @@ def breaking_changes(baseline: dict[Where, Fact], current: dict[Where, Fact]) ->
         parent = baseline.get(path[:-2])
         if parent is not None and new.required:
             problems.append(f"{render(path[:-1])}: added as required")
-        elif isinstance(parent, Shape) and parent.closed:
+        elif isinstance(parent, Shape) and parent.closed and not accepts_more(path):
             problems.append(f"{render(path[:-1])}: added to an object that refuses unknown fields")
     return problems
+
+
+def loosened(old: Fact, new: Fact) -> Fact:
+    """`old`, widened wherever `new` is wider: optional, nullable, open to
+    unknown fields or values, or with more values. Whatever still differs
+    from `new` narrowed or changed type."""
+    match old, new:
+        case Required(), Required():
+            return Required(old.required and new.required)
+        case Shape(), Shape():
+            return old._replace(
+                closed=old.closed and new.closed, nullable=old.nullable or new.nullable
+            )
+        case Values(), Values():
+            return Values(
+                old.labels | new.labels, old.open or new.open, old.nullable or new.nullable
+            )
+    return old
 
 
 def render(path: Where) -> str:
@@ -368,7 +432,7 @@ def version(document: dict) -> tuple[int, int]:
     return protocol["major"], protocol["minor"]
 
 
-def handshake(facts_: dict[Where, Fact], refused: set[str]) -> dict[Where, Fact]:
+def handshake(facts_: dict[Where, Fact], refused: frozenset[str]) -> dict[Where, Fact]:
     """The facts of `facts_` under [`HANDSHAKE`] and the `refused` methods."""
     prefixes = HANDSHAKE + tuple(
         (f"method {method} {part}",) for method in sorted(refused) for part in ("params", "result")
@@ -384,34 +448,32 @@ def check(baseline: dict, current: dict, baseline_name: str) -> list[str]:
     """Why `current` may not ship after `baseline`; empty when it may."""
     before, after = facts(baseline), facts(current)
     old, new = version(baseline), version(current)
-    unstable = old[0] == new[0] == 0
-    # A method stays frozen once any version lists it.
-    refused = set(baseline.get(REFUSED_METHODS, [])) | set(current.get(REFUSED_METHODS, []))
-    if new < old and not unstable:
+    if new < old:
         return [f"PROTOCOL_VERSION {new[0]}.{new[1]} is below {baseline_name}'s {old[0]}.{old[1]}"]
-    # Every version reads the handshake, across majors above all: that is
-    # where a hello is refused.
-    handshake_problems = [
-        f"{problem} (clients and daemons of every version read the handshake, so it may "
-        "only gain optional fields)"
-        for problem in breaking_changes(handshake(before, refused), handshake(after, refused))
-    ]
+    # A method stays frozen once any version lists it.
+    refused = frozenset(baseline.get(REFUSED_METHODS, []) + current.get(REFUSED_METHODS, []))
+    unasked = refused | {"rho/hello"}
     if new[0] > old[0]:
-        return handshake_problems
-    if unstable:
-        # An unstable minor may change anything but the handshake.
-        problems = handshake_problems
-        if new[1] > old[1]:
-            problems.append(
-                f"PROTOCOL_VERSION rose from {old[0]}.{old[1]} to {new[0]}.{new[1]}; major 0 is "
-                "unreleased, so its version stays put until the beta sets it once"
-            )
-    else:
-        problems = [
-            f"{problem} (needs a new protocol major)" for problem in breaking_changes(before, after)
+        # Every version reads the handshake, across majors above all: that is
+        # where a hello is refused.
+        before, after = handshake(before, refused), handshake(after, refused)
+        return [
+            f"{problem} (clients and daemons of every version read the handshake, so it may "
+            "only gain optional fields)"
+            for problem in breaking_changes(before, after, unasked)
         ]
-    # An unstable protocol changes without a new minor until the beta.
-    if before != after and new == old and new[0] > 0:
+    problems = [
+        f"{problem} (the protocol may only add: keep what {baseline_name} has, and add a new "
+        "optional field, method, or value of an open enum instead)"
+        for problem in breaking_changes(before, after, unasked)
+    ]
+    if new[0] == 0:
+        if new != old:
+            problems.append(
+                f"PROTOCOL_VERSION rose from {old[0]}.{old[1]} to {new[0]}.{new[1]}; at major 0 a "
+                "client and daemon need equal versions, so it stays put"
+            )
+    elif before != after and new == old:
         problems.append(
             f"the protocol changed since {baseline_name} but PROTOCOL_VERSION is still "
             f"{new[0]}.{new[1]}; raise the minor"
@@ -436,7 +498,7 @@ def fetch_latest_release() -> str | None:
     makes a full clone, and every worktree sharing it, shallow. A tagged
     commit already in the clone, such as the release commit CI checks out,
     only gets its tag: fetching it shallowly would make it a shallow boundary
-    and cut off the parent `--baseline-ref HEAD^1` compares against."""
+    and cut the clone's history off there."""
     listing = git(
         "ls-remote",
         "--tags",
@@ -492,12 +554,6 @@ def main(argv: list[str] | None = None) -> int:
         help=f"git ref to read the baseline from (default: the newest release tag on {REMOTE})",
     )
     parser.add_argument("--current", type=Path, default=ROOT / SCHEMA, help="schema to check")
-    parser.add_argument(
-        "--unstable-only",
-        action="store_true",
-        help="compare only when both schemas are protocol major 0, as when holding each change "
-        "to the commit before it",
-    )
     arguments = parser.parse_args(argv)
 
     if arguments.baseline is not None:
@@ -512,17 +568,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {baseline_name} is not a commit", file=sys.stderr)
             return 1
         if not exists(f"{baseline_name}:{SCHEMA.as_posix()}"):
-            print(f"{baseline_name} has no {SCHEMA}; nothing to compare")
-            return 0
+            # Passing here would let a moved schema skip the check.
+            print(
+                f"error: {baseline_name} has no {SCHEMA} to compare with. If the schema moved, read "
+                f"the baseline from its old path; if {REMOTE} is a fork with old tags, push rho's "
+                "newer release tags to it",
+                file=sys.stderr,
+            )
+            return 1
         baseline_text = git("show", f"{baseline_name}:{SCHEMA.as_posix()}")
 
     baseline = json.loads(baseline_text)
     current = json.loads(arguments.current.read_text())
-    if arguments.unstable_only and (version(baseline)[0], version(current)[0]) != (0, 0):
-        # A stable protocol's minors count releases, not changes, and the
-        # change that enters or leaves major 0 has no rule to break.
-        print(f"skipped: {baseline_name} and the current schema are not both protocol major 0")
-        return 0
     problems = check(baseline, current, baseline_name)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
