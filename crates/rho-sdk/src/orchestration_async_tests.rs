@@ -439,6 +439,89 @@ async fn a_retry_wait_reports_the_job_that_finishes_during_it() {
     assert_eq!(waiting_since.elapsed(), Duration::ZERO);
 }
 
+/// Refused once with the longest wait, then replaces what it was given.
+#[derive(Default)]
+struct RefusedOnceCompactor(AtomicUsize);
+
+impl crate::Compactor for RefusedOnceCompactor {
+    fn compact<'a>(&'a self, _request: crate::CompactionRequest) -> crate::CompactionFuture<'a> {
+        Box::pin(async move {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(crate::ProviderError::new(
+                    crate::ProviderErrorKind::Unavailable,
+                    "down",
+                    crate::Retryability::Retryable,
+                )
+                .with_retry_after(Duration::from_secs(300))
+                .into());
+            }
+            crate::CompactionOutput::new(vec![Message::user_text("summary")])
+        })
+    }
+}
+
+// Covers: a job that finishes and a steer that arrives while the run waits to
+// retry its compaction are taken at once, and both reach the request that
+// follows the compaction.
+// Owner: sdk orchestration
+#[tokio::test(start_paused = true)]
+async fn a_compaction_retry_wait_keeps_the_job_and_the_steer_that_arrive() {
+    let gate = Arc::new(Notify::new());
+    let provider = ScriptedProvider::new(
+        identity(),
+        [async_call_turn("call-a", "slow"), text_turn("done")],
+    );
+    let session = Rho::builder()
+        .provider(provider.clone())
+        .compactor(RefusedOnceCompactor::default())
+        // The first request holds three messages, the second four.
+        .compaction_policy(crate::CompactionPolicy::after_messages(
+            NonZeroUsize::new(4).unwrap(),
+        ))
+        .tool(GatedAsyncTool {
+            name: "slow",
+            gate: Arc::clone(&gate),
+            exclusive: false,
+        })
+        .build()
+        .unwrap()
+        .session(SessionOptions::new().history(vec![
+            Message::user_text("old"),
+            Message::assistant_text("old answer"),
+        ]))
+        .await
+        .unwrap();
+    let mut run = session.start(UserInput::text("start")).await.unwrap();
+
+    while !matches!(
+        next_event(&mut run).await,
+        RunEvent::ProviderRetryScheduled { .. }
+    ) {}
+    let waiting_since = tokio::time::Instant::now();
+    run.steer(UserInput::text("nudge")).await.unwrap();
+    gate.notify_one();
+    let event = next_event(&mut run).await;
+    assert!(
+        matches!(&event, RunEvent::ToolFinished { call_id, .. } if call_id.as_str() == "call-a"),
+        "{event:?}"
+    );
+    assert_eq!(waiting_since.elapsed(), Duration::ZERO);
+
+    tokio::time::timeout(Duration::from_secs(600), run.outcome())
+        .await
+        .expect("run timed out")
+        .unwrap();
+    let requests = provider.recorded_requests();
+    assert_eq!(requests.len(), 2);
+    let sent = &requests[1].messages;
+    assert_eq!(sent.first(), Some(&Message::user_text("summary")));
+    assert_eq!(
+        tool_results_in(sent),
+        [ToolResult::succeeded("call-a", "slow done")]
+    );
+    assert_eq!(sent.last(), Some(&Message::user_text("nudge")));
+}
+
 // Covers: finished async results enter history in completion order, both before
 // the next model request.
 // Owner: sdk orchestration

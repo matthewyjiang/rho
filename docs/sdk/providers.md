@@ -49,7 +49,7 @@ Provider events are forwarded in arrival order into the run event stream. Usage 
 
 ## Admitting model requests
 
-`RhoBuilder::model_request_gate_shared(gate)` installs a host-owned `ModelRequestGate`. The runtime awaits `admit(&SessionId)` before every provider request attempt, retries included, and before each automatic compaction, and holds the `ModelRequestPermit` it returns until that attempt or compaction ends; a request's permit is dropped before any wait to retry. While a request waits, the run still takes steering and serves its background jobs, and a cancel ends the wait with the run cancelled. Hosts use it to bound how many requests run at once across runtimes. A gate must resolve once capacity frees, never on the request it admits, and a dropped wait must give back anything it took. Without a gate, requests go at once.
+`RhoBuilder::model_request_gate_shared(gate)` installs a host-owned `ModelRequestGate`. The runtime awaits `admit(&SessionId)` before every provider request attempt, retries included, and before each automatic compaction, and holds the `ModelRequestPermit` it returns until that attempt or compaction ends; the permit is dropped before any wait to retry. While a request or compaction waits, the run still takes steering and serves its background jobs, and a cancel ends the wait with the run cancelled. Hosts use it to bound how many requests run at once across runtimes. A gate must resolve once capacity frees, never on the request it admits, and a dropped wait must give back anything it took. Without a gate, requests go at once.
 
 ## Provider-native replay and handoff
 

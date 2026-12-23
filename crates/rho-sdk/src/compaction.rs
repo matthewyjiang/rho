@@ -462,6 +462,11 @@ pub trait Compactor: Send + Sync {
     /// [`Error::Cancelled`] after observing `request.cancellation()`, because a
     /// successful output is committed even if cancellation was requested
     /// meanwhile.
+    ///
+    /// During a run, a retryable [`Error::Provider`] has the SDK wait and call
+    /// this again with the same request, up to
+    /// [`crate::RhoBuilder::provider_max_retries`] times. Any other error, and
+    /// any error of a manual `Session::compact`, is final.
     fn compact<'a>(&'a self, request: CompactionRequest) -> CompactionFuture<'a>;
 
     /// Describes whether the compactor resolves its future after request cancellation.

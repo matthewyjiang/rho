@@ -1,15 +1,21 @@
 use std::sync::Arc;
 
-use tokio::sync::mpsc;
-
 use crate::{
     model::{Message, ToolSpec},
     session::{HistoryMetrics, SessionCore},
-    CancellationToken, CompactionDecision, CompactionSkipReason, CompactionTrigger,
-    ContextEstimate, Error, ProviderError, ProviderErrorKind, RunEvent,
+    CompactionDecision, CompactionSkipReason, CompactionTrigger, ContextEstimate, Error,
+    ProviderError, ProviderErrorKind, RunEvent,
 };
 
-use super::{compaction_limit::CompactionLimit, emit, provider_request::ProviderRequestScope};
+use super::{
+    accepting_commands,
+    compaction_limit::CompactionLimit,
+    emit,
+    provider_request::ProviderRequestScope,
+    provider_retries::ProviderRetries,
+    run_wait::{admit_request, serving_run},
+    RunControl,
+};
 
 /// Runs automatic compaction when the policy asks for it, rewriting only the
 /// history `limit` allows.
@@ -19,8 +25,7 @@ pub(super) async fn maybe_compact(
     tool_specs: &[ToolSpec],
     history: &mut Vec<Message>,
     limit: CompactionLimit,
-    cancellation: &CancellationToken,
-    events: &mpsc::Sender<RunEvent>,
+    control: &mut RunControl<'_>,
 ) -> Result<Option<ContextEstimate>, Error> {
     let estimate = core.advance_context(history, tool_specs);
     let decision = CompactionDecision::evaluate(
@@ -59,8 +64,7 @@ pub(super) async fn maybe_compact(
         compact_end,
         prefix_estimate,
         CompactionTrigger::Automatic,
-        cancellation,
-        events,
+        control,
     )
     .await?;
     Ok(None)
@@ -89,21 +93,20 @@ pub(super) async fn recover_context_overflow(
     history: &mut Vec<Message>,
     limit: CompactionLimit,
     error: &ProviderError,
-    cancellation: &CancellationToken,
-    events: &mpsc::Sender<RunEvent>,
+    control: &mut RunControl<'_>,
 ) -> Result<OverflowRecovery, Error> {
     let Some(compact_end) = limit.compact_end(history.len()) else {
         return Ok(OverflowRecovery::GiveUp);
     };
     if error.kind() != ProviderErrorKind::ContextOverflow
         || scope.runtime.compaction_policy.is_none()
-        || cancellation.is_cancelled()
+        || control.cancellation.is_cancelled()
     {
         return Ok(OverflowRecovery::GiveUp);
     }
     emit(
-        events,
-        cancellation,
+        control.events,
+        control.cancellation,
         RunEvent::ProviderStreamReset {
             reason: crate::ProviderStreamResetReason::ContextOverflow,
             detail: "compacting context after the provider rejected an oversized request".into(),
@@ -119,8 +122,7 @@ pub(super) async fn recover_context_overflow(
         compact_end,
         estimate,
         CompactionTrigger::ContextOverflow,
-        cancellation,
-        events,
+        control,
     )
     .await?;
     if outcome.current_tokens() < outcome.previous_tokens() {
@@ -136,6 +138,12 @@ pub(super) async fn recover_context_overflow(
 /// `tool_specs` are the specs this run's provider turns advertise. The request
 /// carries them with the session prompt cache key, so a compactor can reuse the
 /// provider's cached prefix.
+///
+/// A compactor that fails with a retryable provider error is asked again as a
+/// model request is, on a retry budget of its own. No `ProviderStreamReset`
+/// goes with those retries: a compaction streams nothing, and a reset would
+/// have hosts discard the finished step before it. Results of jobs that
+/// finish meanwhile are parked in `control.pending_outputs`.
 #[allow(clippy::too_many_arguments)]
 async fn run_compaction(
     core: &Arc<SessionCore>,
@@ -145,8 +153,7 @@ async fn run_compaction(
     compact_end: usize,
     estimate: ContextEstimate,
     trigger: CompactionTrigger,
-    cancellation: &CancellationToken,
-    events: &mpsc::Sender<RunEvent>,
+    control: &mut RunControl<'_>,
 ) -> Result<crate::CompactionOutcome, Error> {
     let compactor = scope
         .runtime
@@ -154,16 +161,17 @@ async fn run_compaction(
         .as_ref()
         .expect("builder requires a compactor for automatic policy");
     emit(
-        events,
-        cancellation,
+        control.events,
+        control.cancellation,
         RunEvent::CompactionStarted {
             trigger,
             message_count: history.len(),
         },
     )
     .await?;
+    let cancellation = control.cancellation;
     let previous = HistoryMetrics::from_history(history);
-    let request =
+    let request = || {
         crate::CompactionRequest::new(history[..compact_end].to_vec(), cancellation.clone())
             .with_context_estimate(estimate)
             .with_trigger(trigger)
@@ -182,25 +190,40 @@ async fn run_compaction(
                 scope.runtime.service_tier,
                 tool_specs.to_vec(),
                 core.prompt_cache_key(),
-            );
-    // A compaction may call the model, so it waits on the gate as a
-    // request does, holding its permit until the compactor is done.
-    let _permit = match &scope.runtime.model_request_gate {
-        Some(gate) => tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Err(Error::Cancelled),
-            permit = gate.admit(scope.session_id) => permit,
-        },
-        None => crate::ModelRequestPermit::free(),
+            )
     };
-    let output = match compactor.cancellation_mode() {
-        crate::CompactorCancellationMode::Cooperative => compactor.compact(request).await?,
-        crate::CompactorCancellationMode::External => {
-            tokio::select! {
-                result = compactor.compact(request) => result?,
-                () = cancellation.cancelled() => return Err(Error::Cancelled),
+    let mut retries = ProviderRetries::new(scope.runtime.provider_max_retries);
+    let output = loop {
+        // A compaction may call the model, so it waits on the gate as a
+        // request does. The permit is held until the compactor is done and
+        // given back before any wait to retry.
+        let permit = admit_request(scope.runtime, scope.session_id, control).await?;
+        let compaction = async {
+            match compactor.cancellation_mode() {
+                crate::CompactorCancellationMode::Cooperative => compactor.compact(request()).await,
+                crate::CompactorCancellationMode::External => {
+                    tokio::select! {
+                        result = compactor.compact(request()) => result,
+                        () = cancellation.cancelled() => Err(Error::Cancelled),
+                    }
+                }
             }
-        }
+        };
+        let result = accepting_commands(control.commands, control.steering, compaction).await;
+        drop(permit);
+        let error = match result {
+            Ok(output) => break output,
+            Err(error) => error,
+        };
+        let wait = match &error {
+            Error::Provider(error) if !cancellation.is_cancelled() => retries.take_after(error),
+            _ => None,
+        };
+        let Some(wait) = wait else {
+            return Err(error);
+        };
+        emit(control.events, cancellation, retries.scheduled(wait)).await?;
+        serving_run(control, tokio::time::sleep(wait)).await?;
     };
     let (mut replacement, usage, metadata) = output.into_parts();
     // Do not lose accepted input if the compactor fails or gets cancelled.
@@ -210,7 +233,8 @@ async fn run_compaction(
         .with_committed_snapshot(core.persistence_snapshot());
     *history = replacement;
     // Once committed, deliver the checkpoint even if cancellation races with backpressure.
-    events
+    control
+        .events
         .send(RunEvent::CompactionCompleted {
             trigger,
             outcome: outcome.clone(),
@@ -226,3 +250,7 @@ async fn run_compaction(
 #[cfg(test)]
 #[path = "overflow_recovery_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "compaction_retry_tests.rs"]
+mod retry_tests;
