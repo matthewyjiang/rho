@@ -254,19 +254,29 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
         .map(|standing| standing.chars().count())
         .max()
         .unwrap_or_default();
+    let ids: Vec<String> = listed
+        .sessions
+        .iter()
+        .map(|entry| short_id(entry.session.as_str()))
+        .collect();
+    let id_width = ids
+        .iter()
+        .map(|id| id.chars().count())
+        .max()
+        .unwrap_or_default();
     let rows = listed
         .sessions
         .iter()
         .zip(&standings)
-        .map(|(entry, standing)| {
+        .zip(&ids)
+        .map(|((entry, standing), id)| {
             let title = entry.title.as_deref().unwrap_or("untitled");
             let place = match &entry.worktree {
                 Some(tree) => format!("worktree {}", tree.branch),
                 None => dir_name(&entry.workspace),
             };
             format!(
-                "{standing:state_width$}  {}  {:40}  {place}",
-                short_id(entry.session.as_str()),
+                "{standing:state_width$}  {id:id_width$}  {:40}  {place}",
                 super::truncate(title, 40),
             )
             .trim_end()
