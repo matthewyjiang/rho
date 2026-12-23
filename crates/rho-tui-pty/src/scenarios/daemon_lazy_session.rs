@@ -98,10 +98,10 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         );
         // The one job is the session the prompt opened, on the chosen model.
         harness.submit_text("/jobs")?;
-        harness.wait_for_text("▸ ended", SETTLE)?;
+        harness.wait_for_text("▸ completed", SETTLE)?;
         harness.assert_screen_contains("· grok-4.6")?;
         harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text_gone("▸ ended", SETTLE)?;
+        harness.wait_for_text_gone("▸ completed", SETTLE)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the prompted session exited with code {code}");
         harness.assert_raw_contains(b"rho --resume ")?;
