@@ -84,7 +84,8 @@ async fn replies_say_where_downloads_were_saved() {
     let browsers = Browsers::for_tests(home.path(), config.clone());
     let session = SessionId::new();
     let browser = Browsers::session(Some(&browsers), &session).unwrap();
-    let bundle = session_tabs(browser).agent_bundle(/*max_output_bytes*/ 50_000, &config);
+    let tabs = session_tabs(browser);
+    let bundle = tabs.agent_bundle(/*max_output_bytes*/ 50_000, &config);
     let host_of = |bundle: &dyn ToolBundle| {
         let policy = PermissionMode::Supervised
             .workspace_policy(SessionWriteLog::default(), None)
@@ -118,8 +119,8 @@ async fn replies_say_where_downloads_were_saved() {
     let done = call(&host, "wait", json!({ "duration": 5 })).await;
     let hangs = call(&host, "navigate", json!({ "url": format!("{site}/hangs") })).await;
     // As when the daemon unloads the session, then opens it again.
-    bundle.shutdown().await;
-    drop((host, bundle));
+    tabs.shutdown().await;
+    drop((host, bundle, tabs));
     let browser = Browsers::session(Some(&browsers), &session).unwrap();
     let reopened = session_tabs(browser).agent_bundle(/*max_output_bytes*/ 50_000, &config);
     let host = host_of(&reopened);
