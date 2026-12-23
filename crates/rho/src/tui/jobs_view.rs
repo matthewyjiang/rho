@@ -14,7 +14,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
@@ -124,7 +124,7 @@ pub(super) struct JobsView {
     /// up again.
     drafts: Arc<Mutex<HashMap<SessionId, String>>>,
     /// The new sessions left unstarted, with Esc once they had a prompt or
-    /// because the start was refused; `n` takes up the last again.
+    /// because the daemon did not open them; `n` takes up the last again.
     new_drafts: Arc<Mutex<Vec<NewSession>>>,
     /// The session whose turn the last key, `c`, asked to cancel, which a
     /// second `c` confirms.
@@ -195,14 +195,25 @@ impl JobsView {
         before != self.cursor_place()
     }
 
-    /// Where the selection is in the list, and whether its job asks
-    /// something, which shows under its row.
-    fn cursor_place(&self) -> (Option<usize>, bool) {
+    /// Where the selection is in the list, how many rows down to it say why
+    /// their job failed, and whether its job asks something: the last two
+    /// show under their rows.
+    fn cursor_place(&self) -> (Option<usize>, usize, bool) {
+        let rows: Vec<Row> = self
+            .groups()
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .collect();
         let at = self
             .selected
             .as_ref()
-            .and_then(|selected| self.listed().iter().position(|job| job == selected));
-        (at, self.open_request().is_some())
+            .and_then(|selected| rows.iter().position(|row| &row.job == selected));
+        let reasons = rows
+            .iter()
+            .take(at.map_or(0, |at| at + 1))
+            .filter(|row| row.reason.is_some())
+            .count();
+        (at, reasons, self.open_request().is_some())
     }
 
     /// Moves the selection to a listed row when it names none.
@@ -260,14 +271,11 @@ impl JobsView {
     }
 
     fn say(&self, notice: impl Into<String>) {
-        *self.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(notice.into());
+        *lock(&self.notice) = Some(notice.into());
     }
 
     fn notice(&self) -> Option<String> {
-        self.notice
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.notice).clone()
     }
 
     /// Sends `request` without waiting; a refusal becomes the notice
@@ -281,8 +289,7 @@ impl JobsView {
         let request = request(Arc::clone(&self.daemon));
         tokio::spawn(async move {
             if let Err(error) = request.await {
-                *notice.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some(format!("could not {what}: {error}"));
+                *lock(&notice) = Some(format!("could not {what}: {error}"));
             }
         });
     }
@@ -349,6 +356,9 @@ impl JobsView {
     /// in a row on it: `c` copies in every other panel, and a cancelled
     /// turn does not come back.
     fn cancel(&mut self) {
+        if self.selected_job().is_none() {
+            return;
+        }
         let Some(session) = self.session_of_selected() else {
             return self.say("could not cancel job: no session of the daemon's started it");
         };
@@ -365,6 +375,9 @@ impl JobsView {
     }
 
     fn begin_message(&mut self) {
+        if self.selected_job().is_none() {
+            return;
+        }
         let Some(session) = self.session_of_selected() else {
             return self.say("could not message job: no session of the daemon's started it");
         };
@@ -372,12 +385,7 @@ impl JobsView {
         if self.waits_on_request(&session) {
             return self.say("could not message job: it waits on a request; answer it first");
         }
-        let text = self
-            .drafts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&session)
-            .unwrap_or_default();
+        let text = lock(&self.drafts).remove(&session).unwrap_or_default();
         self.mode = Mode::Message { session, text };
     }
 
@@ -404,11 +412,7 @@ impl JobsView {
         let workspace = self
             .selected_project()
             .unwrap_or_else(|| self.launch.cwd.clone());
-        let draft = self
-            .new_drafts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop();
+        let draft = lock(&self.new_drafts).pop();
         self.mode = Mode::NewWorkspace(draft.unwrap_or_else(|| NewSession {
             path: workspace.to_string_lossy().into_owned(),
             worktree: false,
@@ -438,10 +442,7 @@ impl JobsView {
                 self.send("send the message", move |daemon| async move {
                     let sent = message(daemon, session.clone(), text.clone(), under_way).await;
                     if sent.is_err() {
-                        drafts
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert(session, text);
+                        lock(&drafts).insert(session, text);
                     }
                     sent
                 });
@@ -482,17 +483,23 @@ impl JobsView {
                     grant: None,
                     worktree: new.worktree,
                 };
-                // One the daemon refuses comes back as the draft.
-                let drafts = Arc::clone(&self.new_drafts);
+                let new_drafts = Arc::clone(&self.new_drafts);
+                let drafts = Arc::clone(&self.drafts);
                 self.send("start session", |daemon| async move {
-                    let started = start(daemon, &params, new.prompt.clone()).await;
+                    let session = match open(&daemon, &params).await {
+                        Ok(session) => session,
+                        Err(error) => {
+                            lock(&new_drafts).push(new);
+                            return Err(error);
+                        }
+                    };
+                    let started = prompt(daemon, session.clone(), new.prompt.clone()).await;
                     if started.is_err() {
-                        drafts
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push(new);
+                        // The session is there, so `m` on it tries again
+                        // rather than `n`, which would open another.
+                        lock(&drafts).insert(session, new.prompt);
                     }
-                    started
+                    Ok(started?)
                 });
             }
         }
@@ -517,16 +524,10 @@ impl JobsView {
                 // Kept, so a request that held it back can be answered
                 // from the list first.
                 Mode::Message { session, text } if !text.trim().is_empty() => {
-                    self.drafts
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(session, text);
+                    lock(&self.drafts).insert(session, text);
                 }
                 Mode::NewWorkspace(new) | Mode::NewPrompt(new) if !new.prompt.trim().is_empty() => {
-                    self.new_drafts
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(new);
+                    lock(&self.new_drafts).push(new);
                 }
                 Mode::Browse
                 | Mode::Message { .. }
@@ -591,7 +592,7 @@ impl JobsView {
                     (None, Some(session)) => {
                         self.attach = Some(ChildTarget::Session(session.clone()));
                     }
-                    (None, None) if self.selected.is_some() => {
+                    (None, None) if self.selected_job().is_some() => {
                         self.say("could not attach job: no session of the daemon's started it");
                         return PanelKeyOutcome::Handled;
                     }
@@ -747,12 +748,16 @@ async fn message(
     }
 }
 
-/// Opens a session as `params` say and starts its first turn on `text`.
-async fn start(daemon: Arc<Daemon>, params: &SessionNewParams, text: String) -> anyhow::Result<()> {
+/// Opens a session as `params` say.
+async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
     let opened = daemon.request::<SessionNew>(params).await?;
     // Nothing runs in a checkout the person kept it out of.
     crate::worktree::require(params.worktree, opened.worktree.as_ref())?;
-    Ok(prompt(daemon, opened.session, text).await?)
+    Ok(opened.session)
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Starts a turn of `session` on `text`, as the person at this TUI.
@@ -882,7 +887,7 @@ impl PanelBody for JobsView {
     fn handle_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
         // A notice is of the request before this key, and only `c` right
         // after `c` confirms a cancel.
-        *self.notice.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *lock(&self.notice) = None;
         if key.code != KeyCode::Char('c') {
             self.cancel_armed = None;
         }

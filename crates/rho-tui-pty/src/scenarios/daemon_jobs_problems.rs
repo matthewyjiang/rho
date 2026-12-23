@@ -17,7 +17,8 @@ const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
 
 // Covers: in `/jobs` a session whose turn failed reads `failed` with why,
 // and the filter finds it by that word; a start the daemon refuses keeps the
-// folder, the worktree choice and the prompt for the next `n`; and a narrow
+// folder, the worktree choice and the prompt for the next `n`, or the prompt
+// alone for `m` once the session opened; and a narrow
 // terminal drops whole key hints and keeps the most useful.
 // Owner: interactive TUI as a daemon client
 pub(super) const REFUSED_SCENARIO: Scenario = Scenario::new(
@@ -41,6 +42,39 @@ const REFUSED_STEPS: &[Step] = &[
         text: "No jobs are running",
         timeout: SETTLE,
     },
+    // The session opens, and only its prompt is refused: `m` on it has the
+    // prompt, since `n` would open another.
+    Step::Phase("refused_prompt"),
+    Step::Key(Key::Char('n')),
+    Step::WaitText {
+        text: "Workspace:",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "Prompt:",
+        timeout: SETTLE,
+    },
+    Step::TypeText("/agent:planner"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "could not start session",
+        timeout: STREAM,
+    },
+    Step::WaitText {
+        text: "▸ failed",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Char('m')),
+    Step::WaitText {
+        text: "Message: /agent:planner█",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Message:",
+        timeout: SETTLE,
+    },
     Step::Phase("failed_turn"),
     Step::Key(Key::Char('n')),
     Step::WaitText {
@@ -55,10 +89,9 @@ const REFUSED_STEPS: &[Step] = &[
     Step::TypeText("fixture provider diagnostic"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "▸ failed",
+        text: "deterministic provider failure",
         timeout: STREAM,
     },
-    Step::AssertText("deterministic provider failure"),
     Step::Key(Key::Char('/')),
     Step::TypeText("failed"),
     Step::WaitText {
@@ -176,7 +209,8 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         );
 
         harness.set_phase("open_while_stopped");
-        harness.inject_key(&Key::Esc)?;
+        // Nothing is listed to attach to, so Enter only closes the view.
+        harness.inject_key(&Key::Enter)?;
         harness.wait_for_text_gone(STOPPED, SETTLE)?;
         harness.submit_text("/jobs")?;
         harness.wait_for_text(STOPPED, STREAM)?;
