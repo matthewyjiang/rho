@@ -29,8 +29,8 @@ use rho_protocol::{
 };
 
 use super::{
-    by_id, could_not, could_not_say, link, machines, need, pair, qr, reported_join_once, text,
-    Clock, Reader, WAIT_POLL,
+    by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
+    text, Clock, Reader, WAIT_POLL,
 };
 
 /// The longest `link --all` waits for the machine it joins through to
@@ -191,18 +191,40 @@ impl Waiting {
     }
 }
 
+/// A socket vouch needs no local pairing, but `pair --all` is acting for
+/// the device it paired. Check before each attempt and again after minting.
+async fn require_pairing(client: &Client, device: &Device) -> anyhow::Result<()> {
+    let paired = devices(client)
+        .await
+        .map_err(|error| could_not("check the local pairing", error))?;
+    if !paired.iter().any(|current| {
+        current.name == device.name
+            && current.client_id == device.client_id
+            && current.paired_at == device.paired_at
+            && current.vouched_by.is_none()
+    }) {
+        anyhow::bail!(
+            "{} is no longer paired here as before; stopping `rho machines pair --all`",
+            device.name
+        );
+    }
+    Ok(())
+}
+
 /// Has this machine vouch for `device`, of client `client_id`, to
 /// `machine`, printing that machine's pairing string for it, or why there
-/// is none; fails only when this machine's daemon can't be asked.
+/// is none. Stops if the local pairing can no longer be confirmed.
 async fn add(
     client: &Client,
     device: &Device,
     client_id: &DeviceClientId,
     machine: &LinkedMachine,
 ) -> anyhow::Result<Added> {
+    require_pairing(client, device).await?;
     let asked = DeviceVouchParams::new(machine.identity.id.as_str(), client_id.clone());
     let error = match client.request::<DeviceVouch>(&asked).await {
         Ok(vouched) => {
+            require_pairing(client, device).await?;
             hand_out(&device.name, &machine.name, &vouched);
             return Ok(Added::Handed);
         }

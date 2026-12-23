@@ -303,6 +303,44 @@ async fn pair_all(
     (tokens, succeeded, stderr)
 }
 
+// Covers: a pending `pair --all` must not print a fresh code after a
+// revoke, even when the linked machine has already processed the revoke.
+// Owner: the machines CLI's retry across a bridge outage.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_all_stops_vouching_when_the_local_pairing_is_revoked() {
+    let (workstation, mut lab) =
+        tokio::join!(Machine::listening("workstation"), Machine::listening("lab"),);
+    let minted: serde_json::Value =
+        serde_json::from_str(&workstation.said(&["link", "--json"]).await).unwrap();
+    lab.said(&["link", minted["pairing"].as_str().unwrap()])
+        .await;
+    lab.stop_bridge().await;
+    wait_state(&workstation, "lab", online).await;
+
+    let mut pairing = Running::start(&workstation, &["pair", "--all"]);
+    let phone = App::new("phone-app", "Phone");
+    phone.pair(&pairing.line("local code").await).await;
+    pairing.line("paired device").await;
+    pairing.says("waiting for a bridge").await;
+    workstation
+        .said(&["unpair", "Phone", "--everywhere", "--yes"])
+        .await;
+    workstation
+        .sandbox
+        .poll_until("lab to revoke the device", async || {
+            let listed: serde_json::Value =
+                serde_json::from_str(&workstation.said(&["list", "--json"]).await).unwrap();
+            listed.get("revokes").is_none().then_some(())
+        })
+        .await;
+    lab.start_bridge().await;
+    let printed = tokio::time::timeout(DEADLINE, pairing.stdout.next_line())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((printed.is_some(), pairing.end().await.0), (false, false));
+}
+
 // Covers: `rho machines link STRING --all` links lab with workstation,
 // then with mac, which workstation is linked with, saying so. `pair
 // --all` on workstation, while rho is stopped on lab, pairs the device
