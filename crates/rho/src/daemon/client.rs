@@ -14,14 +14,15 @@ use rho_protocol::{
 /// the restarted daemon to answer: `rho daemon restart`, and a client
 /// attaching again after the daemon detached it as restarting.
 //
-// Tripwire. The restart first waits up to `DRAIN_TIMEOUT` (4 s, in
-// `daemon_host::sessions`) from the request for the turns under way to save,
-// as a stop does, then re-executes. Measured with the debug binary, all of
-// `rho daemon restart` with no sessions, 150 runs each: 22 ms median (25 ms
-// max) idle, and 78 ms median (306 ms max) with all 12 cores saturated.
-// 10 s covers the drain and a cold page cache for the new binary.
+// Tripwire. The restart first answers the requests the daemon already read,
+// then waits up to `RESTART_DRAIN_TIMEOUT` (10 s, in `daemon_host::sessions`)
+// for the turns under way to save, then re-executes. Measured with the debug
+// binary, all of `rho daemon restart` with no sessions, 150 runs each: 22 ms
+// median (25 ms max) idle, and 78 ms median (306 ms max) with all 12 cores
+// saturated. 20 s covers the drain, seconds of requests before it, and a cold
+// page cache for the new binary.
 // docs/protocol.md gives it to clients as how long to retry after a restart.
-pub(crate) const DAEMON_RESTART_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const DAEMON_RESTART_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConnectError {

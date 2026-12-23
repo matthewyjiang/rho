@@ -489,9 +489,8 @@ async fn run_foreground(
         move || host.begin_stop()
     });
     // `stop_requested` is when the stop was asked for, whether by `rho
-    // daemon stop`, `rho daemon restart`, an upgrade, or a signal: the turns'
-    // drain budget runs from then, not from when the requests in flight
-    // finished.
+    // daemon stop` or a signal: the turns' drain budget runs from then, and
+    // only a restart's from when the requests in flight finished.
     let (served, stop_requested) = tokio::join!(
         async {
             let reverse = {
