@@ -372,7 +372,7 @@ so it loads only once the session is opened again; or `stale`, still run by the
 session though its file no longer defines it so.
 
 `/hooks` opens a single-pane overlay with the resolved spawn contract and each
-hook's latest failure, and reloads the hooks files first. `rho(action="hooks")`
+observing hook's latest failure, and reloads the hooks files first. `rho(action="hooks")`
 includes all recent activity. Reload is atomic: a blocking decision already in
 flight keeps the hook set it started with. A session that started with no
 hooks, or without a whole class of hooks (blocking vs observational), needs a

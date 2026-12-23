@@ -76,10 +76,9 @@ impl App {
 fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
     // A file named below did not load, but it was found.
     let names_unloaded_file = report.skipped_untrusted.is_some() || report.invalid.is_some();
-    let files_status = if report.files.is_empty() && names_unloaded_file {
-        String::new()
-    } else {
-        count_status(report.files.len())
+    let files_status = match report.files.len() {
+        0 if names_unloaded_file => String::new(),
+        count => count_status(count),
     };
     let mut lines = vec![heading_with_status("Files", &files_status, width)];
     if report.files.is_empty() && !names_unloaded_file {
