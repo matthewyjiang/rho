@@ -906,7 +906,7 @@ impl DaemonEvents {
             TurnOutcome::TimedOut { timeout_ms } => {
                 let error = format!(
                     "the turn timed out after {}",
-                    humantime::format_duration(std::time::Duration::from_millis(timeout_ms))
+                    humantime::format_duration(Duration::from_millis(timeout_ms))
                 );
                 self.failure = Some((turn, error.clone()));
                 vec![DaemonView::Error(error)]

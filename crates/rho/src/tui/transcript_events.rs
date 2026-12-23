@@ -11,7 +11,7 @@
 //! retraction path shares the same flush-then-insert order, and only when a
 //! matching accepted steer is still queued.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ratatui::{backend::Backend, Terminal};
 
