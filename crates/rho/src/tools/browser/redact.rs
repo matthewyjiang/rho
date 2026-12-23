@@ -84,7 +84,7 @@ fn set_cookie(value: &str) -> String {
 /// it. JSON may be cut or invalid.
 pub(super) fn text(text: &str) -> String {
     let text = PEM.replace_all(text, |found: &Captures| {
-        format!("{}{}", &found["head"], mask(&found["key"]))
+        format!("{}{}", &found["head"], masked(&found["key"]))
     });
     let text = MULTIPART.replace_all(&text, |found: &Captures| {
         if is_secret(&found["name"]) {
@@ -99,6 +99,8 @@ pub(super) fn text(text: &str) -> String {
         }
     });
     let text = TAG.replace_all(&text, |found: &Captures| tag(&found[0]));
+    let text = ELEMENT.replace_all(&text, named_value);
+    let text = PAIR.replace_all(&text, named_value);
     let text = named_values(&text);
     let text = USERINFO.replace_all(&text, |found: &Captures| {
         format!("{}{}@", &found["scheme"], masked(&found["user"]))
@@ -158,6 +160,27 @@ fn tag(tag: &str) -> String {
         .into_owned()
 }
 
+/// An XML element and its text.
+static ELEMENT: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?P<head><(?P<name>[\w:.-]{1,100})(?:\s[^<>]*)?>)(?P<value>[^<]+)"));
+
+/// JSON that gives a field's name and value apart.
+static PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r#"(?i)(?P<head>\\*"(?:name|key|field|header)\\*"\s*:\s*\\*"(?P<name>[^"\\]{1,100})\\*"\s*,\s*\\*"value\\*"\s*:\s*\\*")(?P<value>(?:[^"\\]|\\.)*)"#,
+    )
+});
+
+/// What was `found`, with its `value` masked if its `name` says it holds a
+/// secret.
+fn named_value(found: &Captures) -> String {
+    if is_secret(&found["name"]) {
+        format!("{}{}", &found["head"], masked(&found["value"]))
+    } else {
+        found[0].to_owned()
+    }
+}
+
 /// A URL's user name and password.
 static USERINFO: LazyLock<Regex> = LazyLock::new(|| {
     regex(r#"(?P<scheme>\b[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^/\s"'<>?#@\\]+)@"#)
@@ -209,6 +232,7 @@ fn named_values(text: &str) -> String {
         };
         let value = value_at(text, from, sign, quoted.is_some());
         let shown = &text[value.clone()];
+        let opening = &text[from..value.start];
         let name_text = percent_decoded(name.as_str());
         let lower = name_text.to_ascii_lowercase();
         if matches!(
@@ -216,6 +240,7 @@ fn named_values(text: &str) -> String {
             "authorization" | "proxy-authorization" | "cookie" | "set-cookie"
         ) {
             let end = value_end_of_header(text, &value, quoted.is_some());
+            out.push_str(opening);
             out.push_str(&header(&lower, &text[value.start..end]));
             at = end;
             continue;
@@ -228,6 +253,7 @@ fn named_values(text: &str) -> String {
                 || text[value.end..].starts_with('&'));
         let secret = is_secret(&name_text) || (in_query && is_query_secret(&name_text));
         if (secret && !is_plain(&name_text, shown)) || (sign == "=" && holds_secret(shown)) {
+            out.push_str(opening);
             out.push_str(&masked(shown));
             at = value.end;
         }

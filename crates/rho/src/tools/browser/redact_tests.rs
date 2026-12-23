@@ -70,6 +70,15 @@ fn secrets_are_masked_in_every_shape() {
             r#"{"body":"{\"password\":\"hunter2\",\"n\":1}"}"#,
             r#"{"body":"{\"password\":\"‹S›\",\"n\":1}"}"#,
         ),
+        (
+            r#"[{"name":"password","value":"hunter2"},{"name":"city","value":"Paris"}]"#,
+            r#"[{"name":"password","value":"‹S›"},{"name":"city","value":"Paris"}]"#,
+        ),
+        // XML.
+        (
+            "<a:Password Type=\"x\">hunter2</a:Password><city>Paris</city>",
+            "<a:Password Type=\"x\">‹S›</a:Password><city>Paris</city>",
+        ),
         // Headers and prose in messages.
         (
             "sent Authorization: Bearer abc.def-123 to /x",
