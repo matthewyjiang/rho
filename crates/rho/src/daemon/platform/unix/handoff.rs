@@ -31,7 +31,10 @@ use crate::daemon::{paths::DaemonPaths, platform::TakenOver, server::Restarting}
 /// `<lock>:<socket>` names them, in the form its [`fmt::Display`] and
 /// [`FromStr`] agree on. A daemon that listens on the network adds those
 /// sockets, `<lock>:<socket>:<fd>,<fd>`; without any the token is the one
-/// every rho reads, since one before 3.33 reads no other.
+/// every rho reads. An earlier rho reads no other, so only one that knows
+/// them is handed any ([`Executable::takes_network_sockets`]).
+///
+/// [`Executable::takes_network_sockets`]: crate::daemon::Executable::takes_network_sockets
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Handoff {
     lock: RawFd,
