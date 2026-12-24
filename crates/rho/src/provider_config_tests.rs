@@ -562,3 +562,59 @@ fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
         assert!(Config::load(Some(path.clone())).is_err(), "{invalid}");
     }
 }
+
+// Covers: Bedrock stays off, and never contacts AWS, until its table exists;
+// the table round-trips with or without a region, a configured region picks
+// the runtime endpoint, and a region that is not a region fails to load.
+// Owner: provider config
+#[test]
+fn aws_bedrock_is_off_until_its_table_is_configured() {
+    let bedrock = *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap();
+    let eu_west_1 = rho_providers::providers::bedrock_runtime_url("eu-west-1")
+        .unwrap()
+        .to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let target = dir.path().join("saved.toml");
+    let cases = [
+        ("", Ok((true, None))),
+        ("[providers.aws-bedrock]\n", Ok((false, None))),
+        (
+            "[providers.aws-bedrock]\nregion = 'eu-west-1'\n",
+            Ok((false, Some(eu_west_1.as_str()))),
+        ),
+        (
+            "[providers.aws-bedrock]\nregion = 'eu-west-1.example.test'\n",
+            Err("providers.aws-bedrock.region"),
+        ),
+        (
+            "[providers.aws-bedrock]\naws_secret_access_key = 'x'\n",
+            Err("aws_secret_access_key"),
+        ),
+    ];
+    for (table, expected) in cases {
+        std::fs::write(&path, table).unwrap();
+        let loaded = Config::load(Some(path.clone())).map(|config| {
+            config.save(Some(target.clone())).unwrap();
+            let saved = Config::load(Some(target.clone())).unwrap();
+            assert_eq!(config.providers, saved.providers, "{table}");
+            (
+                saved.providers.awaits_endpoint_login(bedrock),
+                saved
+                    .resolved_provider_endpoint("aws-bedrock")
+                    .map(String::from),
+            )
+        });
+        match expected {
+            Ok((off, endpoint)) => assert_eq!(
+                loaded.ok(),
+                Some((off, endpoint.map(String::from))),
+                "{table}"
+            ),
+            Err(field) => {
+                let error = loaded.unwrap_err();
+                assert!(format!("{error:#}").contains(field), "{table}: {error:#}");
+            }
+        }
+    }
+}

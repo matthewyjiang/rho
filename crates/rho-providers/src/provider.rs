@@ -102,6 +102,9 @@ pub enum ProviderRuntime {
         catalog_construction: CatalogConstruction,
     },
     Anthropic,
+    /// Anthropic models on Bedrock: the Messages body over SigV4-signed
+    /// `InvokeModel` requests, with credentials from the AWS chain.
+    Bedrock,
     Google,
     GithubCopilot,
     Xai,
@@ -124,6 +127,7 @@ impl ProviderRuntime {
             } => catalog_construction,
             Self::OpenAi { .. }
             | Self::Anthropic
+            | Self::Bedrock
             | Self::Google
             | Self::GithubCopilot
             | Self::Xai
@@ -140,6 +144,7 @@ impl ProviderRuntime {
             | Self::SystemOne { default_api_base } => Some(default_api_base),
             Self::OpenAi { .. }
             | Self::Anthropic
+            | Self::Bedrock
             | Self::Google
             | Self::GithubCopilot
             | Self::Xai => None,
@@ -193,6 +198,7 @@ pub enum ProviderId {
     OpenAi,
     OpenAiCodex,
     Anthropic,
+    Bedrock,
     Google,
     GithubCopilot,
     Xai,
@@ -294,6 +300,8 @@ pub(crate) enum ProviderModelRefreshKind {
     /// Unlike [`Self::Anthropic`], this does not pin `api.anthropic.com` or
     /// drop non-`claude-` ids.
     AnthropicCompatible,
+    /// Bedrock inference profiles that serve Anthropic models.
+    Bedrock,
     /// Native Ollama `/api/tags` + `/api/show`, falling back to `/v1/models`.
     Ollama,
 }
@@ -380,71 +388,15 @@ impl std::fmt::Display for CatalogLookupModeParseError {
 
 impl std::error::Error for CatalogLookupModeParseError {}
 
-/// Wire API an OpenAI-compatible table row speaks.
-///
-/// Custom hosts persist Chat Completions or Responses via `api`.
-/// [`Self::AnthropicMessages`] is the declared Messages path for first-party
-/// Anthropic-compatible bases. It is not a custom-host config value.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum OpenAiCompatibleApi {
-    /// POST `{base}/chat/completions`.
-    #[default]
-    ChatCompletions,
-    /// POST `{base}/responses`.
-    Responses,
-    /// POST `{base}/messages` with Anthropic `x-api-key` auth.
-    AnthropicMessages,
-}
-
-impl OpenAiCompatibleApi {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ChatCompletions => "chat-completions",
-            Self::Responses => "responses",
-            Self::AnthropicMessages => "anthropic-messages",
-        }
-    }
-
-    /// Value written to custom-host `api` config.
-    ///
-    /// First-party [`Self::AnthropicMessages`] is table-declared only, so it is
-    /// omitted the same way as the Chat Completions default.
-    pub fn persisted_custom_host_value(self) -> Option<&'static str> {
-        match self {
-            Self::ChatCompletions | Self::AnthropicMessages => None,
-            Self::Responses => Some(self.as_str()),
-        }
-    }
-}
-
-impl std::str::FromStr for OpenAiCompatibleApi {
-    type Err = OpenAiCompatibleApiParseError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.trim() {
-            "" | "chat-completions" => Ok(Self::ChatCompletions),
-            "responses" => Ok(Self::Responses),
-            _ => Err(OpenAiCompatibleApiParseError),
-        }
-    }
-}
-
-/// Unknown `api` value for a custom OpenAI-compatible host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OpenAiCompatibleApiParseError;
-
-impl std::fmt::Display for OpenAiCompatibleApiParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("must be \"chat-completions\" or \"responses\"")
-    }
-}
-
-impl std::error::Error for OpenAiCompatibleApiParseError {}
-
 #[path = "provider_auth_kind.rs"]
 mod provider_auth_kind;
 
 pub use provider_auth_kind::ProviderAuthKind;
+
+#[path = "provider_openai_compatible_api.rs"]
+mod provider_openai_compatible_api;
+
+pub use provider_openai_compatible_api::{OpenAiCompatibleApi, OpenAiCompatibleApiParseError};
 
 impl ProviderDescriptor {
     /// Normalizes a model id for cache, config, and identity storage.
@@ -659,6 +611,15 @@ impl ProviderDescriptor {
         self.name == "ollama"
     }
 
+    /// Off until its `[providers.<name>]` table is configured.
+    ///
+    /// Bedrock needs no Rho login, since AWS credentials come from the AWS
+    /// chain, so the table is what turns it on. Until then it is neither
+    /// refreshed nor listed, and no AWS endpoint is contacted.
+    pub fn enabled_by_config_table(self) -> bool {
+        self.runtime == ProviderRuntime::Bedrock
+    }
+
     /// Auth mode used for unattended model discovery.
     ///
     /// Prefers a mode whose credentials are present so a keyed custom host is
@@ -682,6 +643,7 @@ impl ProviderDescriptor {
             ProviderId::OpenAi
             | ProviderId::OpenAiCodex
             | ProviderId::Anthropic
+            | ProviderId::Bedrock
             | ProviderId::Google
             | ProviderId::GithubCopilot
             | ProviderId::Xai

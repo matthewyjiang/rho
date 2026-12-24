@@ -22,7 +22,7 @@ use crate::{
     },
     provider::{self, OpenAiRuntimeAuth, ProviderAuthKind},
     providers::{
-        builder::ProviderCredential,
+        builder::{AwsEnvironmentCredential, ProviderCredential},
         openai::auth::{Auth, CodexAuthSource},
         openai_compatible::CompatibleAuth,
     },
@@ -72,6 +72,9 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
             }
             ProviderRuntime::Anthropic => Ok(ProviderCredential::AnthropicApiKey(
                 SecretString::new(load_anthropic_api_key(self.store.as_ref())?),
+            )),
+            ProviderRuntime::Bedrock => Ok(ProviderCredential::Aws(
+                AwsEnvironmentCredential::from_lookup(|name| self.store.environment_variable(name)),
             )),
             ProviderRuntime::Google => Ok(ProviderCredential::GoogleApiKey(SecretString::new(
                 load_provider_api_key_auth("google", self.store.as_ref())?,

@@ -89,6 +89,9 @@ connection = "api" # api or mcp; missing API credentials do not switch transport
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 
+# [providers.aws-bedrock] # turns on AWS Bedrock; credentials come from the AWS chain
+# region = "us-west-2" # optional; else AWS_REGION or the AWS profile's region
+
 [providers.custom.composer]
 base_url = "http://127.0.0.1:8787/v1"
 # catalog = "llmgateway" # optional models.dev slug for context, price, and reasoning

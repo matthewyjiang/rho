@@ -6,12 +6,18 @@ use url::Url;
 
 use super::{setting::ConfigError, Config};
 
+#[path = "provider_config_bedrock.rs"]
+mod bedrock;
+use bedrock::{BedrockConfig, PartialBedrockConfig, PersistedBedrockConfig};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProviderConfigs {
     /// Set only after `/login ollama` or an explicit `[providers.ollama]` table.
     /// First-run config does not invent a default endpoint.
     pub(crate) ollama: Option<ProviderEndpointConfig>,
     cliproxyapi: Option<ProviderEndpointConfig>,
+    /// `[providers.aws-bedrock]`, which turns Bedrock on. Absent means off.
+    aws_bedrock: Option<BedrockConfig>,
     pub(crate) custom: BTreeMap<String, ProviderEndpointConfig>,
 }
 
@@ -146,6 +152,9 @@ impl ProviderConfigs {
         std::time::Duration::from_secs(30 * 60);
 
     fn endpoint(&self, provider: &str) -> Option<&Url> {
+        if provider == BedrockConfig::NAME {
+            return self.aws_bedrock.as_ref().and_then(BedrockConfig::endpoint);
+        }
         self.host(provider).map(|endpoint| &endpoint.base_url)
     }
 
@@ -167,10 +176,17 @@ impl ProviderConfigs {
     /// `/logout` removes it ([`Self::forget_login`]). Until then the host is
     /// neither refreshed nor listed; its keyless profile needs no credentials,
     /// so credential availability alone would probe any local server.
+    ///
+    /// A provider turned on by its config table (Bedrock) waits the same way
+    /// until `[providers.<name>]` exists, so no AWS endpoint is contacted for
+    /// anyone who has not asked for it.
     pub(crate) fn awaits_endpoint_login(
         &self,
         descriptor: rho_providers::provider::ProviderDescriptor,
     ) -> bool {
+        if descriptor.enabled_by_config_table() {
+            return self.aws_bedrock.is_none();
+        }
         descriptor.collects_login_endpoint() && self.endpoint(descriptor.name).is_none()
     }
 
@@ -184,7 +200,11 @@ impl ProviderConfigs {
         match rho_providers::provider::provider_descriptor(provider) {
             Some(descriptor) if self.awaits_endpoint_login(*descriptor) => {
                 Err(rho_providers::model::ModelError::missing_credentials(
-                    "not logged in to Ollama; run /login ollama in the TUI",
+                    if descriptor.enabled_by_config_table() {
+                        "AWS Bedrock is off; add [providers.aws-bedrock] to config.toml"
+                    } else {
+                        "not logged in to Ollama; run /login ollama in the TUI"
+                    },
                 ))
             }
             _ => Ok(()),
@@ -199,7 +219,7 @@ impl ProviderConfigs {
         &mut self,
         descriptor: rho_providers::provider::ProviderDescriptor,
     ) -> anyhow::Result<bool> {
-        if !self.awaits_endpoint_login(descriptor) {
+        if !self.awaits_endpoint_login(descriptor) || descriptor.enabled_by_config_table() {
             return Ok(false);
         }
         let rho_providers::provider::ProviderRuntime::OpenAiCompatible {
@@ -300,6 +320,9 @@ impl ProviderConfigs {
         }
         if let Some(profile) = partial.cliproxyapi {
             self.cliproxyapi = Some(profile.resolve()?);
+        }
+        if let Some(bedrock) = partial.aws_bedrock {
+            self.aws_bedrock = Some(BedrockConfig::resolve(bedrock)?);
         }
         if let Some(custom) = partial.custom {
             let mut hosts = BTreeMap::new();
@@ -703,6 +726,8 @@ fn normalize_selection(
 pub(super) struct PersistedProviderConfigs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cliproxyapi: Option<PersistedEndpointConfig<'a>>,
+    #[serde(rename = "aws-bedrock", skip_serializing_if = "Option::is_none")]
+    aws_bedrock: Option<PersistedBedrockConfig<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ollama: Option<PersistedEndpointConfig<'a>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -711,7 +736,10 @@ pub(super) struct PersistedProviderConfigs<'a> {
 
 impl PersistedProviderConfigs<'_> {
     pub(super) fn is_empty(&self) -> bool {
-        self.ollama.is_none() && self.cliproxyapi.is_none() && self.custom.is_empty()
+        self.ollama.is_none()
+            && self.cliproxyapi.is_none()
+            && self.aws_bedrock.is_none()
+            && self.custom.is_empty()
     }
 }
 
@@ -744,6 +772,7 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
                 prompt_cache_ttl: None,
                 request_compression: None,
             }),
+            aws_bedrock: config.aws_bedrock.as_ref().map(BedrockConfig::persisted),
             ollama: config
                 .ollama
                 .as_ref()
@@ -786,6 +815,8 @@ impl<'a> From<&'a ProviderConfigs> for PersistedProviderConfigs<'a> {
 #[serde(deny_unknown_fields)]
 pub(super) struct PartialProviderConfigs {
     cliproxyapi: Option<ProxyConfig>,
+    #[serde(rename = "aws-bedrock")]
+    aws_bedrock: Option<PartialBedrockConfig>,
     pub(super) ollama: Option<PartialEndpointConfig>,
     pub(super) custom: Option<BTreeMap<String, PartialEndpointConfig>>,
 }

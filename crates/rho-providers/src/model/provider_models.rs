@@ -27,12 +27,15 @@ use crate::paths;
 
 #[path = "provider_models/anthropic.rs"]
 mod anthropic;
+use anthropic::dated_parent_model as anthropic_dated_parent_model;
 #[cfg(test)]
 pub(crate) use anthropic::thinking_mode_from_value as anthropic_thinking_mode_from_value;
 pub(crate) use anthropic::{
     cached_thinking_mode as cached_anthropic_thinking_mode, supports_per_message_effort,
     AnthropicThinkingMode, OffThinking,
 };
+#[path = "provider_models/bedrock.rs"]
+mod bedrock;
 #[path = "provider_models/google.rs"]
 mod google;
 pub(crate) use google::{thinking_policy, ThinkingPolicy};
@@ -485,6 +488,9 @@ async fn fetch_model_records(
         Some(ProviderModelRefreshKind::AnthropicCompatible) => {
             let api_base = discovery_api_base(descriptor, endpoint)?;
             anthropic::fetch_compatible(provider, api_base, store).await?
+        }
+        Some(ProviderModelRefreshKind::Bedrock) => {
+            bedrock::fetch(provider, endpoint, store).await?
         }
         None => return Err(ModelError::UnsupportedProvider(provider.to_string())),
     };

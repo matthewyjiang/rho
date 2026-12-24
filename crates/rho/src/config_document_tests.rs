@@ -104,21 +104,25 @@ fn dotted_keys_walk_every_table_form() {
 }
 
 // Covers: an encoded structured table is written the way a person would
-// write it, with `[header]` tables instead of `{ inline }` ones.
+// write it, with `[header]` tables instead of `{ inline }` ones, and an
+// empty table keeps its header instead of vanishing.
 // Owner: config document
 #[test]
 fn encoded_tables_use_headers() {
-    let providers = BTreeMap::from([(
-        "custom",
-        BTreeMap::from([(
-            "local",
-            BTreeMap::from([("base_url", "http://127.0.0.1/v1")]),
-        )]),
-    )]);
+    let providers = BTreeMap::from([
+        (
+            "custom",
+            BTreeMap::from([(
+                "local",
+                BTreeMap::from([("base_url", "http://127.0.0.1/v1")]),
+            )]),
+        ),
+        ("empty", BTreeMap::new()),
+    ]);
     let mut doc = ConfigDocument::default();
     doc.set_item("providers", Some(encode_table(&providers).unwrap()));
     assert_eq!(
         doc.text(),
-        "[providers.custom.local]\nbase_url = \"http://127.0.0.1/v1\"\n"
+        "[providers.custom.local]\nbase_url = \"http://127.0.0.1/v1\"\n\n[providers.empty]\n"
     );
 }

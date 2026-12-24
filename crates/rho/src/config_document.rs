@@ -395,7 +395,8 @@ fn expand_inline_tables(table: &mut Table) {
                 .map_or_else(|item| item, Item::Table);
         }
         if let Item::Table(child) = item {
-            child.set_implicit(true);
+            // An empty table still needs its header, or it is not written.
+            child.set_implicit(!child.is_empty());
             expand_inline_tables(child);
         }
     }

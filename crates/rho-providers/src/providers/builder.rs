@@ -13,6 +13,7 @@ use crate::{
     },
     providers::{
         anthropic::AnthropicProvider,
+        bedrock::BedrockTransport,
         github_copilot::GitHubCopilotProvider,
         google::{GoogleProvider, API_BASE as GOOGLE_API_BASE},
         openai::{auth::Auth, OpenAiProvider},
@@ -183,12 +184,29 @@ impl ProviderBuildOptions {
 /// Formatting reveals only the credential kind. Application login, environment
 /// lookup, and keychain access are intentionally absent from this type.
 pub enum ProviderCredential {
-    OpenAi { auth: Auth },
+    OpenAi {
+        auth: Auth,
+    },
     AnthropicApiKey(SecretString),
     GoogleApiKey(SecretString),
     GitHubCopilot(GitHubCopilotAuthManager),
     Xai(XaiAuthManager),
     OpenAiCompatible(CompatibleAuth),
+    /// Bedrock signs with the AWS chain these settings select.
+    Aws(AwsEnvironmentCredential),
+}
+
+/// The AWS settings of the party a Bedrock provider signs for: the
+/// `AWS_*` variables, plus `HOME` to find `~/.aws`. Credentials are resolved
+/// from them, and cached, on the first request.
+pub struct AwsEnvironmentCredential(crate::aws::AwsEnvironment);
+
+impl AwsEnvironmentCredential {
+    /// Reads each AWS variable through `lookup`, such as
+    /// `|name| std::env::var(name).ok()` for this process.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        Self(crate::aws::AwsEnvironment::read(lookup))
+    }
 }
 
 impl fmt::Debug for ProviderCredential {
@@ -200,6 +218,7 @@ impl fmt::Debug for ProviderCredential {
             Self::GitHubCopilot(_) => "github-copilot",
             Self::Xai(_) => "xai",
             Self::OpenAiCompatible(_) => "openai-compatible",
+            Self::Aws(_) => "aws",
         };
         formatter
             .debug_struct("ProviderCredential")
@@ -239,6 +258,7 @@ impl ProviderBuilder {
             descriptor,
             self.options.endpoint.as_ref(),
         )?;
+        let endpoint_url = self.options.endpoint.clone();
         let endpoint = self.options.endpoint.map(|endpoint| endpoint.to_string());
 
         match (runtime, self.credential) {
@@ -271,6 +291,15 @@ impl ProviderBuilder {
                     endpoint.unwrap_or_else(|| ANTHROPIC_API_BASE.into()),
                 );
                 Ok(Arc::new(provider))
+            }
+            (ProviderRuntime::Bedrock, ProviderCredential::Aws(AwsEnvironmentCredential(env))) => {
+                let transport = BedrockTransport::new(client.clone(), endpoint_url, env)?;
+                Ok(Arc::new(AnthropicProvider::new_bedrock(
+                    self.options.model,
+                    client,
+                    transport,
+                    provider_name,
+                )))
             }
             (ProviderRuntime::Google, ProviderCredential::GoogleApiKey(api_key)) => {
                 Ok(Arc::new(GoogleProvider::new_with_transport(

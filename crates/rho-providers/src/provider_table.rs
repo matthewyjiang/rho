@@ -186,6 +186,30 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         catalog_reasoning: CatalogReasoningPolicy::Unknown,
         default_model: Some("claude-sonnet-4-5"),
     },
+    // Off until `[providers.aws-bedrock]` is configured. The keyless mode means
+    // Rho stores nothing: requests sign with the AWS credential chain.
+    ProviderDescriptor {
+        id: ProviderId::Bedrock,
+        runtime: ProviderRuntime::Bedrock,
+        name: "aws-bedrock",
+        display_name: "AWS Bedrock",
+        auth_modes: &[AuthMode {
+            id: "none",
+            login_label: "AWS credentials",
+            auth_kind: ProviderAuthKind::None,
+        }],
+        model_source: ProviderModelSource::CachedProviderModels,
+        model_refresh: Some(ProviderModelRefreshKind::Bedrock),
+        model_id_codec: ModelIdCodec::Plain,
+        // Discovery reads Anthropic rows by the Anthropic id each Bedrock id
+        // serves; no models.dev document is keyed by this name.
+        metadata_upstream: "bedrock",
+        catalog_lookup: CatalogLookupMode::Slug,
+        bound_endpoint: None,
+        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
+        catalog_reasoning: CatalogReasoningPolicy::Unknown,
+        default_model: None,
+    },
     ProviderDescriptor {
         id: ProviderId::Google,
         runtime: ProviderRuntime::Google,

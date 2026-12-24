@@ -104,6 +104,17 @@ pub(crate) fn handle_anthropic_stream_line(
     if data == "[DONE]" {
         return Ok(true);
     }
+    handle_anthropic_stream_event(data, state, on_event)
+}
+
+/// Handles one Messages stream event's JSON, however it was framed: an SSE
+/// `data:` line, or a Bedrock event-stream chunk. Returns whether it was
+/// meaningful activity for the idle deadline.
+pub(crate) fn handle_anthropic_stream_event(
+    data: &str,
+    state: &mut AnthropicSseState,
+    on_event: &mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send),
+) -> Result<bool, ModelError> {
     let value = serde_json::from_str::<serde_json::Value>(data).map_err(|err| {
         ModelError::InvalidResponse(format!("invalid Anthropic stream JSON: {err}"))
     })?;

@@ -157,6 +157,7 @@ const providersSidebar: Group[] = [
       { label: 'OpenAI', link: '/providers/openai' },
       { label: 'OpenAI (Codex OAuth)', link: '/providers/openai-codex' },
       { label: 'Anthropic', link: '/providers/anthropic' },
+      { label: 'AWS Bedrock', link: '/providers/aws-bedrock' },
       { label: 'Google Gemini', link: '/providers/google-gemini' },
       { label: 'GitHub Copilot', link: '/providers/github-copilot' },
       { label: 'Ollama', link: '/providers/ollama' },

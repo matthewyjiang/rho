@@ -36,6 +36,7 @@ pub(crate) fn rho_user_agent() -> String {
 }
 
 pub mod auth;
+mod aws;
 pub mod credentials;
 mod decision_http;
 #[cfg(test)]

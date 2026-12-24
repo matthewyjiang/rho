@@ -59,6 +59,21 @@ fn thinking_mode_for_provider(provider: &str, model: &str) -> Option<AnthropicTh
     if provider == "anthropic" {
         return provider_models::cached_anthropic_thinking_mode(model);
     }
+    if crate::provider::provider_descriptor(provider)
+        .is_some_and(|descriptor| descriptor.runtime == crate::provider::ProviderRuntime::Bedrock)
+    {
+        // Bedrock has no capabilities API. `model` is the Anthropic id, so
+        // an Anthropic Models API row, when cached, says how it thinks.
+        // Without one, a level leaves the model's default rather than
+        // guessing a thinking protocol the model may refuse.
+        return Some(
+            provider_models::cached_anthropic_thinking_mode(model).unwrap_or(
+                AnthropicThinkingMode::Unknown {
+                    off: OffThinking::Omit,
+                },
+            ),
+        );
+    }
     Some(
         crate::model::models_dev::cached_model_metadata(provider, model)
             .map(|metadata| {

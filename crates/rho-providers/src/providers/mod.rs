@@ -10,6 +10,7 @@
 pub mod anthropic;
 #[cfg(debug_assertions)]
 mod automation_fixture;
+pub(crate) mod bedrock;
 pub mod builder;
 mod context_overflow;
 pub mod factory;
@@ -32,6 +33,9 @@ pub mod send_stream;
 mod tui_fixture;
 pub mod xai;
 
+/// The Bedrock runtime endpoint of an AWS region, as `[providers.aws-bedrock]`
+/// `region` selects it.
+pub use bedrock::runtime_url as bedrock_runtime_url;
 pub use builder::ProviderBuildOptions;
 pub use factory::{
     build_automation_provider, build_sdk_provider, build_sdk_provider_with_source,
