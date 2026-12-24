@@ -10,13 +10,14 @@ use std::{
 
 use rho_protocol::{
     DetailedSessionSummary, InputRequest, JobId, JobKind, JobState, JobSummary, PromptedBy,
-    PullRequestState, PullRequestSummary, SessionId, SessionPullRequests,
+    PullRequestSummary, SessionId, SessionPullRequests,
 };
 
 use super::Scope;
 use crate::tui::{
     agent_rail::ChildTarget,
     daemon_job::{self, child_run, waits_on, ChildAgent, Waits},
+    pull_request_set::{found_in_repos, is_open, name_in},
     session_states::{is_child, newest_jobs, state_of, SessionState},
     usage_cost,
 };
@@ -62,7 +63,7 @@ pub(super) struct Node {
     pub(super) since: u64,
     /// How long the turn under way has run.
     pub(super) turn: Option<Duration>,
-    pub(super) pull_request: Option<PullRequestSummary>,
+    pub(super) pull_request: Option<NamedPullRequest>,
     /// The oldest request the person can answer, and the session it is
     /// answered on.
     pub(super) ask: Option<(SessionId, InputRequest)>,
@@ -82,7 +83,7 @@ impl Node {
     pub(super) fn pull_request_number(&self) -> String {
         self.pull_request
             .as_ref()
-            .map(|pull_request| format!("#{}", pull_request.id.number))
+            .map(|named| format!("#{}", named.summary.id.number))
             .unwrap_or_default()
     }
 }
@@ -247,7 +248,7 @@ fn node(
         turn: live
             .and_then(|live| live.turn_elapsed_ms)
             .map(Duration::from_millis),
-        pull_request: pull_request.map(|named| named.summary),
+        pull_request,
         ask: job.and_then(|job| {
             let request = job
                 .live
@@ -334,7 +335,6 @@ fn facts(job: &JobSummary) -> Vec<String> {
 }
 
 fn search_text(node: &Node, saved: Option<&DetailedSessionSummary>) -> String {
-    let number = node.pull_request_number();
     // A child, or one seen since, reads as at rest, and its pane says why.
     let failure = node.failure.as_deref();
     let first = saved.and_then(|saved| saved.summary.first_user_message.as_deref());
@@ -346,7 +346,7 @@ fn search_text(node: &Node, saved: Option<&DetailedSessionSummary>) -> String {
         &node.path.to_string_lossy(),
     ]
     .into_iter()
-    .chain([number.as_str()])
+    .chain(node.pull_request.iter().map(|named| named.name.as_str()))
     .chain(node.facts.iter().map(String::as_str))
     .chain(failure.map(|_| SessionState::Failed.label()))
     .chain(failure)
@@ -358,45 +358,39 @@ fn search_text(node: &Node, saved: Option<&DetailedSessionSummary>) -> String {
 }
 
 /// The pull request a row names, and whether the session's agent watches it.
-#[derive(Debug, PartialEq)]
-struct NamedPullRequest {
-    summary: PullRequestSummary,
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct NamedPullRequest {
+    pub(super) summary: PullRequestSummary,
+    /// What names it where there is room, as `#12` or `parcel #12`.
+    pub(super) name: String,
     watched: bool,
 }
 
-fn is_open(pull_request: &PullRequestSummary) -> bool {
-    matches!(
-        pull_request.state,
-        PullRequestState::Open | PullRequestState::Draft
-    )
-}
-
 /// The pull request `set` is named by: an open one linked to the session
-/// before a merged one. The branch's is every session's in that folder, so
-/// only the newest of them names it.
+/// before a merged one. The branch's, and that of a repository the folder
+/// holds, is every session's in that folder, so only the newest of them names
+/// it.
 fn named_pull_request(
     set: &SessionPullRequests,
     newest_in_folder: bool,
 ) -> Option<NamedPullRequest> {
-    let linked = set.linked.iter().filter_map(|linked| {
-        Some(NamedPullRequest {
-            summary: linked.summary.clone()?,
-            watched: linked.watched,
-        })
-    });
-    let branch = set
-        .branch_pull_request()
-        .filter(|_| newest_in_folder)
-        .map(|summary| NamedPullRequest {
-            summary: summary.clone(),
-            watched: false,
-        });
-    let mut all: Vec<NamedPullRequest> = linked.chain(branch).collect();
-    let at = all
+    let linked = set
+        .linked
         .iter()
-        .position(|named| is_open(&named.summary))
-        .unwrap_or(0);
-    (at < all.len()).then(|| all.swap_remove(at))
+        .filter_map(|linked| Some((linked.summary.as_ref()?, linked.watched)));
+    let of_repos = found_in_repos(set).map(|(_, _, summary)| summary);
+    let checked_out = set.branch_pull_request().into_iter().chain(of_repos);
+    let checked_out = checked_out
+        .filter(|_| newest_in_folder)
+        .map(|summary| (summary, /*watched*/ false));
+    let all: Vec<_> = linked.chain(checked_out).collect();
+    let open = all.iter().find(|(summary, _)| is_open(summary));
+    let &(summary, watched) = open.or(all.first())?;
+    Some(NamedPullRequest {
+        name: name_in(set, &summary.id),
+        summary: summary.clone(),
+        watched,
+    })
 }
 
 #[cfg(test)]

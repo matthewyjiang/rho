@@ -1652,6 +1652,14 @@ fn pull_request_list() {
     assert_pass("pull_request_list");
 }
 
+// Covers: `/pr` shows and merges the pull requests of the repositories a
+// folder holds, with nothing linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder() {
+    assert_pass("pull_request_folder");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]

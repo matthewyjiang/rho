@@ -131,7 +131,7 @@ impl Row {
 }
 
 /// How strongly a session claims a pull request several have, the strongest
-/// greatest: its branch's, then by depth, then by who linked it first.
+/// greatest: one it has checked out, then by depth, then by who linked it first.
 type Claim = (bool, usize, Reverse<u64>);
 
 /// Every pull request of `tree`, once: under the session whose branch it is,
@@ -145,12 +145,15 @@ pub(super) fn gather(tree: &Tree, sets: &HashMap<SessionId, SessionPullRequests>
             continue;
         };
         for one in listed(set) {
-            let is_branch = set.branch_pull_request().map(|pr| &pr.id) == Some(one.id);
             let by_branch = one
                 .link
                 .is_some_and(|link| link.origin == PullRequestLinkOrigin::Branch);
             let since = one.link.map_or(u64::MAX, |link| link.linked_at);
-            let claim = (is_branch || by_branch, member.depth, Reverse(since));
+            let claim = (
+                one.checkout.is_some() || by_branch,
+                member.depth,
+                Reverse(since),
+            );
             let ix = *at.entry(one.id).or_insert(found.len());
             let Some((kept_claim, kept_owner, kept)) = found.get_mut(ix) else {
                 found.push((claim, owner, one));

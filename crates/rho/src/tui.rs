@@ -212,6 +212,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_request_set;
 mod pull_request_view;
 mod pull_requests;
 mod questionnaire;

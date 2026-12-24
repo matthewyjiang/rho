@@ -4,11 +4,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use ratatui::style::Style;
 use rho_protocol::{
-    BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestActionKind, PullRequestCheck,
-    PullRequestCheckStatus, PullRequestDetail, PullRequestId, PullRequestLinkOrigin,
-    PullRequestMergeMethod, PullRequestMergeable, PullRequestPost, PullRequestRepoHead,
-    PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary, PullRequestVerdict,
-    SessionId, SessionPullRequests,
+    BranchLookup, BranchPullRequest, HostPath, LinkedPullRequest, PullRequestActionKind,
+    PullRequestCheck, PullRequestCheckStatus, PullRequestDetail, PullRequestId,
+    PullRequestLinkOrigin, PullRequestMergeMethod, PullRequestMergeable, PullRequestPost,
+    PullRequestRepoHead, PullRequestReview, PullRequestRollup, PullRequestState,
+    PullRequestSummary, PullRequestTarget, PullRequestVerdict, RepoPullRequest, SessionId,
+    SessionPullRequests,
 };
 
 use super::{
@@ -121,7 +122,7 @@ fn a_new_commit_closes_the_merge_question() {
             set(saw.clone(), Vec::new()),
             Some(id(12)),
             CommentDrafts::default(),
-            None,
+            /*under_way*/ None,
         );
         view.show_detail(Box::new(detail));
         view.ask_to_merge(Instant::now());
@@ -194,7 +195,7 @@ fn lists_the_family_once_the_jobs_can_be_read() {
         set(summary(12, "aaaa"), Vec::new()),
         Some(id(12)),
         CommentDrafts::default(),
-        None,
+        /*under_way*/ None,
     );
     view.scope = Scope::Deciding { unread: None };
     view.show_tree(Err("the daemon is not connected".into()));
@@ -217,7 +218,7 @@ fn reads_the_next_one_only_while_looked_at() {
         set(summary(12, "aaaa"), vec![link(15)]),
         Some(id(15)),
         CommentDrafts::default(),
-        None,
+        /*under_way*/ None,
     );
     let shown = view.shown.clone();
     view.show_set(set(summary(12, "aaaa"), Vec::new()));
@@ -245,7 +246,7 @@ fn typing_does_not_act_on_the_pull_request_that_takes_its_place() {
         set(summary(12, "aaaa"), vec![link(15)]),
         Some(id(15)),
         CommentDrafts::default(),
-        None,
+        /*under_way*/ None,
     );
     view.show_detail(Box::new(detail));
     view.show_detail(Box::new(linked));
@@ -337,6 +338,50 @@ fn lists_each_pull_request_once_the_branch_first() {
     assert_eq!(found, [(12, true), (15, true), (9, true)]);
 }
 
+// Covers: the pull request of a repository the folder holds is asked for as
+// the folder's own, shows twice once it is linked, or comes before what the
+// session links itself.
+// Owner: pure logic.
+#[test]
+fn asks_for_each_pull_request_where_it_is_checked_out() {
+    let repo = |folder: &str, number| {
+        let lookup = BranchLookup::Found {
+            pull_request: Box::new(summary(number, "aaaa")),
+        };
+        let branch = BranchPullRequest::new(Some("fix".into()), lookup, None);
+        RepoPullRequest::new(HostPath::new(folder), branch)
+    };
+    let not_git = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+    let set = SessionPullRequests::new(Some(not_git), vec![link(15), link(9)]).with_repos(
+        vec![repo("/w/a", 12), repo("/w/b", 9), repo("/w/c", 12)],
+        /*repos_left_out*/ 0,
+        /*repos_cut_short*/ false,
+    );
+    let mut view = PullRequestView::new(
+        set,
+        Some(id(15)),
+        CommentDrafts::default(),
+        /*under_way*/ None,
+    );
+    let mut targets = Vec::new();
+    for _ in 0..3 {
+        targets.push((view.shown.clone().unwrap().number, view.target()));
+        view.key(
+            KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            Instant::now(),
+        );
+    }
+    let linked = |number| PullRequestTarget::Linked {
+        pull_request: link(number).url,
+    };
+    let of_repo = PullRequestTarget::Repo {
+        folder: HostPath::new("/w/a"),
+    };
+    assert_eq!(targets, [(15, linked(15)), (9, linked(9)), (12, of_repo)]);
+    // Around, after the last.
+    assert_eq!(view.shown, Some(id(15)));
+}
+
 // Covers: a reviewer who changed their mind is named for the verdict they
 // took back, or a later plain comment takes back an approval.
 // Owner: pure logic.
@@ -384,7 +429,8 @@ fn leaves_out_html_comments_but_not_in_code() {
     }
 }
 
-// Covers: the shown number is cut off when many are linked.
+// Covers: the shown number is cut off when many are linked, or they leave no
+// room to say which repository it is of.
 // Owner: pure logic.
 #[test]
 fn the_shown_number_always_fits() {
@@ -400,6 +446,8 @@ fn the_shown_number_always_fits() {
                 text.contains(&format!("→ #{}", id.number)),
                 "{width}: {text:?}"
             );
+            // Its start at least, where not all of it fits.
+            assert!(text.contains(" team"), "{width}: {text:?}");
         }
     }
 }

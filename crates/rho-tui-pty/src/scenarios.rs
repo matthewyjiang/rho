@@ -439,6 +439,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     pull_request_view::SCENARIO,
     #[cfg(unix)]
     pull_request_view::LIST,
+    #[cfg(unix)]
+    pull_request_view::FOLDER,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
