@@ -81,7 +81,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("handoff_command"),
         Step::SubmitText("/handoff keep the plan"),
         Step::WaitText {
-            text: "handing off to xai/grok-4.6",
+            text: "continuing from a summary",
             timeout: SETTLE,
         },
         Step::Custom(release_summary_fixture),

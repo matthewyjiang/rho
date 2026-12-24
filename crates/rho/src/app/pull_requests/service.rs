@@ -38,7 +38,7 @@ use super::{
     gh::ReadError,
     inbox::{PullRequestError, PullRequestInbox},
     interest::{Interest, Lease, Shown},
-    model::{BranchId, Found, PrDetail, PrId, PrSummary, RepoId},
+    model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
     reader::Readers,
     record::SessionRecord,
@@ -146,20 +146,52 @@ impl State {
         }
     }
 
+    /// The PR `checkout` shows: the one its lookup last found, or, while
+    /// that finds none, the one [`Self::kept`] keeps.
+    pub(super) fn found_for(&self, checkout: &Checkout) -> Option<&PrId> {
+        let branch = checkout.branch()?;
+        self.found(branch)
+            .or_else(|| self.found(self.kept(checkout)?))
+    }
+
+    /// The lookup whose PR `checkout` keeps while its own finds none: of
+    /// the commits below HEAD it builds on ([`Checkout::builds_on`]), the
+    /// nearest one whose lookup, in the same repository, found a PR. After
+    /// another local commit, the review cut from the one before stays the
+    /// checkout's while HEAD still builds on it, until a lookup of HEAD
+    /// finds one.
+    pub(super) fn kept(&self, checkout: &Checkout) -> Option<&BranchId> {
+        let repo = &checkout.branch()?.repo;
+        let below = checkout.builds_on();
+        self.branches
+            .iter()
+            .filter(|(kept, read)| kept.repo == *repo && matches!(read.found, Some(Found::Pr(_))))
+            .filter_map(|(kept, _)| {
+                let oid = kept.head.oid()?;
+                let at = below.iter().position(|below| below == oid)?;
+                Some((at, kept))
+            })
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, kept)| kept)
+    }
+
     /// Makes `session`'s branch lookup due again when `pr`, just linked or
     /// watched, is in its repository and the last lookup did not find it:
     /// it may be the PR the session's agent has just opened for its branch.
     /// Otherwise clients would show it beside a branch that says it has
     /// none until the lookup's next period.
     pub(super) fn recheck_branch(&mut self, session: &SessionId, pr: &PrId) {
-        let Some(branch) = self
+        let Some(checkout) = self
             .interest
             .session(session)
-            .and_then(|interest| interest.checkout().branch())
+            .map(|interest| interest.checkout())
         else {
             return;
         };
-        if branch.repo != pr.repo || self.found(branch) == Some(pr) {
+        let Some(branch) = checkout.branch() else {
+            return;
+        };
+        if branch.repo != pr.repo || self.found_for(checkout) == Some(pr) {
             return;
         }
         if let Some(read) = self.branches.get_mut(branch) {
@@ -176,8 +208,13 @@ impl State {
     /// When the last read in `branch`'s repository saw it as the default
     /// branch, in unix milliseconds; `None` when it did not.
     pub(super) fn default_seen_at(&self, branch: &BranchId) -> Option<u64> {
+        // A lookup by commit is asked even of the default branch, when it
+        // has commits of its own.
+        let Head::Branch(name) = &branch.head else {
+            return None;
+        };
         let default = self.default_branches.get(&branch.repo)?;
-        (default.name.as_deref() == Some(branch.branch.as_str())).then_some(default.at)
+        (default.name.as_deref() == Some(name.as_str())).then_some(default.at)
     }
 
     /// Whether any session watches `pr`.
@@ -702,7 +739,7 @@ impl PullRequests {
         };
         let detail = match (fresh, of) {
             (Some(fresh), _) => Some(fresh),
-            (None, Some(of)) => kept_detail(&self.0.state(), of),
+            (None, Some(of)) => kept_detail(&self.0.state(), of, &checkout),
             (None, None) => None,
         };
         let lease = self
@@ -742,11 +779,11 @@ impl PullRequests {
 }
 
 /// The detail kept of what `of` names: the linked PR's, or that of the PR
-/// the branch's last lookup found.
-fn kept_detail(state: &State, of: ShowOf<'_>) -> Option<Detailed> {
+/// `checkout` shows ([`State::found_for`]).
+fn kept_detail(state: &State, of: ShowOf<'_>, checkout: &Checkout) -> Option<Detailed> {
     let pr = match of {
         ShowOf::Linked(pr) => pr,
-        ShowOf::Branch(branch) => state.found(branch)?,
+        ShowOf::Branch(_) => state.found_for(checkout)?,
     };
     state.snapshots.get(pr)?.answer().cloned()
 }

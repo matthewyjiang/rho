@@ -260,3 +260,42 @@ fn an_authentication_failure_names_the_way_to_log_in() {
         );
     }
 }
+
+// Covers: a host signed in to by its credential command has no login, so
+// its authentication failure says why the command failed, in rho's words,
+// or that the host refused the token, never a `/login` hint.
+// Owner: turn outcome on the wire.
+#[test]
+fn a_credential_command_failure_says_why() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    rho_providers::provider::install_custom_openai_compatible_providers([
+        rho_providers::provider::CustomProviderSpec::new("gateway", None)
+            .with_auth(rho_providers::provider::CustomHostAuth::Command),
+    ])
+    .unwrap();
+    let refused = |message: &str| {
+        anyhow::Error::new(rho_sdk::Error::Provider(rho_sdk::ProviderError::new(
+            rho_sdk::ProviderErrorKind::Authentication,
+            message,
+            rho_sdk::Retryability::Permanent,
+        )))
+    };
+    let failed =
+        "the credential command for gateway failed: /home/u/bin/token exited with status 3";
+    let cases = [
+        (
+            refused(failed),
+            format!("authentication failed for gateway (auth: gateway-command): {failed}"),
+        ),
+        (
+            refused("HTTP 401"),
+            "authentication failed for gateway (auth: gateway-command): the host refused the token its credential command printed; check providers.custom.gateway.auth in config.toml".to_owned(),
+        ),
+    ];
+    let messages: Vec<String> = cases
+        .iter()
+        .map(|(error, _)| turn_error(error, &model("gateway", "gateway-command")).message)
+        .collect();
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+    assert_eq!(messages, cases.map(|(_, expected)| expected).to_vec());
+}

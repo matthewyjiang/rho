@@ -558,6 +558,22 @@ impl App {
         self.record_inserted_entry(entry.clone());
     }
 
+    /// Inserts `notice`, unless it is the last thing said, shown or still
+    /// waiting for the open message to end.
+    pub(super) fn insert_notice_once(&mut self, notice: &str) {
+        let last = self
+            .streams
+            .pending_notices
+            .last()
+            .or_else(|| match self.history.last() {
+                Some(Entry::Notice(text)) => Some(text),
+                _ => None,
+            });
+        if last.is_none_or(|text| text != notice) {
+            self.insert_entry(&Entry::Notice(notice.into()));
+        }
+    }
+
     /// Show ephemeral status feedback.
     ///
     /// Always records the latest status text. Actionable feedback also opens a

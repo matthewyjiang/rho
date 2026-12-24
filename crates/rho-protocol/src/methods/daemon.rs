@@ -185,7 +185,7 @@ pub struct HelloResponse {
 pub struct HelloAnswer {
     #[serde(flatten)]
     pub response: HelloResponse,
-    /// What the daemon does that a daemon of an earlier minor may not; a
+    /// What the daemon does that one of an earlier release may not; a
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
@@ -234,9 +234,8 @@ impl HelloAnswer {
     }
 }
 
-/// Something a daemon does that a daemon of an earlier protocol minor may
-/// not, which it names in [`HelloAnswer::features`]. Protocol minors may
-/// add features.
+/// Something a daemon does that one of an earlier release may not, which it
+/// names in [`HelloAnswer::features`]. Later releases may add features.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -719,6 +718,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     HostFsWrite,
+    /// A frontend with [`ClientCapability::Answer`] can manage shared
+    /// settings with `rho/shared/*`. This feature also gates
+    /// [`super::MESH_SHARED_EXCHANGE`] between linked machines.
+    /// It does not mean sharing is on.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.
+    SharedSetup,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

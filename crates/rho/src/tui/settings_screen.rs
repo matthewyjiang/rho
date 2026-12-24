@@ -16,8 +16,8 @@
 //! refusal shows on the open page, which may cover the transcript.
 
 use rho_protocol::{
-    Applies, ConfigLayer, ConfigSetParams, SettingChange, SettingKey, SettingKind, SettingSpec,
-    SettingValue,
+    Applies, ConfigLayer, ConfigSetParams, DaemonId, SettingChange, SettingKey, SettingKind,
+    SettingSpec, SettingValue,
 };
 
 use super::{
@@ -48,6 +48,40 @@ pub(super) enum ConfigPage {
     /// The advisor model page `/advisor on` opens: choosing a model also
     /// turns the advisor on.
     AdvisorOn,
+    /// `/machines`.
+    Machines,
+    /// A machine linked with this one.
+    Machine {
+        id: DaemonId,
+    },
+    /// What that machine may do here.
+    MachineAccess {
+        id: DaemonId,
+    },
+    /// What to link with this machine.
+    LinkMachine,
+    /// How linking a machine goes.
+    Linking,
+}
+
+impl ConfigPage {
+    /// Whether the page is one of `/machines`.
+    pub(super) fn is_about_machines(&self) -> bool {
+        match self {
+            Self::Machines
+            | Self::Machine { .. }
+            | Self::MachineAccess { .. }
+            | Self::LinkMachine
+            | Self::Linking => true,
+            Self::Root
+            | Self::ChildSessions(_)
+            | Self::SessionModel
+            | Self::SessionPermissionMode
+            | Self::Category { .. }
+            | Self::Setting { .. }
+            | Self::AdvisorOn => false,
+        }
+    }
 }
 
 /// What a settings view changed, as `daemon_transcript` hands it over.
@@ -90,6 +124,11 @@ impl App {
                 UiPicker::config(label, settings.value_rows(*namespace, key)?)
             }
             ConfigPage::AdvisorOn => self.advisor_on_picker()?,
+            ConfigPage::Machines => self.machines_picker()?,
+            ConfigPage::Machine { id } => self.machine_picker(id)?,
+            ConfigPage::MachineAccess { id } => self.machine_access_picker(id)?,
+            ConfigPage::LinkMachine => self.link_machine_picker()?,
+            ConfigPage::Linking => self.linking_picker()?,
         };
         match page {
             // A page of values opens on the one in force, so Enter keeps it.
@@ -97,12 +136,17 @@ impl App {
             // `/permissions` open them too.
             ConfigPage::Setting { .. }
             | ConfigPage::AdvisorOn
+            | ConfigPage::MachineAccess { .. }
             | ConfigPage::ChildSessions(Some(_)) => picker.select_badged(),
             ConfigPage::Root
             | ConfigPage::ChildSessions(None)
             | ConfigPage::Category { .. }
             | ConfigPage::SessionModel
-            | ConfigPage::SessionPermissionMode => {}
+            | ConfigPage::SessionPermissionMode
+            | ConfigPage::Machines
+            | ConfigPage::Machine { .. }
+            | ConfigPage::LinkMachine
+            | ConfigPage::Linking => {}
         }
         Some(picker.with_config_page(page.clone()))
     }
@@ -205,9 +249,16 @@ impl App {
             return;
         };
         if self.config_page_picker(&page).is_none() {
-            match page {
-                ConfigPage::ChildSessions(_) => self.close_value_page(),
-                _ => self.reopen_config_root(""),
+            if page.is_about_machines() {
+                self.close_value_page();
+                // Its parent may be gone with it, as a machine's own page.
+                if self.on_machines_picker() {
+                    self.refresh_open_config_page();
+                }
+            } else if matches!(page, ConfigPage::ChildSessions(_)) {
+                self.close_value_page();
+            } else {
+                self.reopen_config_root("");
             }
             return;
         }
@@ -262,6 +313,7 @@ impl App {
                 self.close_value_page();
                 self.write_setting(namespace, SettingChange::Reset { key });
             }
+            ConfigRow::Machine(row) => return self.commit_machine_row(row),
             ConfigRow::EnableAdvisor { model } => {
                 self.close_value_page();
                 self.enable_advisor(model);
@@ -271,7 +323,7 @@ impl App {
     }
 
     /// Opens `page` over the open one.
-    fn open_config_page(&mut self, page: ConfigPage) {
+    pub(super) fn open_config_page(&mut self, page: ConfigPage) {
         if let Some(picker) = self.config_page_picker(&page) {
             self.open_child_picker(picker);
         }
@@ -338,7 +390,7 @@ impl App {
                     Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
-                self.open_setting_input(TextInput::setting(namespace, key, label, value));
+                self.open_input_over_page(TextInput::setting(namespace, key, label, value));
             }
             SettingKind::Text => {
                 let label = status_label(&spec.label);
@@ -346,7 +398,7 @@ impl App {
                     Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
-                self.open_setting_input(TextInput::setting(namespace, key, label, value));
+                self.open_input_over_page(TextInput::setting(namespace, key, label, value));
             }
             _ => self.set_status(format!(
                 "this rho cannot change {}",
@@ -356,7 +408,7 @@ impl App {
     }
 
     /// Opens `input` over the open page, which returns once it closes.
-    fn open_setting_input(&mut self, input: TextInput) {
+    pub(super) fn open_input_over_page(&mut self, input: TextInput) {
         let ComposerMode::Picker(page) = self.input_ui.take_composer() else {
             return;
         };
@@ -428,9 +480,9 @@ impl App {
         };
         match page {
             Some(page) => {
-                let page = self.refreshed_config_page(page);
                 self.set_status_quiet(page.title.clone());
                 self.input_ui.set_composer(ComposerMode::Picker(page));
+                self.refresh_open_config_page();
             }
             None => self.input_ui.set_composer(ComposerMode::Input),
         }

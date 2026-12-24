@@ -135,8 +135,9 @@ pub(in crate::tui) fn list_picker_frame(
 }
 
 /// The selected row's detail, cut to one line; none for a picker without
-/// details. An error wraps instead, over as many rows as leave one item row
-/// when the picker has `rows` rows for itself.
+/// details. An error, and one that wraps
+/// ([`detail_wraps`](crate::tui::PickerItem::detail_wraps)), may take as many
+/// rows as leave one item row when the picker has `rows` rows for itself.
 fn list_picker_detail_lines(
     picker: &UiPicker,
     width: usize,
@@ -148,7 +149,9 @@ fn list_picker_detail_lines(
     }
     let indent = if width > 2 { "  " } else { "" };
     let inner_width = width - indent.len();
-    if picker.shows_error() {
+    let wraps =
+        picker.shows_error() || (picker.selected_item()).is_some_and(|item| item.detail_wraps);
+    if wraps {
         let rows = picker_visible_item_cap(rows, /*detail_rows*/ 1, footer_rows);
         return picker
             .wrapped_detail_lines(inner_width)

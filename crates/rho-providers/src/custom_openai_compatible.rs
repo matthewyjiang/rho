@@ -40,6 +40,11 @@ const CUSTOM_NONE_AUTH: AuthMode = AuthMode {
     auth_kind: ProviderAuthKind::None,
 };
 
+/// Auth profile id for a named custom host's credential command.
+pub fn custom_provider_command_auth_id(name: &str) -> String {
+    format!("{name}-command")
+}
+
 /// Auth profile id for a named custom host's optional API key.
 pub fn custom_provider_api_key_auth_id(name: &str) -> String {
     format!("{name}-api-key")
@@ -84,6 +89,19 @@ pub struct CustomProviderSpec<'a> {
     pub catalog: Option<&'a str>,
     pub catalog_lookup: CatalogLookupMode,
     pub api: OpenAiCompatibleApi,
+    pub auth: CustomHostAuth,
+}
+
+/// How a custom host is signed in to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CustomHostAuth {
+    /// Keyless, or a key stored with `/login` (`none` and `{name}-api-key`).
+    #[default]
+    Optional,
+    /// A credential command in the user's config, its only auth mode
+    /// (`{name}-command`). The application registers the command with
+    /// [`crate::auth::credential_command::register_credential_command`].
+    Command,
 }
 
 impl<'a> CustomProviderSpec<'a> {
@@ -93,6 +111,7 @@ impl<'a> CustomProviderSpec<'a> {
             catalog: catalog.map(str::trim).filter(|slug| !slug.is_empty()),
             catalog_lookup: CatalogLookupMode::Slug,
             api: OpenAiCompatibleApi::ChatCompletions,
+            auth: CustomHostAuth::Optional,
         }
     }
 
@@ -103,6 +122,11 @@ impl<'a> CustomProviderSpec<'a> {
 
     pub fn with_api(mut self, api: OpenAiCompatibleApi) -> Self {
         self.api = api;
+        self
+    }
+
+    pub fn with_auth(mut self, auth: CustomHostAuth) -> Self {
+        self.auth = auth;
         self
     }
 
@@ -333,6 +357,17 @@ pub(crate) fn interned_custom_provider_for_auth(auth: &str) -> Option<&'static P
     })
 }
 
+fn custom_host_auth(descriptor: &ProviderDescriptor) -> CustomHostAuth {
+    if descriptor
+        .auth_modes()
+        .any(|mode| matches!(mode.auth_kind, ProviderAuthKind::Command { .. }))
+    {
+        CustomHostAuth::Command
+    } else {
+        CustomHostAuth::Optional
+    }
+}
+
 /// Names no custom provider takes: `all`, which selects every provider,
 /// and the providers rho's agent runtimes name their models under (Claude
 /// Code's, Antigravity's, Devin's and Kiro's), so a model's provider says
@@ -380,6 +415,7 @@ fn intern(
         existing.metadata_upstream == metadata_upstream
             && existing.catalog_lookup() == catalog_lookup
             && existing.openai_compatible_api() == api
+            && custom_host_auth(existing) == spec.auth
     }) {
         return existing;
     }
@@ -403,19 +439,31 @@ fn intern(
     let missing_message = leak_str(format!(
         "missing {name} API key; run /login {name} in the TUI or set {env_var} as a CI/dev override"
     ));
-    let auth_modes: &'static [AuthMode] = Box::leak(Box::new([
-        CUSTOM_NONE_AUTH,
-        AuthMode {
-            id: auth_id,
-            login_label: entry_label,
-            auth_kind: ProviderAuthKind::ApiKey {
-                env_var,
-                account,
-                entry_label,
-                missing_message,
+    let auth_modes: &'static [AuthMode] = match spec.auth {
+        CustomHostAuth::Optional => Box::leak(Box::new([
+            CUSTOM_NONE_AUTH,
+            AuthMode {
+                id: auth_id,
+                login_label: entry_label,
+                auth_kind: ProviderAuthKind::ApiKey {
+                    env_var,
+                    account,
+                    entry_label,
+                    missing_message,
+                },
             },
-        },
-    ]));
+        ])),
+        CustomHostAuth::Command => Box::leak(Box::new([AuthMode {
+            id: leak_str(custom_provider_command_auth_id(name)),
+            login_label: leak_str(format!("{name} credential command")),
+            auth_kind: ProviderAuthKind::Command {
+                provider: leaked_name,
+                missing_message: leak_str(format!(
+                    "the credential command for {name} is not set up; check providers.custom.{name}.auth in config.toml"
+                )),
+            },
+        }])),
+    };
     let descriptor = Box::leak(Box::new(ProviderDescriptor {
         id: ProviderId::OpenAiCompatible,
         runtime: ProviderRuntime::OpenAiCompatible {

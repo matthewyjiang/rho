@@ -363,6 +363,7 @@ fn compatible_auth_matches_kind(auth: &CompatibleAuth, kind: ProviderAuthKind) -
                 CompatibleAuth::OllamaDevice(_),
                 ProviderAuthKind::OllamaDeviceKey { .. }
             )
+            | (CompatibleAuth::Command(_), ProviderAuthKind::Command { .. })
     )
 }
 
@@ -442,6 +443,18 @@ fn build_openai_compatible_provider(
             )
             .with_request_compression(build.compression),
         )),
+        (CatalogSdkAdapter::OpenAiResponses, CompatibleAuth::Command(auth)) => Ok(Arc::new(
+            OpenAiProvider::new_with_identity(
+                model,
+                Some(Auth::Command(auth)),
+                build.client,
+                Some(build.api_base),
+                hosted_web_search,
+                build.async_tools.clone(),
+                provider_name,
+            )
+            .with_request_compression(build.compression),
+        )),
         (CatalogSdkAdapter::OpenAiResponses, CompatibleAuth::None) => Ok(Arc::new(
             OpenAiProvider::new_with_identity(
                 model,
@@ -509,3 +522,7 @@ mod session_tests;
 #[cfg(test)]
 #[path = "builder_compression_tests.rs"]
 mod compression_tests;
+
+#[cfg(test)]
+#[path = "builder_command_tests.rs"]
+mod command_tests;

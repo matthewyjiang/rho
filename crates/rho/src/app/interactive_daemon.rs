@@ -164,10 +164,10 @@ pub(super) async fn open(
         capabilities: bound.rho_capabilities().cloned().map(std::sync::Arc::new),
     };
 
-    // The picker opens over a new session, which opens only if prompted,
-    // and switches to its choice, which runs as it was saved: a flag for
+    // The list of sessions opens over a new session, which opens only if
+    // prompted, and switches to its choice, which runs as it was saved: a flag for
     // the session has nothing to apply to yet.
-    if matches!(startup, StartupSession::Picker) && !changes.is_empty() {
+    if matches!(startup, StartupSession::List) && !changes.is_empty() {
         anyhow::bail!(
             "--provider, --model, --auth, --reasoning, and --permission-mode need a session id with --resume"
         );
@@ -184,7 +184,7 @@ pub(super) async fn open(
         // The flags are this launch's config, which the draft is built
         // from; chosen, the first prompt opens the session with them over
         // the config the daemon reads then, and `/new` carries them on.
-        StartupSession::Fresh | StartupSession::Picker => {
+        StartupSession::Fresh | StartupSession::List => {
             let mut options = new_options(&launch).await;
             options.set_launch_flags(launch.flags.clone());
             return tui::DaemonSession::draft(launch, options).await;

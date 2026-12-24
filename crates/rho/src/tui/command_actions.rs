@@ -68,6 +68,9 @@ impl App {
             media,
             paste_segments,
         } = submission;
+        if self.refuse_command(&invocation) {
+            return Ok(());
+        }
         match command_route(invocation.id) {
             CommandRoute::Options => return self.execute_daemon_option_command(&invocation),
             CommandRoute::Prompt => {
@@ -102,10 +105,6 @@ impl App {
                 self.execute_remember_command(&invocation)
             }
             CommandId::Rewind => self.execute_rewind_command(invocation),
-            CommandId::Sessions => {
-                self.execute_sessions_command();
-                Ok(())
-            }
             CommandId::Tree => self.execute_tree_command(),
             CommandId::ChildSessions => self.open_child_sessions(),
             CommandId::Config => {
@@ -125,7 +124,10 @@ impl App {
             CommandId::Changelog => self.execute_changelog_command(&invocation, terminal),
             CommandId::Diff => self.execute_diff_command(),
             CommandId::Doctor => self.execute_doctor_command(terminal),
-            CommandId::Jobs => self.execute_jobs_command(),
+            CommandId::Jobs | CommandId::Sessions => {
+                self.open_sessions_view(super::sessions_view::Scope::All);
+                Ok(())
+            }
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => {
                 let command = super::mcp_actions::McpCommand::parse(&invocation.args);
@@ -133,6 +135,10 @@ impl App {
             }
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => self.execute_limits_command(terminal),
+            CommandId::Machines => {
+                self.execute_machines_command();
+                Ok(())
+            }
             CommandId::Spend => self.execute_spend_command(),
             CommandId::Todo => self.execute_todo_command(terminal),
             CommandId::RefreshModels => self.execute_refresh_models_command(terminal).await,

@@ -33,7 +33,7 @@ use std::{
 
 use crate::{
     config::{permission_mode_in, FileMode},
-    config_writer::{replace_if_unchanged, ReplaceError, Replacement},
+    config_writer::{replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement},
 };
 
 /// How long a file must stay the same. The longest a half-written file was
@@ -94,7 +94,8 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<String>> {
     read_blocking(path, ModeBefore::Unknown)
 }
 
-/// [`read`], of a client's settings, which cannot lack a permission mode.
+/// [`read`], of a file that sets no permission mode, as a client's settings or
+/// an `AGENTS.md`.
 pub(crate) fn read_client(path: &Path) -> io::Result<Option<String>> {
     read_blocking(path, ModeBefore::Open)
 }
@@ -267,7 +268,12 @@ pub(crate) fn replace(
     read: Option<&str>,
     text: &str,
 ) -> Result<Replacement, ReplaceError> {
-    let replaced = replace_if_unchanged(path, read.map(str::as_bytes), text.as_bytes())?;
+    let replaced = replace_if_unchanged(
+        path,
+        read.map(str::as_bytes),
+        text.as_bytes(),
+        ReplacedAccess::Private,
+    )?;
     if replaced == Replacement::Done {
         let written = Look {
             text: Some(text.as_bytes().to_vec()),

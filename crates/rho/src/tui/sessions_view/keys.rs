@@ -276,7 +276,7 @@ impl SessionsView {
                 step: NewStep::Prompt,
             }) => {
                 if new.prompt.value.trim().is_empty() {
-                    self.new_draft = Some(new);
+                    self.put_new_aside(new);
                 } else {
                     self.start(new);
                 }
@@ -296,12 +296,12 @@ impl SessionsView {
     }
 
     /// Goes back to the row. What was typed waits for the same key.
-    fn leave_dialog(&mut self) {
+    pub(super) fn leave_dialog(&mut self) {
         match self.dialog.take() {
             Some(Dialog::Message { session, text }) => {
-                self.drafts.insert(session, text.value);
+                self.put_aside(session, text.value);
             }
-            Some(Dialog::New { new, .. }) => self.new_draft = Some(new),
+            Some(Dialog::New { new, .. }) => self.put_new_aside(new),
             Some(Dialog::Rename { .. } | Dialog::Confirm { .. }) | None => {}
         }
     }

@@ -33,11 +33,11 @@ const STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::AssertText("not saved"),
-    // /resume and /new are idle-only; during a turn they only set a status.
+    // /new is idle-only; during a turn it only sets a status.
     // The response text can paint before the turn returns to idle.
     Step::Custom(wait_for_startup_turn),
     Step::Phase("resume_blocked"),
-    Step::SubmitText("/resume"),
+    Step::SubmitText("/resume 0123abcd"),
     Step::WaitText {
         text: "resume unavailable with --no-save",
         timeout: SETTLE,

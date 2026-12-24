@@ -102,6 +102,21 @@ pub(in crate::tui) fn label_column_width(items: &[PickerItem], width: usize) -> 
         .clamp(min_label_width, max_label_width)
 }
 
+/// Pads the badges within each section to one width, so that the previews
+/// after them line up.
+pub(in crate::tui) fn align_badges(items: &mut [PickerItem]) {
+    for section in items.chunk_by_mut(|one, next| one.section == next.section) {
+        let badges = section.iter().filter_map(|item| item.badge.as_ref());
+        let width = badges.map(|badge| display_width(&badge.text)).max();
+        for item in section.iter_mut().filter(|item| item.preview.is_some()) {
+            if let (Some(badge), Some(width)) = (&mut item.badge, width) {
+                let pad = width - display_width(&badge.text);
+                badge.text.push_str(&" ".repeat(pad));
+            }
+        }
+    }
+}
+
 /// One row of picker row space: either a section header or a matching item.
 ///
 /// Row space is the single source of truth for counting, hit testing,

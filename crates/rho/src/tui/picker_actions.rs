@@ -172,13 +172,6 @@ impl App {
                 self.recall_searched_prompt(value);
                 Ok(())
             }
-            PickerAction::ResumeSession => {
-                self.submit_resume_selection(value, commit.terminal()).await
-            }
-            PickerAction::ManageSessions => {
-                self.submit_sessions_selection(value, commit.terminal())
-                    .await
-            }
             PickerAction::SelectTreeNode => {
                 let PickerCommit::Idle { terminal } = commit else {
                     unreachable!("tree commit is idle-only");
@@ -347,8 +340,6 @@ impl App {
             return Ok(());
         };
         match action {
-            PickerAction::ResumeSession => self.prompt_delete_selected_session(),
-            PickerAction::ManageSessions => self.prompt_delete_selected_sessions_item(),
             PickerAction::Workflow => self.prompt_delete_selected_workflow_item(),
             PickerAction::ViewAgent => self.prompt_delete_selected_agent(),
             PickerAction::SelectModel
@@ -390,27 +381,17 @@ impl App {
             self.cancel_theme_preview();
         }
 
-        let sessions_picker = matches!(
-            self.input_ui.composer(),
-            ComposerMode::Picker(picker) if picker.is_manage_sessions()
-        );
         let internal_agent_model_picker = matches!(
             self.input_ui.composer(),
             ComposerMode::Picker(picker) if picker.is_internal_agent_model()
         );
         if self.pop_picker_level() {
-            if sessions_picker {
-                self.sessions_hub_state.navigate_back();
-            }
             if internal_agent_model_picker
                 && !self.cancel_permission_classifier_model_prompt(/*restore_input*/ false)
             {
                 self.cancel_screen_model_prompt(/*restore_input*/ false);
             }
         } else {
-            if sessions_picker {
-                self.sessions_hub_state.clear();
-            }
             self.input_ui.set_composer(ComposerMode::Input);
             if !self.cancel_permission_classifier_model_prompt(/*restore_input*/ true)
                 && !self.cancel_screen_model_prompt(/*restore_input*/ true)

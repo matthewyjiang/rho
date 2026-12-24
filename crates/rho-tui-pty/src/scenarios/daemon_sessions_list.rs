@@ -252,13 +252,14 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 const OTHER_PROJECT: &str = "parcel";
 const THIRD_PROJECT: &str = "atlas";
 
-// Covers: beside a turn here, Ctrl+T lists two sessions of other projects
+// Covers: beside a turn here, `/sessions` lists two sessions of other projects
 // that wait on an approval first, and shows the selected one's; a letter
 // filters and answers nothing until Tab was pressed, after which `y`, though
 // pressed twice, answers the selected one alone, and Tab goes to the other; a
 // narrow window shows the ask under its row and keeps the answers and Esc;
 // Ctrl+T closes the list; a double click on the row moves this TUI to that
-// session and its folder; and Ctrl+T over an approval asked here opens the
+// session and its folder, where `/new` stays, and `/resume <id>` to a third;
+// and Ctrl+T over an approval asked here opens the
 // list, then gives the keyboard back to it.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
@@ -266,7 +267,8 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
     let home = IsolatedHome::new()?;
     write_daemon_config_in_mode(&home, "supervised")?;
-    for project in [THIRD_PROJECT, OTHER_PROJECT] {
+    let mut third = String::new();
+    for project in [OTHER_PROJECT, THIRD_PROJECT] {
         let folder = home.path().join(project);
         std::fs::create_dir_all(&folder)?;
         // Its `write` call asks for approval, with no client attached.
@@ -286,6 +288,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             String::from_utf8_lossy(&detached.stderr),
             home.daemon_log()
         );
+        third = String::from_utf8(detached.stdout)?.trim().to_owned();
     }
     let plan = RhoLaunchPlan::matrix(&runner.binary, &home, DEFAULT_SIZE)
         .with_env("OPENAI_API_KEY", "sk-test-matrix");
@@ -301,7 +304,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("esc abort", STREAM)?;
 
         harness.set_phase("list_beside_the_turn");
-        harness.inject_key(&Key::Ctrl('t'))?;
+        harness.submit_text("/sessions")?;
         let asking = |text: &str| text.matches("needs you").count();
         harness.wait_for_screen("both asks first, and the turn here", STREAM, |screen| {
             let text = screen.contents();
@@ -399,6 +402,20 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text_gone("Enter confirm", STREAM)?;
         harness.wait_for_text("Type a message", STREAM)?;
+
+        harness.set_phase("another_folders_session_by_its_id");
+        harness.submit_text("/new")?;
+        harness.wait_for_screen("a new session in the same folder", SETTLE, |screen| {
+            let text = screen.contents();
+            !text.contains("fixture tool") && text.contains(OTHER_PROJECT)
+        })?;
+        harness.submit_text(&format!("/resume {third}"))?;
+        harness.wait_for_screen("the third project's session", STREAM, |screen| {
+            let text = screen.contents();
+            text.contains("fixture tool")
+                && text.contains(THIRD_PROJECT)
+                && !text.contains(OTHER_PROJECT)
+        })?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the TUI exited with code {code}");
         Ok(())

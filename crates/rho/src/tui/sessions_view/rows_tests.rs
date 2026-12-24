@@ -3,13 +3,17 @@ use std::collections::{HashMap, HashSet};
 use pretty_assertions::assert_eq;
 use rho_protocol::{JobState, JobSummary};
 
-use super::super::nodes::{nodes, tests::job, Node, Sources};
+use super::super::{
+    nodes::{nodes, tests::job, Node, Sources},
+    Scope,
+};
 use super::rows;
 
 fn joined(jobs: &[JobSummary]) -> Vec<Node> {
     nodes(&Sources {
         jobs,
         saved: &[],
+        scope: &Scope::All,
         pull_requests: &HashMap::new(),
         followed: None,
     })

@@ -4,7 +4,7 @@
 //! in-process turn shows, which here follows the job's state. Input
 //! requests open and close their prompts through `daemon_answers`.
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use super::{
     activity::ActivityPhase,
@@ -232,6 +232,11 @@ impl App {
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
                 DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
+                DaemonView::Engine(engine) => {
+                    self.session_engine = Arc::new(engine);
+                    // A replay says the options, which open pages follow, first.
+                    self.refresh_open_config_page();
+                }
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::ChildSessions(update) => self.show_child_sessions(update),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
@@ -248,7 +253,6 @@ impl App {
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     if let Ok(jobs) = &jobs {
-                        self.show_jobs_view(jobs, terminal);
                         self.ask_for_returned_question(jobs).await;
                     }
                     self.show_daemon_jobs(jobs);
@@ -441,6 +445,9 @@ impl App {
         // A live counter is replayed too, but a restarted daemon that warms
         // nothing never says so.
         self.usage.daemon_cache_warm = None;
+        // Nor does a session not opened yet, or an older daemon, say what
+        // runs the session.
+        self.session_engine = Arc::default();
         self.set_history_entries(Vec::new());
         self.turn.clear_tool_calls();
         self.clear_surfaces();

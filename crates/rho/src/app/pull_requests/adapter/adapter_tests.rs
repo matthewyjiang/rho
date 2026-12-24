@@ -29,7 +29,7 @@ use crate::{
         pull_requests::{
             gh::{Forge as _, ReadError},
             inbox::PullRequestError,
-            model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
+            model::{BranchId, CheckStatus, FetchPlan, Found, Head, PrId, PrState, RepoId},
             record::LinkOrigin,
             registry::ForgeRegistry,
             service::{Detailed, PullRequests, Snapshot},
@@ -135,6 +135,7 @@ fn offers(detail: bool, actions: &[PullRequestActionKind]) -> Offers {
         name: "Fake".to_owned(),
         detail,
         status: false,
+        by_commit: false,
         actions: actions.to_vec(),
         custom: Vec::new(),
         groups: Vec::new(),
@@ -175,7 +176,7 @@ esac"#,
     );
     let branch = |name: &str| BranchId {
         repo: repo(),
-        branch: name.to_owned(),
+        head: Head::Branch(name.to_owned()),
     };
     let plan = FetchPlan {
         branches: vec![branch("fix/login"), branch("none")],
@@ -189,8 +190,8 @@ esac"#,
         .branches
         .into_iter()
         .map(|(branch, found)| match found {
-            Found::Pr(summary) => (branch.branch, Some(summary.id)),
-            Found::None | Found::OnlyForks(_) => (branch.branch, None),
+            Found::Pr(summary) => (branch.head.to_string(), Some(summary.id)),
+            Found::None | Found::OnlyForks(_) => (branch.head.to_string(), None),
         })
         .collect();
     let expected = [("fix/login", Some(pr(1))), ("none", None)];
@@ -404,6 +405,102 @@ if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
     }
 }
 
+// Covers: an adapter whose `describe` gives `lookup` `commit` is asked
+// `branch` with the whole head too, and without `branch` on none, and finds
+// what it answers; one that doesn't is asked by name alone, as before, and
+// a lookup with no branch finds none without asking. Otherwise a commit
+// would reach an adapter that can't read one, as a `branch` with no name.
+// Owner: forge adapters
+#[tokio::test]
+async fn a_lookup_by_commit_goes_only_to_an_adapter_that_goes_by_commit() {
+    let by_commit = |branch: Option<&str>| BranchId {
+        repo: repo(),
+        head: Head::Commit {
+            oid: HEAD.to_owned(),
+            branch: branch.map(str::to_owned),
+        },
+    };
+    let by_name = BranchId {
+        repo: repo(),
+        head: Head::Branch("fix".to_owned()),
+    };
+    let plan = FetchPlan {
+        branches: vec![by_commit(None), by_commit(Some("main")), by_name.clone()],
+        ..FetchPlan::default()
+    };
+    let body = format!(
+        r#"printf '%s %s\n' "$verb" "$request" >> "$dir/asked"
+case "$request" in
+*'"branch":"main"'*) echo '{found}' ;;
+*) echo null ;;
+esac"#,
+        found = answer(4, json!({}))
+    );
+    let request = |branch: Option<&str>, head_oid: bool| {
+        let mut request = json!({
+            "host": HOST,
+            "repo": { "owner": "group/sub", "name": "app" },
+        });
+        if let Some(branch) = branch {
+            request["branch"] = json!(branch);
+        }
+        if head_oid {
+            request["head_oid"] = json!(HEAD);
+        }
+        request
+    };
+
+    for (described, found, asked) in [
+        (
+            r#","lookup":"commit""#,
+            vec![
+                (by_commit(None), None),
+                (by_name.clone(), None),
+                (by_commit(Some("main")), Some(pr(4))),
+            ],
+            vec![
+                request(None, true),
+                request(Some("fix"), false),
+                request(Some("main"), true),
+            ],
+        ),
+        (
+            "",
+            vec![
+                (by_commit(None), None),
+                (by_name.clone(), None),
+                (by_commit(Some("main")), None),
+            ],
+            vec![request(Some("fix"), false)],
+        ),
+    ] {
+        let fake = Fake::new(described, &body);
+        let batch = fake.forge().read(HOST, &plan).await.unwrap();
+
+        let mut answered: Vec<(BranchId, Option<PrId>)> = batch
+            .branches
+            .into_iter()
+            .map(|(branch, found)| match found {
+                Found::Pr(summary) => (branch, Some(summary.id)),
+                Found::None | Found::OnlyForks(_) => (branch, None),
+            })
+            .collect();
+        answered.sort_by_key(|(branch, _)| branch.head.branch().map(str::to_owned));
+        assert_eq!(answered, found, "{described}");
+        let ran = std::fs::read_to_string(fake.dir.path().join("asked")).unwrap_or_default();
+        let mut ran: Vec<Value> = ran
+            .lines()
+            .map(|line| {
+                let (verb, request) = line.split_once(' ').unwrap();
+                assert_eq!(verb, "branch");
+                serde_json::from_str(request).unwrap()
+            })
+            .collect();
+        ran.sort_by_key(|request| request.get("branch").map(Value::to_string));
+        assert_eq!(ran, asked, "{described}");
+    }
+}
+
 // Covers: an adapter runs in the home with only the base variables and those
 // its entry names, under the names it gives them, its arguments before the
 // verb and never through a shell; an entry whose program or variable is
@@ -420,7 +517,7 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
     let plan = FetchPlan {
         branches: vec![BranchId {
             repo: repo(),
-            branch: "main".to_owned(),
+            head: Head::Branch("main".to_owned()),
         }],
         ..FetchPlan::default()
     };

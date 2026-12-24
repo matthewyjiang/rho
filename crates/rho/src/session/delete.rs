@@ -36,8 +36,6 @@ pub struct DeleteOptions {
     /// Only intended for stale `Running`/`Starting` artifacts left behind after a
     /// crash. Live runs may still be writing; prefer waiting for completion.
     pub force: bool,
-    /// Refuse delete when the resolved session has this exact workspace identity.
-    pub protected_session: Option<SessionTarget>,
 }
 
 /// Result of a successful session delete.
@@ -63,9 +61,6 @@ pub(crate) struct CleanupFailure {
     pub(crate) id: String,
     pub(crate) cwd: PathBuf,
     pub(crate) error: String,
-    /// Refused because the session, or one it started, is open elsewhere:
-    /// whoever holds it, such as the daemon, can still delete it.
-    pub(crate) in_use: bool,
 }
 
 impl CleanupFailure {
@@ -74,14 +69,13 @@ impl CleanupFailure {
             id: target.id.clone(),
             cwd: target.cwd.clone(),
             error: format!("{error:#}"),
-            in_use: is_in_use(error),
         }
     }
 }
 
 /// Whether a delete was refused because something holds the session or a
 /// session it started.
-pub(crate) fn is_in_use(error: &anyhow::Error) -> bool {
+fn is_in_use(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<super::SessionInUse>())
 }
 
@@ -94,12 +88,11 @@ pub(crate) struct CleanupOutcome {
     pub(crate) restored_workspaces: usize,
 }
 
-/// Result of deleting every deletable session owned by one workspace.
+/// Result of deleting several sessions, of any workspaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WorkspaceDeleteOutcome {
+pub(crate) struct BatchDeleteOutcome {
     pub(crate) deleted: Vec<DeleteOutcome>,
     pub(crate) failures: Vec<CleanupFailure>,
-    pub(crate) kept_protected: Vec<SessionTarget>,
 }
 
 /// What [`super::Session::delete_exact`] found saved under the id.
@@ -270,7 +263,7 @@ pub(super) fn cleanup_missing_targets_in_roots(
     Ok(outcome)
 }
 
-pub(super) fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
+fn workspace_directory_is_missing(cwd: &Path) -> anyhow::Result<bool> {
     match fs::metadata(cwd) {
         Ok(metadata) => Ok(!metadata.is_dir()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
@@ -339,14 +332,10 @@ pub(super) fn delete_targets_in_roots(
     subagents_root: &Path,
     targets: &[SessionTarget],
     options: &DeleteOptions,
-) -> anyhow::Result<WorkspaceDeleteOutcome> {
+) -> anyhow::Result<BatchDeleteOutcome> {
     let mut batch = BatchDelete::open(session_root, subagents_root, options)?;
-    let mut outcome = WorkspaceDeleteOutcome::default();
+    let mut outcome = BatchDeleteOutcome::default();
     for target in batch.prepare_choices(targets)? {
-        if options.protected_session.as_ref() == Some(target) {
-            outcome.kept_protected.push(target.clone());
-            continue;
-        }
         // Gone with a parent deleted earlier in the batch.
         if batch.has_deleted(target) {
             continue;
@@ -516,7 +505,6 @@ impl<'a> BatchDelete<'a> {
         own_lease: OwnLease,
         open: &[String],
     ) -> anyhow::Result<()> {
-        self.refuse_protected(resolved)?;
         let unit = session_unit(resolved)?;
         let _session_lease = match own_lease {
             OwnLease::Take => Some(self.lease_for_delete(resolved)?),
@@ -544,23 +532,6 @@ impl<'a> BatchDelete<'a> {
         Ok(())
     }
 
-    /// Refuses the delete of the session [`DeleteOptions::protected_session`]
-    /// names.
-    fn refuse_protected(&self, resolved: &ResolvedSession) -> anyhow::Result<()> {
-        if self
-            .options
-            .protected_session
-            .as_ref()
-            .is_some_and(|protected| protected.id == resolved.id && protected.cwd == resolved.cwd)
-        {
-            anyhow::bail!(
-                "refusing to delete the current session '{}'; start a new session or resume another first",
-                short_id(&resolved.id)
-            );
-        }
-        Ok(())
-    }
-
     /// The lease that deletes `resolved`, refused with
     /// [`super::SessionInUse`] while something holds it.
     fn lease_for_delete(&self, resolved: &ResolvedSession) -> anyhow::Result<lease::SessionLease> {
@@ -573,7 +544,6 @@ impl<'a> BatchDelete<'a> {
     }
 
     fn delete_marked(&mut self, resolved: ResolvedSession) -> anyhow::Result<DeleteOutcome> {
-        self.refuse_protected(&resolved)?;
         let unit = session_unit(&resolved)?;
         let _session_lease = self.lease_for_delete(&resolved)?;
 

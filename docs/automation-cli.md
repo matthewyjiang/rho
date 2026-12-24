@@ -174,8 +174,8 @@ Exit codes are part of the automation contract:
 
 | Code | Meaning |
 | ---: | --- |
-| `0` | Normal model completion |
-| `1` | Authentication, provider, tool-host, output, or another run failure |
+| `0` | Normal model completion, including an answer cut off at the provider's output token limit, which `rho run` notes on stderr |
+| `1` | Authentication, provider, tool-host, output, or another run failure, including an answer the provider's content filter stopped |
 | `2` | Invalid invocation or configuration, including no model set up |
 | `124` | Timeout or model-step limit reached (default budget or `--max-steps`) |
 | `130` | SIGINT, after cleanup |
@@ -288,7 +288,7 @@ those no session owns. To keep any worktree,
 lock it with `git worktree lock`.
 
 Other worktrees stay. After 14 days unused, `rho daemon status` and
-[`/jobs`](/interactive-tui) mark a session's as stale. Merge what you want,
+the TUI's [list of sessions](/interactive-tui#all-sessions) mark a session's as stale. Merge what you want,
 then [delete the worktree](#deleting-worktrees).
 
 To see what the worktrees take, or to clean up now instead of waiting a day:
@@ -514,8 +514,8 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `--no-tools` | Do not expose tools to the model. Current invocation only. Place before a subcommand: `rho --no-tools run "..."`. |
 | `--no-subagents` | Do not expose the delegated-agent tools (`agent` / `agents`). Current invocation only. |
 | `--add-dir <PATH>` | Add a directory to the workspace scope for this invocation. Repeatable. Relative paths resolve against the current directory and `~` expands to home. See [additional workspace directories](/tools-workspace#additional-workspace-directories). |
-| `-R`, `--resume [<ID>]` | Resume a session by UUID or UUID prefix. Without an ID, open a picker. Interactive sessions only. |
-| `-c`, `--continue` | Resume the most recent session in the current workspace without a picker. Starts a new session when the workspace has none. Interactive sessions only; cannot be combined with `--resume`. |
+| `-R`, `--resume [<ID>]` | Resume a session by UUID or UUID prefix. Without an ID, start with the list of sessions. Interactive sessions only. |
+| `-c`, `--continue` | Resume the most recent session in the current workspace. Starts a new session when the workspace has none. Interactive sessions only; cannot be combined with `--resume`. |
 | `--no-save` | Keep an interactive conversation in memory without saving its transcript or prompts to shared history. Cannot be combined with `--resume` or `--continue`. Not a privacy mode; see [sessions](/sessions#sessions-without-saving). |
 | `--prompt <PROMPT>` | Open the interactive TUI and immediately submit this prompt. Interactive sessions only. |
 | `-h`, `--help` | Show help for Rho or a subcommand. |

@@ -46,6 +46,7 @@
 //! | [`MESH_REMOVE_EVERYWHERE`] | [`MeshRemoveEverywhereParams`] | [`MeshRemoveEverywhereResponse`] |
 //! | [`MESH_UNLINK_PEER`] | [`MeshUnlinkPeerParams`] | [`MeshUnlinkedResponse`] |
 //! | [`MESH_DEVICE_REVOKE`] | [`MeshDeviceRevokeParams`] | [`MeshDeviceRevokeResponse`] |
+//! | [`MESH_SHARED_EXCHANGE`] | [`SharedExchange`] | [`SharedExchange`] |
 //! | [`SESSION_NEW`] | [`SessionNewQuery`]: [`SessionNewParams`], with the runtime beside it | [`SessionNewResponse`] |
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
@@ -126,6 +127,12 @@
 //! | [`CONFIG_SET`] | [`ConfigSetParams`] | [`ConfigSetResponse`] |
 //! | [`CONFIG_TABLE_GET`] | [`ConfigTableGetParams`] | [`ConfigTableGetResponse`] |
 //! | [`CONFIG_TABLE_SET`] | [`ConfigTableSetParams`] | [`ConfigTableSetResponse`] |
+//! | [`SHARED_GET`] | [`SharedGetParams`] | [`SharedSetup`] |
+//! | [`SHARED_START`] | [`SharedStartParams`] | [`SharedSetup`] |
+//! | [`SHARED_STOP`] | [`SharedStopParams`] | [`SharedStopResponse`] |
+//! | [`SHARED_SET`] | [`SharedSetParams`] | [`SharedItem`] |
+//! | [`SHARED_FOLLOW`] | [`SharedFollowParams`] | [`SharedItem`] |
+//! | [`SHARED_ONLY_HERE`] | [`SharedOnlyHereParams`] | [`SharedItem`] |
 //! | [`MODEL_LIST`] | [`ModelListParams`] | [`ModelList`] |
 //! | [`MODEL_REFRESH`] | [`ModelRefreshParams`] | [`ModelRefreshResponse`] |
 //! | [`MCP_LIST`] | [`McpListParams`] | [`McpListResponse`] |
@@ -197,6 +204,7 @@
 //! | [`AUTH_LOGIN_PROMPT`] | [`AuthLoginPromptParams`] |
 //! | [`AUTH_LOGIN_FINISHED`] | [`AuthLoginFinishedParams`] |
 //! | [`CONFIG_CHANGED`] | [`ConfigChangedParams`] |
+//! | [`SHARED_CHANGED`] | [`SharedChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
@@ -283,6 +291,7 @@ mod session_commands;
 mod session_control;
 mod session_hooks;
 mod setup;
+mod shared_setup;
 mod shell;
 mod skills;
 mod store;
@@ -366,6 +375,7 @@ pub use session_commands::*;
 pub use session_control::*;
 pub use session_hooks::*;
 pub use setup::*;
+pub use shared_setup::*;
 pub use shell::*;
 pub use skills::*;
 pub use store::*;
@@ -741,6 +751,7 @@ protocol! {
         MeshRemoveEverywhere = MESH_REMOVE_EVERYWHERE: MeshRemoveEverywhereParams => MeshRemoveEverywhereResponse,
         MeshUnlinkPeer = MESH_UNLINK_PEER: MeshUnlinkPeerParams => MeshUnlinkedResponse,
         MeshDeviceRevoke = MESH_DEVICE_REVOKE: MeshDeviceRevokeParams => MeshDeviceRevokeResponse,
+        MeshSharedExchange = MESH_SHARED_EXCHANGE: SharedExchange => SharedExchange,
         // NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
         SessionNew = SESSION_NEW: SessionNewParams as SessionNewQuery => SessionNewResponse,
         SessionFork = SESSION_FORK: SessionForkParams => SessionForkResponse,
@@ -833,6 +844,12 @@ protocol! {
         ConfigSet = CONFIG_SET: ConfigSetParams => ConfigSetResponse,
         ConfigTableGet = CONFIG_TABLE_GET: ConfigTableGetParams => ConfigTableGetResponse,
         ConfigTableSet = CONFIG_TABLE_SET: ConfigTableSetParams => ConfigTableSetResponse,
+        SharedGet = SHARED_GET: SharedGetParams => SharedSetup,
+        SharedStart = SHARED_START: SharedStartParams => SharedSetup,
+        SharedStop = SHARED_STOP: SharedStopParams => SharedStopResponse,
+        SharedSet = SHARED_SET: SharedSetParams => SharedItem,
+        SharedFollow = SHARED_FOLLOW: SharedFollowParams => SharedItem,
+        SharedOnlyHere = SHARED_ONLY_HERE: SharedOnlyHereParams => SharedItem,
         ModelListMethod = MODEL_LIST: ModelListParams => ModelList,
         ModelRefresh = MODEL_REFRESH: ModelRefreshParams => ModelRefreshResponse,
         McpList = MCP_LIST: McpListParams => McpListResponse,
@@ -924,6 +941,7 @@ protocol! {
         AuthLoginPromptNotification = AUTH_LOGIN_PROMPT: AuthLoginPromptParams,
         AuthLoginFinishedNotification = AUTH_LOGIN_FINISHED: AuthLoginFinishedParams,
         ConfigChangedNotification = CONFIG_CHANGED: ConfigChangedParams,
+        SharedChangedNotification = SHARED_CHANGED: SharedChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,

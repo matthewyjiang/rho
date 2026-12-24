@@ -382,7 +382,7 @@ async fn pair_all_waits_for_this_machines_own_bridge() {
 // lab connected again but its bridge not running yet, that it waits for
 // that and what to do, and prints lab's once lab's bridge is back: the device redeems each at that
 // machine's own bridge, and each token works. The same `link STRING
-// --all` again only says lab is linked with both. Once mac turns vouches off,
+// --all` again only says lab is linked with both, with `--json` too. Once mac turns vouches off,
 // the next device gets lab's string and a line naming mac, why and what
 // to do, and the command fails.
 // Owner: the machines CLI's join, through three real daemons and bridges.
@@ -405,6 +405,8 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
         answers.push(phone.upgrade(machine, token).await);
     }
     let joined_again = said(&lab, "lab", &["link", &joined.string, "--all"]).await;
+    let joined_json: serde_json::Value =
+        serde_json::from_str(&lab.said(&["link", "workstation", "--all", "--json"]).await).unwrap();
 
     let vouches_off = said(&mac, "mac", &["allow-vouched", "off"]).await;
     let tablet = App::new("matts-tablet-0001", "Tablet");
@@ -415,6 +417,14 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
         (
             joined.said,
             joined_again,
+            [
+                &joined_json["machine"]["name"],
+                &joined_json["already_linked"],
+                &joined_json["others"][0]["machine"]["name"],
+                &joined_json["others"][0]["result"],
+                &joined_json["others"][0]["link"]["name"],
+            ]
+            .map(Clone::clone),
             paired_all,
             timeless(&said_while_pairing),
             answers,
@@ -428,6 +438,13 @@ async fn a_device_and_a_machine_join_every_machine_through_one() {
                 linked("lab", "workstation")
             ),
             "lab and workstation were linked already\nlab and mac were linked already\n".to_owned(),
+            [
+                serde_json::json!("workstation"),
+                serde_json::json!(true),
+                serde_json::json!("mac"),
+                serde_json::json!("already_linked"),
+                serde_json::json!("mac"),
+            ],
             true,
             "\
 scan it in Rho on the phone, or paste the string there; it works once, until HH:MM

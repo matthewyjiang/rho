@@ -70,6 +70,8 @@ impl CredentialFailure {
             return match error {
                 ModelError::MissingCredentials(message) => Some(Self::Missing(message)),
                 ModelError::Credentials(_) => Some(Self::Unreadable),
+                // A credential command runs again at the next request.
+                ModelError::CredentialCommand(_) => Some(Self::Refused),
                 ModelError::HttpStatus { status, .. } if matches!(status.as_u16(), 401 | 403) => {
                     Some(Self::Refused)
                 }

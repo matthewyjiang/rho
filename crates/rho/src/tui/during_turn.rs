@@ -119,7 +119,7 @@ impl App {
             return Ok(());
         }
         if self.handle_panel_overlay_key(key, terminal) {
-            self.attach_from_jobs_view(terminal).await;
+            self.open_from_sessions_view(terminal).await;
             return Ok(());
         }
         if self.handle_side_chat_key(key, terminal) {
@@ -298,6 +298,12 @@ impl App {
         if self.submission_waits_for_attachments() {
             return Ok(());
         }
+        // Queued, it would reach the session's runtime as a prompt.
+        if let Ok(Some(invocation)) = commands::parse_command(self.input_ui.text()) {
+            if self.refuse_command(&invocation) {
+                return Ok(());
+            }
+        }
         let prompt = self.expanded_input().trim().to_string();
         let display_prompt = self.input_ui.text().to_string();
         let paste_segments = self.input_ui.paste_segments().to_vec();
@@ -338,6 +344,10 @@ impl App {
 
     /// Says why `invocation` cannot run while a turn does; false when it can.
     fn refuse_command_during_turn(&mut self, invocation: &CommandInvocation) -> bool {
+        // First, as waiting for the turn's end would not help.
+        if self.refuse_command(invocation) {
+            return true;
+        }
         let command = match invocation.id {
             id if super::daemon_gate::command_route(id)
                 == super::daemon_gate::CommandRoute::Prompt =>
@@ -373,8 +383,6 @@ impl App {
             CommandId::Login
             | CommandId::Mcp
             | CommandId::New
-            | CommandId::Resume
-            | CommandId::Sessions
             | CommandId::Exit
             | CommandId::Theme
             | CommandId::Config
@@ -389,10 +397,13 @@ impl App {
             | CommandId::Diff
             | CommandId::Doctor
             | CommandId::Jobs
+            | CommandId::Resume
+            | CommandId::Sessions
             | CommandId::Copy
             | CommandId::Export
             | CommandId::Title
             | CommandId::Limits
+            | CommandId::Machines
             | CommandId::Spend
             | CommandId::Todo
             | CommandId::Side
@@ -436,10 +447,6 @@ impl App {
             CommandId::Exit => self.execute_exit_command(),
             CommandId::New => self.execute_new_command(terminal).await,
             CommandId::Resume => self.execute_resume_command(invocation, terminal).await,
-            CommandId::Sessions => {
-                self.execute_sessions_command();
-                Ok(())
-            }
             CommandId::Theme => self.open_theme_picker(),
             CommandId::ChildSessions => self.open_child_sessions(),
             CommandId::Config => {
@@ -455,7 +462,10 @@ impl App {
             CommandId::Changelog => self.execute_changelog_command(&invocation, terminal),
             CommandId::Diff => self.execute_diff_command(),
             CommandId::Doctor => self.start_doctor_command(),
-            CommandId::Jobs => self.execute_jobs_command(),
+            CommandId::Jobs | CommandId::Sessions => {
+                self.open_sessions_view(super::sessions_view::Scope::All);
+                Ok(())
+            }
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => match super::mcp_actions::McpCommand::parse(&invocation.args) {
@@ -472,6 +482,10 @@ impl App {
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();
+                Ok(())
+            }
+            CommandId::Machines => {
+                self.execute_machines_command();
                 Ok(())
             }
             CommandId::Spend => self.execute_spend_command(),

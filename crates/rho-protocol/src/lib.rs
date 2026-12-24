@@ -77,11 +77,13 @@
 //! major, 0 included, the protocol only adds to what the last rho release
 //! shipped: optional fields, methods, notifications, error codes, and values
 //! of enums that read unknown values as `Unknown`; receivers ignore fields
-//! they do not know. While the major is 0, a client
-//! and daemon work together only when both numbers match, so an addition
-//! does not raise the minor. From major 1 on it does, and they work together
-//! when their majors match. [`schema::document`] is the protocol as JSON
-//! Schema, committed as `schema/protocol.json` in the layout
+//! they do not know. While the major is 0, a client and daemon work together
+//! only when both numbers match, so an addition does not raise the minor.
+//! From major 1 on it does, and they work together when their majors match.
+//! Where these docs say what a protocol minor may add, a rho release may add
+//! it at major 0 too, and a daemon of an earlier minor is there one of an
+//! earlier release. [`schema::document`] is the protocol as JSON Schema,
+//! committed as `schema/protocol.json` in the layout
 //! [`schema::document_text`] prints, and CI compares each change with the
 //! last release's.
 

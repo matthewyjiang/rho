@@ -4,8 +4,7 @@ use crossterm::style::Stylize;
 use rho_providers::model::{ModelMetadata, ModelUsage};
 
 use super::{
-    session_picker::short_session_id,
-    sessions_hub_tasks::plural,
+    session_labels::{plural, short_session_id},
     usage_cost::{
         cache_hit_percent, display_input_tokens, format_token_count, format_usd,
         resolved_usage_cost_usd_micros, session_total_cost_usd_micros,

@@ -36,14 +36,12 @@ impl Edit {
                     Self::Mode(mode) => SessionChange::StartedSessionPermissionMode { mode },
                     Self::Inherit => {
                         return link
-                            .request::<SessionStartedInherit>(&SessionStartedInheritParams {
-                                session,
-                            })
+                            .ask::<SessionStartedInherit>(&SessionStartedInheritParams { session })
                             .await
                             .map(|_| ())
                     }
                 };
-                link.request::<SessionConfigure>(&SessionConfigureParams { session, change })
+                link.ask::<SessionConfigure>(&SessionConfigureParams { session, change })
                     .await
                     .map(|_| ())
             }
@@ -68,7 +66,7 @@ impl Lookup {
                             limit: NonZeroU32::new(PAGE),
                         };
                         loop {
-                            let page = link.request::<SessionList>(&params).await?;
+                            let page = link.ask::<SessionList>(&params).await?;
                             if let Some(found) = page.sessions.into_iter().find(|s| s.session == id)
                             {
                                 return Ok(found.title.filter(|s| !s.trim().is_empty()));
@@ -85,7 +83,7 @@ impl Lookup {
             }
             Self::Runtimes => {
                 let result = on_attachment(target, |link, _| async move {
-                    link.request::<RuntimeList>(&RuntimeListParams::new(
+                    link.ask::<RuntimeList>(&RuntimeListParams::new(
                         ClientEnvironment::of_this_process(),
                     ))
                     .await

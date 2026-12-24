@@ -239,10 +239,9 @@ impl App {
         self.refresh_daemon_processes();
         let session = &self.info.session.daemon;
         // A run starts only in a turn, and changes only while it shows. An
-        // open `/jobs` or sessions list shows every session's jobs, which
+        // open list of sessions shows every session's jobs, which
         // change whatever this one is doing.
-        let may_change =
-            self.turn.is_provider_turn() || self.jobs_view_open() || self.sessions_view_open();
+        let may_change = self.turn.is_provider_turn() || self.sessions_view_open();
         let jobs = &mut self.daemon_rail.jobs;
         if jobs.due(may_change) && session.request_jobs().is_ok() {
             jobs.asked();
@@ -255,14 +254,13 @@ impl App {
     }
 
     /// Puts the followed session's runs among `jobs` on the subagent and
-    /// workflow rails. A failed list keeps the rows the rails have, says why
-    /// in an open `/jobs`, and is asked for again; the next one replaces
-    /// them.
+    /// workflow rails. A failed list keeps the rows the rails have, and is
+    /// asked for again; the next one replaces them.
     pub(super) fn show_daemon_jobs(&mut self, jobs: Result<Vec<JobSummary>, String>) {
         let jobs = match jobs {
             Ok(jobs) => jobs,
-            Err(error) => {
-                self.show_jobs_unreadable(error);
+            // An open list of sessions says why.
+            Err(_) => {
                 // Whether a run shows is unknown, such as one the turn that
                 // just ended started.
                 self.daemon_rail.jobs.answered(/*shows*/ true);
