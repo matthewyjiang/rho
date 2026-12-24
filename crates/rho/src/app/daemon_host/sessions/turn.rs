@@ -375,8 +375,8 @@ impl TurnTask {
                             biased;
                             global = session.settings.agent_config() => global.ok(),
                             // While a save of the file is waited for. The turn
-                            // goes on to see the cancel, which keeps what its
-                            // prompt carried.
+                            // goes on to see the cancel or the stop, which
+                            // keeps what its prompt carried.
                             () = cancel.cancelled() => None,
                             () = stopping.cancelled() => None,
                         };
@@ -399,7 +399,10 @@ impl TurnTask {
                                         written_by,
                                         user_key,
                                     };
-                                    run_turn(runtime, &mut view, prompt, &config, &cancel).await
+                                    run_turn(
+                                        runtime, &mut view, prompt, &config, &cancel, &stopping,
+                                    )
+                                    .await
                                 }
                                 TurnInput::Daemon(turn) => {
                                     run_daemon_turn(runtime, &mut view, turn, &config, &cancel)
@@ -673,7 +676,8 @@ struct PromptTurn {
 /// message; a prompt that runs neither holds it for the next one. A
 /// command the daemon cannot run fails the turn as a configuration error
 /// before the prompt is saved, as does a prompt from the client, `author`,
-/// that does not start a workflow.
+/// that does not start a workflow. A turn whose prompt still waited to begin
+/// as the daemon began `stopping` saves nothing.
 async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
@@ -687,6 +691,7 @@ async fn run_turn(
     }: PromptTurn,
     config: &Config,
     cancel: &CancellationToken,
+    stopping: &CancellationToken,
 ) -> anyhow::Result<Ran> {
     let Prompt {
         person: input,
@@ -707,11 +712,12 @@ async fn run_turn(
     if let Some(key) = user_key {
         scope.key_user_message(key);
     }
-    // A cancel sent before the prompt began only tripped `cancel`: the turn
-    // ends here, before it saves the prompt or calls the model, and dropping
-    // `scope` ends the prompt. A cancel from here on reaches the prompt
-    // through the session's handle.
-    if cancel.is_cancelled() {
+    // A cancel sent before the prompt began only tripped `cancel`, and the
+    // daemon's stop `stopping`: the turn ends here, before it saves the
+    // prompt or calls the model, and dropping `scope` ends the prompt. From
+    // here on a cancel reaches the prompt through the session's handle, as
+    // the stop does once it closes that.
+    if cancel.is_cancelled() || stopping.is_cancelled() {
         return Ok(Ran::Cancelled);
     }
     let origin = match wake_prompt {
