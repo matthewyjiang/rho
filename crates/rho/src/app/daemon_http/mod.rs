@@ -36,7 +36,6 @@ pub(super) mod pairing_codes;
 pub(crate) mod peer;
 mod push_registrations;
 pub(super) mod redeem;
-mod refusals;
 mod self_check;
 mod server;
 pub(super) mod setup;
