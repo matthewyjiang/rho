@@ -32,14 +32,15 @@
 //! is lost to the other.
 //!
 //! The restarted daemon continues a session's turn once a client attaches
-//! to the session, rather than reopening the session itself: only a
-//! client's request brings what the session runs with, its environment,
-//! credentials among them (#1659, #1779), and its setup, and neither ever
-//! reaches disk. So the continuing turn runs in the environment of the
-//! client whose attach reopened the session, which must take the daemon's
-//! turns too. The TUI attaches again on its own once told the daemon is
-//! restarting. A turn that starts first, such as a prompt's, takes the
-//! continuing turn's place.
+//! to the session, rather than reopening the session for it: only a
+//! client's request brings the environment the session ran in, credentials
+//! among them (#1659, #1779), and its MCP servers, and neither ever reaches
+//! disk. So the continuing turn runs in the environment of the client whose
+//! attach reopened the session, which must take the daemon's turns too.
+//! Should pull request news open the session first (see `unattended`), its
+//! idle watcher continues the turn as above, in what that opened it with. The
+//! TUI attaches again on its own once told the daemon is restarting. A turn
+//! that starts first, such as a prompt's, takes the continuing turn's place.
 
 use std::{
     collections::HashSet,

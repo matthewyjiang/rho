@@ -173,6 +173,7 @@ mod tool_sources;
 mod transcript;
 mod tree;
 mod turn;
+mod unattended;
 mod unload;
 mod unloaded;
 pub(super) mod uploads;
@@ -209,6 +210,7 @@ use start::Entered;
 use t3_wake::{T3Wake, WakeDir};
 pub(in crate::app) use turn::DAEMON_COMMANDS;
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
+pub(super) use unattended::SavedOpening;
 use unload::Residency;
 pub(in crate::app) use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
@@ -265,6 +267,9 @@ pub(super) struct Sessions {
     /// Signals each time the models clients may pick may have changed
     /// (see [`Self::models_changed`]).
     model_lists: tokio::sync::watch::Sender<()>,
+    /// The environment of the user's login shell, which a session no client
+    /// opens runs in (see [`unattended`]).
+    login: Arc<crate::app::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
     /// Each session's ended background work (see [`background_history`]).
@@ -323,7 +328,7 @@ struct LoadedSession {
     environment: crate::session_environment::SessionEnvironment,
     /// The directory the session works in.
     workspace: PathBuf,
-    /// The setup it opened with, kept to reopen it (see [`pull_request_wake`]).
+    /// The setup it opened with, kept to reopen it (see [`unattended`]).
     setup: rho_protocol::SessionSetup,
     /// The session whose delete takes it, which unloads it first, so the
     /// store can delete its file too.
@@ -760,6 +765,7 @@ impl Sessions {
         let forges = forges
             .into()
             .following(pull_requests::read_forges(&settings));
+        let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             myself: Weak::clone(myself),
             settings,
@@ -781,6 +787,7 @@ impl Sessions {
             restart_resumes: RestartResumes::default(),
             restart_notices: RestartNotices::default(),
             model_lists: tokio::sync::watch::Sender::new(()),
+            login,
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             background_history: background_history::BackgroundHistory::open(
                 &rho_home.join("daemon"),
@@ -876,6 +883,7 @@ impl Sessions {
             agent,
             title: entry.feed.title(),
             reports_to: entry.peer_wake.reports_to().cloned(),
+            opening: SavedOpening::of(&entry),
         };
         let refused = 'added: {
             let mut loaded = self.loaded();

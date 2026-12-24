@@ -79,7 +79,7 @@ pub(super) fn is_gpt6_family(model: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(['-', '.']))
 }
 
-use crate::protocol::openai_responses::collect_codex_sse_response;
+use crate::protocol::openai_responses::{collect_codex_sse_response, ResponsesBody};
 use crate::providers::responses_http::{
     ResponsesEndpoint, ResponsesHttpResult, ResponsesHttpTransport,
 };
@@ -214,7 +214,7 @@ impl OpenAiProvider {
     async fn post_responses(
         &self,
         endpoint: ResponsesEndpoint,
-        body: &Value,
+        body: &ResponsesBody,
         cancellation: Option<&rho_sdk::CancellationToken>,
     ) -> ResponsesHttpResult {
         responses_post::post(
@@ -262,7 +262,8 @@ impl OpenAiProvider {
     ) -> Result<Value, ModelError> {
         Ok(self
             .create_body(request, ModelRequestOptions::default())?
-            .body)
+            .body
+            .json())
     }
 }
 
@@ -556,7 +557,7 @@ impl OpenAiProvider {
         in_force_effort: Option<&str>,
         reasoning_effort_emitted: &mut bool,
         on_event: &mut Option<&mut (dyn FnMut(ModelEvent) -> Result<(), ModelError> + Send)>,
-        body: &Value,
+        body: &ResponsesBody,
     ) -> Result<ModelResponse, ModelError> {
         let has_event_sink = on_event.is_some();
         let collected = {
@@ -593,7 +594,7 @@ impl OpenAiProvider {
     async fn collect_codex_sse_response_silent(
         &self,
         response: reqwest::Response,
-        body: &Value,
+        body: &ResponsesBody,
     ) -> Result<ModelResponse, ModelError> {
         match crate::providers::send_stream::collect_codex_sse_silent(response).await {
             Ok(output) => {
@@ -648,6 +649,7 @@ impl OpenAiProvider {
         let http_result = self
             .post_responses(ResponsesEndpoint::Create, &body, Some(&cancellation))
             .await;
+        drop(body);
         let response = http_result.response?;
         if !response.status().is_success() {
             return Err(crate::provider_backend::http_error::from_response(response).await);
@@ -670,6 +672,7 @@ impl OpenAiProvider {
         let http_result = self
             .post_responses(ResponsesEndpoint::Create, &body, Some(&cancellation))
             .await;
+        drop(body);
         let response = http_result.response?;
         if !response.status().is_success() {
             return Err(crate::provider_backend::http_error::from_response(response).await);

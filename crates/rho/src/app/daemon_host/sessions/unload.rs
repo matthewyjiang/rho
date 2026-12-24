@@ -7,8 +7,8 @@
 //! lists it no more and a request for it finds nothing saved; the empty
 //! folder the daemon made for it goes too (see `dropped_folder`). An unloaded
 //! session that watches a pull request, whose client asked for daemon
-//! turns, leaves its opening in memory, so news can reopen it (see
-//! `pull_request_wake`).
+//! turns, leaves its opening in memory, so news can reopen it with its
+//! client's own environment and MCP servers (see `pull_request_wake`).
 //!
 //! A session is busy, never idle, while a turn or a subagent writes it, a
 //! settings change is queued on it or applying, a delete holds it, a client
