@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::model::{ModelError, ModelIdentity, ModelRequest};
 use rho_sdk::model::{ServiceTier, ToolSpec};
 use rho_sdk::provider::ModelRequestOptions;
 
 use crate::protocol::openai_responses::{
-    codex_reasoning_param, to_responses_tool, ToolAsync, ToolStrictness,
+    codex_reasoning_param, to_responses_tool, InputItem, ResponsesBody, ToolAsync, ToolStrictness,
 };
 
 use super::auth::Auth;
@@ -162,7 +162,7 @@ impl ResponsesProfile {
 /// Shared lowered fields for Responses create and compact bodies.
 struct ResponsesLowered {
     instructions: String,
-    input: Vec<Value>,
+    input: Vec<InputItem>,
     prompt_cache_key: Option<String>,
     reasoning: Option<Value>,
     in_force_effort: Option<String>,
@@ -171,7 +171,7 @@ struct ResponsesLowered {
 /// Create-body plus how the upcoming assistant turn reasons: the effort in
 /// force, and whether the turn is persistent.
 pub(super) struct ResponsesCreateBody {
-    pub(super) body: Value,
+    pub(super) body: ResponsesBody,
     pub(super) in_force_effort: Option<String>,
 }
 
@@ -227,23 +227,23 @@ fn lower_responses_request(
     })
 }
 
-fn base_responses_body(profile: &ResponsesProfile) -> Value {
-    json!({
-        "model": profile.model(),
-        "store": false,
-    })
+fn base_responses_members(profile: &ResponsesProfile) -> Map<String, Value> {
+    Map::from_iter([
+        ("model".into(), profile.model().into()),
+        ("store".into(), false.into()),
+    ])
 }
 
 fn attach_prompt_cache_and_reasoning(
-    body: &mut Value,
+    members: &mut Map<String, Value>,
     prompt_cache_key: Option<String>,
     reasoning: Option<Value>,
 ) {
     if let Some(prompt_cache_key) = prompt_cache_key {
-        body["prompt_cache_key"] = Value::String(prompt_cache_key);
+        members.insert("prompt_cache_key".into(), Value::String(prompt_cache_key));
     }
     if let Some(reasoning) = reasoning {
-        body["reasoning"] = reasoning;
+        members.insert("reasoning".into(), reasoning);
     }
 }
 
@@ -290,37 +290,37 @@ pub(super) fn build_responses_create_body(
         reasoning,
         in_force_effort,
     } = lower_responses_request(profile, reasoning_profile, request, lowered)?;
-    let mut body = base_responses_body(profile);
-    body["stream"] = json!(true);
+    let mut members = base_responses_members(profile);
+    members.insert("stream".into(), json!(true));
     if options.service_tier() == Some(ServiceTier::Priority)
         && super::supports_fast_mode(profile.provider(), profile.model())
     {
-        body["service_tier"] = json!("priority");
+        members.insert("service_tier".into(), json!("priority"));
     }
     if let Some(tokens) = options
         .max_output_tokens()
         .filter(|_| !contract.uses_codex_websocket())
     {
-        body["max_output_tokens"] = json!(tokens.get());
+        members.insert("max_output_tokens".into(), json!(tokens.get()));
     }
-    body["instructions"] = Value::String(instructions);
-    body["input"] = Value::Array(input);
+    members.insert("instructions".into(), Value::String(instructions));
+    members.insert("input".into(), Value::Null);
     if !tools.is_empty() {
-        body["tools"] = Value::Array(tools);
-        body["tool_choice"] = json!("auto");
+        members.insert("tools".into(), Value::Array(tools));
+        members.insert("tool_choice".into(), json!("auto"));
     }
     if let Some(parallel_tool_calls) = contract.parallel_tool_calls() {
-        body["parallel_tool_calls"] = json!(parallel_tool_calls);
+        members.insert("parallel_tool_calls".into(), json!(parallel_tool_calls));
     }
-    attach_prompt_cache_and_reasoning(&mut body, prompt_cache_key, reasoning);
-    body["include"] = json!(["reasoning.encrypted_content"]);
+    attach_prompt_cache_and_reasoning(&mut members, prompt_cache_key, reasoning);
+    members.insert("include".into(), json!(["reasoning.encrypted_content"]));
     Ok(ResponsesCreateBody {
-        body,
+        body: ResponsesBody::new(members, input),
         in_force_effort,
     })
 }
 
-pub(super) fn codex_routing_hint(body: &Value) -> Result<String, ModelError> {
+pub(super) fn codex_routing_hint(body: &ResponsesBody) -> Result<String, ModelError> {
     let model = body
         .get("model")
         .and_then(Value::as_str)
@@ -338,7 +338,7 @@ pub(super) fn build_responses_compact_body(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
     request: ModelRequest<'_>,
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     let ResponsesLowered {
         instructions,
         input,
@@ -351,11 +351,11 @@ pub(super) fn build_responses_compact_body(
         request,
         LoweredReasoning::Effort(ReasoningUpdatePolicy::CurrentLevel),
     )?;
-    let mut body = base_responses_body(profile);
-    body["instructions"] = Value::String(instructions);
-    body["input"] = Value::Array(input);
-    attach_prompt_cache_and_reasoning(&mut body, prompt_cache_key, reasoning);
-    Ok(body)
+    let mut members = base_responses_members(profile);
+    members.insert("instructions".into(), Value::String(instructions));
+    members.insert("input".into(), Value::Null);
+    attach_prompt_cache_and_reasoning(&mut members, prompt_cache_key, reasoning);
+    Ok(ResponsesBody::new(members, input))
 }
 
 /// Builds a [`NativeCompactionWire::CompactionTrigger`] body: the compact body
@@ -366,13 +366,10 @@ pub(super) fn build_compaction_trigger_body(
     profile: &ResponsesProfile,
     reasoning_profile: &OpenAiReasoningProfile,
     request: ModelRequest<'_>,
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     let mut body = build_responses_compact_body(profile, reasoning_profile, request)?;
-    body["stream"] = json!(true);
-    body["input"]
-        .as_array_mut()
-        .ok_or_else(|| ModelError::InvalidResponse("compact body input is not an array".into()))?
-        .push(json!({"type": "compaction_trigger"}));
+    body.set("stream", true);
+    body.push_input(json!({"type": "compaction_trigger"}));
     Ok(body)
 }
 
@@ -394,7 +391,7 @@ pub(super) fn codex_test_auth() -> Auth {
 pub(super) fn build_codex_responses_body(
     model: &str,
     request: ModelRequest<'_>,
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     build_codex_responses_body_with_tier(model, request, None, /*hosted_web_search*/ true)
 }
 
@@ -404,7 +401,7 @@ fn build_codex_responses_body_with_tier(
     request: ModelRequest<'_>,
     service_tier: Option<ServiceTier>,
     hosted_web_search: bool,
-) -> Result<Value, ModelError> {
+) -> Result<ResponsesBody, ModelError> {
     let profile = ResponsesProfile::from_auth(&codex_test_auth(), model);
     let options = service_tier.map_or_else(ModelRequestOptions::default, |tier| {
         ModelRequestOptions::default().with_service_tier(tier)

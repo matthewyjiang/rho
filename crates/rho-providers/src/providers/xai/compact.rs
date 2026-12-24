@@ -45,6 +45,7 @@ impl XaiProvider {
                 || Ok(()),
             )
             .await;
+        drop(body);
         Ok(native_compact_from_http(
             http_result,
             &cancellation,

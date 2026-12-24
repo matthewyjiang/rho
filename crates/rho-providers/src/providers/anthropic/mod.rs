@@ -275,10 +275,11 @@ impl AnthropicProvider {
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request, false)?;
         let response = super::request_body::send(
-            self.messages_request(&body).headers(headers).json(&body),
+            super::request_body::json(self.messages_request(&body).headers(headers), &body)?,
             self.compression,
         )
         .await?;
+        drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         let response: AnthropicResponse = response.json().await?;
         convert_anthropic_response(response)
@@ -292,10 +293,11 @@ impl AnthropicProvider {
         let headers = self.session_headers.headers(request.prompt_cache_key);
         let body = self.request_body(request, true)?;
         let response = super::request_body::send(
-            self.messages_request(&body).headers(headers).json(&body),
+            super::request_body::json(self.messages_request(&body).headers(headers), &body)?,
             self.compression,
         )
         .await?;
+        drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         collect_anthropic_sse_response(response, on_event).await
     }

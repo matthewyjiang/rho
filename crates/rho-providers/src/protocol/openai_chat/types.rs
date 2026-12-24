@@ -1,9 +1,19 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
+
+use crate::{
+    model::ToolResult,
+    protocol::{
+        openai_shared::user_message::{PartFormat, UserParts},
+        shared_content::UserContent,
+    },
+};
 
 #[derive(Serialize)]
 pub(crate) struct ChatRequest<'a> {
     pub(crate) model: String,
-    pub(crate) messages: Vec<OpenAiMessage>,
+    pub(crate) messages: Vec<ChatMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tools: Option<Vec<OpenAiTool<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,6 +64,45 @@ pub(crate) struct OpenAiThinking {
 #[derive(Serialize)]
 pub(crate) struct ChatStreamOptions {
     pub(crate) include_usage: bool,
+}
+
+/// One chat message. User messages and tool outputs share the conversation's
+/// payloads; the others are built up front.
+pub(crate) enum ChatMessage {
+    Built(OpenAiMessage),
+    User(UserContent),
+    ToolOutput(Arc<ToolResult>),
+}
+
+impl Serialize for ChatMessage {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Shared<'a, C> {
+            role: &'static str,
+            content: C,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            tool_call_id: Option<&'a str>,
+        }
+
+        match self {
+            Self::Built(message) => message.serialize(serializer),
+            Self::User(content) => Shared {
+                role: "user",
+                content: UserParts {
+                    content,
+                    format: PartFormat::ChatCompletions,
+                },
+                tool_call_id: None,
+            }
+            .serialize(serializer),
+            Self::ToolOutput(result) => Shared {
+                role: "tool",
+                content: &result.content,
+                tool_call_id: Some(&result.id),
+            }
+            .serialize(serializer),
+        }
+    }
 }
 
 #[derive(Serialize)]

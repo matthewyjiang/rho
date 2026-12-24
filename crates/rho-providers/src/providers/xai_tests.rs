@@ -33,7 +33,8 @@ fn unknown_grok_4_5_off_does_not_enable_reasoning_on_the_wire() {
         },
         XaiHostedTools::ALL,
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert!(body.get("reasoning").is_none());
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
@@ -74,7 +75,8 @@ fn responses_body_preserves_tools_cache_key_and_supported_reasoning() {
         },
         XaiHostedTools::ALL,
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert_eq!(body["model"], "grok-4.5");
     assert_eq!(body["instructions"], "follow instructions");
@@ -175,7 +177,8 @@ fn responses_body_maps_client_tools_to_enabled_hosted_tools() {
             },
             hosted,
         )
-        .unwrap();
+        .unwrap()
+        .json();
 
         assert_eq!(body["tools"], expected, "{case}");
     }
@@ -203,7 +206,8 @@ fn compact_body_is_model_and_full_input_only() {
             prompt_cache_key: Some("session-1"),
         },
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert_eq!(body["model"], "grok-4.5");
     assert_eq!(body["input"][0]["role"], "system");
@@ -530,8 +534,8 @@ fn oauth_fast_serving_rewrites_only_the_request_model_id() {
         let compact = provider
             .stamped_compact_body(empty_request(), options)
             .unwrap();
-        assert_eq!(create["model"], wire, "{source:?} fast {fast}");
-        assert_eq!(compact["model"], wire, "{source:?} fast {fast}");
+        assert_eq!(create.json()["model"], wire, "{source:?} fast {fast}");
+        assert_eq!(compact.json()["model"], wire, "{source:?} fast {fast}");
         assert_eq!(provider.model_identity().model, "grok-4.7");
     }
 }
