@@ -219,6 +219,8 @@ impl Updates {
             // ACP has no update for what the turn is doing.
             | SessionEvent::ProviderRequest
             | SessionEvent::ProviderRetry { .. }
+            // Nor for how an earlier turn ended.
+            | SessionEvent::PastTurnEnd { .. }
             // The steer shows once it applies, as a user message.
             | SessionEvent::SteeringDelivered { .. } => Vec::new(),
             // `Unknown`, or an event a newer daemon sends.

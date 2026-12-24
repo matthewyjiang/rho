@@ -396,7 +396,7 @@ impl Session {
                     display_subagents: Default::default(),
                     display_origins: Default::default(),
                     display_outputs: Default::default(),
-                    turn_end: None,
+                    turn: Default::default(),
                 },
             };
             serde_json::to_writer(&mut rest, &state)?;
@@ -429,7 +429,7 @@ impl Session {
                     if node.parent_id == parent
                         && node.kind == SessionNodeKind::Commit
                         && node.compaction_facts.is_none()
-                        && node.turn_end.is_none()
+                        && node.turn.turn_end.is_none()
                         && node.display_messages.is_empty()
                         && node.display_keys.is_empty()
                         && node.display_subagents.is_empty()

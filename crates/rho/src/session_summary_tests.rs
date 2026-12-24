@@ -186,7 +186,7 @@ fn v4_tree_session_summary_matches_active_display() {
                     }],
                     display_keys: Default::default(),
                     display_subagents: Default::default(),
-                    turn_end: None,
+                    turn: Default::default(),
                 },
             },
         ],

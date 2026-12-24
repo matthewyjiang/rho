@@ -46,6 +46,7 @@ use crate::{
             wire::session_to_wire,
         },
         mesh::children::RemoteChildren,
+        session_runtime::CancelCause,
     },
     session::{
         catalog::{self, CatalogError},
@@ -428,7 +429,7 @@ impl Sessions {
             {
                 let turn = session.turn();
                 session.hold_wake_under(&turn);
-                session.cancel_turn_under(&turn);
+                session.cancel_turn_for(&turn, CancelCause::Stopped);
             }
             session.give_up_waking();
             // No timeout, as an ACP v2 close waits for the turn it cancelled:

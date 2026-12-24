@@ -7,13 +7,18 @@ use rho_providers::model::{Message, ModelIdentity, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::loaded_history::active_display_from_tree;
+use super::super::settled_turn::{TurnEnd, TurnMark, TurnSave, UserRow};
 use super::super::tree::{
     DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
-    SessionTree, SessionTreeItemContent, ShownOutput, StoredStateTransition, TurnEnd,
+    SessionTree, SessionTreeItemContent, ShownOutput, StoredStateTransition,
 };
 use super::super::Session;
 
-fn snapshot(session: &Session, revision: u64, history: Vec<Message>) -> SessionSnapshot {
+pub(in crate::session) fn snapshot(
+    session: &Session,
+    revision: u64,
+    history: Vec<Message>,
+) -> SessionSnapshot {
     compacted_snapshot(session, revision, history, CompactionState::default())
 }
 
@@ -33,7 +38,7 @@ fn compacted_snapshot(
     .with_prompt_cache_key(format!("rho:{}", session.id()))
 }
 
-fn create_session() -> (tempfile::TempDir, tempfile::TempDir, Session) {
+pub(in crate::session) fn create_session() -> (tempfile::TempDir, tempfile::TempDir, Session) {
     let root = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
@@ -103,7 +108,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let saved = |revision: u64, history: Vec<Message>, shown: usize| {
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[snapshot.history().len() - shown..];
-        session.save_snapshot_node(&snapshot, rows, DisplayMarks::default())
+        session.save_snapshot_node(&snapshot, rows, DisplayMarks::default(), UserRow::Context)
     };
     let user = Message::user_text;
     let reply = Message::assistant_text;
@@ -203,20 +208,20 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
     )?;
     let compaction = leaf()?;
     let settled = [summary, vec![reply("done")]].concat();
-    session.save_settled_turn(
+    session.save_turn(
         &compacted_snapshot(&session, 4, settled, compacted),
         &[reply("done")],
         DisplayMarks::default(),
-        TurnEnd::Completed,
+        TurnMark::settling(TurnSave::Step, TurnEnd::Completed.into()),
     )?;
     let last = leaf()?;
     session.set_leaf(&prompt)?;
     let branched = [user("prompt"), user("branch"), reply("stopped")];
-    session.save_settled_turn(
+    session.save_turn(
         &snapshot(&session, 5, branched.to_vec()),
         &branched[1..],
         DisplayMarks::default(),
-        TurnEnd::Cancelled,
+        TurnMark::settling(TurnSave::Step, TurnEnd::Cancelled.into()),
     )?;
     let branch = leaf()?;
 
@@ -362,7 +367,12 @@ fn keyed_display_rows_load_with_their_keys() {
         ..DisplayMarks::default()
     };
     session
-        .save_snapshot_keyed(&snapshot(&session, 1, rows.to_vec()), &rows, marks)
+        .save_turn(
+            &snapshot(&session, 1, rows.to_vec()),
+            &rows,
+            marks,
+            TurnSave::Step.into(),
+        )
         .unwrap();
 
     let loaded = active_display_from_tree(&SessionTree::load(session.path()).unwrap()).unwrap();
@@ -417,10 +427,11 @@ fn saved_outputs_load_on_their_calls_results() {
             ..DisplayMarks::default()
         };
         session
-            .save_snapshot_keyed(
+            .save_turn(
                 &snapshot(&session, revision as u64 + 1, history.clone()),
                 &rows,
                 marks,
+                TurnSave::Step.into(),
             )
             .unwrap();
     }
@@ -455,11 +466,11 @@ fn a_turns_final_save_records_how_it_ended() {
         .save_snapshot(&snapshot(&session, 1, prompt.to_vec()), &prompt)
         .unwrap();
     session
-        .save_settled_turn(
+        .save_turn(
             &snapshot(&session, 2, history.clone()),
             &reply,
             DisplayMarks::default(),
-            TurnEnd::Cancelled,
+            TurnMark::settling(TurnSave::Step, TurnEnd::Cancelled.into()),
         )
         .unwrap();
     let ends = |session: &Session| {
@@ -496,6 +507,7 @@ fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
         &snapshot(&session, 1, vec![system()]),
         &[],
         DisplayMarks::default(),
+        UserRow::Context,
     )?;
     let keyed = |revision: u64, text: &str, key: &str| {
         let history = vec![system(), Message::user_text(text)];
@@ -508,6 +520,7 @@ fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
                 keys: vec![(0, MessageKey::new(key))],
                 ..DisplayMarks::default()
             },
+            UserRow::Context,
         )
     };
     keyed(2, "first", "prompt-a")?;
