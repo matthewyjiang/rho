@@ -148,10 +148,31 @@ impl Painter<'_> {
         (block, beside.then_some(room))
     }
 
+    /// The width each of `actions` has by itself. One that holds other
+    /// components takes a line of its own, so it is never drawn to measure.
     fn action_widths(&self, actions: &[Node], width: usize) -> Vec<usize> {
         actions
             .iter()
-            .map(|action| block_width(&self.action(action, /*least*/ 0, width).lines))
+            .map(|action| match action {
+                Node::Button { .. }
+                | Node::Text { .. }
+                | Node::Icon(_)
+                | Node::CheckBox { .. }
+                | Node::Placeholder(_) => {
+                    block_width(&self.action(action, /*least*/ 0, width).lines)
+                }
+                Node::Media { .. }
+                | Node::Divider
+                | Node::Row(_)
+                | Node::Column(_)
+                | Node::Card(_)
+                | Node::Tabs { .. }
+                | Node::Modal { .. }
+                | Node::Collapsible { .. }
+                | Node::Field { .. }
+                | Node::Choices { .. }
+                | Node::Slider { .. } => usize::MAX,
+            })
             .collect()
     }
 
