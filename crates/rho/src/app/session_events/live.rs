@@ -59,11 +59,12 @@ const UNFINISHED_COMPACTION: &str = "compaction ended without a result";
 /// steer's delivery, which lands mid-response, does not.
 ///
 /// A steer the daemon accepted ([`Self::steered`]) goes out as a user
-/// message carrying its steer id once the run applies it
-/// ([`RunEvent::SteeringApplied`]), and as a delivery while the provider
-/// takes it mid-request ([`RunEvent::SteeringDelivered`]). A steer the
-/// daemon did not record, such as a delegated child's parent's, shows no
-/// user message; its saved row shows once replayed.
+/// message carrying its steer id once the run applied it
+/// ([`RunEvent::SteeringApplied`]) and no call the run waits for is open,
+/// and as a delivery while the provider takes it mid-request
+/// ([`RunEvent::SteeringDelivered`]). A steer the daemon did not record,
+/// such as a delegated child's parent's, shows no user message; its saved
+/// row shows once replayed.
 ///
 /// Each start, progress update and result also carries the card Rho's TUI
 /// draws for the call, from the same presenter (`ToolCallUpdate::display`).
@@ -257,9 +258,8 @@ impl LiveEvents {
     }
 
     /// Notes `input`, steer `id`, which the run accepted, written by
-    /// `origin` when the person did not, so its
-    /// [`RunEvent::SteeringApplied`] shows it as a user message. When that
-    /// already arrived, the next [`Self::map`] sends the message first.
+    /// `origin` when the person did not, so it
+    /// shows as a user message once it applied, also when it already has.
     pub(crate) fn steered(
         &mut self,
         id: SteeringId,
@@ -384,7 +384,7 @@ impl LiveEvents {
     /// The wire events for `event`, in order, each with what goes beside
     /// it; empty for events the wire does not carry yet.
     pub(crate) fn map(&mut self, event: &SessionEvent) -> Vec<FeedEvent> {
-        let late_steers = self.steers.take_late();
+        let late_steers = self.due_steers();
         if !late_steers.is_empty() {
             // A user message ends any message.
             self.messages.interrupt();
@@ -418,10 +418,7 @@ impl LiveEvents {
                 .map(FeedEvent::from)
                 .collect(),
         };
-        let waits = |call: &AnnouncedCall| call.attached && call.state != CallState::Finished;
-        if !self.announced.values().any(waits) {
-            events.extend(self.steers.take_held());
-        }
+        events.extend(self.due_steers());
         if events.iter().any(|event| {
             !matches!(
                 event.event,
@@ -437,6 +434,17 @@ impl LiveEvents {
             .chain(held.into_iter().map(FeedEvent::from))
             .chain(events)
             .collect()
+    }
+
+    /// The user messages of applied steers, once no call the run waits for is
+    /// open. A run's end applies steers before it closes such calls, and the
+    /// conversation has them after the calls.
+    fn due_steers(&mut self) -> Vec<FeedEvent> {
+        let waits = |call: &AnnouncedCall| call.attached && call.state != CallState::Finished;
+        if self.announced.values().any(waits) {
+            return Vec::new();
+        }
+        self.steers.take_applied()
     }
 
     /// The wire events of `event`, any but a boundary's.

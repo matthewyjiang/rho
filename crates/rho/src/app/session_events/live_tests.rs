@@ -552,7 +552,8 @@ fn steers_show_as_user_messages_once_applied() {
 
 // Covers: a steer the run's end applied showed above the call that end
 // interrupted, though the conversation has it after the call; it follows the
-// call's closing. A background call, which outlives its step, holds up nothing.
+// call's closing, also when the daemon records it only after it applied. A
+// background call, which outlives its step, holds up nothing.
 // Owner: session event live mapping
 #[test]
 fn an_applied_steer_follows_the_calls_the_run_waits_for() {
@@ -562,24 +563,29 @@ fn an_applied_steer_follows_the_calls_the_run_waits_for() {
         Closed,
         Steer,
     }
-    for (execution, expected) in [
+    for (name, execution, record_before, expected) in [
         (
+            "attached",
             ToolExecution::Attached,
+            /*SteeringApplied*/ 1,
             [Shown::Opened, Shown::Closed, Shown::Steer],
         ),
         (
+            "attached, recorded after it applied",
+            ToolExecution::Attached,
+            /*Cancelled*/ 2,
+            [Shown::Opened, Shown::Closed, Shown::Steer],
+        ),
+        (
+            "detached",
             ToolExecution::Detached,
+            /*SteeringApplied*/ 1,
             [Shown::Opened, Shown::Steer, Shown::Closed],
         ),
     ] {
         let tool_set = AppToolSet::disabled();
         let mut live = live(&tool_set);
         let id = rho_sdk::SteeringId::new();
-        live.steered(
-            id.clone(),
-            &UserInput::text("use tabs"),
-            /*origin*/ None,
-        );
         let events = [
             SessionEvent::Run(RunEvent::ToolStarted {
                 call_id: call_id("call-1"),
@@ -587,13 +593,26 @@ fn an_applied_steer_follows_the_calls_the_run_waits_for() {
                 metadata: ToolMetadata::new(),
                 execution,
             }),
-            SessionEvent::Run(RunEvent::SteeringApplied { ids: vec![id] }),
+            SessionEvent::Run(RunEvent::SteeringApplied {
+                ids: vec![id.clone()],
+            }),
             SessionEvent::Run(RunEvent::Cancelled {
                 revision: Revision::INITIAL,
             }),
             SessionEvent::RunClosed,
         ];
-        let shown: Vec<_> = map_all(&mut live, &events)
+        let mut sent = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            if index == record_before {
+                live.steered(
+                    id.clone(),
+                    &UserInput::text("use tabs"),
+                    /*origin*/ None,
+                );
+            }
+            sent.extend(map(&mut live, event));
+        }
+        let shown: Vec<_> = sent
             .into_iter()
             .filter_map(|event| match event {
                 WireEvent::UserMessage { .. } => Some(Shown::Steer),
@@ -604,7 +623,7 @@ fn an_applied_steer_follows_the_calls_the_run_waits_for() {
                 _ => None,
             })
             .collect();
-        assert_eq!(shown, expected, "{execution:?}");
+        assert_eq!(shown, expected, "{name}");
     }
 }
 
