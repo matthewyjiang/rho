@@ -247,6 +247,7 @@ impl App {
                     }
                     self.show_daemon_jobs(jobs);
                 }
+                DaemonView::PullRequests(set) => self.show_daemon_pull_requests(*set),
                 DaemonView::Processes { asked, result } => {
                     self.show_daemon_processes(asked, result);
                 }
@@ -259,6 +260,7 @@ impl App {
                 DaemonView::SettingsChanged(changed) => {
                     self.show_daemon_settings(SettingsUpdate::Changed(changed));
                 }
+                DaemonView::SettingRefused(error) => self.show_settings_error(error),
                 DaemonView::ModelsChanged(models) => {
                     self.show_daemon_settings(SettingsUpdate::ModelsChanged(models));
                 }
@@ -365,7 +367,12 @@ impl App {
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
     async fn show_daemon_turn(&mut self, state: TurnState) {
+        self.turn.set_queued(state == TurnState::Queued);
         match state {
+            TurnState::Queued => {
+                self.begin_daemon_turn();
+                self.report_working().await;
+            }
             TurnState::Running => {
                 self.begin_daemon_turn();
                 if self.turn.activity_phase() == ActivityPhase::WaitingForInput {

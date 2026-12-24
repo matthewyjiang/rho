@@ -80,8 +80,9 @@ impl LiveEvents {
                 counts: crate::compaction::outcome_counts(outcome),
             },
         };
-        // The compacted context's fill, as ACP reports it.
-        let fill = self.fill(outcome.current_tokens());
+        // The whole context's fill, as `/context` counts it: the outcome's
+        // own token counts leave out the tool schemas.
+        let fill = self.fill(outcome.context_estimate().tokens());
         handoff.into_iter().chain([completed, fill]).collect()
     }
 

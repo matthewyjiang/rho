@@ -6,7 +6,7 @@ use super::{
     assert_helpers::{assert_cancelled_rail_click, mouse_row_text},
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
-use crate::screen::ScreenModel;
+use crate::{env::IsolatedHome, screen::ScreenModel};
 use crate::{
     harness::WaitTimeout,
     keys::{Key, MouseButton},
@@ -288,3 +288,74 @@ pub(super) const ATTACH_STARTED_SESSION_SCENARIO: Scenario = Scenario::new(
     ATTACH_STARTED_SESSION_STEPS,
     /*smoke*/ false,
 );
+
+/// The daemon config, with a budget of one agent at a time.
+fn one_agent_at_a_time(home: &IsolatedHome) -> Result<()> {
+    super::daemon_resume::write_daemon_config(home)?;
+    let config = std::fs::read_to_string(&home.config_path)?;
+    let capped = config.replacen("[behavior]\n", "[behavior]\nagent_concurrency = 1\n", 1);
+    anyhow::ensure!(capped != config, "the daemon config has no [behavior]");
+    Ok(std::fs::write(&home.config_path, capped)?)
+}
+
+/// Clicks the rail row of the started session that waits for a slot, once
+/// the rail lists it.
+fn click_queued_session(harness: &mut PtyHarness) -> Result<()> {
+    let row_of = |screen: &ScreenModel| {
+        screen
+            .rows_text()
+            .iter()
+            .position(|line| line.contains("◉") && line.contains("queued"))
+    };
+    harness.wait_for_screen("the queued session's rail row", STREAM, |screen| {
+        row_of(screen).is_some()
+    })?;
+    let row = row_of(harness.screen()).expect("waited for the row") as u16 + 1;
+    harness.mouse(MouseButton::Left, 3, row, true)?;
+    harness.mouse(MouseButton::Left, 3, row, false)
+}
+
+/// Waits until the activity line reads `queued` after its spinner, and
+/// nothing more: a turn that waits in line has no clock.
+fn wait_for_queued_line(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("a queued activity line", STREAM, |screen| {
+        screen.rows_text().iter().any(|line| {
+            line.trim()
+                .split_once(' ')
+                .is_some_and(|(spinner, label)| spinner.chars().count() == 1 && label == "queued")
+        })
+    })
+}
+
+// Covers: a session followed while its turn waits for a slot says so on its
+// activity line, as its rail row did, rather than that it starts.
+// Owner: interactive TUI as a daemon client.
+pub(super) const QUEUED_SESSION_SCENARIO: Scenario = Scenario::new(
+    "queued_session",
+    "Follow a session whose turn waits for a slot and see it is queued",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::Phase("start_two_sessions"),
+        // Nothing releases the first, so it keeps the only slot.
+        Step::SubmitText(
+            r#"fixture sessions call [{"action":"new","workspace":"$WORKSPACE","prompt":"fixture gated reply"},{"action":"new","workspace":"$WORKSPACE","prompt":"fixture gated reply"}]"#,
+        ),
+        // Following one waits for this turn to end.
+        Step::WaitText {
+            text: "Worked for",
+            timeout: STREAM,
+        },
+        Step::Phase("follow_the_queued_one"),
+        Step::Custom(click_queued_session),
+        Step::Custom(wait_for_queued_line),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_setup(one_agent_at_a_time)
+.with_env(&[("OPENAI_API_KEY", "sk-test-matrix")]);

@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::{bridge::ToolHostBridge, script_output};
+use rho_sdk::tool::ToolOutput;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{json, Value as JsonValue};
@@ -243,8 +244,9 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
         Ok(eval.heap().alloc(script_output::value(&output)))
     }
 
-    /// Runs independent calls concurrently. A call that cannot complete
-    /// becomes an `is_error` envelope so its siblings' results survive.
+    /// Runs independent calls concurrently. A call that would stop the script
+    /// alone, such as a denied one, becomes an `is_error` envelope here, so
+    /// its siblings' results survive.
     fn call_tools<'v>(
         calls: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
@@ -263,7 +265,7 @@ fn code_mode_api(builder: &mut GlobalsBuilder) {
             .into_iter()
             .map(|result| match result {
                 Ok(output) => script_output::value(&output),
-                Err(error) => script_output::error_value(&error.to_string()),
+                Err(error) => script_output::value(&ToolOutput::text(error.to_string()).failed()),
             })
             .collect();
         Ok(eval.heap().alloc(JsonValue::Array(values)))

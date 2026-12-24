@@ -43,7 +43,7 @@ pub(in crate::tui) enum PickerFilterMode {
     Regex,
     /// Subsequence match ranked by score.
     Fuzzy,
-    /// Case-insensitive substring of the label or value; keeps row order.
+    /// Case-insensitive substring of the label or a search term; keeps row order.
     Literal,
 }
 

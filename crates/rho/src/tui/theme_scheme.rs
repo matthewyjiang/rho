@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use anyhow::Context;
 use serde::Deserialize;
 
 /// Config / picker id for the host-terminal-matched theme.
@@ -99,6 +100,11 @@ pub(super) enum ThemeSourceKind {
 pub(super) enum ThemeEntry {
     Terminal,
     Fixed(ColorScheme),
+    /// A custom file that does not load, and why.
+    Broken {
+        id: String,
+        error: String,
+    },
 }
 
 impl ThemeEntry {
@@ -106,6 +112,7 @@ impl ThemeEntry {
         match self {
             Self::Terminal => TERMINAL_THEME_ID,
             Self::Fixed(scheme) => scheme.id.as_str(),
+            Self::Broken { id, .. } => id,
         }
     }
 
@@ -113,6 +120,7 @@ impl ThemeEntry {
         match self {
             Self::Terminal => "Terminal",
             Self::Fixed(scheme) => scheme.name.as_str(),
+            Self::Broken { id, .. } => id,
         }
     }
 
@@ -123,6 +131,7 @@ impl ThemeEntry {
                 ThemeSourceKind::Builtin => "built-in",
                 ThemeSourceKind::Custom => "custom",
             },
+            Self::Broken { .. } => "invalid",
         }
     }
 
@@ -140,6 +149,7 @@ impl ThemeEntry {
         match self {
             Self::Terminal => terminal_theme_detail().to_string(),
             Self::Fixed(scheme) => scheme_detail(scheme),
+            Self::Broken { error, .. } => error.clone(),
         }
     }
 }
@@ -165,6 +175,8 @@ pub(super) fn theme_display_name(id: &str) -> String {
         return "Terminal".into();
     }
     resolve_fixed_scheme(&id)
+        .ok()
+        .flatten()
         .map(|scheme| scheme.name)
         .unwrap_or(id)
 }
@@ -177,26 +189,24 @@ pub(super) fn themes_dir() -> anyhow::Result<PathBuf> {
 /// Resolve a theme id to a fixed scheme, if any.
 ///
 /// `terminal` returns `None` (caller keeps host sampling). Unknown ids return
-/// `None` so the TUI can fall back to the terminal theme.
-pub(super) fn resolve_fixed_scheme(id: &str) -> Option<ColorScheme> {
+/// `None` so the TUI can fall back to the terminal theme. A custom file that
+/// does not load is an error naming it.
+pub(super) fn resolve_fixed_scheme(id: &str) -> anyhow::Result<Option<ColorScheme>> {
     resolve_fixed_scheme_in(id, themes_dir().ok().as_deref())
 }
 
 /// Resolve against an explicit custom themes directory (tests and tooling).
-pub(super) fn resolve_fixed_scheme_in(id: &str, custom_dir: Option<&Path>) -> Option<ColorScheme> {
+pub(super) fn resolve_fixed_scheme_in(
+    id: &str,
+    custom_dir: Option<&Path>,
+) -> anyhow::Result<Option<ColorScheme>> {
     let id = normalize_theme_id(id);
     if is_terminal_theme_id(&id) {
-        return None;
+        return Ok(None);
     }
-    if let Some(scheme) = builtin_scheme(&id) {
-        return Some(scheme);
-    }
-    match load_custom_scheme_in(&id, custom_dir) {
-        Ok(scheme) => scheme,
-        Err(error) => {
-            eprintln!("rho: theme '{id}' failed to load: {error}");
-            None
-        }
+    match builtin_scheme(&id) {
+        Some(scheme) => Ok(Some(scheme)),
+        None => load_custom_scheme_in(&id, custom_dir),
     }
 }
 
@@ -402,11 +412,11 @@ fn scan_custom_theme_dir(dir: &Path) -> Vec<ThemeEntry> {
             continue;
         }
         match load_custom_scheme_from_path(stem, &path) {
-            Ok(Some(scheme)) => items.push(ThemeEntry::Fixed(scheme)),
-            Ok(None) => {}
-            Err(error) => {
-                eprintln!("rho: skipped theme '{}': {error}", path.display());
-            }
+            Ok(scheme) => items.push(ThemeEntry::Fixed(scheme)),
+            Err(error) => items.push(ThemeEntry::Broken {
+                id: stem.into(),
+                error: format!("{error:#}"),
+            }),
         }
     }
     items
@@ -420,18 +430,20 @@ fn load_custom_scheme_in(
         return Ok(None);
     };
     let path = dir.join(format!("{id}.json"));
-    if !path.is_file() {
+    // Anything of that name is what `scan_custom_theme_dir` lists, so a dead
+    // link or a directory is a broken theme here too, not an unknown one.
+    if path.symlink_metadata().is_err() {
         return Ok(None);
     }
-    load_custom_scheme_from_path(id, &path)
+    load_custom_scheme_from_path(id, &path).map(Some)
 }
 
-fn load_custom_scheme_from_path(id: &str, path: &Path) -> anyhow::Result<Option<ColorScheme>> {
-    let raw = fs::read_to_string(path)
-        .map_err(|error| anyhow::anyhow!("read theme {}: {error}", path.display()))?;
-    let file: WindowsTerminalScheme = serde_json::from_str(&raw)
-        .map_err(|error| anyhow::anyhow!("parse theme {}: {error}", path.display()))?;
-    Ok(Some(file.into_scheme(id, ThemeSourceKind::Custom)?))
+fn load_custom_scheme_from_path(id: &str, path: &Path) -> anyhow::Result<ColorScheme> {
+    let load = || {
+        let file: WindowsTerminalScheme = serde_json::from_str(&fs::read_to_string(path)?)?;
+        file.into_scheme(id, ThemeSourceKind::Custom)
+    };
+    load().with_context(|| crate::paths::display(path))
 }
 
 /// Windows Terminal `schemes` entry shape (also used by iterm2-color-schemes ports).
@@ -466,8 +478,7 @@ struct WindowsTerminalScheme {
 impl WindowsTerminalScheme {
     fn into_scheme(self, id: &str, source: ThemeSourceKind) -> anyhow::Result<ColorScheme> {
         let parse = |label: &str, value: &str| {
-            Rgb::from_hex(value)
-                .ok_or_else(|| anyhow::anyhow!("invalid {label} color '{value}' in theme '{id}'"))
+            Rgb::from_hex(value).ok_or_else(|| anyhow::anyhow!("invalid {label} color '{value}'"))
         };
         // cursorColor / selectionBackground are accepted for WT compatibility but
         // not stored; ignore parse failures so a bad optional field cannot reject a scheme.

@@ -192,6 +192,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_requests;
 mod questionnaire;
 mod questionnaire_input;
 mod reasoning_metadata;
@@ -235,7 +236,6 @@ mod transcript_events;
 mod transcript_search;
 // Always compiled: display_version() is used in release TUI chrome.
 // Matrix/herdr injection paths stay no-ops outside debug builds.
-mod github_pr;
 mod smoke_injection;
 mod status_overlay;
 mod statusline;
@@ -511,7 +511,7 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::translate_run_event;
+pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_receipt, ExitReceipt};
@@ -656,6 +656,8 @@ struct App {
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
+    /// The session's pull requests, and when to ask for them again.
+    pull_requests: pull_requests::PullRequests,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
