@@ -17,7 +17,9 @@
 //! manager's bus, as one started with a clean environment does. The request
 //! for the scope then looks for the bus where logind puts it
 //! ([`user_manager_request`]); the daemon's own environment, which places
-//! its socket, stays as the client gave it.
+//! its socket, stays as the client gave it. The manager asked is that of
+//! the user the client runs as, also in a unit of another user's manager,
+//! as under `sudo -u`.
 
 use std::{
     io,
