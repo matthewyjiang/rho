@@ -445,6 +445,12 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
         ran.sort();
         ran
     };
+    let answering = |describes: &str| {
+        format!(
+            "#!/bin/sh\nprintf '%s %s\\n' \"$2\" \"$(cat)\" >> '{}'\nif [ \"$2\" = describe ]; then {describes}; else echo null; fi\n",
+            asked.display()
+        )
+    };
     let by_commit = r#"echo '{"protocol":1,"name":"Fake","lookup":"commit"}'"#;
     let by_branch = r#"echo '{"protocol":1,"name":"Fake"}'"#;
 
@@ -519,13 +525,7 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             .collect();
         assert_eq!(carried, heads, "{case}: each has its commit");
 
-        write_program(
-            &adapter,
-            &format!(
-                "#!/bin/sh\nprintf '%s %s\\n' \"$2\" \"$(cat)\" >> '{}'\nif [ \"$2\" = describe ]; then {describes}; else echo null; fi\n",
-                asked.display()
-            ),
-        );
+        write_program(&adapter, &answering(describes));
         look_up(first).await;
         let [(_, local, local_oid), (.., main_oid)] = &sessions;
         let expected = match (describes, look) {
@@ -563,8 +563,22 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
         };
         assert_eq!(requests(), expected, "{case}: after a local commit");
 
-        *entry.lock().unwrap() = config("edited");
-        look_up(resolve_each().await).await;
-        assert_eq!(requests(), Vec::<String>::new(), "{case}: an edited entry");
+        if describes == by_commit {
+            continue;
+        }
+        // The default branch asks an edited entry how it goes now, and only
+        // one that goes by commit is asked about it.
+        for (edited, expected) in [
+            (by_branch, vec!["describe".to_owned()]),
+            (
+                by_commit,
+                vec![format!("branch main {main_oid}"), "describe".to_owned()],
+            ),
+        ] {
+            write_program(&adapter, &answering(edited));
+            *entry.lock().unwrap() = config(if edited == by_branch { "a" } else { "b" });
+            look_up(resolve_each().await).await;
+            assert_eq!(requests(), expected, "{case}: edited to {edited}");
+        }
     }
 }

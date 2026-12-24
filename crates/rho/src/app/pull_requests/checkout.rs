@@ -231,7 +231,15 @@ async fn by_commit(
     branch: Option<&str>,
     no_pr: bool,
 ) -> Option<ByCommit> {
-    match forges.adapter(&repo.host).await?.goes_by_commit() {
+    let adapter = forges.adapter(&repo.host).await?;
+    // With `no_pr` there is no lookup by name to keep, and without its commit
+    // nothing would ask an edited adapter how it goes now.
+    let before_edit = if no_pr {
+        None
+    } else {
+        adapter.went_by_commit()
+    };
+    match adapter.goes_by_commit().or(before_edit) {
         Some(true) | None => {}
         Some(false) => return None,
     }

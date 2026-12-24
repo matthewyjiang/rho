@@ -71,7 +71,7 @@ const FAILED_FOR: Duration = SHOWN_POLL;
 pub(crate) struct ExternalForge {
     adapter: Adapter,
     described: Mutex<Described>,
-    /// [`Self::goes_by_commit`] of the entry this one replaced.
+    /// See [`Self::went_by_commit`].
     went_by_commit: Option<bool>,
 }
 
@@ -126,12 +126,11 @@ impl ExternalForge {
         }
     }
 
-    /// This one, in place of `before`, whose host's entry was edited: until
-    /// it describes itself, checkouts are looked up as they were, so what
-    /// their lookups found stays theirs.
+    /// This one, in place of `before`, whose host's entry was edited
+    /// ([`Self::went_by_commit`]).
     pub(crate) fn replacing(self, before: &Self) -> Self {
         Self {
-            went_by_commit: before.goes_by_commit(),
+            went_by_commit: before.goes_by_commit().or(before.went_by_commit),
             ..self
         }
     }
@@ -312,14 +311,19 @@ impl ExternalForge {
     }
 
     /// Whether a checkout is looked up with its commit ([`Head::Commit`]),
-    /// as what `describe` last said, however long ago, or said before its
-    /// entry was edited; `None` when it has said nothing yet. It never runs
-    /// the adapter.
+    /// as what `describe` last said, however long ago; `None` when it has
+    /// said nothing yet. It never runs the adapter.
     pub(crate) fn goes_by_commit(&self) -> Option<bool> {
         let described = self.described();
-        let said = described.last.as_ref();
-        said.map(|(_, offers)| offers.by_commit)
-            .or(self.went_by_commit)
+        let (_, offers) = described.last.as_ref()?;
+        Some(offers.by_commit)
+    }
+
+    /// [`Self::goes_by_commit`] of the entry this one replaced. Until this
+    /// one describes itself, a branch is looked up as it was, so what its
+    /// lookup found stays on screen.
+    pub(crate) fn went_by_commit(&self) -> Option<bool> {
+        self.went_by_commit
     }
 
     /// [`Self::goes_by_commit`] for a read, which waits for `describe` when
