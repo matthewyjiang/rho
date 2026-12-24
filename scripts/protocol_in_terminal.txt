@@ -119,6 +119,7 @@ rho/hooks/config/set gap: adding, editing and removing hooks
 rho/hooks/file/get no: a file for your own editor
 rho/hooks/file/set no: a file for your own editor
 rho/hooks/list no: /hooks shows the open session's hooks
+rho/hooks/trust/set tui
 rho/host/guest/create gap: sharing a session by a guest link
 rho/host/guest/revoke gap: sharing a session by a guest link
 rho/host/guest/status gap: sharing a session by a guest link
