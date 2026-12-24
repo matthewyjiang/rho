@@ -58,8 +58,7 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, EntryId, Published, Publisher, Seq, StreamEvent, StreamId,
-    Subscription,
+    self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
 
 use crate::{
@@ -70,7 +69,10 @@ use crate::{
     tools::ui::SurfaceViewer,
 };
 
-use self::replay::{Replayed, ReplayedFrom};
+use self::{
+    replay::{Replayed, ReplayedFrom},
+    subscribers::Subscriber,
+};
 use super::capabilities::SessionEngine;
 
 /// How many events one client may fall behind before the daemon drops its
@@ -179,24 +181,6 @@ struct FeedState {
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
-}
-
-/// One attached client.
-struct Subscriber {
-    publisher: Publisher,
-    /// The tool output its events leave out, if it asked and the session
-    /// defers any.
-    deferral: Option<wire::ToolOutputDeferral>,
-    /// Held while the client is attached, when it draws the session's
-    /// surfaces: the session's `ui` tool waits for the user only while one
-    /// such client follows it.
-    _viewer: Option<SurfaceViewer>,
-}
-
-impl Subscriber {
-    fn is_gone(&self) -> bool {
-        self.publisher.is_gone()
-    }
 }
 
 struct Buffered {
@@ -632,6 +616,7 @@ impl Feed {
         let Replayed {
             from: replayed_from,
             events,
+            owed,
         } = state.replay_from(from);
         // A replay's events are counted in memory, so far below `u64::MAX`.
         let replay_events = u64::try_from(events.len).unwrap_or(u64::MAX);
@@ -646,6 +631,7 @@ impl Feed {
             None => state.subscribers.push(Subscriber {
                 publisher,
                 deferral,
+                owed,
                 _viewer: viewer,
             }),
         }
@@ -902,32 +888,7 @@ impl FeedState {
         let event = pushed.into_stream(seq);
         // Worked out now only if a client thins it, and kept; else the
         // first read by ref works it out, and keeps it.
-        let mut deferrables: Option<Deferrables> = None;
-        // Thinned once for each deferral a client asked.
-        let mut thinned: Vec<(wire::ToolOutputDeferral, StreamEvent)> = Vec::new();
-        self.subscribers.retain(|subscriber| {
-            let sent = match subscriber.deferral {
-                Some(deferral) => match thinned.iter().find(|(asked, _)| *asked == deferral) {
-                    Some((_, sent)) => sent.clone(),
-                    None => {
-                        let mut sent = event.clone();
-                        let thin = deferrables
-                            .get_or_insert_with(|| Deferrables::of(&event.event))
-                            .thin(&event.event, deferral);
-                        if let Some(thin) = thin {
-                            sent.event = thin;
-                        }
-                        thinned.push((deferral, sent.clone()));
-                        sent
-                    }
-                },
-                None => event.clone(),
-            };
-            match subscriber.publisher.try_publish_event(sent) {
-                Ok(()) => true,
-                Err(Published::Lagged | Published::Gone) => false,
-            }
-        });
+        let deferrables = subscribers::send(&mut self.subscribers, &event, &self.transcript);
         self.buffer.push_back(Buffered {
             event,
             bytes,
@@ -985,6 +946,8 @@ mod replay;
 #[path = "feed_spells.rs"]
 mod spells;
 pub(super) use spells::Spell;
+#[path = "feed_subscribers.rs"]
+mod subscribers;
 #[path = "feed_tool_output.rs"]
 mod tool_output;
 

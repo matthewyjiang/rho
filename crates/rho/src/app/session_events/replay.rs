@@ -18,11 +18,8 @@ use rho_sdk::{
 
 pub(crate) use self::entries::{newest_fitting, Boundary};
 pub(crate) use self::newest::NewestTurns;
-pub(crate) use self::surfaces::WholeSurfaces;
-use self::{
-    entries::TurnEntries,
-    finished::{FinishedCalls, JoinedEvents},
-};
+pub(crate) use self::surfaces::{OwedSurfaces, SavedSurfaces, WholeSurfaces};
+use self::{count::Count, entries::TurnEntries, finished::JoinedEvents, surfaces::ShownSurfaces};
 use super::{
     deferred::DeferrableIndex,
     message_ids::{keyed_message_id, KeyedPart},
@@ -101,6 +98,9 @@ pub(crate) struct SavedTurn {
     /// What a deferral may leave out of the events sent, until the
     /// transcript takes it.
     deferrable: DeferrableIndex,
+    /// Where the events sent last show each surface, until the transcript
+    /// takes it.
+    surfaces: ShownSurfaces,
     /// Where its events pass each saved row.
     entries: TurnEntries,
 }
@@ -167,8 +167,7 @@ impl SavedTurn {
         }
         replay.finish(&plan);
         count.take(replay.take_events());
-        count.finished_calls.finish(&mut count.ready);
-        count.send_ready();
+        count.finish();
         entries.end(count.sent);
         Self {
             rows: rows.to_vec(),
@@ -181,59 +180,10 @@ impl SavedTurn {
             sent: count.sent,
             sizes: count.sizes,
             deferrable: count.deferrable,
+            surfaces: count.surfaces,
             unencodable: count.unencodable,
             entries,
         }
-    }
-}
-
-/// What capture counts as it renders a turn, without holding its events.
-#[derive(Default)]
-struct Count {
-    /// Where the events JSON cannot hold are among those rendered.
-    unencodable: Vec<usize>,
-    rendered: usize,
-    /// How many events a client is sent so far.
-    sent: usize,
-    /// How many bytes each of those takes.
-    sizes: Vec<u32>,
-    /// What a deferral may leave out of those.
-    deferrable: DeferrableIndex,
-    finished_calls: FinishedCalls,
-    ready: VecDeque<FeedEvent>,
-}
-
-impl Count {
-    /// Counts `events`, just rendered, as `FinishedCalls` sends them.
-    fn take(&mut self, events: Vec<FeedEvent>) {
-        for event in events {
-            if event.encoded_len().is_none() {
-                self.unencodable.push(self.rendered);
-            } else {
-                self.finished_calls.push(event, &mut self.ready);
-            }
-            self.rendered += 1;
-        }
-        self.send_ready();
-    }
-
-    /// Counts the events `FinishedCalls` let go as sent.
-    fn send_ready(&mut self) {
-        for event in self.ready.drain(..) {
-            let index = self.sent;
-            self.sent += 1;
-            // A joined call holds two encodable events, and one event is far
-            // below 4 GiB.
-            let size = event.encoded_len().unwrap_or_default();
-            self.sizes.push(u32::try_from(size).unwrap_or(u32::MAX));
-            self.deferrable.record(index, &event.event);
-        }
-    }
-
-    /// How many events are sent so far, when no call open is held for its
-    /// result, so those events show every row rendered so far.
-    fn settled_at(&self) -> Option<usize> {
-        self.finished_calls.is_settled().then_some(self.sent)
     }
 }
 
@@ -323,6 +273,8 @@ pub(crate) struct SavedTranscript {
     totals: Vec<u64>,
     /// What a deferral may leave out of the replay's events.
     deferrable: DeferrableIndex,
+    /// Where the replay's events last show each surface.
+    surfaces: ShownSurfaces,
 }
 
 impl SavedTranscript {
@@ -342,6 +294,8 @@ impl SavedTranscript {
             }));
         self.deferrable
             .append(offset, std::mem::take(&mut turn.deferrable));
+        self.surfaces
+            .append(offset, std::mem::take(&mut turn.surfaces));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));
     }
@@ -982,6 +936,8 @@ impl MessageIds {
     }
 }
 
+#[path = "replay_count.rs"]
+mod count;
 #[path = "replay_entries.rs"]
 mod entries;
 #[path = "replay_finished.rs"]

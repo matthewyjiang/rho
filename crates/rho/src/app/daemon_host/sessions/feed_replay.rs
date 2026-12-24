@@ -15,14 +15,13 @@
 //! it gets one entry more.
 //!
 //! A reset a window bounds carries each surface whole in the first call it
-//! shows the surface in ([`WholeSurfaces`]), beyond the window's budget.
+//! shows the surface in, beyond the window's budget. A surface it shows in
+//! none is owed to the client with a later live call ([`OwedSurfaces`]).
 
 use rho_protocol::{self as wire, Cursor, EntryId, Replay, Seq, StreamEvent};
 
-use super::{super::ANSWER_LIMIT, usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
-use crate::app::session_events::{
-    encoded_len, Boundary, FeedEvent, SavedTranscript, WholeSurfaces,
-};
+use super::{subscribers::within_message, usage_event, FeedState, ResumeFrom, TURN_START_EVICTED};
+use crate::app::session_events::{Boundary, FeedEvent, OwedSurfaces, SavedTranscript};
 
 /// The events an attach replays, oldest first, and how many there are. A
 /// transcript renders as its client takes it.
@@ -67,6 +66,8 @@ impl ReplayedFrom {
 pub(super) struct Replayed {
     pub(super) from: ReplayedFrom,
     pub(super) events: ReplayEvents,
+    /// The surfaces a window left out of the events.
+    pub(super) owed: OwedSurfaces,
 }
 
 impl FeedState {
@@ -78,6 +79,7 @@ impl FeedState {
     pub(super) fn replay_from(&self, resume: ResumeFrom<'_>) -> Replayed {
         // The replay's buffered events are those after `buffered`; the
         // transcript's boundaries go on the replay's events from `state`.
+        let mut owed = OwedSurfaces::default();
         let (from, events, buffered, stamps) =
             if let Some(cursor) = resume.after.filter(|cursor| self.resumes(cursor)) {
                 let tail = self.buffered_after(cursor.seq);
@@ -106,8 +108,20 @@ impl FeedState {
                 };
                 let (mut events, stamps) = self.saved_events(start);
                 if resume.window.is_some() && matches!(from, ReplayedFrom::Reset { .. }) {
-                    events.events =
-                        with_whole_surfaces(events.events, self.transcript.whole_surfaces());
+                    let saved = self.transcript.surfaces();
+                    owed = self.transcript.owed_surfaces(start);
+                    let tail = self.buffer.iter().map(|buffered| &buffered.event);
+                    for event in tail.filter(|event| event.seq > self.turn_start) {
+                        owed.replayed(&event.event, &saved);
+                    }
+                    let mut surfaces = saved.replay();
+                    events.events = Box::new(events.events.map(move |mut event| {
+                        let whole = surfaces.complete(&event.event).and_then(within_message);
+                        if let Some(whole) = whole {
+                            event.event = whole;
+                        }
+                        event
+                    }));
                 }
                 (from, events, self.turn_start, stamps)
             };
@@ -145,7 +159,7 @@ impl FeedState {
                 stamps,
             )),
         };
-        Replayed { from, events }
+        Replayed { from, events, owed }
     }
 
     /// Whether `cursor` is a point of this stream the buffer resumes from:
@@ -240,29 +254,6 @@ impl FeedState {
         };
         (events, stamps)
     }
-}
-
-/// `events` with their surfaces whole. An event that one message could then
-/// not hold goes as it is, since the client's connection would fail on it.
-fn with_whole_surfaces(
-    events: Box<dyn Iterator<Item = StreamEvent> + Send + Sync>,
-    mut surfaces: WholeSurfaces,
-) -> Box<dyn Iterator<Item = StreamEvent> + Send + Sync> {
-    Box::new(events.map(move |mut event| {
-        if let Some(whole) = surfaces.complete(&event.event) {
-            let bytes = encoded_len(&whole).unwrap_or(usize::MAX);
-            if bytes <= ANSWER_LIMIT {
-                event.event = whole;
-            } else {
-                tracing::warn!(
-                    bytes,
-                    limit = ANSWER_LIMIT,
-                    "a window shows a surface's update alone: whole, it outgrows ANSWER_LIMIT"
-                );
-            }
-        }
-        event
-    }))
 }
 
 /// `transcript`'s boundaries at its events in `within`, moved to count

@@ -6,10 +6,16 @@ use rho_protocol::{self as wire, ToolCallId, ToolContent, ToolStatus};
 use rho_sdk::model::{ContentBlock, Message, ToolCall, ToolResult};
 use serde_json::{json, Value};
 
-use super::super::{tests::idle_feed, Feed, ResumeFrom};
+use super::{
+    super::{tests::idle_feed, Feed, ResumeFrom},
+    OwedSurfaces,
+};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::{session_events::LiveEvents, session_runtime::SessionTools},
+    app::{
+        session_events::{defer, LiveEvents, SavedTurn},
+        session_runtime::SessionTools,
+    },
     config::Config,
     diagnostics::RuntimeDiagnostics,
     session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
@@ -28,73 +34,109 @@ $/n = 1"#;
 /// One `ui` call: the surface it is about, and its block.
 pub(in super::super) type Call<'a> = (&'a str, &'a str);
 
-/// A session whose saved turns made one `ui` call each, and whose turn
-/// under way made `live`.
-pub(in super::super) fn feed_of(saved: &[Call<'_>], live: &[Call<'_>]) -> Feed {
-    let host = SurfaceHost::default();
-    let config = Config::default();
-    let tool_set = AppToolSet::new(
-        &config,
-        RuntimeDiagnostics::new(&config),
-        ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Ui].into()))
-            .surfaces(Some(host.clone())),
-    );
-    let tools = SessionTools::of_tool_set_for_tests(&tool_set);
-    let mut events = LiveEvents::new(Path::new("/work"), tools, /*configured_window*/ None);
+/// The feed of a session whose saved turns made one `ui` call each.
+pub(in super::super) fn feed_of(saved: &[Call<'_>]) -> Feed {
+    session_of(saved).0
+}
+
+/// [`feed_of`], and the surfaces its calls show.
+fn session_of(saved: &[Call<'_>]) -> (Feed, SurfaceHost) {
+    let mut branch = Branch::new();
     let feed = idle_feed();
-    let mut rows = Vec::new();
-    for (index, (surface, express)) in saved.iter().enumerate() {
-        let id = format!("saved-{index}");
-        let arguments = json!({"surface": surface, "express": express});
-        for message in [
-            Message::Assistant(
-                vec![ContentBlock::ToolCall(ToolCall::new(
-                    id.clone(),
-                    "ui".into(),
-                    arguments,
-                ))]
-                .into(),
-            ),
-            Message::ToolResult(ToolResult::succeeded(id.as_str(), "shown").into()),
-        ] {
-            rows.push(ProjectedMessage {
-                message_origin: None,
-                origin: Some(DisplayRowOrigin {
-                    node: NodeId::from_string("node").unwrap(),
-                    row: rows.len(),
-                }),
-                message,
-                saved_at: None,
-                key: None,
-                turn_end: None,
-                subagent: None,
-            });
-        }
-        feed.end_turn(events.replay(&rows, Path::new("/work"), tools).unwrap());
+    for call in saved {
+        feed.end_turn(branch.save(&[*call]));
     }
-    for (index, (surface, express)) in live.iter().enumerate() {
-        let id = format!("live-{index}");
-        let request = SurfaceRequest {
-            express: (*express).to_owned(),
-            surface: Some((*surface).to_owned()),
-        };
-        let content = host.show(&id, &request).unwrap().wire();
-        feed.publish(
-            [ToolStatus::InProgress, ToolStatus::Completed].map(|status| {
-                wire::SessionEvent::tool_call(wire::ToolCallUpdate {
-                    id: ToolCallId::new(&id),
-                    title: None,
-                    kind: None,
-                    status: Some(status),
-                    raw_input: None,
-                    content: Some(vec![content.clone()]),
-                    locations: None,
-                    display: None,
-                })
-            }),
+    (feed, branch.host)
+}
+
+/// One branch of a session's conversation, as its turns save.
+struct Branch {
+    host: SurfaceHost,
+    tool_set: AppToolSet,
+    events: LiveEvents,
+    rows: Vec<ProjectedMessage>,
+}
+
+impl Branch {
+    fn new() -> Self {
+        let host = SurfaceHost::default();
+        let config = Config::default();
+        let tool_set = AppToolSet::new(
+            &config,
+            RuntimeDiagnostics::new(&config),
+            ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Ui].into()))
+                .surfaces(Some(host.clone())),
         );
+        let tools = SessionTools::of_tool_set_for_tests(&tool_set);
+        Self {
+            events: LiveEvents::new(Path::new("/work"), tools, /*configured_window*/ None),
+            host,
+            tool_set,
+            rows: Vec::new(),
+        }
     }
-    feed
+
+    /// A turn that made `calls`, each answered with a long result.
+    fn save(&mut self, calls: &[Call<'_>]) -> SavedTurn {
+        for (surface, express) in calls {
+            let id = format!("saved-{}", self.rows.len());
+            let arguments = json!({"surface": surface, "express": express});
+            let call = ToolCall::new(id.clone(), "ui".into(), arguments);
+            for message in [
+                Message::Assistant(vec![ContentBlock::ToolCall(call)].into()),
+                Message::ToolResult(ToolResult::succeeded(&id, "shown ".repeat(50)).into()),
+            ] {
+                self.rows.push(ProjectedMessage {
+                    message_origin: None,
+                    origin: Some(DisplayRowOrigin {
+                        node: NodeId::from_string("node").unwrap(),
+                        row: self.rows.len(),
+                    }),
+                    message,
+                    saved_at: None,
+                    key: None,
+                    turn_end: None,
+                    subagent: None,
+                });
+            }
+        }
+        let tools = SessionTools::of_tool_set_for_tests(&self.tool_set);
+        self.events
+            .replay(&self.rows, Path::new("/work"), tools)
+            .unwrap()
+    }
+}
+
+/// The events a live call `id` sends, as it opens and as it closes.
+fn live(host: &SurfaceHost, id: &str, (surface, express): Call<'_>) -> [wire::SessionEvent; 2] {
+    let request = SurfaceRequest {
+        express: express.to_owned(),
+        surface: Some(surface.to_owned()),
+    };
+    let content = host.show(id, &request).unwrap().wire();
+    [ToolStatus::InProgress, ToolStatus::Completed].map(|status| {
+        wire::SessionEvent::tool_call(wire::ToolCallUpdate {
+            id: ToolCallId::new(id),
+            title: None,
+            kind: None,
+            status: Some(status),
+            raw_input: None,
+            content: Some(vec![content.clone()]),
+            locations: None,
+            display: None,
+        })
+    })
+}
+
+/// What an attach with `window` replays past the agent and the started
+/// sessions' defaults, and the surfaces it is then owed.
+fn attached(feed: &Feed, window: Option<u64>) -> (Vec<wire::SessionEvent>, OwedSurfaces) {
+    let replayed = feed.state().replay_from(ResumeFrom {
+        window: window.map(wire::ReplayWindow::new),
+        ..ResumeFrom::default()
+    });
+    let events = replayed.events.events.skip(2).map(|event| event.event);
+    (events.collect(), replayed.owed)
 }
 
 /// The surface item `event` carries.
@@ -140,7 +182,7 @@ fn drawn(name: &str, events: &[wire::SessionEvent]) -> HashMap<String, Option<St
 /// Asserts that a client given only `part`, the events of a window or a
 /// page, ends with the surfaces it shows as a client given `whole`, every
 /// event through its end, has them, and that `part` changes only the first
-/// call for a surface made before it, to one message.
+/// call for a surface made before it, to no more than its state takes.
 fn assert_stands_alone(name: &str, part: &[wire::SessionEvent], whole: &[wire::SessionEvent]) {
     let mut expected = drawn(name, whole);
     let drawn = drawn(name, part);
@@ -157,7 +199,7 @@ fn assert_stands_alone(name: &str, part: &[wire::SessionEvent], whole: &[wire::S
         let updates =
             own[0].get("createSurface").is_none() && own[0].get("deleteSurface").is_none();
         if *first.entry(surface).or_insert(call) == call && updates {
-            assert_eq!(messages.len(), 1, "{name}: {call:?}");
+            assert!(messages.len() <= 2, "{name}: {call:?}: {messages:?}");
         } else {
             assert_eq!(sent, saved, "{name}");
         }
@@ -183,6 +225,19 @@ fn every_window_and_page_builds_the_surfaces_it_shows() {
                 ("a", "$/list/1/x = 5\n$/title = null"),
                 ("a", "$/ = {n: 7}"),
                 ("a", "$/pinned = true"),
+                ("a", "$/ = {constructor: \"x\", none: null}"),
+                ("a", "$/pinned = true"),
+            ],
+            &[],
+        ),
+        (
+            "what only the create says",
+            &[
+                (
+                    "a",
+                    "surface(\"a\", sendDataModel=true, extensions={theme: \"dark\"})\nroot = Text(\"x\")",
+                ),
+                ("a", "$/n = 2"),
             ],
             &[],
         ),
@@ -242,8 +297,11 @@ fn every_window_and_page_builds_the_surfaces_it_shows() {
             &[],
         ),
     ];
-    for (name, saved, live) in cases {
-        let feed = feed_of(saved, live);
+    for (name, saved, in_turn) in cases {
+        let (feed, host) = session_of(saved);
+        for (index, call) in in_turn.iter().enumerate() {
+            feed.publish(live(&host, &format!("live-{index}"), *call));
+        }
         let (len, budgets, first, last) = {
             let transcript = &feed.state().transcript;
             let budgets: Vec<_> = (0..transcript.len())
@@ -253,18 +311,9 @@ fn every_window_and_page_builds_the_surfaces_it_shows() {
             let first = transcript.boundaries()[0].entry.clone();
             (transcript.len(), budgets, first, transcript.final_entry())
         };
-        let replay = |window| -> Vec<_> {
-            let resume = ResumeFrom {
-                window,
-                ..ResumeFrom::default()
-            };
-            let replayed = feed.state().replay_from(resume);
-            // Past the agent and the started sessions' defaults.
-            replayed.events.events.skip(2).map(|e| e.event).collect()
-        };
-        let whole = replay(None);
+        let (whole, _) = attached(&feed, None);
         for max_bytes in budgets {
-            let window = replay(Some(wire::ReplayWindow::new(max_bytes)));
+            let (window, _) = attached(&feed, Some(max_bytes));
             assert_stands_alone(&format!("{name}: window of {max_bytes}"), &window, &whole);
 
             // Back to the start, each page meeting the one after it.
@@ -287,5 +336,112 @@ fn every_window_and_page_builds_the_surfaces_it_shows() {
             }
             assert_eq!(end, 0, "{name}: pages of {max_bytes} reach the start");
         }
+
+        // Deferring tool output leaves the surfaces as they are.
+        let deferral = wire::ToolOutputDeferral::new(1);
+        let page = |deferral| {
+            let page = feed.history(last.as_ref().unwrap(), 1, deferral).unwrap();
+            page.render().events.remove(0).event
+        };
+        let plain = page(None);
+        assert_eq!(
+            page(Some(deferral)),
+            defer(&plain, deferral).unwrap(),
+            "{name}"
+        );
     }
+}
+
+/// `events` as a client owed `owed` gets them live.
+fn sent(
+    feed: &Feed,
+    owed: &mut OwedSurfaces,
+    events: &[wire::SessionEvent],
+) -> Vec<wire::SessionEvent> {
+    let transcript = &feed.state().transcript;
+    let sent = events.iter().map(|event| {
+        owed.complete(event, || transcript.surfaces())
+            .unwrap_or_else(|| event.clone())
+    });
+    sent.collect()
+}
+
+// Covers: a surface no call in the window shows reaches a client that the
+// window cut off with its first live update, which alone the client cannot
+// apply. That update must build it, once, also on a client that paged back
+// to it since; and a client no window cut, which has what its user typed
+// in it, must get the event as it is.
+// Owner: daemon session feed
+#[test]
+fn a_live_update_brings_a_surface_the_window_left_out() {
+    let (feed, host) = session_of(&[
+        ("a", CREATE),
+        ("gone", CREATE),
+        ("gone", "deleteSurface(\"gone\")"),
+        ("b", CREATE),
+        ("a", "$/n = 2"),
+        ("b", "$/n = 5"),
+    ]);
+    let (whole, mut uncut) = attached(&feed, None);
+    let (window, mut cut) = attached(&feed, Some(1));
+    let (_, mut paged) = attached(&feed, Some(1));
+    let first = live(&host, "live-0", ("a", "$/n = 3"));
+    let again = [
+        live(&host, "live-1", ("a", "$/pinned = true")),
+        live(&host, "live-2", ("b", "$/n = 6")),
+        live(&host, "live-3", ("gone", CREATE)),
+    ]
+    .concat();
+    let events = [first.to_vec(), again.clone()].concat();
+
+    assert_eq!(sent(&feed, &mut uncut, &events), events, "no window");
+    let expected = drawn("no window", &[whole.clone(), events.clone()].concat());
+
+    let got = sent(&feed, &mut cut, &events);
+    assert_eq!(got[2..], again, "only the first call for `a` changes");
+    assert_eq!(drawn("cut off", &[window, got].concat()), expected);
+
+    let got = sent(&feed, &mut paged, &events);
+    assert_eq!(drawn("paged back", &[whole, got].concat()), expected);
+}
+
+// Covers: a call under way as a client attaches, whose surface its replay
+// made whole, must close with that same item, as every update of a call
+// repeats it.
+// Owner: daemon session feed
+#[test]
+fn a_call_under_way_closes_with_the_surface_its_replay_made_whole() {
+    let (feed, host) = session_of(&[("a", CREATE), ("b", CREATE)]);
+    let [open, close] = live(&host, "live-0", ("a", "$/n = 2"));
+    feed.publish([open]);
+    let (window, mut owed) = attached(&feed, Some(1));
+
+    let close = sent(&feed, &mut owed, &[close]);
+
+    let item = |event| shown(event).map(|(_, _, messages)| messages.clone());
+    assert_eq!(item(&close[0]), window.last().and_then(item));
+    assert!(item(&close[0]).unwrap()[0].get("createSurface").is_some());
+}
+
+// Covers: after a rewind a window's surfaces must come from the branch the
+// conversation is on now, not from calls the user rewound past.
+// Owner: daemon session feed
+#[test]
+fn after_a_rewind_surfaces_come_from_the_current_branch() {
+    let feed = feed_of(&[
+        ("a", CREATE),
+        ("a", "title = Text(\"left\")"),
+        ("b", CREATE),
+    ]);
+    let turn = Branch::new().save(&[("a", CREATE), ("a", "$/n = 2"), ("a", "$/n = 3")]);
+    feed.restart(Some(turn), Vec::<wire::SessionEvent>::new);
+
+    let (whole, _) = attached(&feed, None);
+    let (window, owed) = attached(&feed, Some(1));
+
+    assert_stands_alone("after a rewind", &window, &whole);
+    assert_eq!(
+        format!("{owed:?}"),
+        format!("{:?}", OwedSurfaces::default())
+    );
 }

@@ -125,7 +125,7 @@ fn history_pages_back_through_the_saved_entries() {
 #[test]
 fn a_page_fits_one_message() {
     let limit = super::PAGE_LIMIT;
-    let no_surfaces = SavedTranscript::default().whole_surfaces();
+    let no_surfaces = SavedTranscript::default().surfaces();
     let cut = |index, entry: &str| Boundary {
         index,
         entry: id(entry),
@@ -186,8 +186,8 @@ fn a_page_fits_one_message() {
 #[test]
 fn whole_surfaces_keep_a_page_within_one_message() {
     let limit = super::PAGE_LIMIT;
-    let feed = feed_of(&[("a", CREATE), ("a", "$/n = 2"), ("a", "$/n = 3")], &[]);
-    let surfaces = feed.state().transcript.whole_surfaces();
+    let feed = feed_of(&[("a", CREATE), ("a", "$/n = 2"), ("a", "$/n = 3")]);
+    let surfaces = feed.state().transcript.surfaces();
     // The two updates: a call that opens and closes, twice, each event an
     // entry.
     let events: Vec<_> = feed

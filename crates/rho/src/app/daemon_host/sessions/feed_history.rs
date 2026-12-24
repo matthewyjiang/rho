@@ -21,7 +21,9 @@ use super::{
     replay::{shifted, Stamped},
     Feed,
 };
-use crate::app::session_events::{encoded_len, newest_fitting, Boundary, FeedEvent, WholeSurfaces};
+use crate::app::session_events::{
+    encoded_len, newest_fitting, Boundary, FeedEvent, SavedSurfaces, WholeSurfaces,
+};
 
 /// How many bytes a page's events may take in one message.
 const PAGE_LIMIT: usize = super::super::ANSWER_LIMIT;
@@ -35,7 +37,7 @@ pub(in crate::app::daemon_host::sessions) struct HistoryPage {
     deferral: Option<wire::ToolOutputDeferral>,
     stamps: Vec<Boundary>,
     earlier: Option<EntryId>,
-    surfaces: WholeSurfaces,
+    surfaces: SavedSurfaces,
 }
 
 impl Feed {
@@ -70,7 +72,7 @@ impl Feed {
             deferral,
             stamps,
             earlier,
-            surfaces: transcript.whole_surfaces(),
+            surfaces: transcript.surfaces(),
         })
     }
 }
@@ -106,7 +108,7 @@ fn fit_message(
     mut page: Vec<(HistoryEvent, usize)>,
     cuts: &[Boundary],
     earlier: Option<EntryId>,
-    surfaces: &WholeSurfaces,
+    surfaces: &SavedSurfaces,
 ) -> SessionHistoryResponse {
     // What the events from each on take, with a comma between two.
     let mut from = vec![0; page.len() + 1];
@@ -121,7 +123,7 @@ fn fit_message(
         return too_large(bytes, if start == 0 { earlier } else { cut });
     }
     loop {
-        let (whole, added) = whole_surfaces(&page[start..], surfaces.clone());
+        let (whole, added) = whole_surfaces(&page[start..], surfaces.replay());
         if taken(start) + added <= limit {
             for (index, event) in whole {
                 page[start + index].0.event = event;

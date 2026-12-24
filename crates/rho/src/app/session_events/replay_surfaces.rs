@@ -1,29 +1,37 @@
-//! Whole surfaces for a replay that starts partway through a session: a
-//! window, or a page of its history.
+//! Whole surfaces for a client that starts partway through a session: one a
+//! window cut off from its start, or one reading a page of its history.
 //!
 //! A surface is made by one `ui` call and changed by later ones, so a client
-//! that gets only the later ones has nothing to change. The first call such
-//! a replay shows a surface in therefore carries the surface whole, as it
-//! stood after that call, in place of the call's own messages.
+//! that gets only the later ones has nothing to change. The first call that
+//! shows such a client a surface therefore carries the surface whole, as it
+//! stood after that call, in place of the call's own messages: in the replay
+//! or the page ([`WholeSurfaces`]), else in the live events that follow the
+//! replay ([`OwedSurfaces`]).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use rho_protocol::{SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent};
+use rho_protocol::{
+    SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent, ToolStatus,
+};
 use serde_json::Value;
 
 use super::{SavedTranscript, SavedTurn};
-use crate::tools::ui::WholeSurface;
+use crate::tools::ui::{deletion, WholeSurface};
+
+/// The surfaces the saved turns' calls showed, to make surfaces whole from.
+#[derive(Clone)]
+pub(crate) struct SavedSurfaces(Arc<[Arc<SavedTurn>]>);
 
 /// Makes the surfaces of one replay whole, given its events in order.
-#[derive(Clone)]
 pub(crate) struct WholeSurfaces {
-    /// The saved transcript's turns, whose calls hold what they showed.
-    turns: Vec<Arc<SavedTurn>>,
+    saved: SavedSurfaces,
     /// The first call the replay showed each surface in, by surface.
     first: HashMap<String, FirstCall>,
 }
 
-#[derive(Clone)]
 struct FirstCall {
     call: ToolCallId,
     /// What every event of the call carries in place of its own messages;
@@ -31,13 +39,108 @@ struct FirstCall {
     messages: Option<Vec<Value>>,
 }
 
-impl SavedTranscript {
-    /// For a replay that starts anywhere in this transcript, or after it.
-    pub(crate) fn whole_surfaces(&self) -> WholeSurfaces {
-        WholeSurfaces {
-            turns: self.turns.clone(),
-            first: HashMap::new(),
+/// The surfaces an attached client was not shown, as a window cut them off,
+/// each owed to it whole with the first live call that shows it.
+///
+/// Empty for any other client, and it only ever empties.
+#[derive(Debug, Default)]
+pub(crate) struct OwedSurfaces {
+    owed: HashSet<String>,
+    /// The calls under way that carry a surface whole, and the messages
+    /// their later events repeat.
+    running: HashMap<ToolCallId, Vec<Value>>,
+}
+
+/// Where a replay's events last show each surface, by surface.
+#[derive(Debug, Default)]
+pub(super) struct ShownSurfaces(HashMap<String, LastShown>);
+
+#[derive(Debug)]
+struct LastShown {
+    /// The event's index in the replay.
+    index: usize,
+    /// Whether the surface is gone after it.
+    deleted: bool,
+}
+
+impl ShownSurfaces {
+    /// Records the surface event `index`, `event`, shows, if any; `index` is
+    /// past every index recorded before.
+    pub(super) fn record(&mut self, index: usize, event: &WireEvent) {
+        if let Some(shown) = Shown::of(event) {
+            let deleted = shown.messages.last().is_some_and(deletes);
+            let last = LastShown { index, deleted };
+            self.0.insert(shown.surface.to_owned(), last);
         }
+    }
+
+    /// Takes `other`'s surfaces, whose events follow these from `offset` on.
+    pub(super) fn append(&mut self, offset: usize, other: Self) {
+        self.0
+            .extend(other.0.into_iter().map(|(surface, mut last)| {
+                last.index += offset;
+                (surface, last)
+            }));
+    }
+}
+
+impl SavedTranscript {
+    pub(crate) fn surfaces(&self) -> SavedSurfaces {
+        SavedSurfaces(self.turns.as_slice().into())
+    }
+
+    /// The surfaces the session has that no event from the `from`th on
+    /// shows, for a client whose replay starts there.
+    pub(crate) fn owed_surfaces(&self, from: usize) -> OwedSurfaces {
+        let owed = self.surfaces.0.iter();
+        let owed = owed.filter(|(_, last)| last.index < from && !last.deleted);
+        OwedSurfaces {
+            owed: owed.map(|(surface, _)| surface.clone()).collect(),
+            running: HashMap::new(),
+        }
+    }
+}
+
+/// The surface item an event carries.
+struct Shown<'a> {
+    update: &'a ToolCallUpdate,
+    content: &'a [ToolContent],
+    place: usize,
+    surface: &'a str,
+    messages: &'a [Value],
+}
+
+impl<'a> Shown<'a> {
+    fn of(event: &'a WireEvent) -> Option<Self> {
+        let WireEvent::ToolCall(update) = event else {
+            return None;
+        };
+        let content = update.content.as_deref()?;
+        content.iter().enumerate().find_map(|(place, item)| {
+            let ToolContent::Surface { surface, messages } = item else {
+                return None;
+            };
+            Some(Self {
+                update,
+                content,
+                place,
+                surface,
+                messages,
+            })
+        })
+    }
+
+    /// The event with `messages` in place of its own.
+    fn carrying(&self, messages: &[Value]) -> WireEvent {
+        let mut content = self.content.to_vec();
+        content[self.place] = ToolContent::Surface {
+            surface: self.surface.to_owned(),
+            messages: messages.to_vec(),
+        };
+        WireEvent::tool_call(ToolCallUpdate {
+            content: Some(content),
+            ..self.update.clone()
+        })
     }
 }
 
@@ -45,52 +148,93 @@ impl WholeSurfaces {
     /// `event`, the replay's next, with its surface whole; `None` when it
     /// goes as it is.
     pub(crate) fn complete(&mut self, event: &WireEvent) -> Option<WireEvent> {
+        let shown = Shown::of(event)?;
+        let call = &shown.update.id;
+        if !self.first.contains_key(shown.surface) {
+            let first = FirstCall {
+                call: call.clone(),
+                messages: self.saved.whole_after(&shown),
+            };
+            self.first.insert(shown.surface.to_owned(), first);
+        }
+        let first = self.first.get(shown.surface)?;
+        let messages = first.messages.as_ref().filter(|_| first.call == *call)?;
+        Some(shown.carrying(messages))
+    }
+}
+
+impl OwedSurfaces {
+    /// Notes that the client's replay ends with `event`, of the turn under
+    /// way, whose surface [`WholeSurfaces`] makes whole there.
+    pub(crate) fn replayed(&mut self, event: &WireEvent, saved: &SavedSurfaces) {
+        self.take(event, |shown| saved.whole_after(shown));
+    }
+
+    /// `event`, the next live one, with its surface whole if the client is
+    /// owed it; `None` when it goes as it is. The client may have got the
+    /// surface from a page of history, so the messages delete it first.
+    pub(crate) fn complete(
+        &mut self,
+        event: &WireEvent,
+        saved: impl FnOnce() -> SavedSurfaces,
+    ) -> Option<WireEvent> {
+        self.take(event, |shown| {
+            let mut whole = saved().whole_after(shown)?;
+            if whole.first().is_some_and(creates) {
+                whole.insert(0, deletion(shown.surface));
+            }
+            Some(whole)
+        })
+    }
+
+    fn take(
+        &mut self,
+        event: &WireEvent,
+        whole: impl FnOnce(&Shown<'_>) -> Option<Vec<Value>>,
+    ) -> Option<WireEvent> {
+        if self.owed.is_empty() && self.running.is_empty() {
+            return None;
+        }
         let WireEvent::ToolCall(update) = event else {
             return None;
         };
-        let content = update.content.as_ref()?;
-        let (place, surface, messages) =
-            content
-                .iter()
-                .enumerate()
-                .find_map(|(place, item)| match item {
-                    ToolContent::Surface { surface, messages } => Some((place, surface, messages)),
-                    _ => None,
-                })?;
-        if !self.first.contains_key(surface) {
-            let first = FirstCall {
-                call: update.id.clone(),
-                messages: self.whole_after(&update.id, surface, messages),
-            };
-            self.first.insert(surface.clone(), first);
+        let shown = Shown::of(event);
+        if let Some(shown) = &shown {
+            if self.owed.remove(shown.surface) {
+                if let Some(whole) = whole(shown) {
+                    self.running.insert(update.id.clone(), whole);
+                }
+            }
         }
-        let first = self.first.get(surface)?;
-        let whole = first
-            .messages
-            .as_ref()
-            .filter(|_| first.call == update.id)?;
-        let mut content = content.clone();
-        content[place] = ToolContent::Surface {
-            surface: surface.clone(),
-            messages: whole.clone(),
-        };
-        Some(WireEvent::tool_call(ToolCallUpdate {
-            content: Some(content),
-            ..(**update).clone()
-        }))
+        let sent = shown
+            .zip(self.running.get(&update.id))
+            .map(|(shown, messages)| shown.carrying(messages));
+        if matches!(
+            update.status,
+            Some(ToolStatus::Completed | ToolStatus::Failed | ToolStatus::Cancelled)
+        ) {
+            self.running.remove(&update.id);
+        }
+        sent
+    }
+}
+
+impl SavedSurfaces {
+    /// For one replay, which starts anywhere in the transcript or after it.
+    pub(crate) fn replay(&self) -> WholeSurfaces {
+        WholeSurfaces {
+            saved: self.clone(),
+            first: HashMap::new(),
+        }
     }
 
-    /// The messages that build `surface` as it stood after `call`, which
-    /// showed it with `messages`: only its deletion when the call left none.
-    /// `None` when `messages` start it anew themselves, or nothing before
-    /// them made it.
-    fn whole_after(
-        &self,
-        call: &ToolCallId,
-        surface: &str,
-        messages: &[Value],
-    ) -> Option<Vec<Value>> {
-        if messages
+    /// The messages that build the surface `shown` as it stood after that
+    /// call: only its deletion when the call left none. `None` when the
+    /// call's own messages start it anew, or nothing before them made it.
+    fn whole_after(&self, shown: &Shown<'_>) -> Option<Vec<Value>> {
+        let call = &shown.update.id;
+        if shown
+            .messages
             .first()
             .is_some_and(|first| creates(first) || deletes(first))
         {
@@ -98,25 +242,25 @@ impl WholeSurfaces {
         }
         // Newest first.
         let calls = self
-            .turns
+            .0
             .iter()
             .rev()
             .flat_map(|turn| turn.calls.iter().rev())
             .filter_map(|call| Some((&call.id, call.surface.as_deref()?)))
-            .filter(|(_, shown)| shown.surface == surface);
+            .filter(|(_, earlier)| earlier.surface == shown.surface);
         // A call of the turn under way comes after every saved one.
         let saved = calls.clone().any(|(id, _)| id == call);
-        let mut shaped = vec![messages];
-        for (_, shown) in calls
+        let mut shaped = vec![shown.messages];
+        for (_, earlier) in calls
             .skip_while(|(id, _)| saved && *id != call)
             .skip(usize::from(saved))
         {
-            shaped.push(&shown.messages);
-            if shown.messages.iter().any(creates) {
+            shaped.push(&earlier.messages);
+            if earlier.messages.iter().any(creates) {
                 let left = WholeSurface::folded(shaped.into_iter().rev().flatten());
                 return Some(match left {
-                    Some(whole) => vec![whole.into_message()],
-                    None => messages.iter().filter(|m| deletes(m)).cloned().collect(),
+                    Some(whole) => whole.into_messages(),
+                    None => vec![deletion(shown.surface)],
                 });
             }
         }

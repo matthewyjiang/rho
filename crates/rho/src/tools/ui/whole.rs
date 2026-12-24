@@ -1,5 +1,5 @@
-//! A surface written as the one message that builds it whole, for a client
-//! that lacks the messages which built it.
+//! A surface written as the messages that build it whole, for a client that
+//! lacks the ones which built it.
 //!
 //! [`WholeSurface::folded`] keeps what the latest write to each part left,
 //! never the messages, so its size is the surface's own however often the
@@ -45,7 +45,13 @@ impl WholeSurface {
         for (key, value) in body {
             match key.as_str() {
                 "components" => surface.write_components(value),
-                "dataModel" => surface.data = DataModel::new(value.clone()),
+                // As a client reads it: a null here is no value.
+                "dataModel" => {
+                    let data = value.as_object().into_iter().flatten();
+                    let data = data.filter(|(_, value)| !value.is_null());
+                    let data = data.map(|(key, value)| (key.clone(), value.clone()));
+                    surface.data = DataModel::new(Value::Object(data.collect()));
+                }
                 _ => {
                     surface.create.insert(key.clone(), value.clone());
                 }
@@ -76,16 +82,28 @@ impl WholeSurface {
         }
     }
 
-    /// The `createSurface` message that builds the surface as it stands.
-    pub(crate) fn into_message(self) -> Value {
+    /// The messages that build the surface as it stands: its
+    /// `createSurface`, then its data, if any. The data is a write of its
+    /// own, since `createSurface` refuses keys that a write to the root
+    /// takes, as `constructor`.
+    pub(crate) fn into_messages(self) -> Vec<Value> {
+        let surface = self.create.get("surfaceId").cloned();
         let mut create = self.create;
         let components = self.components.into_iter().map(|(_, component)| component);
         create.insert("components".to_owned(), components.collect());
-        if let Some(Value::Object(data)) = self.data.get(&Pointer::root()) {
-            if !data.is_empty() {
-                create.insert("dataModel".to_owned(), Value::Object(data.clone()));
-            }
+        let mut messages = vec![json!({ "version": PROTOCOL_VERSION, "createSurface": create })];
+        let data = self.data.get(&Pointer::root());
+        if let Some(data) = data.filter(|data| data.as_object().is_none_or(|map| !map.is_empty())) {
+            messages.push(json!({
+                "version": PROTOCOL_VERSION,
+                "updateDataModel": { "surfaceId": surface, "path": "/", "value": data },
+            }));
         }
-        json!({ "version": PROTOCOL_VERSION, "createSurface": create })
+        messages
     }
+}
+
+/// The message that deletes `surface`; for a client without it, no change.
+pub(crate) fn deletion(surface: &str) -> Value {
+    json!({ "version": PROTOCOL_VERSION, "deleteSurface": { "surfaceId": surface } })
 }
