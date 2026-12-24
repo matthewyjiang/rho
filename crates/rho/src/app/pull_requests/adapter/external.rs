@@ -14,7 +14,7 @@ use rho_protocol::{
     forge_adapter::{
         read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
         read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
-        PullRequestRequest, Repo, ResolveRequest, Status,
+        PullRequestRequest, Repo, ResolveRequest, Status, Summary,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -171,7 +171,10 @@ impl ExternalForge {
     /// commit the person saw (and a custom action when the pull request's
     /// state no longer offers it); the
     /// adapter then passes that commit to its forge, which refuses a push
-    /// that came since.
+    /// that came since. For a pull request that changes several
+    /// repositories, its heads there must still be the ones the person saw,
+    /// as `seen` says ([`crate::app::pull_requests::model::ChangeKey::seen`]),
+    /// and the adapter gets each repository's.
     pub(crate) async fn act(
         &self,
         pr: &PrId,
@@ -180,13 +183,20 @@ impl ExternalForge {
         let refused = |why: String| Err(AdapterFailed::new(FailedAs::Failed, why));
         let ready = self.adapter.ready().await?;
         let offers = self.offers(&ready).await?;
+        // What the person saw of every head, for a pull request that changes
+        // several repositories.
+        let mut saw = None;
         let (kind, action) = match action {
             ForgePullRequestAction::Comment { body } => {
                 (PullRequestActionKind::Comment, Action::comment(body))
             }
             ForgePullRequestAction::Ready => (PullRequestActionKind::Ready, Action::Ready),
             ForgePullRequestAction::Draft => (PullRequestActionKind::Draft, Action::Draft),
-            ForgePullRequestAction::Merge { method, head_oid } => {
+            ForgePullRequestAction::Merge {
+                method,
+                head_oid,
+                seen,
+            } => {
                 let method = match method {
                     PullRequestMergeMethod::Merge => MergeMethod::Merge,
                     PullRequestMergeMethod::Squash => MergeMethod::Squash,
@@ -195,12 +205,13 @@ impl ExternalForge {
                 };
                 let head_oid = CommitId::try_from(head_oid)
                     .map_err(|error| AdapterFailed::new(FailedAs::Failed, error.to_string()))?;
+                saw = seen;
                 (
                     PullRequestActionKind::Merge,
                     Action::merge(method, head_oid),
                 )
             }
-            ForgePullRequestAction::Custom { id, head_oid } => {
+            ForgePullRequestAction::Custom { id, head_oid, seen } => {
                 let Some(offered) = offers.custom(&id) else {
                     return refused(format!(
                         "The forge adapter for {} doesn't offer that action.",
@@ -215,6 +226,7 @@ impl ExternalForge {
                         )
                     }
                     (true, Some(head_oid)) => {
+                        saw = seen;
                         Some(CommitId::try_from(head_oid).map_err(|error| {
                             AdapterFailed::new(FailedAs::Failed, error.to_string())
                         })?)
@@ -233,17 +245,20 @@ impl ExternalForge {
                 self.adapter.host()
             ));
         }
-        match &action {
+        // What the person saw, read again: a pull request that changes
+        // several repositories is acted on at the head of each.
+        let fresh = match &action {
             Action::Merge { head_oid, .. } => {
-                let summary = self.summary(&ready, pr, &offers).await?;
-                may_merge(&summary, head_oid.as_str()).or_else(refused)?;
+                let (summary, fresh) = self.fresh(&ready, pr, &offers).await?;
+                may_merge(&summary, head_oid.as_str(), saw.as_deref()).or_else(refused)?;
+                Some(fresh)
             }
             Action::Custom {
                 id,
                 head_oid: Some(head_oid),
                 ..
             } => {
-                let summary = self.summary(&ready, pr, &offers).await?;
+                let (summary, fresh) = self.fresh(&ready, pr, &offers).await?;
                 let offered = offers.custom(id.as_str());
                 if !offered.is_some_and(|offered| custom::allows(offered, summary.state)) {
                     return refused(format!(
@@ -251,10 +266,20 @@ impl ExternalForge {
                         summary.state.word()
                     ));
                 }
-                may_act_at(&summary, head_oid.as_str(), "try again").or_else(refused)?;
+                may_act_at(&summary, head_oid.as_str(), saw.as_deref(), "try again")
+                    .or_else(refused)?;
+                Some(fresh)
             }
-            _ => {}
-        }
+            _ => None,
+        };
+        let action = match fresh {
+            Some(Summary {
+                head_oid: Some(head_oid),
+                repos,
+                ..
+            }) if !repos.is_empty() => action.at_heads(head_oid, repos),
+            Some(_) | None => action,
+        };
         let request = ActRequest::new(self.adapter.host(), repo(&pr.repo), pr.number, action);
         let about = pr.to_string();
         ready
@@ -348,6 +373,18 @@ impl ExternalForge {
         pr: &PrId,
         offers: &Offers,
     ) -> Result<PrSummary, AdapterFailed> {
+        self.fresh(ready, pr, offers)
+            .await
+            .map(|(summary, _)| summary)
+    }
+
+    /// The summary of `pr`, and the answer it was read from.
+    async fn fresh(
+        &self,
+        ready: &Ready<'_>,
+        pr: &PrId,
+        offers: &Offers,
+    ) -> Result<(PrSummary, Summary), AdapterFailed> {
         let answer = ready
             .ask(
                 Verb::Summary,
@@ -356,8 +393,9 @@ impl ExternalForge {
                 read_summary,
             )
             .await?;
-        answer::summary(About::This(pr), answer, offers)
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Summary, why))
+        let summary = answer::summary(About::This(pr), answer.clone(), offers)
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Summary, why))?;
+        Ok((summary, answer))
     }
 
     async fn detail(
@@ -514,28 +552,50 @@ fn take_one_per_repo<'a>(
     taken.into_iter()
 }
 
-/// Whether `summary` may merge at `head`, the commit the person saw, or why
-/// not. A commit id is hex, whose case says nothing.
-fn may_merge(summary: &PrSummary, head: &str) -> Result<(), String> {
+/// Whether `summary` may merge at `head`, the commit the person saw, and
+/// `seen`, what they saw of every head, or why not. A commit id is hex,
+/// whose case says nothing.
+fn may_merge(summary: &PrSummary, head: &str, seen: Option<&str>) -> Result<(), String> {
     match summary.state {
         PrState::Open | PrState::Draft => {}
         PrState::Merged => return Err("The pull request is merged already.".to_owned()),
         PrState::Closed => return Err("The pull request is closed.".to_owned()),
     }
-    may_act_at(summary, head, "merge")
+    may_act_at(summary, head, seen, "merge")
 }
 
-/// Whether `summary`'s head is still `head`, the commit the person saw, or
-/// why not, telling them to look again and then `then`.
-fn may_act_at(summary: &PrSummary, head: &str, then: &str) -> Result<(), String> {
+/// Whether `summary`'s head is still `head`, the commit the person saw, and,
+/// for one that changes several repositories, its heads there still `seen`,
+/// or why not, telling them to look again and then `then`. A `seen` that
+/// `summary` has nothing to compare with, as when it no longer lists the
+/// repositories, is refused too: the person saw heads it can't vouch for.
+pub(super) fn may_act_at(
+    summary: &PrSummary,
+    head: &str,
+    seen: Option<&str>,
+    then: &str,
+) -> Result<(), String> {
     let now = &summary.change.head_oid;
-    if now.eq_ignore_ascii_case(head) {
-        return Ok(());
+    if !now.eq_ignore_ascii_case(head) {
+        let short = now.get(..7).unwrap_or(now);
+        return Err(format!(
+            "The pull request has changed since you saw it: its head is now {short}. Look at it again, then {then}."
+        ));
     }
-    let short = now.get(..7).unwrap_or(now);
-    Err(format!(
-        "The pull request has changed since you saw it: its head is now {short}. Look at it again, then {then}."
-    ))
+    let repos = summary.change.repos.len();
+    match (summary.change.seen(), seen) {
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err(format!(
+            "The pull request has changed since you saw it: it no longer lists the repositories it changes. Look at it again, then {then}."
+        )),
+        (Some(now), Some(seen)) if now.eq_ignore_ascii_case(seen) => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
+            "The pull request has changed since you saw it: one of the {repos} repositories it changes has a new head. Look at it again, then {then}."
+        )),
+        (Some(_), None) => Err(format!(
+            "The pull request changes {repos} repositories, and the request doesn't say which heads you saw there: send `seen` as its summary gives it."
+        )),
+    }
 }
 
 fn repo(repo: &RepoId) -> Repo {

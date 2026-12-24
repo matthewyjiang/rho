@@ -130,6 +130,7 @@ It prints:
 | `merged_at` | When it merged. |
 | `mergeable` | Whether it merges into its base: `clean`, `conflicting` or `undetermined`. `undetermined` says that the forge is still working it out, so leave `mergeable` out if you don't read it. A list of pull requests shows this and `review` from the summary, so give both here if one call reads them. |
 | `review` | `none`, `required`, `changes_requested` or `approved`. `none` says that none is required or given, so leave `review` out if you don't read it. |
+| `repos` | Each repository it changes, with its head there, when it changes more than one. See [below](#pull-requests-across-repositories). |
 
 ### `detail`
 
@@ -261,6 +262,50 @@ rho merges only the commit the person saw:
 ```
 
 Pass `head_oid` to the forge, so that it refuses a commit pushed after rho looked. Gitea takes it as `head_commit_id`, and GitLab as `sha`. Bitbucket Cloud's merge call takes no commit. There, read the head again right before you merge and fail if it differs. A push between those two calls can still get in.
+
+## Pull requests across repositories
+
+Some forges have one review for a change to several repositories. An adapter for one lists the repositories in each summary of such a review:
+
+```json
+{
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "title": "Move login to the shared client",
+  "url": "https://git.example.com/reviews/12",
+  "state": "open",
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "repos": [
+    { "repo": { "owner": "team", "name": "app" }, "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c" },
+    { "repo": { "owner": "team", "name": "client" }, "head_oid": "0123456789abcdef0123456789abcdef01234567" }
+  ]
+}
+```
+
+- **`repos`.** Each repository the pull request changes, each once, with `head_oid`, its head there. It may hold `repo`. Each `head_oid` is required when `head_oid` is: when the adapter can [merge](#merging) or offers a `pinned` action.
+- **Its head.** `head_oid` stays the head in `repo`, and clients show it as the pull request's head. They also get `repos`, so they show every repository it changes. rho reads the detail again when any repository's head moves, and refuses a merge or a pinned action that the person saw before that push.
+- **`act`.** A merge, or a pinned custom action, sends the summary's own `head_oid`, which the person saw, and `repos`, each with the head the person saw there. Pass each to the forge as you would `head_oid`.
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "number": 12,
+  "action": {
+    "kind": "merge",
+    "method": "squash",
+    "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+    "repos": [
+      { "repo": { "owner": "team", "name": "app" }, "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c" },
+      { "repo": { "owner": "team", "name": "client" }, "head_oid": "0123456789abcdef0123456789abcdef01234567" }
+    ]
+  }
+}
+```
+
+- **An older rho.** A rho from before `repos` reads a summary without it, and asks `act` with `head_oid` alone. It has checked that one head, and no other. So when the pull request changes more than one repository and a merge or a pinned action comes without `repos`, refuse it: fail with a message that says to update rho. Don't merge at `head_oid` alone.
+
+Without `repos`, rho reads and acts as before.
 
 ## Links and references
 

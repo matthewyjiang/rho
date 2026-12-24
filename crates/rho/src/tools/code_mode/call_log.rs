@@ -1,5 +1,6 @@
 //! Nested-call records rendered as the codemode tool's progress text, which
-//! ACP and the automation protocol forward; the TUI card ignores it.
+//! ACP and the automation protocol forward; the TUI card ignores it. The
+//! failed ones also reach the model when the script gave it nothing to read.
 
 use serde_json::Value;
 
@@ -27,6 +28,8 @@ pub(super) struct NestedCallRecord {
     pub duration_ms: Option<u64>,
     /// Latest progress line while running, or the first line of a failure.
     pub detail: Option<String>,
+    /// Why the call failed, whole.
+    pub error: Option<String>,
 }
 
 impl NestedCallRecord {
@@ -48,6 +51,7 @@ impl NestedCallRecord {
             status: NestedCallStatus::Running,
             duration_ms: None,
             detail: None,
+            error: None,
         }
     }
 
@@ -60,13 +64,24 @@ impl NestedCallRecord {
             .map(|line| cut(line, DETAIL_DISPLAY_CHARS));
     }
 
-    /// Keeps the failure reason: the first non-blank line of `text`.
+    /// Keeps the failure reason, with the first non-blank line of `text` as
+    /// the detail.
     pub(super) fn set_error(&mut self, text: &str) {
+        self.error = Some(text.to_owned());
         self.detail = text
             .lines()
             .map(str::trim)
             .find(|line| !line.is_empty())
             .map(|line| cut(line, DETAIL_DISPLAY_CHARS));
+    }
+
+    /// The call as a row names it: `bash ls -la`.
+    fn call(&self) -> String {
+        if self.args.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} {}", self.name, self.args)
+        }
     }
 
     /// One display row: `✓ bash ls -la 12ms · detail`.
@@ -77,11 +92,7 @@ impl NestedCallRecord {
             NestedCallStatus::Error => "✗",
             NestedCallStatus::Cancelled => "⊘",
         };
-        let mut row = format!("{marker} {}", self.name);
-        if !self.args.is_empty() {
-            row.push(' ');
-            row.push_str(&self.args);
-        }
+        let mut row = format!("{marker} {}", self.call());
         if let Some(ms) = self.duration_ms {
             row.push(' ');
             row.push_str(&format_duration(ms));
@@ -92,6 +103,17 @@ impl NestedCallRecord {
         }
         row
     }
+}
+
+/// The calls of `records` that failed, a line each, then the first one's
+/// whole error; `None` when none did.
+pub(super) fn failures(records: &[NestedCallRecord]) -> Option<String> {
+    let failed = || records.iter().filter(|record| record.error.is_some());
+    let error = failed().next()?.error.as_deref()?;
+    let calls: String = failed()
+        .map(|record| format!("failed: {}\n", record.call()))
+        .collect();
+    Some(format!("{calls}first error:\n{error}"))
 }
 
 fn format_duration(ms: u64) -> String {

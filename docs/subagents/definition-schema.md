@@ -251,6 +251,8 @@ Names from the earlier `agy_acp_server` runtime (`view_file`, `create_file`, `re
 | `extend` (default) | keep base coding prompt only | append body to base coding prompt |
 | `replace` | parse error | body becomes the full system prompt. Rejected on `runtime: antigravity`, `runtime: devin`, and `runtime: kiro` |
 
+An edited body applies to new sessions at once and to a session already running as the agent at its [next compaction](/configuration/compaction#updated-instructions). So does a change from `extend` to `replace`; one from `replace` to `extend` reaches new sessions only.
+
 ## JSON Schema (frontmatter)
 
 Machine-readable shape for the frontmatter object after parse. Runtime-specific exclusions (`provider` on Claude, Antigravity, Devin, and Kiro, `tools: all` on Claude and Antigravity, `reasoning` on Antigravity, Devin, and Kiro, `reasoning: off|minimal` on Claude, `prompt: replace` on Antigravity, Devin, and Kiro, and model-policy combinations) are enforced in prose and by the Rho parser beyond plain JSON Schema.
@@ -558,4 +560,4 @@ tools: [read_file, run_command]
 Review the requested changes. Prefer reading before editing.
 ```
 
-Unknown fields, values, and tool references make the file invalid, so its agent never executes. Definitions contain no credentials or mutable runtime state. New sessions store a v2 semantic fingerprint over behaviorally relevant fields, including `runtime`, tools, `inherit_claude_config`, and `fast`, `starter_hears: reports`, `session_model: starter` and `options` when set, not file paths or formatting. Sessions also store the agent's instructions, and resume with the agent's current definition and the instructions they were created with (see [attachment and artifacts](attachment-and-artifacts.md)).
+Unknown fields, values, and tool references make the file invalid, so its agent never executes. Definitions contain no credentials or mutable runtime state. New sessions store a v2 semantic fingerprint over behaviorally relevant fields, including `runtime`, tools, `inherit_claude_config`, and `fast`, `starter_hears: reports`, `session_model: starter` and `options` when set, not file paths or formatting. Sessions also store the agent's instructions, and resume with the agent's current definition and the instructions their conversation last ran on (see [attachment and artifacts](attachment-and-artifacts.md)).

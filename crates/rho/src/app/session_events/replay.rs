@@ -2,7 +2,7 @@
 //! without running tools.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -26,15 +26,20 @@ use self::{
     surfaces::ShownSurfaces,
 };
 use super::{
-    deferred::DeferrableIndex, message_ids::KeyedPart, opened_call, origins::replayed_origin,
-    plan_entries, result_content, status_update, tools, user_content, CallIds, FeedEvent,
-    UNNAMED_TOOL_TITLE,
+    deferred::DeferrableIndex,
+    message_ids::KeyedPart,
+    opened_call,
+    origins::replayed_origin,
+    plan_entries, result_content,
+    script_surfaces::{script_surface, ScriptSurfaceState},
+    status_update, tools, user_content, CallIds, FeedEvent, UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
     display_transcript::DisplayTranscript,
     session::tree::{
-        DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, SubagentLink, TurnEnd,
+        DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, ShownSurface, SubagentLink,
+        TurnEnd,
     },
     tools::{
         agent::starts_subagent,
@@ -124,6 +129,9 @@ struct OpenedCall {
     /// tool or never ran showed the user nothing, though its arguments may
     /// be a block the session's surfaces would take now.
     surface: Option<Arc<SurfaceContent>>,
+    /// What the `ui` calls of a `codemode` script showed, as saved with its
+    /// result. The script never runs again.
+    script_surfaces: Vec<Arc<ShownSurface>>,
     /// The background process a `process` call started. While the session
     /// still runs it, as each replay checks, the call shows its output in
     /// the process's terminal, as it does live.
@@ -142,19 +150,19 @@ impl SavedTurn {
     ) -> Self {
         let mcp_tools = tools.mcp_report().tool_names();
         let plan = plan_entries(&tools.todo_state());
-        let mut showed: HashMap<&str, VecDeque<bool>> = HashMap::new();
+        let mut results: HashMap<&str, VecDeque<&ProjectedMessage>> = HashMap::new();
         for row in rows {
             if let Message::ToolResult(result) = &row.message {
-                showed
+                results
                     .entry(result.id.as_str())
                     .or_default()
-                    .push_back(crate::tools::ui::showed(result));
+                    .push_back(row);
             }
         }
         let mut calls = Capture {
             tools,
             ids,
-            showed,
+            results,
             opened: Vec::new(),
         };
         // Rendering once, a row at a time, records the calls, finds the
@@ -167,7 +175,10 @@ impl SavedTurn {
         for row in rows {
             replay.row(row, &mut calls);
             count.take(replay.take_events());
-            entries.row(row.origin.as_ref(), count.settled_at());
+            // A script's surfaces go before its result, which does not repeat
+            // them, so no replay may start between the two.
+            let settled = count.settled_at().filter(|_| replay.scripts.is_empty());
+            entries.row(row.origin.as_ref(), settled);
         }
         replay.finish(&plan);
         count.take(replay.take_events());
@@ -396,10 +407,10 @@ trait CallSource {
 struct Capture<'a> {
     tools: SessionTools<'a>,
     ids: &'a mut CallIds,
-    /// Whether each saved result under an id says its call showed a
-    /// surface, in the rows' order: the answer for the calls opened under
-    /// the id, in theirs. A call the rows hold no result for showed none.
-    showed: HashMap<&'a str, VecDeque<bool>>,
+    /// The saved results under each id, in the rows' order: those of the
+    /// calls opened under the id, in theirs. They say what a call showed; one
+    /// the rows hold no result for showed nothing.
+    results: HashMap<&'a str, VecDeque<&'a ProjectedMessage>>,
     opened: Vec<OpenedCall>,
 }
 
@@ -411,11 +422,10 @@ impl CallSource for Capture<'_> {
                 Some(tool.start_metadata(&call.arguments))
             })
             .unwrap_or_default();
-        let showed = call.is_some_and(|_| {
-            self.showed
-                .get_mut(saved)
-                .and_then(VecDeque::pop_front)
-                .unwrap_or(false)
+        let result = call.and_then(|_| self.results.get_mut(saved)?.pop_front());
+        let showed = result.is_some_and(|row| match &row.message {
+            Message::ToolResult(result) => crate::tools::ui::showed(result),
+            _ => false,
         });
         let surface = call
             .filter(|call| showed && call.name == crate::tools::ui::TOOL_NAME)
@@ -423,6 +433,14 @@ impl CallSource for Capture<'_> {
                 let request = SurfaceRequest::of_arguments(&call.arguments)?;
                 self.tools.surfaces()?.show(saved, &request).ok()
             });
+        let script_surfaces = result
+            .and_then(|row| row.output.as_deref())
+            .zip(self.tools.surfaces())
+            .map(|(output, host)| {
+                let shown = output.surfaces.iter();
+                shown.filter(|shown| host.restore(shown)).cloned().collect()
+            })
+            .unwrap_or_default();
         let process = call
             .filter(|call| starts_process(&call.name, &call.arguments))
             .and_then(|_| self.tools.processes()?.process_started_by(saved));
@@ -430,6 +448,7 @@ impl CallSource for Capture<'_> {
             id: self.ids.open(saved),
             start,
             surface,
+            script_surfaces,
             process,
         };
         self.opened.push(opened.clone());
@@ -465,6 +484,7 @@ impl CallSource for Numbered {
             id: self.0.open(saved),
             start: ToolMetadata::default(),
             surface: None,
+            script_surfaces: Vec::new(),
             process: None,
         }
     }
@@ -531,6 +551,9 @@ struct Replay {
     processes: Option<ProcessManager>,
     /// The latest call opened under each saved id, for its results.
     calls: HashMap<String, ReplayedCall>,
+    /// The saved ids of the scripts that showed surfaces and wait for their
+    /// result.
+    scripts: HashSet<String>,
     /// How many calls replay opened.
     opened: usize,
     message_ids: MessageIds,
@@ -617,6 +640,7 @@ impl Replay {
                 mcp_tools.clone(),
             ),
             calls: HashMap::new(),
+            scripts: HashSet::new(),
             opened: 0,
             message_ids: MessageIds::default(),
             saved_at: None,
@@ -766,7 +790,8 @@ impl Replay {
     }
 
     fn call(&mut self, call: &model::ToolCall, calls: &mut dyn CallSource) {
-        let opened_as = calls.open(&call.id, Some(call));
+        let mut opened_as = calls.open(&call.id, Some(call));
+        let script_surfaces = std::mem::take(&mut opened_as.script_surfaces);
         let OpenedCall {
             id,
             start: metadata,
@@ -800,6 +825,12 @@ impl Replay {
             )
         };
         self.open(&call.id, opened_as, call.clone(), Vec::new(), opened);
+        if !script_surfaces.is_empty() {
+            self.scripts.insert(call.id.clone());
+        }
+        for shown in &script_surfaces {
+            self.push(script_surface(shown, ScriptSurfaceState::Shown));
+        }
     }
 
     /// A result updates the latest call opened under its id; results replace
@@ -809,6 +840,7 @@ impl Replay {
         let status = result_status(result, self.turn_end);
         let ok = status == ToolStatus::Completed;
         let output = self.output.as_deref();
+        self.scripts.remove(&result.id);
         if let Some(call) = self.calls.get_mut(&result.id) {
             call.status = status;
             call.results.push(Arc::clone(result));

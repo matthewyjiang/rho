@@ -10,8 +10,17 @@
 //! `config.toml`, where loading names them. Besides the stderr notice, the
 //! upgrade leaves a note the next TUI shows once
 //! ([`super::upgrade_2x_note`]).
+//!
+//! A `config.toml` that cannot be written, as one that links into a
+//! read-only folder, stays as it is, and the process reads it as upgraded
+//! ([`unsaved`]). The next start tries again. The backup and the other files
+//! are there by then, so whatever saves the upgrade later loses nothing.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+};
 
 use anyhow::Context;
 use rho_providers::credentials::{CredentialStoreBackend, WebSearchCredential};
@@ -21,13 +30,16 @@ use super::{
     document::{shown, ConfigDocument},
     migrate_2x::{migrate_2x, Change, MigratedFile},
 };
-use crate::config_writer::{write_bytes_atomically, Replacement};
+use crate::config_writer::{write_bytes_atomically, ReplaceError, Replacement};
 
 /// What one upgrade did, for the startup notice and the TUI's note.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Upgraded {
     /// The 2.x `config.toml`, as it was.
     pub(crate) backup: PathBuf,
+    /// Why `config.toml` could not be written, so that the upgrade of it is
+    /// only in this process's memory.
+    pub(crate) unsaved: Option<String>,
     /// What [`migrate_2x`] changed, in order.
     pub(crate) report: Vec<Change>,
     /// 2.x keys, as the file named them, whose 3.0 file or credential
@@ -157,13 +169,25 @@ pub(crate) fn upgrade_2x(
             Err(error) => secrets_error = Some(format!("{error:#}")),
         }
     }
+    let unsaved = match replace(config_path, Some(&original), &agent.text()) {
+        Ok(()) => None,
+        // The file is as it was.
+        Err(error) if matches!(error.downcast_ref(), Some(ReplaceError::Io(_))) => {
+            Some(format!("{error:#}"))
+        }
+        Err(error) => return Err(error),
+    };
     let upgraded = Upgraded {
         backup,
+        unsaved,
         report: migrated.report,
         already_set,
         secrets_error,
     };
-    replace(config_path, Some(&original), &agent.text())?;
+    if upgraded.unsaved.is_some() {
+        in_memory().insert(original, agent.into());
+        return Ok(Some(upgraded));
+    }
     // After `config.toml`, so the note tells only of an upgrade that was
     // done. A note that cannot be written costs only the TUI's copy of the
     // notice.
@@ -171,6 +195,18 @@ pub(crate) fn upgrade_2x(
         tracing::warn!("could not leave the config upgrade note: {error:#}");
     }
     Ok(Some(upgraded))
+}
+
+/// The 3.0 document for `text`, a 2.x `config.toml` this process could not
+/// upgrade on disk. Whatever edits and saves it saves the upgrade too.
+pub(super) fn unsaved(text: &str) -> Option<DocumentMut> {
+    in_memory().get(text).cloned()
+}
+
+/// The upgrades that could not be saved, by the text they are of.
+fn in_memory() -> MutexGuard<'static, HashMap<String, DocumentMut>> {
+    static IN_MEMORY: LazyLock<Mutex<HashMap<String, DocumentMut>>> = LazyLock::new(Mutex::default);
+    IN_MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Whether a line of an upgrade's report needs the user to act.
@@ -182,15 +218,32 @@ pub(crate) enum Severity {
 
 impl Upgraded {
     /// The lines startup prints: where the original is, what moved where,
-    /// and one warning for everything that was not carried over.
+    /// and one warning for everything that was not carried over. An upgrade
+    /// that was not saved runs at every start, which then names only what
+    /// needs the user to act.
     pub(crate) fn notice(&self, config_path: &Path) -> Vec<String> {
-        let header = format!(
-            "note: updated {} from the rho 2.x layout; the original is at {}",
-            config_path.display(),
-            self.backup.display()
-        );
+        let (header, changes) = match &self.unsaved {
+            None => (
+                format!(
+                    "note: updated {} from the rho 2.x layout; the original is at {}",
+                    config_path.display(),
+                    self.backup.display()
+                ),
+                self.changes(),
+            ),
+            Some(error) => (
+                format!(
+                    "warning: could not update {} from the rho 2.x layout ({error}); using its settings without saving them",
+                    config_path.display()
+                ),
+                self.changes()
+                    .into_iter()
+                    .filter(|(severity, _)| *severity == Severity::Warning)
+                    .collect(),
+            ),
+        };
         std::iter::once(header)
-            .chain(self.changes().into_iter().map(|(severity, line)| {
+            .chain(changes.into_iter().map(|(severity, line)| {
                 let prefix = match severity {
                     Severity::Note => "note",
                     Severity::Warning => "warning",

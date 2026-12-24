@@ -103,6 +103,7 @@ Assistant Markdown renders in the feed as it streams.
 | Code fences | Bordered blocks with a top-right `COPY` control that highlights on hover |
 | Mermaid fences | Terminal diagram art when supported; see [Mermaid diagrams](/interactive-tui/mermaid) |
 | Display and inline math | TXM Unicode art for closed `$$...$$` and single-row `$...$`; see [Math rendering](/interactive-tui/math) |
+| Strikethrough `~~...~~` | Struck out, where the terminal can |
 | Tables and ordinary Markdown | Wrapped to the pane width |
 
 Heading-like text inside code fences, or invalid heading lines, stays literal.

@@ -140,7 +140,9 @@ impl<'a> Transcript<'a> {
                     // Only the host's display cards, never a system prompt.
                     if let Some(mut display) = DisplayTranscript::from_display(text) {
                         display.0.retain_mut(|row| match row {
-                            DisplayRow::Compaction(_) | DisplayRow::Handoff { .. } => true,
+                            DisplayRow::Compaction(_)
+                            | DisplayRow::Handoff { .. }
+                            | DisplayRow::InstructionsUpdated => true,
                             DisplayRow::Notice(text) => {
                                 if options.tools && !options.images {
                                     if let Some((title, body)) = text.split_once('\n') {

@@ -13,7 +13,7 @@ use crate::{
     model::{ModelError, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ModelUsage},
     protocol::openai_chat::{
         convert_openai_response, invalid_stream_utf8, response_without_stream_context,
-        to_openai_messages_for_target, to_openai_tool, ChatRequest, ChatResponse,
+        to_openai_messages_for_target, to_openai_tool, ChatMessage, ChatRequest, ChatResponse,
         ChatStreamAccumulator, ChatStreamOptions, HiddenReasoningRisk,
     },
     provider_backend::line_stream::collect_line_stream,
@@ -90,6 +90,7 @@ impl OpenAiCompatibleProvider {
     ) -> Result<ModelResponse, ModelError> {
         let PreparedChatRequest { body, .. } = self.request_body(request, false)?;
         let response = self.send(&body, None).await?;
+        drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         // `ModelResponse` cannot carry ProviderContext. Reasoning replay for
         // Qwen-style tool loops requires `stream_turn` (Rho orchestration always
@@ -122,6 +123,8 @@ impl OpenAiCompatibleProvider {
             hidden_reasoning_risk,
         } = self.request_body(request, true)?;
         let response = self.send(&body, Some(on_request_event)).await?;
+        // The reply can take minutes, and nothing sends the request again.
+        drop(body);
         let response = crate::provider_backend::http_error::error_for_status(response).await?;
         let mut chat_stream =
             ChatStreamAccumulator::new(self.dialect.chat_tool_call_policy(), hidden_reasoning_risk);
@@ -143,7 +146,12 @@ impl OpenAiCompatibleProvider {
             Some(&target),
             self.dialect.reasoning_replay(),
         )?;
-        self.dialect.normalize_messages(&mut messages);
+        for message in &mut messages {
+            if let ChatMessage::Built(message) = message {
+                self.dialect
+                    .normalize_messages(std::slice::from_mut(message));
+            }
+        }
         let tools = request
             .tools
             .iter()
@@ -274,7 +282,7 @@ impl OpenAiCompatibleProvider {
                 (url.to_string(), Some(authorization))
             }
         };
-        let mut request = self.client.post(url).json(body).headers(
+        let mut request = super::request_body::json(self.client.post(url), body)?.headers(
             self.session_headers
                 .headers(body.prompt_cache_key.as_deref()),
         );

@@ -17,6 +17,7 @@ use rho_sdk::{CompactionState, Revision, SessionId};
 mod agent_identity;
 mod append_cursor;
 pub(crate) mod catalog;
+pub(crate) mod child_choice;
 mod delete;
 mod display_marks;
 mod display_rows;
@@ -24,6 +25,7 @@ mod engine;
 mod engine_change;
 mod id_match;
 mod index;
+mod instructions;
 mod layout;
 mod lease;
 mod loaded_history;
@@ -95,6 +97,7 @@ pub struct Session {
     cwd: PathBuf,
     workspace_key: String,
     write_lock: Arc<Mutex<AppendCursor>>,
+    prepared_instructions: instructions::Prepared,
     lease: SessionLease,
 }
 
@@ -937,6 +940,7 @@ impl Session {
             session_root: session_root.to_path_buf(),
             cwd,
             write_lock: Arc::new(Mutex::new(AppendCursor::default())),
+            prepared_instructions: Default::default(),
             lease,
         }
     }

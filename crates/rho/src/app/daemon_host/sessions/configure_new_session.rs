@@ -20,7 +20,7 @@ use crate::{
     app::{
         daemon_host::runtimes,
         session_options::reasoning_from_wire,
-        session_runtime::{SessionRuntime, StartedMode, StartedSessionDefaults},
+        session_runtime::{ChildChoice, SessionRuntime, StartedMode, StartedSessionDefaults},
     },
     config::Config,
     permission::PermissionMode,
@@ -73,7 +73,7 @@ pub(in super::super) fn set_up_started_agent_session(
         turns.set_permission_mode(mode)
     })?;
     turns
-        .keep_started_sessions(StartedSessionDefaults {
+        .follow_started_sessions(StartedSessionDefaults {
             permission_mode: mode.map(StartedMode::Known),
             runtime: chosen_runtime,
             model: chosen.model.map(Into::into),
@@ -233,9 +233,6 @@ pub(in super::super) async fn set_up_new_session(
         NewModel::Chosen => chosen == wire::StartedSessionDefaults::default() && asked.is_none(),
         NewModel::Asked(_) | NewModel::Starters => false,
     };
-    if nothing_to_set {
-        return Ok(());
-    }
     // A part the starting session chose fails the open naming that choice;
     // the model the client asked for keeps its refusal's code, except that
     // one that could not be applied, as when its prompt file is broken,
@@ -275,55 +272,31 @@ pub(in super::super) async fn set_up_new_session(
         )
     })?;
     let model = chosen.model;
+    if choosing.is_some() {
+        runtime.restore_child_choice(ChildChoice::Following(StartedSessionDefaults {
+            permission_mode: mode.map(StartedMode::Known),
+            runtime: chosen_runtime,
+            model: model.clone().map(Into::into),
+            reasoning,
+        }));
+    }
+    if nothing_to_set {
+        return Ok(());
+    }
     let mut changes = Vec::new();
-    // Kept as the choosing session checked it, for the sessions this one
-    // starts, but not applied here: a choice of another runtime, as this
-    // session runs on rho's loop because its `new` named its own runtime,
-    // agent or model (see `new.rs`), or a model its agent replaces with its
-    // own or the one its starter runs on, which therefore must not fail it
-    // when it no longer resolves.
-    let on_model =
-        |model: &wire::ModelRef| format!("on the model {}/{}", model.provider, model.model);
-    let kept = match (chosen_runtime, &model, new_model) {
-        (
-            on @ (AgentRuntime::ClaudeCli
-            | AgentRuntime::Antigravity
-            | AgentRuntime::Devin
-            | AgentRuntime::Kiro),
-            ..,
-        ) => Some(format!("on {}", on.display_name())),
-        (AgentRuntime::Rho, Some(model), NewModel::Starters) => Some(on_model(model)),
-        (AgentRuntime::Rho, Some(model), NewModel::Asked(_) | NewModel::Chosen)
-            if runtime.agent_pins_model() =>
-        {
-            Some(on_model(model))
-        }
-        (AgentRuntime::Rho, ..) => None,
-    };
-    if let Some(part) = kept {
-        runtime
-            .set_started_session_runtime(chosen_runtime, model.map(Into::into))
-            .map_err(|error| refused(&part, ChosenBy::Starter, setting_error(error)))?;
-    } else if let Some(model) = model {
+    if let Some(model) = model.filter(|_| {
+        chosen_runtime == AgentRuntime::Rho
+            && matches!(new_model, NewModel::Chosen)
+            && !runtime.agent_pins_model()
+    }) {
         let part = format!("on the model {}/{}", model.provider, model.model);
-        // The client's own pick replaces the starting session's.
-        match new_model {
-            NewModel::Chosen => {
-                let switch = Change::Model {
-                    model: model.clone(),
-                    auth: None,
-                    setup: true,
-                };
-                changes.push((part.clone(), ChosenBy::Starter, switch));
-            }
-            NewModel::Asked(_) | NewModel::Starters => {}
-        }
         changes.push((
             part,
             ChosenBy::Starter,
-            Change::StartedSessionRuntime {
-                runtime: AgentRuntime::Rho,
-                model: Some(model),
+            Change::Model {
+                model,
+                auth: None,
+                setup: true,
             },
         ));
     }
@@ -337,13 +310,6 @@ pub(in super::super) async fn set_up_new_session(
     if let Some((by, mode)) = runs_in {
         changes.push((in_mode(mode), by, Change::PermissionMode(mode)));
     }
-    if let Some(mode) = mode {
-        changes.push((
-            in_mode(mode),
-            ChosenBy::Starter,
-            Change::StartedSessionPermissionMode(Some(mode)),
-        ));
-    }
     let level_refused = |level, error| {
         refused(
             &format!("at the reasoning level {level}"),
@@ -351,13 +317,7 @@ pub(in super::super) async fn set_up_new_session(
             setting_error(error),
         )
     };
-    // The chosen level is kept for the sessions this one starts.
-    if let Some(level) = reasoning {
-        runtime
-            .set_started_session_reasoning(Some(level))
-            .map_err(|error| level_refused(level, error))?;
-    }
-    // It runs at it too, at the nearest level the model it opens on takes,
+    // Use the nearest level the model it opens on takes,
     // once that model is set below, unless its agent names its own level,
     // or it runs on its starter's model, and so reasons as its starter does.
     let runs_at = reasoning

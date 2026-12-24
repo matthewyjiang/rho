@@ -31,6 +31,7 @@ mod devin_runtime;
 mod diagnostics;
 mod display_transcript;
 mod doctor;
+mod drafts;
 mod error_causes;
 mod executable;
 mod export;

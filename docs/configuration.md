@@ -14,7 +14,7 @@ Unknown keys and out-of-range values in any of these files are load errors. Rho 
 
 Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [files](#file-layout). When Rho 3 starts and finds 2.x keys, it moves them and prints what it moved. The next TUI you open shows that summary once.
 
-If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there and stops with an error that names the file. Change the keys below in the source of that file yourself, then start Rho again.
+If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there. It then uses the file's settings without saving them, and says so at every start. To stop that, change the keys below in the source of that file yourself. If you edit the file but leave 2.x keys in it, run `rho daemon stop` afterwards: a running daemon only knows the 2.x file it started with.
 
 | 2.x key | Rho 3 location |
 | --- | --- |
@@ -32,7 +32,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
 | `behavior.experimental_workspace_rewind` | Removed |
 
-- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right.
+- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
 - A value already set in `tui.toml` or `clients/tui.toml` wins.
 - Comments and key order stay for keys that do not move.
@@ -97,7 +97,7 @@ If someone else changes `config.toml` while Rho saves it, both changes stay. If 
 
 If `config.toml` is a link, as in a dotfiles folder, Rho changes the file it points to and keeps the link. Rho has to be able to write in that file's folder: in a read-only one, such as the Nix store, a save fails with an error that names the file.
 
-When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it. `Alt+M` does not wait: while the file is being saved, it leaves the mode as it is and says so.
+When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it. While the file is being saved, `Alt+M` does not wait: it leaves the mode as it is and says so.
 
 A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts has not read the file before and cannot tell whether a `permission_mode` is missing. So if the file sets none and was saved less than two seconds ago, Rho waits until it has been left alone for two seconds. To start without that wait, set `permission_mode`, also if it is `bypass`.
 
@@ -551,6 +551,8 @@ The error names the cause rho found and how to fix it:
 `max_tool_output_lines` in `~/.rho/clients/tui.toml` is how many wrapped screen rows of a tool card show inline before the TUI collapses the rest. It defaults to `10` and must be at least `1`. Delegated agent prompts use the same limit: they stream from the beginning, then keep a stable collapsed preview. Click the card or press `Ctrl+O` to expand the full prompt while it streams or after launch. Once the agent starts or finishes, run receipts and results appear before the prompt so they remain visible when collapsed.
 
 `prompt_history_limit` in `~/.rho/clients/tui.toml` is how many sent composer prompts Rho keeps in `~/.rho/prompt-history.sqlite3` for up-arrow recall across sessions. `$RHO_HOME` moves that file. It defaults to `1000`, at most `10000`, and `0` disables persistence. Edit it in `/config` → **Display** → **Prompt history limit**. Lowering it deletes the oldest extras. **Clear prompt history** on the root page of `/config` clears the history after asking. This is separate from `/new` and `/clear`, which reset the conversation, not composer recall.
+
+The TUI keeps unsent composer text and attachments in `~/.rho/tui-drafts.sqlite3`, readable by you alone. See [Leave a session](/sessions#leave-a-session).
 
 ## Update checks
 

@@ -384,9 +384,8 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOLD)
     }
 
-    /// Handles `rho/session/configure`: apply one change to the session's
-    /// settings between its turns, once the turn under way ends, and answer
-    /// with its options then.
+    /// Handles `rho/session/configure`: apply one change, immediately
+    /// for child defaults, otherwise between turns. Return current options.
     fn configure_session(
         &self,
         params: SessionConfigureParams,

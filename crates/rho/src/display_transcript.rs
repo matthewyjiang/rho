@@ -33,6 +33,10 @@ pub(crate) enum DisplayRow {
         counts: CompactionCounts,
         handoff: ContextHandoff,
     },
+    /// The compaction before it moved the session to its agent's current
+    /// instructions, projected from its node as [`Self::Compaction`] is, so
+    /// never saved.
+    InstructionsUpdated,
 }
 
 /// A notification card as a transcript saves it: the card, with its typed
@@ -95,6 +99,7 @@ impl DisplayTranscript {
                         handoff_lines(counts, handoff).join("\n")
                     )
                 }
+                DisplayRow::InstructionsUpdated => INSTRUCTIONS_UPDATED.to_owned(),
             })
             .collect::<Vec<_>>()
             .join("\n\n")
@@ -144,6 +149,11 @@ impl DisplayRow {
                     plain: lines.join("\n"),
                 }
             }
+            Self::InstructionsUpdated => CardText {
+                title: INSTRUCTIONS_UPDATED,
+                markdown: String::new(),
+                plain: String::new(),
+            },
         }
     }
 }
@@ -175,6 +185,10 @@ pub(crate) fn side_label(side: &HandoffSide) -> String {
         (None, _) => "another model".to_owned(),
     }
 }
+
+/// The line that says a compaction moved the session to its agent's current
+/// instructions, live and in a replay.
+pub(crate) const INSTRUCTIONS_UPDATED: &str = "Instructions updated";
 
 /// How a compaction row is titled where it shows as text.
 pub(crate) const COMPACTION_TITLE: &str = "Compacted context";

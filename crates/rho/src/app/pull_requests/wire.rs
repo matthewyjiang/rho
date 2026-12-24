@@ -188,17 +188,18 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             title,
             url,
             state,
-            change:
-                ChangeKey {
-                    updated_at,
-                    head_oid,
-                    rollup,
-                },
+            change,
             opened_at: _,
             merged_at: _,
             mergeable,
             review,
         } = summary;
+        let ChangeKey {
+            updated_at,
+            head_oid,
+            repos,
+            rollup,
+        } = change;
         let mut sent = Self::new(
             id.into(),
             title,
@@ -212,6 +213,11 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             sent.mergeable = mergeable.map(Into::into);
             sent.review = review.map(Into::into);
         }
+        sent.repos = repos
+            .iter()
+            .map(|each| wire::PullRequestRepoHead::new(&each.owner, &each.name, &each.head_oid))
+            .collect();
+        sent.seen = change.seen();
         sent
     }
 }

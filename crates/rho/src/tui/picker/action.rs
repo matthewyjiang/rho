@@ -150,7 +150,9 @@ impl PickerAction {
                     | PickerAction::Workflow
                     | PickerAction::ManageSessions
             ),
-            PickerTurn::DuringTurn => matches!(self, PickerAction::Config),
+            PickerTurn::DuringTurn => {
+                matches!(self, PickerAction::Config | PickerAction::ManageSessions)
+            }
         }
     }
 
@@ -161,6 +163,8 @@ impl PickerAction {
             | PickerAction::CopyOutput
             | PickerAction::AttachAgent
             | PickerAction::Config
+            | PickerAction::ResumeSession
+            | PickerAction::ManageSessions
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
             PickerAction::Dismiss
@@ -172,13 +176,11 @@ impl PickerAction {
                     "agent editing is unavailable while a model turn is running",
                 )
             }
-            PickerAction::ResumeSession
-            | PickerAction::ManageSessions
-            | PickerAction::SelectTreeNode
+            PickerAction::SelectTreeNode
             | PickerAction::SelectRewindCheckpoint
             | PickerAction::ConfirmRewindCheckpoint
             | PickerAction::Workflow => DuringTurnSelect::Unavailable(
-                "workflow and session navigation are unavailable while a model turn is running",
+                "workflows and rewinding are unavailable while a model turn is running",
             ),
             PickerAction::LoginGroup
             | PickerAction::LoginProvider

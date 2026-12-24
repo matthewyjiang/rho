@@ -64,6 +64,7 @@ fn quiet(number: u32) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: "1a2b3c4d5e6f".into(),
+                repos: Vec::new(),
                 rollup: Rollup::Passing,
             },
             opened_at: None,

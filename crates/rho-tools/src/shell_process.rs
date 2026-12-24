@@ -259,6 +259,30 @@ fn joined(head: &[u8], tail: &StreamTail) -> String {
     String::from_utf8_lossy(&[head, tail.bytes()].concat()).into_owned()
 }
 
+/// A command for `executable` as the child will find it: on the `PATH` its
+/// environment gives it, found here so std can start it with `posix_spawn`
+/// rather than fork ([`crate::process_session::program_on_path`]).
+fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
+    #[cfg(unix)]
+    {
+        let path = crate::process_env::process_variable(execution.environment(), "PATH");
+        let found = crate::process_session::program_on_path(
+            executable.as_os_str(),
+            path.as_deref(),
+            execution.working_directory(),
+        );
+        if let Some(found) = found {
+            use std::os::unix::process::CommandExt;
+            let mut command = Command::new(found);
+            command.as_std_mut().arg0(executable);
+            return command;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = execution;
+    Command::new(executable)
+}
+
 fn build_command(execution: &ProcessExecution, tool_name: &str) -> Result<Command, ToolError> {
     let ProcessInvocation::Shell {
         executable,
@@ -271,7 +295,7 @@ fn build_command(execution: &ProcessExecution, tool_name: &str) -> Result<Comman
             "{tool_name} received an unsupported process plan"
         )));
     };
-    let mut command = Command::new(executable);
+    let mut command = program_command(executable, execution);
     let login_bash = executable == "bash" && arguments.iter().any(|arg| arg == "-lc");
     let script = if login_bash {
         login_shell_script(shell_script)
@@ -564,6 +588,7 @@ fn format_shell_output(stdout: &str, stderr: &str, footer: ShellFooter<'_>) -> S
 pub struct ShellContent {
     pub notice: Option<String>,
     pub stdout: String,
+    pub stderr: String,
     pub exit_code: Option<i64>,
     /// Non-numeric exit token (for example `signal`) when no exit code is present.
     pub exit_status: Option<String>,
@@ -656,26 +681,18 @@ fn apply_shell_footer(parsed: &mut ShellContent, footer: Option<&str>) {
     }
 }
 
+/// Splits `body` at its last `stderr:` label, as stdout may print one too.
+/// Text without labels is stdout.
 fn apply_shell_body(parsed: &mut ShellContent, body: &str) {
-    if body.is_empty() {
-        return;
-    }
-    if let Some(stdout) = body.strip_prefix("stdout:\n") {
-        parsed.stdout = stdout
-            .rsplit_once("\n\nstderr:")
-            .map_or(stdout, |(stdout, _)| stdout)
-            .trim_end()
-            .to_string();
-        return;
-    }
-    if body.starts_with("stderr:\n") {
-        return;
-    }
-    parsed.stdout = body
-        .rsplit_once("\n\nstderr:")
-        .map_or(body, |(stdout, _)| stdout)
-        .trim_end()
-        .to_string();
+    let (stdout, stderr) = match body.strip_prefix("stderr:\n") {
+        Some(stderr) => ("", stderr),
+        None => {
+            let body = body.strip_prefix("stdout:\n").unwrap_or(body);
+            body.rsplit_once("\n\nstderr:\n").unwrap_or((body, ""))
+        }
+    };
+    parsed.stdout = stdout.trim_end().to_string();
+    parsed.stderr = stderr.trim_end().to_string();
 }
 
 #[cfg(test)]

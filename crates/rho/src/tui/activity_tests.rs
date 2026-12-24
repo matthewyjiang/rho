@@ -466,8 +466,8 @@ fn select_capped_rail_rows_prioritizes_live_then_failures() {
 }
 
 // Covers: the rail counts a retry's wait down to the retry, in whole seconds
-// that end at 1s. It names no longer wait than a run makes, and none once the
-// wait is over or when the provider named none.
+// that end at 1s, and names none once the wait is over or when the daemon
+// named none.
 // Owner: pure unit (a countdown no PTY can hold still)
 #[test]
 fn a_retry_counts_its_wait_down() {
@@ -475,12 +475,6 @@ fn a_retry_counts_its_wait_down() {
     let after = |millis| now + Duration::from_millis(millis);
     let wait = Some(Duration::from_secs(72));
     let cases = [
-        (
-            ProviderErrorKind::RateLimit,
-            Some(Duration::from_secs(7_200)),
-            now,
-            "rate limited · retrying in 5m 00s",
-        ),
         (
             ProviderErrorKind::RateLimit,
             wait,
@@ -512,11 +506,14 @@ fn a_retry_counts_its_wait_down() {
             "rate limited · retrying",
         ),
     ];
-    for (kind, retry_after, at, expected) in cases {
+    for (kind, wait, at, expected) in cases {
         let mut turn = TurnUi::default();
         turn.set_activity_phase(ActivityPhase::RetryingProvider);
-        let reason = ProviderStreamResetReason::RetryableFailure { kind, retry_after };
-        turn.set_provider_retry(ProviderRetryHint { reason }, now);
+        let reason = ProviderStreamResetReason::RetryableFailure {
+            kind,
+            retry_after: None,
+        };
+        turn.set_provider_retry(ProviderRetryHint { reason, wait }, now);
         assert_eq!(
             phase_label(turn.activity_phase(), turn.provider_retry_at(at)),
             expected

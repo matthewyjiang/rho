@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use rho_a2ui::{Catalog, Functions, MessageProcessor, Validation, ValidationConfig};
@@ -18,10 +18,10 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
+    session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage, ShownOutput, ShownSurface},
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
-        ui::{SurfaceHost, SurfaceRequest},
+        ui::{SurfaceContent, SurfaceHost, SurfaceRequest},
     },
 };
 
@@ -36,15 +36,24 @@ pub(in super::super) type Call<'a> = (&'a str, &'a str);
 
 /// The feed of a session whose saved turns made one `ui` call each.
 pub(in super::super) fn feed_of(saved: &[Call<'_>]) -> Feed {
-    session_of(saved).0
+    session_of(saved, |_| Caller::Model).0
 }
 
-/// [`feed_of`], and the surfaces its calls show.
-fn session_of(saved: &[Call<'_>]) -> (Feed, SurfaceHost) {
+/// Who makes a `ui` call.
+#[derive(Clone, Copy)]
+enum Caller {
+    Model,
+    /// A `codemode` script, which the history holds in place of the call.
+    Script,
+}
+
+/// [`feed_of`] with each call made by the `caller` of its index, and the
+/// surfaces the calls show.
+fn session_of(saved: &[Call<'_>], caller: impl Fn(usize) -> Caller) -> (Feed, SurfaceHost) {
     let mut branch = Branch::new();
     let feed = idle_feed();
-    for call in saved {
-        feed.end_turn(branch.save(&[*call]));
+    for (index, call) in saved.iter().enumerate() {
+        feed.end_turn(branch.save(&[*call], caller(index)));
     }
     (feed, branch.host)
 }
@@ -76,35 +85,89 @@ impl Branch {
         }
     }
 
-    /// A turn that made `calls`, each answered with a long result.
-    fn save(&mut self, calls: &[Call<'_>]) -> SavedTurn {
-        for (surface, express) in calls {
-            let id = format!("saved-{}", self.rows.len());
-            let arguments = json!({"surface": surface, "express": express});
-            let call = ToolCall::new(id.clone(), "ui".into(), arguments);
-            for message in [
-                Message::Assistant(vec![ContentBlock::ToolCall(call)].into()),
-                Message::ToolResult(ToolResult::succeeded(&id, "shown ".repeat(50)).into()),
-            ] {
-                self.rows.push(ProjectedMessage {
-                    message_origin: None,
-                    origin: Some(DisplayRowOrigin {
-                        node: NodeId::from_string("node").unwrap(),
-                        row: self.rows.len(),
-                    }),
-                    message,
-                    saved_at: None,
-                    key: None,
-                    turn_end: None,
-                    subagent: None,
-                    output: None,
-                });
-            }
+    /// A turn that made `calls`, one a step, each answered with a long result.
+    fn save(&mut self, calls: &[Call<'_>], caller: Caller) -> SavedTurn {
+        for call in calls {
+            self.step(&[(*call, caller)]);
         }
+        self.turn()
+    }
+
+    /// One model step that makes `calls` together, then their results.
+    fn step(&mut self, calls: &[(Call<'_>, Caller)]) {
+        let mut asked = Vec::new();
+        let mut results = Vec::new();
+        for ((surface, express), caller) in calls {
+            let id = format!("saved-{}-{}", self.rows.len(), asked.len());
+            let arguments = json!({"surface": surface, "express": express});
+            let (call, output) = match caller {
+                Caller::Model => {
+                    self.show(&id, surface, express);
+                    (ToolCall::new(id.clone(), "ui".into(), arguments), None)
+                }
+                Caller::Script => {
+                    let arguments = json!({"script": format!("call_tool(\"ui\", {arguments})")});
+                    let output = self.script_output(&id, surface, express);
+                    (
+                        ToolCall::new(id.clone(), "codemode".into(), arguments),
+                        Some(Arc::new(output)),
+                    )
+                }
+            };
+            asked.push(ContentBlock::ToolCall(call));
+            let result = ToolResult::succeeded(&id, "shown ".repeat(50));
+            results.push((Message::ToolResult(result.into()), output));
+        }
+        let asked = (Message::Assistant(asked.into()), None);
+        for (message, output) in [asked].into_iter().chain(results) {
+            self.rows.push(ProjectedMessage {
+                message_origin: None,
+                origin: Some(DisplayRowOrigin {
+                    node: NodeId::from_string("node").unwrap(),
+                    row: self.rows.len(),
+                }),
+                message,
+                saved_at: None,
+                key: None,
+                turn_end: None,
+                subagent: None,
+                output,
+            });
+        }
+    }
+
+    /// The steps made, as their turn saves.
+    fn turn(&mut self) -> SavedTurn {
         let tools = SessionTools::of_tool_set_for_tests(&self.tool_set);
         self.events
             .replay(&self.rows, Path::new("/work"), tools)
             .unwrap()
+    }
+
+    /// Shows `surface` as `ui` call `id` does as it runs.
+    fn show(&self, id: &str, surface: &str, express: &str) -> Arc<SurfaceContent> {
+        let request = SurfaceRequest {
+            express: express.to_owned(),
+            surface: Some(surface.to_owned()),
+        };
+        self.host.show(id, &request).unwrap()
+    }
+
+    /// What the script of call `id` saves, whose `ui` call shows `surface`.
+    fn script_output(&self, id: &str, surface: &str, express: &str) -> ShownOutput {
+        let nested = format!("{id}-nested");
+        let shown = self.show(&nested, surface, express);
+        ShownOutput {
+            call: id.to_owned(),
+            newer: 0,
+            diff: None,
+            script_calls: Some(1),
+            surfaces: vec![Arc::new(ShownSurface {
+                call: nested,
+                surface: shown.surface.clone(),
+                messages: shown.messages.clone(),
+            })],
+        }
     }
 }
 
@@ -207,11 +270,51 @@ fn assert_stands_alone(name: &str, part: &[wire::SessionEvent], whole: &[wire::S
     }
 }
 
+/// [`assert_stands_alone`] of every window of `feed` and every page of its
+/// history, which together leave out no entry.
+fn assert_every_part_stands_alone(name: &str, feed: &Feed) {
+    let (len, budgets, first, last) = {
+        let transcript = &feed.state().transcript;
+        let budgets: Vec<_> = (0..transcript.len())
+            .map(|from| transcript.bytes(from, transcript.len(), /*deferral*/ None))
+            .chain([1])
+            .collect();
+        let first = transcript.boundaries()[0].entry.clone();
+        (transcript.len(), budgets, first, transcript.final_entry())
+    };
+    let (whole, _) = attached(feed, None);
+    for max_bytes in budgets {
+        let (window, _) = attached(feed, Some(max_bytes));
+        assert_stands_alone(&format!("{name}: window of {max_bytes}"), &window, &whole);
+
+        // Back to the start, each page meeting the one after it.
+        let mut through = last.clone();
+        let mut end = len;
+        while let Some(entry) = through.take() {
+            let page = feed
+                .history(&entry, max_bytes, /*deferral*/ None)
+                .unwrap()
+                .render();
+            let events: Vec<_> = page.events.into_iter().map(|e| e.event).collect();
+            assert!(!events.is_empty() || entry == first, "{name}: moved on");
+            assert_stands_alone(
+                &format!("{name}: page of {max_bytes} through {entry}"),
+                &events,
+                &whole[..end],
+            );
+            end -= events.len();
+            through = page.earlier;
+        }
+        assert_eq!(end, 0, "{name}: pages of {max_bytes} reach the start");
+    }
+}
+
 // Covers: a client that loads part of a conversation, a window or a page of
 // its history, has only that part to build its surfaces from, so a surface
 // made before it would draw as an error, or not at all, until its next
 // create. Every part must build the surfaces it shows as they stood, change
-// nothing else, and leave out no entry.
+// nothing else, and leave out no entry, whether the model or a script made
+// the calls.
 // Owner: daemon session feed
 #[test]
 fn every_window_and_page_builds_the_surfaces_it_shows() {
@@ -298,59 +401,83 @@ fn every_window_and_page_builds_the_surfaces_it_shows() {
             &[],
         ),
     ];
-    for (name, saved, in_turn) in cases {
-        let (feed, host) = session_of(saved);
+    // Who makes the calls, in turn.
+    let callers = [
+        ("calls", [Caller::Model, Caller::Model]),
+        ("scripts", [Caller::Script, Caller::Script]),
+        ("a script, then a call", [Caller::Script, Caller::Model]),
+    ];
+    let runs = cases
+        .iter()
+        .flat_map(|case| callers.iter().map(move |caller| (case, caller)));
+    for ((name, saved, in_turn), (by, callers)) in runs {
+        let name = format!("{name}, by {by}");
+        let (feed, host) = session_of(saved, |index| callers[index % 2]);
         for (index, call) in in_turn.iter().enumerate() {
             feed.publish(live(&host, &format!("live-{index}"), *call));
         }
-        let (len, budgets, first, last) = {
-            let transcript = &feed.state().transcript;
-            let budgets: Vec<_> = (0..transcript.len())
-                .map(|from| transcript.bytes(from, transcript.len(), /*deferral*/ None))
-                .chain([1])
-                .collect();
-            let first = transcript.boundaries()[0].entry.clone();
-            (transcript.len(), budgets, first, transcript.final_entry())
-        };
-        let (whole, _) = attached(&feed, None);
-        for max_bytes in budgets {
-            let (window, _) = attached(&feed, Some(max_bytes));
-            assert_stands_alone(&format!("{name}: window of {max_bytes}"), &window, &whole);
-
-            // Back to the start, each page meeting the one after it.
-            let mut through = last.clone();
-            let mut end = len;
-            while let Some(entry) = through.take() {
-                let page = feed
-                    .history(&entry, max_bytes, /*deferral*/ None)
-                    .unwrap()
-                    .render();
-                let events: Vec<_> = page.events.into_iter().map(|e| e.event).collect();
-                assert!(!events.is_empty() || entry == first, "{name}: moved on");
-                assert_stands_alone(
-                    &format!("{name}: page of {max_bytes} through {entry}"),
-                    &events,
-                    &whole[..end],
-                );
-                end -= events.len();
-                through = page.earlier;
-            }
-            assert_eq!(end, 0, "{name}: pages of {max_bytes} reach the start");
-        }
+        assert_every_part_stands_alone(&name, &feed);
 
         // Deferring tool output leaves the surfaces as they are.
         let deferral = wire::ToolOutputDeferral::new(1);
+        let last = feed.state().transcript.final_entry();
         let page = |deferral| {
             let page = feed.history(last.as_ref().unwrap(), 1, deferral).unwrap();
-            page.render().events.remove(0).event
+            let events = page.render().events.into_iter();
+            events.map(|sent| sent.event).collect::<Vec<_>>()
         };
-        let plain = page(None);
-        assert_eq!(
-            page(Some(deferral)),
-            defer(&plain, deferral).unwrap(),
-            "{name}"
-        );
+        let deferred: Vec<_> = page(None)
+            .into_iter()
+            .map(|event| defer(&event, deferral).unwrap_or(event))
+            .collect();
+        assert_eq!(page(Some(deferral)), deferred, "{name}");
     }
+}
+
+// Covers: a script's result does not repeat its surfaces, so a window or page
+// that started between the two would show a surface another call of the same
+// step updated as it was before the script changed it.
+// Owner: daemon session feed
+#[test]
+fn no_window_starts_between_a_scripts_surfaces_and_its_result() {
+    let update = ("a", "$/n = 2");
+    for (name, last) in [
+        ("updated", ("a", "$/n = 3")),
+        ("deleted", ("a", "deleteSurface(\"a\")")),
+    ] {
+        let mut branch = Branch::new();
+        branch.step(&[(("a", CREATE), Caller::Model)]);
+        branch.step(&[(update, Caller::Model), (last, Caller::Script)]);
+        let feed = idle_feed();
+        feed.end_turn(branch.turn());
+
+        assert_every_part_stands_alone(name, &feed);
+    }
+}
+
+// Covers: a call that deleted a surface repeats that with its result, after
+// a script of the same step made the surface again. A client a window cut
+// off from both is still owed the surface.
+// Owner: daemon session feed
+#[test]
+fn a_surface_a_script_made_again_is_owed() {
+    let mut branch = Branch::new();
+    branch.step(&[(("a", CREATE), Caller::Model)]);
+    branch.step(&[
+        (("a", "deleteSurface(\"a\")"), Caller::Model),
+        (("a", CREATE), Caller::Script),
+    ]);
+    branch.step(&[(("b", CREATE), Caller::Model)]);
+    let feed = idle_feed();
+    feed.end_turn(branch.turn());
+    let update = live(&branch.host, "live-0", ("a", "$/n = 3"));
+
+    let (whole, _) = attached(&feed, None);
+    let (window, mut owed) = attached(&feed, Some(1));
+    let got = sent(&feed, &mut owed, &update);
+
+    let expected = drawn("no window", &[whole, update.to_vec()].concat());
+    assert_eq!(drawn("cut off", &[window, got].concat()), expected);
 }
 
 /// `events` as a client owed `owed` gets them live.
@@ -375,14 +502,15 @@ fn sent(
 // Owner: daemon session feed
 #[test]
 fn a_live_update_brings_a_surface_the_window_left_out() {
-    let (feed, host) = session_of(&[
+    let saved = [
         ("a", CREATE),
         ("gone", CREATE),
         ("gone", "deleteSurface(\"gone\")"),
         ("b", CREATE),
         ("a", "$/n = 2"),
         ("b", "$/n = 5"),
-    ]);
+    ];
+    let (feed, host) = session_of(&saved, |_| Caller::Model);
     let (whole, mut uncut) = attached(&feed, None);
     let (window, mut cut) = attached(&feed, Some(1));
     let (_, mut paged) = attached(&feed, Some(1));
@@ -412,7 +540,7 @@ fn a_live_update_brings_a_surface_the_window_left_out() {
 // Owner: daemon session feed
 #[test]
 fn a_call_under_way_closes_with_the_surface_its_replay_made_whole() {
-    let (feed, host) = session_of(&[("a", CREATE), ("b", CREATE)]);
+    let (feed, host) = session_of(&[("a", CREATE), ("b", CREATE)], |_| Caller::Script);
     let [open, close] = live(&host, "live-0", ("a", "$/n = 2"));
     feed.publish([open]);
     let (window, mut owed) = attached(&feed, Some(1));
@@ -434,7 +562,10 @@ fn after_a_rewind_surfaces_come_from_the_current_branch() {
         ("a", "title = Text(\"left\")"),
         ("b", CREATE),
     ]);
-    let turn = Branch::new().save(&[("a", CREATE), ("a", "$/n = 2"), ("a", "$/n = 3")]);
+    let turn = Branch::new().save(
+        &[("a", CREATE), ("a", "$/n = 2"), ("a", "$/n = 3")],
+        Caller::Model,
+    );
     feed.restart(Some(turn), Vec::<wire::SessionEvent>::new);
 
     let (whole, _) = attached(&feed, None);

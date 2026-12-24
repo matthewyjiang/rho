@@ -41,6 +41,7 @@ fn body(profile: &ResponsesProfile, messages: &[Message], options: ModelRequestO
     )
     .unwrap()
     .body
+    .json()
 }
 
 // Covers: a quiet Codex stream must last beyond 120s but not outlive this turn.

@@ -212,7 +212,11 @@ fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
         ),
         ForgePullRequestAction::Ready => ("ready", Vec::new(), None),
         ForgePullRequestAction::Draft => ("ready", vec!["--undo".to_owned()], None),
-        ForgePullRequestAction::Merge { method, head_oid } => {
+        // A pull request on GitHub changes one repository, so it has no
+        // `seen`.
+        ForgePullRequestAction::Merge {
+            method, head_oid, ..
+        } => {
             let method = match method {
                 PullRequestMergeMethod::Merge => "--merge",
                 PullRequestMergeMethod::Squash => "--squash",

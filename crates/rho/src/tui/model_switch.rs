@@ -363,10 +363,10 @@ impl App {
         }
     }
 
-    /// Takes `key` for the switch question while a turn runs: a switch
-    /// picked then waits for the turn's end, asked first as any other.
-    /// Returns whether a switch question was open.
-    pub(super) async fn handle_running_model_switch_key(
+    /// Takes `key` for a question that can be answered while a turn runs: a
+    /// model switch, which then waits for the turn's end, or a delete of
+    /// saved sessions. Returns whether one was open.
+    pub(super) async fn handle_running_choice_key(
         &mut self,
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
@@ -374,7 +374,10 @@ impl App {
         if !matches!(
             self.input_ui.composer(),
             ComposerMode::InlineChoice(InlineChoiceModal {
-                pending: InlineChoicePending::SwitchModel(_),
+                pending: InlineChoicePending::SwitchModel(_)
+                    | InlineChoicePending::DeleteSession { .. }
+                    | InlineChoicePending::DeleteDirectorySessions { .. }
+                    | InlineChoicePending::CleanupMissingSessionDirectories { .. },
                 ..
             })
         ) {

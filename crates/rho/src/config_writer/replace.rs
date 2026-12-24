@@ -49,8 +49,15 @@ pub(crate) fn replace_if_unchanged(
     expected: Option<&[u8]>,
     contents: &[u8],
 ) -> Result<Replacement, ReplaceError> {
-    replace_with(displace, path, expected, contents)
+    let replaced = replace_with(displace, path, expected, contents);
+    #[cfg(test)]
+    let replaced = stranding::apply(path, replaced);
+    replaced
 }
+
+#[cfg(test)]
+#[path = "replace_stranding.rs"]
+pub(crate) mod stranding;
 
 /// [`replace_if_unchanged`] through `displace`, which a test wraps to have
 /// someone save between two of its steps.

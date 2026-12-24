@@ -30,7 +30,7 @@ use tokio::process::Command;
 use crate::{
     app::user_login::{Origin, UserLogin},
     client_variables::ClientVariables,
-    config::{ForgeProgram, ProviderEndpointConfig},
+    config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
     executable::{find_on, is_executable_file},
     process_tree::{supervised_output_capped, CappedError, OutputCaps},
     session_environment::Ambient,
@@ -63,6 +63,17 @@ impl AuthTable {
     /// Checks the program it names.
     pub(crate) fn parse(self) -> Result<CredentialCommandConfig, String> {
         CredentialCommandConfig::new(self.command)
+    }
+
+    /// Reads `providers.custom.<provider>.auth`, naming that key when it is wrong.
+    pub(crate) fn parse_for(
+        provider: &str,
+        table: Option<Self>,
+    ) -> Result<Option<CredentialCommandConfig>, ConfigError> {
+        table
+            .map(Self::parse)
+            .transpose()
+            .map_err(|error| ConfigError::at(format!("providers.custom.{provider}.auth"), error))
     }
 }
 

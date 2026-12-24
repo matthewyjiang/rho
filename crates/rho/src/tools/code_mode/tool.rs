@@ -80,14 +80,16 @@ impl Tool for CodeModeTool {
             let script_thread = tokio::task::spawn_blocking(move || {
                 evaluate_code_mode(&script, script_bridge, EngineLimits::default())
             });
-            // Both evaluator ticks and native waits observe parent cancellation.
-            // Join the blocking worker rather than abandoning a still-running script.
-            let evaluation = script_thread
-                .await
+            // Evaluator ticks and native waits observe parent cancellation too, so a
+            // cancelled script ends by itself. Its call does not wait for that: the
+            // SDK takes a cancelled call's own result only if it is ready at once.
+            let evaluation = tokio::select! {
+                biased;
+                () = context.cancellation().cancelled() => return Err(bridge.cancelled()),
+                evaluation = script_thread => evaluation,
+            };
+            let evaluation = evaluation
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            if context.cancellation().is_cancelled() {
-                return Err(ToolError::cancelled());
-            }
             let (return_value, error) = match evaluation.result {
                 Ok(value) => (value, None),
                 Err(error) => (serde_json::Value::Null, Some(format!("{error:#}"))),
@@ -99,6 +101,8 @@ impl Tool for CodeModeTool {
                 error,
             };
             let failed = output.error.is_some();
+            let failures = bridge.failures().await;
+            let failures = failures.as_deref();
             let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
             let asked = rho_tools::json_len(&output)
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
@@ -108,10 +112,10 @@ impl Tool for CodeModeTool {
                 );
                 // Reserve the omission notice before formatting, so trimming
                 // prints never cuts the failure diagnostic off the end.
-                let text = format_engine_output(&output, limit - notice.len() - 1);
+                let text = format_engine_output(&output, failures, limit - notice.len() - 1);
                 rho_tools::Rendered::text_only(format!("{notice}\n{text}"))
             } else {
-                rho_tools::Rendered::new(format_engine_output(&output, limit), output)
+                rho_tools::Rendered::new(format_engine_output(&output, failures, limit), output)
             };
             let (shown, images) = bridge.take_shown().await;
             rendered

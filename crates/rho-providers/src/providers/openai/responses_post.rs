@@ -1,11 +1,10 @@
 //! OpenAI/Codex credential policy for the shared Responses HTTP transport.
 
-use serde_json::Value;
-
 use crate::{
     auth::credential_command::{CommandAuth, IssuedCredential},
     credentials::CodexTokens,
     model::ModelError,
+    protocol::openai_responses::ResponsesBody,
     providers::responses_http::{
         ResponsesEndpoint, ResponsesHttpAuth, ResponsesHttpResult, ResponsesHttpTransport,
     },
@@ -38,7 +37,7 @@ pub(crate) async fn post(
     auth: Option<&Auth>,
     refresh_url: &str,
     endpoint: ResponsesEndpoint,
-    body: &Value,
+    body: &ResponsesBody,
     cancellation: Option<&rho_sdk::CancellationToken>,
 ) -> ResponsesHttpResult {
     match auth {
@@ -76,7 +75,7 @@ async fn post_command(
     http: &ResponsesHttpTransport<'_>,
     auth: &CommandAuth,
     endpoint: ResponsesEndpoint,
-    body: &Value,
+    body: &ResponsesBody,
     cancellation: Option<&rho_sdk::CancellationToken>,
 ) -> ResponsesHttpResult {
     let issued = match auth.current().await {
@@ -107,7 +106,7 @@ async fn post_codex(
     auth: &Auth,
     refresh_url: &str,
     endpoint: ResponsesEndpoint,
-    body: &Value,
+    body: &ResponsesBody,
     cancellation: Option<&rho_sdk::CancellationToken>,
 ) -> ResponsesHttpResult {
     let Auth::Codex {

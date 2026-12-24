@@ -6,6 +6,13 @@
 use super::*;
 
 impl SettingsService for DaemonHost {
+    async fn inherit_started_sessions(
+        &self,
+        params: SessionStartedInheritParams,
+    ) -> Result<SessionStartedInheritResponse, RpcError> {
+        self.sessions.inherit_started_sessions(params).await
+    }
+
     async fn get_monitor(
         &self,
         owner: rho_protocol::ConnectionId,

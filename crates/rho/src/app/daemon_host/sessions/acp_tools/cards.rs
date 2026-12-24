@@ -91,7 +91,7 @@ impl CallCard {
     /// Draws the call's `progress`, with what it shows besides the card.
     pub(super) fn progress(&mut self, progress: &ToolProgress) {
         let card = self.presenter.updated(&self.id, progress).card;
-        let surface = progress_surface(progress);
+        let surface = progress_surface(self.id.as_str(), progress);
         if surface.is_some() {
             self.reported.clone_from(&surface);
         }
@@ -105,7 +105,12 @@ impl CallCard {
     /// the work it started names the call by it.
     pub(super) fn finished(mut self, result: &ToolCompletion) {
         let (_ok, shown) = self.presenter.finished(&self.id, result);
-        let mut content = finished_content(result, &self.scope.cwd, self.reported.take());
+        let mut content = finished_content(
+            self.id.as_str(),
+            result,
+            &self.scope.cwd,
+            self.reported.take(),
+        );
         let linked = self
             .link
             .and_then(|link| self.scope.links.content(link, self.id.as_str(), result));

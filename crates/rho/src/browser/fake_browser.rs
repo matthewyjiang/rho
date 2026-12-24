@@ -1,7 +1,7 @@
 //! A browser for tests: a bash script that answers rho over the real CDP
 //! pipe, so a test runs the manager, the service and their timers without
 //! Chrome. Its frames come on demand: a screencast draws one as it starts,
-//! then one for each ack rho sends.
+//! then one for each ack rho sends, three in all: then its page is at rest.
 
 use std::path::{Path, PathBuf};
 
@@ -38,6 +38,7 @@ sessions=0
 number() { number=${call#*\"$1\":}; number=${number%%[,\}]*}; }
 send() { printf '%s\0' "$1" >&4; }
 draw() {
+  ((frames++ < 3)) || return
   local size wide=$width high=$height
   ((wide > max_wide)) && high=$((high * max_wide / wide)) wide=$max_wide
   ((high > max_high)) && wide=$((wide * max_high / high)) high=$max_high
@@ -55,7 +56,7 @@ while IFS= read -r -d '' call <&3; do
     *'"Emulation.setDeviceMetricsOverride"'*)
       number width; width=$number; number height; height=$number ;;
     *'"Page.startScreencast"'*)
-      number maxWidth; max_wide=$number; number maxHeight; max_high=$number ;;
+      number maxWidth; max_wide=$number; number maxHeight; max_high=$number; frames=0 ;;
   esac
   send '{"id":'$id',"result":{"protocolVersion":"1.3","product":"fake","userAgent":"fake","browserContextId":"context","targetId":"tab","sessionId":"session-'$sessions'","frameTree":{"frame":{"id":"frame","loaderId":"loader","url":"about:blank"}}}}'
   case $call in

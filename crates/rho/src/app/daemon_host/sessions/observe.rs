@@ -85,6 +85,7 @@ impl Sessions {
             } => {
                 let handed_off = handed_off.map(|handed_off| *handed_off);
                 engine_replay::read(
+                    self,
                     id,
                     &workspace,
                     *engine,

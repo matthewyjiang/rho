@@ -15,11 +15,11 @@ use std::time::Instant;
 use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
-    daemon_prompt,
+    daemon_prompt, drafts,
     during_turn::RunningTerminalError,
     pending_input::{AcceptedSteering, PendingInputAction},
-    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, QueuedPrompt,
-    StreamControl, TurnPrompt,
+    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, StreamControl,
+    TurnPrompt,
 };
 
 impl App {
@@ -54,19 +54,15 @@ impl App {
             .await
     }
 
-    /// Puts a turn that was not sent back in the composer.
-    fn give_back_turn(
+    /// Puts a turn that was not sent back in the composer, above what was
+    /// typed or came back there since.
+    pub(super) fn give_back_turn(
         &mut self,
         turn: TurnPrompt,
         media: Vec<ChatMedia>,
         paste_segments: Vec<PasteSegment>,
     ) {
-        self.restore_pending_prompt(QueuedPrompt {
-            prompt: turn.model,
-            display_prompt: turn.display,
-            paste_segments,
-            media,
-        });
+        self.show_draft(drafts::unsent(&turn.display, &paste_segments, &media));
     }
 
     pub(super) fn daemon_tool_sources_loading(&self) -> bool {
@@ -284,7 +280,7 @@ impl App {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
                 }
-                () = super::proxy_monitor::advance(self.input_ui.composer_mut()) => {
+                () = super::panel_overlay::advance(self.input_ui.composer_mut()) => {
                     self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
                 // An attachment pasted during the turn, which a steer carries.

@@ -51,10 +51,6 @@ impl LoadedSession {
                 engine: rho_protocol::AgentRuntime::Rho,
             },
         );
-        self.feed
-            .update_started_session_defaults(started_session_defaults(
-                runtime.started_session_defaults(),
-            ));
         let config = self.config();
         // Listed under the lock, so a refresh listed before this does not
         // replace it (see `commands_refresh`).
@@ -67,7 +63,7 @@ impl LoadedSession {
         if let Some(listing) = listing.as_mut() {
             listing.relisted(menu);
         }
-        self.feed.update_options(options);
+        self.update_options(options);
         self.feed
             .update_persistent_reasoning(runtime.persistent_reasoning());
         drop(listing);

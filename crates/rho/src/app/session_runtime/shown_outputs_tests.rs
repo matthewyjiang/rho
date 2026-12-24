@@ -1,18 +1,20 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::{
     model::{Message, ToolResult},
-    tool::{ToolMetadata, ToolOutput},
+    tool::{ToolMetadata, ToolOutput, ToolProgress},
     RunEvent, ToolCallId, ToolCompletion, ToolExecution,
 };
 use serde_json::json;
 
 use super::{CallWatcher, FinishedCall, UnsavedOutputs};
+use crate::{session::tree::ShownSurface, tools::ui::ReportedSurface};
 
 fn finished(call: &str, diff: Option<&str>) -> FinishedCall {
     FinishedCall {
         call: call.into(),
         diff: diff.map(str::to_owned),
         script_calls: None,
+        surfaces: Vec::new(),
     }
 }
 
@@ -128,6 +130,7 @@ fn only_a_scripts_call_count_is_taken() {
             call: "call".into(),
             diff: diff.map(str::to_owned),
             script_calls,
+            surfaces: Vec::new(),
         })
     };
     assert_eq!(
@@ -144,5 +147,70 @@ fn only_a_scripts_call_count_is_taken() {
             output(None, None),
             output(Some("+a"), None)
         ]
+    );
+}
+
+// Covers: a script's surfaces are taken in the order shown, each once though
+// every later progress repeats the latest, also from a script a cancelled
+// run settled without reporting its end; another tool's are its own call's,
+// which the history already has.
+// Owner: session runtime turn persistence
+#[test]
+fn a_scripts_surfaces_are_taken_once_each_however_it_ends() {
+    let id = ToolCallId::from_string("call").unwrap();
+    let surface = |call: &str| {
+        std::sync::Arc::new(ShownSurface {
+            call: call.into(),
+            surface: "s".into(),
+            messages: vec![json!({"n": 1.5})],
+        })
+    };
+    let taken = |name: &str, ends: bool| {
+        let mut watcher = CallWatcher::default();
+        let mut events = vec![RunEvent::ToolStarted {
+            call_id: id.clone(),
+            name: name.into(),
+            metadata: ToolMetadata::default(),
+            execution: ToolExecution::Attached,
+        }];
+        events.extend([("a", true), ("a", false), ("b", false), ("b", false)].map(
+            |(call, waiting)| {
+                let report = ReportedSurface {
+                    waiting,
+                    shown: surface(call),
+                };
+                RunEvent::ToolUpdated {
+                    call_id: id.clone(),
+                    progress: ToolProgress::new("").with_metadata(report.metadata().unwrap()),
+                }
+            },
+        ));
+        if ends {
+            events.push(RunEvent::ToolFinished {
+                call_id: id.clone(),
+                result: ToolCompletion::Completed(ToolOutput::text("done")),
+            });
+        }
+        let mut finished: Vec<_> = events
+            .iter()
+            .filter_map(|event| watcher.finished_by(event))
+            .collect();
+        finished.extend(watcher.unfinished());
+        finished
+    };
+    let call = |surfaces| {
+        vec![FinishedCall {
+            surfaces,
+            ..finished("call", None)
+        }]
+    };
+    let both = || vec![surface("a"), surface("b")];
+    assert_eq!(
+        [
+            taken("codemode", true),
+            taken("codemode", false),
+            taken("ui", true),
+        ],
+        [call(both()), call(both()), call(Vec::new())]
     );
 }

@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use rho_protocol::{
@@ -11,8 +12,7 @@ use rho_protocol::{
     ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
-    model, tool::ToolMetadata, ContextEstimate, ProviderErrorKind, ProviderStreamResetReason,
-    RunEvent, SteeringId, ToolCompletion, UserInput,
+    model, tool::ToolMetadata, ContextEstimate, RunEvent, SteeringId, ToolCompletion, UserInput,
 };
 
 use super::{
@@ -20,7 +20,9 @@ use super::{
     cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
     named_call, opened_call, plan_entries,
+    provider_retry::provider_retry,
     replay::{saved_message_id, SavedTurn},
+    script_surfaces::ScriptSurfaces,
     status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
     UNNAMED_TOOL_TITLE,
 };
@@ -111,6 +113,8 @@ pub(crate) struct LiveEvents {
     /// its result, which replaces the call's content, has to repeat it,
     /// also when the wait was cancelled and the result carries nothing.
     surfaces: HashMap<String, ToolContent>,
+    /// The surfaces the run's scripts showed.
+    script_surfaces: ScriptSurfaces,
     /// Whether the run under way was cancelled, so the calls it leaves
     /// open close `cancelled` rather than `failed`.
     run_cancelled: bool,
@@ -138,6 +142,10 @@ pub(crate) struct LiveEvents {
     /// text, or a hosted tool's card. A reset discards a response only when
     /// its attempt showed one.
     attempt_streamed: bool,
+    /// The wait before a retry the run last announced, until the next reset
+    /// takes it: its own, or, as a compaction's retry has none, a later one,
+    /// which [`provider_retry`] tells apart.
+    retry_wait: Option<Duration>,
     /// Each steer the daemon recorded that has not applied, by the id the
     /// run accepted it under. The run's end clears it.
     steers: HashMap<SteeringId, Noted>,
@@ -238,6 +246,7 @@ impl LiveEvents {
             proposed: HashMap::new(),
             announced: BTreeMap::new(),
             surfaces: HashMap::new(),
+            script_surfaces: ScriptSurfaces::default(),
             run_cancelled: false,
             call_links,
             previews: HashMap::new(),
@@ -248,6 +257,7 @@ impl LiveEvents {
             compaction: None,
             messages: MessageStream::default(),
             attempt_streamed: false,
+            retry_wait: None,
             steers: HashMap::new(),
             applied_unseen: HashMap::new(),
             late_steers: Vec::new(),
@@ -587,7 +597,7 @@ impl LiveEvents {
             RunEvent::ToolUpdated { call_id, progress } => {
                 self.present_proposal(call_id.as_str());
                 let card = self.presenter.updated(call_id, progress).card;
-                let surface = progress_surface(progress);
+                let surface = progress_surface(call_id.as_str(), progress);
                 if let Some(surface) = &surface {
                     self.surfaces
                         .insert(call_id.as_str().to_owned(), surface.clone());
@@ -598,15 +608,17 @@ impl LiveEvents {
                     locations: None,
                     display: Presentation::Card(card),
                 };
-                self.tool_update(call_id, CallState::Open, shown)
-                    .into_iter()
-                    .collect()
+                let update = self.tool_update(call_id, CallState::Open, shown);
+                let of_script = self
+                    .script_surfaces
+                    .reported(call_id.as_str(), progress.metadata());
+                update.into_iter().chain(of_script).collect()
             }
             RunEvent::ToolFinished { call_id, result } => {
                 self.present_proposal(call_id.as_str());
                 let (_ok, shown) = self.presenter.finished(call_id, result);
                 let reported = self.surfaces.remove(call_id.as_str());
-                let content = finished_content(result, &self.workspace, reported);
+                let content = finished_content(call_id.as_str(), result, &self.workspace, reported);
                 let mut finished =
                     finished_update(result, &self.workspace, shown.presentation, content);
                 let linked = self.call_links.finished(call_id.as_str(), result);
@@ -614,16 +626,24 @@ impl LiveEvents {
                 let finished = self.tool_update(call_id, CallState::Finished, finished);
                 // The call may have replaced the checklist, whether it ran
                 // directly or inside code mode.
-                finished.into_iter().chain(self.plan_change()).collect()
+                self.script_surfaces
+                    .finished(call_id.as_str())
+                    .into_iter()
+                    .chain(finished)
+                    .chain(self.plan_change())
+                    .collect()
             }
             // Comes before its reset, so the `ProviderRetry` that says what
             // the turn is doing follows it. A compaction's retry has no reset
             // and no `ProviderRetry`: only this notice tells of its wait.
-            // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
-            RunEvent::ProviderRetryScheduled { .. } => retry_wait::long_wait_notice(event)
-                .map(|text| WireEvent::Notice { text })
-                .into_iter()
-                .collect(),
+            // NEXT_MAJOR(rho-protocol): carry the retry number and its maximum on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
+            RunEvent::ProviderRetryScheduled { wait, .. } => {
+                self.retry_wait = Some(*wait);
+                retry_wait::long_wait_notice(event)
+                    .map(|text| WireEvent::Notice { text })
+                    .into_iter()
+                    .collect()
+            }
             RunEvent::ProviderStreamReset { reason, .. } => {
                 // The retried response proposes its calls again, and streams
                 // them again: the cards its streamed arguments opened close.
@@ -637,7 +657,7 @@ impl LiveEvents {
                 discarded
                     .into_iter()
                     .chain(streamed.then_some(WireEvent::ResponseDiscarded))
-                    .chain([provider_retry(reason)])
+                    .chain([provider_retry(reason, self.retry_wait.take())])
                     .collect()
             }
             RunEvent::ProviderRequestRetry => vec![WireEvent::ProviderRetry {
@@ -759,6 +779,7 @@ impl LiveEvents {
         self.steers.clear();
         self.applied_unseen.clear();
         self.surfaces.clear();
+        let of_scripts = self.script_surfaces.clear();
         self.call_links.clear();
         // Never the run's own error: it is not redacted, and may echo a
         // credential; the turn's end carries the redacted outcome (#1670).
@@ -774,7 +795,11 @@ impl LiveEvents {
             .into_values()
             .filter(|call| call.state != CallState::Finished)
             .map(|call| WireEvent::tool_call(status_update(call.id, Some(closed))));
-        compaction.into_iter().chain(calls).collect()
+        compaction
+            .into_iter()
+            .chain(of_scripts)
+            .chain(calls)
+            .collect()
     }
 
     /// A progress or result update for a call, sent as a full card when
@@ -909,29 +934,6 @@ fn finished_update(
             .output()
             .and_then(|output| tools::finished_locations(output, cwd)),
         display,
-    }
-}
-
-/// The retry that follows a stream reset for `reason`.
-fn provider_retry(reason: &ProviderStreamResetReason) -> WireEvent {
-    let (reason, retry_after) = match reason {
-        ProviderStreamResetReason::RetryableFailure {
-            kind: ProviderErrorKind::RateLimit,
-            retry_after,
-        } => (RetryReason::RateLimit, *retry_after),
-        ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-            (RetryReason::ProviderError, *retry_after)
-        }
-        ProviderStreamResetReason::InvalidResponse => (RetryReason::InvalidResponse, None),
-        ProviderStreamResetReason::ContextOverflow => (RetryReason::ContextOverflow, None),
-        // `ProviderStreamResetReason` is non-exhaustive. A reason a newer
-        // SDK adds is still the provider failing a request, and a client
-        // that shows it so says no more than it knows.
-        _ => (RetryReason::ProviderError, None),
-    };
-    WireEvent::ProviderRetry {
-        reason,
-        retry_after_ms: retry_after.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
     }
 }
 
