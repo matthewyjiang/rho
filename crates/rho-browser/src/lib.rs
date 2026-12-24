@@ -16,6 +16,9 @@
 //! before it is sent. [`proxy::Proxy`] carries every connection the browser
 //! makes, so the caller looks each host up once and decides where it goes.
 //!
+//! [`downloads::Downloads`] saves what one user of the browser downloads
+//! under safe names, within limits, and says what became of each.
+//!
 //! [`tab::Tab`] opens a tab at a fixed viewport and waits for the pages it
 //! loads to be ready to read. [`screencast::Screencast`] streams a tab's
 //! frames as it draws.
@@ -37,6 +40,7 @@ pub mod capture;
 pub mod cdp;
 mod connection;
 pub mod diagnose;
+pub mod downloads;
 mod error;
 pub mod guard;
 pub mod install;

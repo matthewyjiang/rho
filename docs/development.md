@@ -136,7 +136,7 @@ crates/rho-a2ui/scripts/vendor-a2ui.sh <upstream-checkout>
 
 ```bash
 RHO_BROWSER_EXECUTABLE=/path/to/chrome-headless-shell \
-  cargo test -p rho-browser --test live_browser -- --ignored
+  cargo test -p rho-browser --test live_browser --test live_downloads -- --ignored
 ```
 
 The tools have live tests of their own in `rho-coding-agent`, for the page actions and for a session's permission mode, ignored the same way:

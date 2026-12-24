@@ -23,6 +23,7 @@ use rho_browser::cdp::runtime::{
 use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
+use rho_browser::downloads::Downloads;
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
@@ -49,6 +50,10 @@ const NEXT_FRAMES: &str =
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
 /// accessibility tree, took 481 ms (chrome-headless-shell 158, Linux).
 pub(super) const CALL_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long a closing tab may take to name its frames, for their downloads
+/// to be cancelled. A page too busy to answer is closed all the same.
+const FRAMES_LIMIT: Duration = Duration::from_secs(1);
 
 /// The tabs of one session's browser context.
 pub(super) struct SessionTabs {
@@ -505,9 +510,18 @@ impl Tabs {
         Ok(())
     }
 
-    /// Closes tab `id`. The last tab opened becomes current if it was.
-    pub(super) async fn close(&mut self, id: &str) -> Result<(), ToolError> {
-        self.get(Some(id))?;
+    /// Closes tab `id`, cancelling those of the session's `downloads` it
+    /// started that still run. The last tab opened becomes current if it was.
+    pub(super) async fn close(&mut self, id: &str, downloads: &Downloads) -> Result<(), ToolError> {
+        let closing = self.get(Some(id))?;
+        let mut frames = vec![closing.tab.frame().clone()];
+        // Of a tab that cannot say in time, only its main frame's.
+        if downloads.is_running() {
+            let tree = closing.tab.page().call(&GetFrameTree {});
+            if let Ok(Ok(tree)) = tokio::time::timeout(FRAMES_LIMIT, tree).await {
+                frames = tree.frame_tree.ids();
+            }
+        }
         let index = self
             .open
             .iter()
@@ -517,6 +531,7 @@ impl Tabs {
         if self.current.as_deref() == Some(id) {
             self.current = self.open.last().map(|tab| tab.id.clone());
         }
+        downloads.close_tab(&frames);
         // A tab the browser already closed is closed all the same.
         let _ = answer(closed.tab.close()).await;
         self.closing.push(closed.tab.page().target_id().clone());
