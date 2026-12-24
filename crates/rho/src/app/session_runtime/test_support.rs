@@ -45,6 +45,7 @@ pub(super) fn root_agent(config: &Config) -> BoundAgent {
             },
             starter_hears: crate::agent::StarterHears::TurnEnds,
             session_model: crate::agent::SessionModel::StartedSessions,
+            compact_when_quiet: false,
         }),
         AgentInvocation {
             role: AgentRole::AutomationRoot,
