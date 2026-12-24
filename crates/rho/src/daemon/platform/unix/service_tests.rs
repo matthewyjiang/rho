@@ -53,49 +53,37 @@ fn a_request_finds_the_users_manager_without_the_clients_variables() {
     let runtime_dir = (RUNTIME_DIR, "/run/user/7");
     let (no_bus, no_runtime_dir) = ((BUS, ""), (RUNTIME_DIR, ""));
     // The request's own variables: `None` is one it does not inherit.
-    let without_bus = (OsStr::new(BUS), None);
+    let without = |name| (OsStr::new(name), None);
     let finds_own = [
-        without_bus,
+        without(BUS),
         (OsStr::new(RUNTIME_DIR), Some(own.as_os_str())),
     ];
+    let bus_only = [without(RUNTIME_DIR)];
+    let runtime_dir_only = [without(BUS)];
+    let finds_none = [without(BUS), without(RUNTIME_DIR)];
 
     for (case, client, user, expected) in [
         ("neither variable", &[][..], user, &finds_own[..]),
-        ("an empty bus address", &[no_bus], user, &finds_own),
-        (
-            "an empty runtime directory",
-            &[no_runtime_dir],
-            user,
-            &finds_own,
-        ),
+        ("an empty address", &[no_bus], user, &finds_own),
+        ("an empty directory", &[no_runtime_dir], user, &finds_own),
         ("both empty", &[no_bus, no_runtime_dir], user, &finds_own),
-        ("a bus address", &[bus], user, &[]),
+        ("an address", &[bus], user, &bus_only),
         (
-            "a bus address, an empty directory",
+            "an address, an empty directory",
             &[bus, no_runtime_dir],
             user,
-            &[],
+            &bus_only,
         ),
         ("both", &[bus, runtime_dir], user, &[]),
-        ("a runtime directory", &[runtime_dir], user, &[without_bus]),
+        ("a directory", &[runtime_dir], user, &runtime_dir_only),
         (
             "a directory, an empty address",
             &[no_bus, runtime_dir],
             user,
-            &[without_bus],
+            &runtime_dir_only,
         ),
-        (
-            "no directory",
-            &[],
-            user_without_a_directory,
-            &[without_bus],
-        ),
-        (
-            "another user's directory",
-            &[],
-            another_user,
-            &[without_bus],
-        ),
+        ("no directory", &[], user_without_a_directory, &finds_none),
+        ("another user's directory", &[], another_user, &finds_none),
     ] {
         let mut request = Command::new("systemctl");
         find_user_manager(&mut request, runtime_dirs.path(), user, |name| {

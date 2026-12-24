@@ -201,14 +201,17 @@ fn find_user_manager(
     user: libc::uid_t,
     env: impl Fn(&str) -> Option<OsString>,
 ) {
-    let names = |name| env(name).is_some_and(|value| !value.is_empty());
-    if names("DBUS_SESSION_BUS_ADDRESS") {
-        return;
+    let mut named = false;
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if env(name).is_some_and(|value| !value.is_empty()) {
+            named = true;
+        } else {
+            // `busctl` tries an empty bus address, and `systemctl` an empty
+            // runtime directory, and fails even where the other is good.
+            request.env_remove(name);
+        }
     }
-    // systemd's tools connect to an empty address, and fail, rather than
-    // look in the runtime directory.
-    request.env_remove("DBUS_SESSION_BUS_ADDRESS");
-    if names("XDG_RUNTIME_DIR") {
+    if named {
         return;
     }
     let dir = runtime_dirs.join(user.to_string());
