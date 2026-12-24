@@ -25,6 +25,22 @@ fn loads_ollama_generated_pem_wrapped_at_64_columns() {
         .unwrap();
 }
 
+// Covers: the error of a damaged key holds nothing of the key, whether its
+// base64 (`J` is 74) or what that encodes is damaged.
+// Owner: `parse_openssh_private_key`.
+#[test]
+fn a_damaged_key_is_said_without_quoting_it() {
+    // The format's magic, then a cipher name of six bytes.
+    let contents = general_purpose::STANDARD.encode(b"openssh-key-v1\0\0\0\0\x06sEcret");
+    for (payload, stored) in [("QUJ=", "74"), (contents.as_str(), "sEcret")] {
+        let pem = format!("{OPENSSH_PEM_BEGIN}\n{payload}\n{OPENSSH_PEM_END}");
+        let Err(error) = OllamaDeviceKey::from_openssh_private_key(&pem) else {
+            panic!("a damaged key loaded");
+        };
+        assert!(!format!("{error} {error:?}").contains(stored), "{error}");
+    }
+}
+
 #[test]
 fn load_or_create_does_not_truncate_existing_private_key() {
     let dir = tempdir().unwrap();
