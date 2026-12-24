@@ -17,6 +17,7 @@ use rho_protocol::display::ToolCard;
 use rho_sdk::model::ContextUsage;
 
 use crate::{
+    presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY},
     run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent::{self, RunStatus},
 };
@@ -249,11 +250,16 @@ impl AttachmentApp {
                 | AttachmentEvent::Usage(_)
                 | AttachmentEvent::ModelCallCompleted { .. }
                 | AttachmentEvent::StepStarted
+                | AttachmentEvent::ToolContent { .. }
         ) {
             self.invalidate_painted();
         }
         match event {
             AttachmentEvent::Prompt(prompt) => self.transcript.push(Entry::User(prompt)),
+            AttachmentEvent::PromptContent(content) | AttachmentEvent::Steered { content, .. } => {
+                self.transcript
+                    .push(Entry::User(crate::run_artifacts::prompt_summary(&content)))
+            }
             AttachmentEvent::Message(message) => {
                 // Finished entries survive retry resets, so their count stays
                 // monotonic even when transcript indexes shift on reindexing.
@@ -295,7 +301,14 @@ impl AttachmentApp {
             AttachmentEvent::ToolFinished { key, presentation } => {
                 self.finish_pending_tool(key, presentation);
             }
+            // A surface or a tab is a daemon client's to draw; the attach
+            // view shows the call's card alone.
+            AttachmentEvent::ToolContent { .. } => {}
             AttachmentEvent::Notice(notice) => self.transcript.push(Entry::Notice(notice)),
+            AttachmentEvent::Plan(entries) => {
+                let key = Some(EXTERNAL_PLAN_KEY.to_owned());
+                self.upsert_pending_tool(key, plan_card(&entries));
+            }
             AttachmentEvent::ContextUsage(usage) => self.context_usage = Some(usage),
             AttachmentEvent::Usage(usage) => {
                 self.run_usage.apply_snapshot(usage, |snapshot| snapshot);
@@ -319,12 +332,9 @@ impl AttachmentApp {
                 self.clear_pending_tools();
                 self.run_usage.attempt_reset();
             }
-            AttachmentEvent::Completed => {
+            // The run's status says how it ended, under the transcript.
+            AttachmentEvent::Completed | AttachmentEvent::Cancelled => {
                 self.clear_pending_tools();
-            }
-            AttachmentEvent::Cancelled => {
-                self.clear_pending_tools();
-                self.transcript.push(Entry::Notice("agent stopped".into()));
             }
             AttachmentEvent::Failed(message) => {
                 self.clear_pending_tools();

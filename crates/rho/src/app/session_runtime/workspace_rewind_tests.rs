@@ -58,11 +58,7 @@ fn planned(preview: RewindPreview) -> (Vec<RestoreClassification>, Option<NodeId
 #[tokio::test]
 async fn a_rewind_puts_the_turns_files_and_conversation_back() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     runtime.built.tools.take_checkpoints_for_tests();
     // Tools hand the tracker resolved paths.
@@ -138,11 +134,7 @@ async fn a_rewind_puts_the_turns_files_and_conversation_back() {
 #[tokio::test]
 async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     runtime.built.tools.take_checkpoints_for_tests();
     let file = fs::canonicalize(home.path()).unwrap().join("file.txt");
@@ -200,11 +192,7 @@ async fn a_rewind_that_cannot_restore_every_file_keeps_the_conversation() {
 #[tokio::test]
 async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     runtime.built.tools.take_checkpoints_for_tests();
     let workspace = fs::canonicalize(home.path()).unwrap();
@@ -287,11 +275,7 @@ async fn a_rewind_undoes_every_later_turn_and_refuses_another_branch() {
 #[tokio::test]
 async fn a_rewind_counts_the_later_turns_that_took_no_checkpoint() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     runtime.built.tools.take_checkpoints_for_tests();
     add(&mut runtime, "before");
@@ -328,11 +312,7 @@ async fn a_rewind_counts_the_later_turns_that_took_no_checkpoint() {
 #[tokio::test]
 async fn a_rewind_held_to_its_previewed_tip_refuses_once_the_conversation_moved() {
     let home = tempfile::tempdir().unwrap();
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     runtime.built.tools.take_checkpoints_for_tests();
     let file = fs::canonicalize(home.path()).unwrap().join("file.txt");

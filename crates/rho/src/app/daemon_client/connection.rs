@@ -23,8 +23,9 @@ use std::{
 
 use rho_protocol::{
     methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
-    DaemonInfo, DaemonNotification, DetachReason, JobChangedParams, LoginId, LoginOutcome,
-    LoginPrompt, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
+    DaemonInfo, DaemonNotification, DetachReason, EntryId, JobChangedParams, LoginId, LoginOutcome,
+    LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent,
+    SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -47,8 +48,15 @@ pub(crate) enum DaemonError {
 
 /// What the router reads for a session.
 pub(crate) enum Routed {
-    /// One event of the session's stream, with its sequence number.
-    Event { seq: Seq, event: SessionEvent },
+    /// One event of the session's stream, with its sequence number, the
+    /// saved entry the stream showed everything up to as of it, when it
+    /// says so, and, for a user message the person did not write, who did.
+    Event {
+        seq: Seq,
+        event: SessionEvent,
+        after_entry: Option<EntryId>,
+        origin: Option<MessageOrigin>,
+    },
     /// The daemon ended the session's attachment.
     Detached(DetachReason),
     /// The connection the session was attached on closed.
@@ -119,8 +127,14 @@ pub(crate) struct Link {
     /// Whether that daemon applies a setup's system prompt
     /// ([`DaemonFeature::SystemPrompts`]).
     applies_system_prompts: bool,
+    /// Whether that daemon opens a new session on its setup's model
+    /// ([`DaemonFeature::SetupModels`]).
+    applies_setup_models: bool,
     /// Whether that daemon follows a job list ([`DaemonFeature::JobChanges`]).
     follows_jobs: bool,
+    /// Whether that daemon takes attachments in a steer
+    /// ([`DaemonFeature::SteerAttachments`]).
+    steers_attachments: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -132,6 +146,11 @@ impl Daemon {
     /// approvals and questions, started when none runs.
     pub(crate) fn for_frontend() -> Self {
         Self::reaching(daemon_cli::Reach::StartIfNeeded, ConnectAs::Frontend)
+    }
+
+    /// A daemon for a person's frontend while one runs, never started.
+    pub(crate) fn for_frontend_if_running() -> Self {
+        Self::reaching(daemon_cli::Reach::Running, ConnectAs::Frontend)
     }
 
     /// A daemon reached as `reach` allows, by connections that declare
@@ -161,7 +180,7 @@ impl Daemon {
         let closed = CancellationToken::new();
         let (fences, fence_receiver) = mpsc::unbounded_channel();
         tokio::spawn(tokio::task::unconstrained(route(
-            notifications,
+            notifications.with_session_event_envelopes(),
             fence_receiver,
             Arc::clone(&self.routes),
             closed.clone(),
@@ -169,14 +188,18 @@ impl Daemon {
         let features = client.daemon_features();
         let answers_retries = features.contains(&DaemonFeature::PromptRetries);
         let applies_system_prompts = features.contains(&DaemonFeature::SystemPrompts);
+        let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
         let follows_jobs = features.contains(&DaemonFeature::JobChanges);
+        let steers_attachments = features.contains(&DaemonFeature::SteerAttachments);
         let link = Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
             answers_retries,
             applies_system_prompts,
+            applies_setup_models,
             follows_jobs,
+            steers_attachments,
             closed,
             fences,
         });
@@ -261,6 +284,12 @@ impl Link {
         self.closed.cancelled().await;
     }
 
+    /// The protocol client the connection speaks through, for a caller
+    /// that reads what the daemon's hello named itself.
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
     /// The daemon process this connection reached.
     pub(crate) fn daemon(&self) -> &DaemonInfo {
         &self.daemon
@@ -283,10 +312,27 @@ impl Link {
         self.applies_system_prompts
     }
 
+    /// Whether the daemon named `feature` in its hello.
+    pub(crate) fn names(&self, feature: DaemonFeature) -> bool {
+        self.client.daemon_features().contains(&feature)
+    }
+
+    /// Whether the daemon opens a new session on its setup's `model`; an
+    /// earlier one ignores it, so its client switches after the open.
+    pub(crate) fn applies_setup_models(&self) -> bool {
+        self.applies_setup_models
+    }
+
     /// Whether the daemon follows a job list with `rho/job/changed`; an
     /// earlier daemon answers it once, so its client polls.
     pub(crate) fn follows_jobs(&self) -> bool {
         self.follows_jobs
+    }
+
+    /// Whether the daemon takes attachments in a steer; an earlier one
+    /// ignores them and steers with the text alone.
+    pub(crate) fn steers_attachments(&self) -> bool {
+        self.steers_attachments
     }
 
     pub(crate) async fn request<M: Method>(
@@ -355,11 +401,23 @@ async fn route(
 fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
     let routes = lock(routes);
     let (session, routed) = match notification {
+        // Opted out of by the router's envelopes; kept for exhaustiveness.
         DaemonNotification::SessionEvent(params) => (
             params.session,
             Routed::Event {
                 seq: params.seq,
                 event: params.event,
+                after_entry: None,
+                origin: None,
+            },
+        ),
+        DaemonNotification::SessionEventEnvelope(envelope) => (
+            envelope.params.session,
+            Routed::Event {
+                seq: envelope.params.seq,
+                event: envelope.params.event,
+                after_entry: envelope.after_entry,
+                origin: envelope.origin,
             },
         ),
         DaemonNotification::SessionDetached(params) => {

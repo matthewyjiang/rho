@@ -1,4 +1,6 @@
-# SDK installation and support
+---
+title: SDK installation and support
+---
 
 ## Add the dependency
 
@@ -50,8 +52,9 @@ Built-in production providers, SQLite, keychain access, web access, and coding t
 Desktop targets are Linux, macOS, and Windows. Current repository CI performs:
 
 - the complete workspace tests, Clippy, formatting, packaging checks, and feature checks on `ubuntu-latest`
-- workspace tests, including all test targets, on `windows-latest`, and on `macos-latest` (with Clippy) for pushes to `main` only
-- a native TUI smoke test on Linux and on Windows (through ConPTY), plus macOS for pushes to `main`
+- workspace tests, including all test targets, on `windows-latest`
+- a native TUI smoke test on Linux and on Windows (through ConPTY)
+- Clippy and the workspace tests, including the native TUI smoke test, on `macos-latest`, about every 8th merge to `main` and by hand ([macOS checks](/development#macos-checks))
 
 This is the current validation matrix, not a claim that every provider, host tool, credential adapter, or operating-system integration has been exercised on all three systems. Hosts must test their own adapters on every platform they support. No mobile, WebAssembly, or non-Rust binding is part of the supported target set.
 

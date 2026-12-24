@@ -32,7 +32,7 @@ const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8000/v1";
 /// the flow picker suggests in a remote shell.
 fn start_fixture_login(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("/login xai-oauth")?;
-    harness.wait_for_text("Select SpaceXAI login flow", SETTLE)?;
+    harness.wait_for_text("Select SpaceXSI login flow", SETTLE)?;
     harness.inject_key(&Key::Enter)
 }
 

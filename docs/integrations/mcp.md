@@ -1,4 +1,6 @@
-# Model Context Protocol
+---
+title: Model Context Protocol
+---
 
 Rho can connect native agents to ordinary [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) servers. MCP support does not require an Agent Plugin package.
 
@@ -108,14 +110,15 @@ rho mcp secret delete exa EXA_API_KEY   # or: rho mcp secret rm
 
 - **Where they live.** In the credential store of the [daemon](../daemon.md), under the server's identity, beside its [OAuth](#oauth) tokens: the store the daemon's config selects, never one a client's `RHO_CREDENTIAL_STORE` names. Secrets live on the machine that runs the server, so they work the same from a remote client or a service, whose environment you cannot easily change.
 - **When they apply.** A server reads them each time it connects, so a session opened after you store one uses it, with no daemon restart. A running session picks up a stored or changed secret on [`/mcp reload`](#reloading-servers), which restarts the servers that read it.
+- **Copying to another machine.** A client that copies servers between machines can copy their stored secrets with them, sealed so that the client never sees a value ([protocol](/protocol#copying-stored-mcp-secrets)). Undoing the copy restores the server and its secrets together. If you copy a server without its secrets over one of the same name, it reads the values already stored on that machine, so check that its `command` or `url` is one you trust with them.
 - **Missing secrets.** A server whose secret holds no value is not started. `/mcp` and `rho mcp list --connect` show it as `needs secret`, naming the secrets to store; `rho mcp list --connect --json` lists them as `missing_secrets`. `rho mcp list --connect` starts the servers itself and reads the store this machine's daemon uses, so run it where the daemon runs; from a remote client, use `/mcp`.
 - **One source each.** A name may not also appear in `env` or `env_from_env`, or, for headers, in `headers` or `headers_from_env`. Header names match in any casing, as do variable names on Windows. A server that breaks this rule is reported as invalid and not started; the other servers still load.
-- **Asked by the agent.** An agent that configures a server can ask you for its secret itself. Its `mcp_request_secret` tool, which `tool_search` loads, opens a masked prompt in the TUI naming the server, the secret, what receives it (the command Rho starts, or the URL it is sent to as a header), and the agent's reason. Check that destination before you answer: the agent may have written the server's config, and the secret goes wherever it points. What you type goes straight to the daemon's store; the agent learns only that it was stored, and the value stays out of the conversation, the transcript, and hooks. The agent may ask only for a secret the server's `env_from_secret` or `headers_from_secret` lists, and only in a session a client that masks the prompt opened, such as the TUI; in an ACP or `rho run` session, store the secret with `rho mcp secret set`.
+- **Asked by the agent.** An agent that configures a server can ask you for its secret itself, with [`request_secret`](/tools-workspace#secrets): you type it into a masked prompt, the session's commands get it as an environment variable the agent never sees, and the agent stores it under the server's secret name by piping that variable to `rho mcp secret set`, as in `printf %s "$EXA_KEY" | rho mcp secret set exa EXA_API_KEY`. The prompt names the variable, not the server, and the server receives the secret wherever its config points: the agent may have written that config, so check the server's `command` or `url` in `[mcp.servers.<id>]` before it reloads. In Auto or Bypass mode no person approves the store in between. In an ACP or `rho run` session, which has no `request_secret`, store the secret with `rho mcp secret set` yourself.
 - **Scope.** A server reads only the secrets stored for its own identity. Plugin servers cannot declare either field. Deleting a server from config leaves its secrets stored; remove them with `rho mcp secret delete`.
 
 ## OAuth
 
-A server that issues its own credentials can be authorized with OAuth 2.1 instead of a header. Declaring the `oauth` table is the opt-in:
+A server that issues its own credentials can be authorized with OAuth 2.1 instead of a header. A server in your config needs nothing for it: when its answer to an unauthenticated request is a 401 that points at OAuth metadata, Rho signs it in with OAuth. An `oauth` table sets the client or the scopes, and makes the server use OAuth even when its 401 says nothing:
 
 ```toml
 [mcp.servers.remote]
@@ -128,27 +131,33 @@ client_id = "issued-out-of-band"
 scopes = ["read", "write"]
 ```
 
-Leave `client_id` out and Rho registers itself with the authorization server through dynamic client registration (RFC 7591). Leave `scopes` out and the server's own metadata chooses them. Nothing secret belongs in this table.
+Leave `client_id` out and Rho registers itself with the authorization server through dynamic client registration (RFC 7591). Leave `scopes` out and Rho asks for the scopes the server's 401 names, or none, leaving the choice to the authorization server. It never asks for every scope the server's metadata lists, which can be far more than you mean to grant; it only adds `offline_access` to the scopes it asks for when the authorization server lists it, so the server issues a refresh token. Nothing secret belongs in this table.
 
-What happens on the first connection to such a server:
+How a server signs in:
 
-1. Rho sends one unauthenticated request and reads the `WWW-Authenticate` header of the 401. That header names the protected resource metadata document (RFC 9728), which names the authorization server, whose metadata (RFC 8414) names the endpoints.
-2. Rho registers a client if none is configured.
-3. Rho opens your browser for the authorization code flow with PKCE (S256) and a loopback redirect on an ephemeral port, and includes the `resource` indicator (RFC 8707) so the token is bound to this server.
-4. The tokens go into the same credential store as your provider logins, under the server identity. Later sessions reuse them and refresh an expired access token without asking again.
+1. Rho sends one unauthenticated request and reads the `WWW-Authenticate` header of the 401. That header names the protected resource metadata document (RFC 9728), which names the authorization server, whose metadata (RFC 8414) names the endpoints. A server without an `oauth` table that answers anything but a 401, whose 401 leads to no metadata, or that does not answer within the discovery budget connects as configured, without OAuth.
+2. With tokens stored, the server connects with them, refreshing an expired access token without asking. Tokens that no longer refresh count as none.
+3. Without them, it needs a sign-in, and does not start. Only a person starts one: Rho registers a client if none is configured, then sends you to the authorization code flow with PKCE (S256) and the `resource` indicator (RFC 8707), so the token is bound to this server.
+4. The tokens go into the credential store of the sessions the server runs in, under the server identity: the [daemon](../daemon.md)'s for a daemon session. Later sessions reuse them.
+
+Where you sign in:
+
+- **The TUI.** `/mcp login <server>` starts sign-in through the daemon. The browser must reach a listener on the daemon's machine. Over SSH, open the URL there or run the displayed command on the machine with your browser first. For example, `ssh -N -L "41234:127.0.0.1:41234" HOST` forwards port 41234. Replace `HOST` with your SSH destination and use the port and loopback address shown by Rho. Leave the command running until sign-in finishes. Esc cancels the sign-in, and `/mcp login` is refused during a model turn. The command is the only way the TUI starts a sign-in.
+- **A daemon client.** A server that needs a sign-in shows as `needs sign-in` in `/mcp` and `rho mcp list --connect`. A client such as Rho UI signs it in with [`rho/mcp/login`](/protocol#signing-in-to-an-mcp-server), which opens your browser on the client's machine; the daemon may run on another. Once you approve, the sessions that wait for the server start it, without a reload.
+- **`rho run` in a terminal.** A server with an `oauth` table opens your browser by itself the first time it starts, and Rho prints the authorize URL. A server without one never does: sign it in from a daemon client, or add an empty `oauth` table.
+
+Nothing else opens a browser: not a daemon session, an agent's worker session, `rho run` without a terminal or in CI, `rho mcp list --connect`, or `rho mcp show --connect`. A server of a [plugin](#plugin-provided-servers), or one an ACP host passes in, never uses OAuth.
 
 Rules the flow holds to:
 
 - Every OAuth endpoint must use HTTPS, or plain HTTP only on loopback. A discovery document cannot move any leg of the exchange onto plaintext HTTP, even if the MCP URL itself sets `allow_insecure_http`.
 - A server that publishes no metadata is refused. Rho does not guess authorization endpoints from the MCP URL.
 - The authorization server metadata must carry an issuer that matches where it was discovered, and tokens minted by a previous issuer are discarded if a server is repointed.
-- The loopback listener answers one exact callback path and requires the CSRF state, so a stray browser request cannot finish the login.
-- Discovery and loading stored credentials are each bounded at 60 seconds (120 seconds combined before login), and the browser login at 5 minutes, so a login nobody finishes cannot hang session startup.
+- The redirect goes to a loopback listener on one exact callback path and must carry the login's CSRF state, so a stray browser request cannot finish the login. Rho binds that listener itself, or, for `rho/mcp/login`, the client may bind one on its own machine and hand the redirect over; the daemon checks it the same way.
+- Discovery, loading or refreshing stored credentials, and registration are each bounded at 60 seconds, and the browser login at 5 minutes, so a sign-in nobody finishes cannot hang anything. A server's start counts discovery and its stored credentials inside its 120-second startup budget, except `rho run`'s browser login of a server with an `oauth` table, which runs before it.
 - Tokens never reach config, `rho mcp list --json`, `rho mcp show`, or logs.
 
-A configured `Authorization` header wins over the `oauth` table and suppresses the flow entirely. You already said which credential to send, so Rho sends it and never opens a browser.
-
-The browser login needs a person, so it only runs when Rho has a terminal and is not in CI. Rho always prints the authorize URL, and opens a browser when one can appear. `rho mcp list --connect` and `rho mcp show --connect` never open a browser: a server with no stored token is reported as failed, with an error telling you to start Rho interactively and authorize it once.
+A configured `Authorization` header, in `headers`, `headers_from_env`, or `headers_from_secret`, wins over OAuth and suppresses it entirely. You already said which credential to send, so Rho sends it and never signs in.
 
 ## Handshake
 
@@ -350,7 +359,7 @@ An elicitation is for the user alone, since the server takes any answer as the u
 | What happened | What the server is told |
 | --- | --- |
 | The user filled the form in | `accept`, with the answers typed to the schema |
-| The user dismissed the form | `cancel`, which also ends the turn |
+| The user dismissed the form | `cancel` |
 | Rho could not ask, or could not type the answer | `decline` |
 
 Rho declines rather than failing the request, because a decline is a first-class MCP answer that lets the server carry on without the information.
@@ -386,9 +395,9 @@ Rho 2.x answered sampling for a server set to `sampling = "ask"`. Rho 3 still ac
 
 There is no marketplace in Rho. Configure servers in the selected config file, then inspect config or live load status:
 
-- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first. `/doctor` includes an MCP health row.
+- **Interactive:** `/mcp` lists configured servers, transport, status, errors, exported tool names, and any prompts and resources the server offers, for the current session. A server that is still connecting shows as connecting, not as a failure. `/mcp reload` [reloads the servers](#reloading-servers) first, and `/mcp login <server>` [signs one in](#oauth). `/doctor` includes an MCP health row.
 - **CLI:** `rho mcp secret set` and `rho mcp secret delete` store and delete a server's [stored secrets](#stored-secrets). `rho mcp list` prints configured servers from the selected config and plugins without starting them. `rho mcp show <id>` prints one server, including its prompts and resources when started with `--connect`. Pass `--connect` on either command to start enabled servers and report live status and discovered tools. Both accept `--json`.
-- **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session, and a loaded session's live status with `rho/session/mcp`. `rho/session/mcp/reload` reloads its servers.
+- **Protocol:** a daemon client, such as a settings screen, reads the same listing with [`rho/mcp/list`](/protocol#configured-mcp-servers-and-hooks), without a session. It also shows how the last session on that daemon to start each server found it. A loaded session's live status is in `rho/session/mcp`. `rho/session/mcp/reload` reloads its servers. `rho/mcp/probe` starts one saved or draft server once to test it, without writing `config.toml` or a stored secret.
 
 Use `/mcp` when you already have a session open. Use `rho mcp list` from a shell to verify config before starting the TUI, and `rho mcp list --connect` when you need a live probe.
 
@@ -402,7 +411,9 @@ A session connects its servers when it opens. `/mcp reload` brings a running ses
 
 The model sees the new tools on its next request. A reload that started or stopped a server rewrites the system prompt, which names the servers, so the next request pays for the prompt again. Rho reloads between turns only; during a turn, the daemon refuses. A config that does not load leaves the servers as they were. A daemon client asks for the same with [`rho/session/mcp/reload`](/protocol#reloading-a-session-s-mcp-servers).
 
-The agent can reload too. Its `mcp_reload` tool, which `tool_search` loads, does the same reload during a turn, so an agent that just added a server to config, or [asked you for its secret](#stored-secrets), can bring it up without you running `/mcp reload`. It answers with what it kept, started, and stopped, and which servers still wait for a secret. The servers start right away; their tools join the session when the turn ends, and the model can call them from its next turn. The tool needs no approval: it starts only what config already names, as opening a session does, and editing that config is what asks.
+The agent can reload too. Its `mcp_reload` tool, which it calls through `codemode`, does the same reload during a turn, so an agent that just added a server to config, or [asked you for its secret](#stored-secrets), can bring it up without you running `/mcp reload`. It answers with what it kept, started, and stopped, and which servers still wait for a secret. The servers start right away; their tools join the session when the turn ends, and the model can call them from its next turn. The tool needs no approval: it starts only what config already names, as opening a session does, and editing that config is what asks.
+
+An agent a session starts connects the servers config names when that agent starts, not the ones its parent opened with. This covers a subagent, a follow-up of a finished one, `/agent:<name>`, and a workflow run's agent nodes. So after you edit config, an agent can have different servers from an older session that started it, until you reload that session. Servers the session's client passed in stay with it and its subagents. When the config does not load, the agent starts without any of its servers, and a notice in the agent's transcript names the file and the command that shows what is wrong with it.
 
 ## Runtime differences
 

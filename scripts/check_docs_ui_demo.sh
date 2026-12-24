@@ -35,8 +35,9 @@ Usage: scripts/check_docs_ui_demo.sh [--check|--write] [--bin PATH|--reuse-build
             default rebuild.
   --reuse-build
             Use debug/rho in Cargo's target directory without rebuilding.
-            Pass it right after the workspace tests (`cargo nextest run
-            --workspace`), which re-copy that binary from the fresh test build.
+            Pass it right after a workspace test build (`cargo nextest run
+            --workspace` or `cargo nextest archive --workspace`), which
+            re-copies that binary from the fresh test build.
   --jobs    Cargo job cap (default: CARGO_BUILD_JOBS or 12).
 EOF
 }
@@ -98,7 +99,7 @@ else
     # debug/rho that captures a different screen than the checked-out source.
     # This build drops workspace dev-dependency features, so after
     # `cargo test --workspace` it recompiles rho-coding-agent; callers that
-    # just ran those tests pass --reuse-build instead.
+    # just built those tests pass --reuse-build instead.
     echo "==> Build debug rho for matrix mode"
     cargo build -j "$jobs" -p rho-coding-agent --bin rho --locked
   fi

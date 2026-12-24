@@ -19,7 +19,6 @@ mod quiet_subagent;
 mod release;
 mod remember;
 mod response_scenarios;
-mod send_confirm;
 mod sessions;
 mod stream_scenarios;
 mod streaming_controls;
@@ -101,11 +100,15 @@ impl ModelProvider for TuiFixtureProvider {
 
     fn send_turn<'a>(&'a self, request: ModelRequest<'a>) -> ProviderFuture<'a> {
         Box::pin(async move {
-            let messages = super::fixture_message_times::without_times(request.messages);
-            fixture_response(&ModelRequest {
+            let messages = super::fixture_message_stamps::without_stamps(request.messages);
+            let request = ModelRequest {
                 messages: &messages,
                 ..request
-            })
+            };
+            if let Some(response) = compact::held_summary(&request).await {
+                return response;
+            }
+            fixture_response(&request)
         })
     }
 
@@ -118,15 +121,22 @@ impl ModelProvider for TuiFixtureProvider {
             events, steering, ..
         } = context;
         Box::pin(async move {
-            let messages = super::fixture_message_times::without_times(request.messages);
+            let messages = super::fixture_message_stamps::without_stamps(request.messages);
             let request = ModelRequest {
                 messages: &messages,
                 ..request
             };
             let prompt = last_user_text(&request).unwrap_or_default();
-            if prompt == "fixture mid-turn steer" {
+            let after_steer = match prompt.as_str() {
+                "fixture mid-turn steer" => Some(Duration::from_secs(2)),
+                // Only a cancel ends it.
+                "fixture mid-turn steer then cancel" => Some(Duration::MAX),
+                _ => None,
+            };
+            if let Some(after_steer) = after_steer {
                 if let Some(mut steering) = steering {
-                    return stream_mid_turn_steer(request, events, &mut steering).await;
+                    return stream_mid_turn_steer(request, events, &mut steering, after_steer)
+                        .await;
                 }
             } else {
                 drop(steering);
@@ -148,6 +158,9 @@ async fn fixture_stream(
     request: ModelRequest<'_>,
     events: ProviderEventSender,
 ) -> Result<ModelResponse, ProviderError> {
+    if let Some(response) = compact::held_summary(&request).await {
+        return response;
+    }
     let prompt = last_user_text(&request).unwrap_or_default();
     if let Some(response) = keep_warm::intercept(&prompt, &request, &events).await {
         return response;
@@ -162,7 +175,7 @@ async fn fixture_stream(
         return response;
     }
     if let Some(response) = sessions::intercept(&prompt, &request) {
-        return response;
+        return streamed(response?, &events).await;
     }
     if let Some(response) = boundary_notifications::intercept(&request) {
         return response;
@@ -248,7 +261,17 @@ async fn fixture_stream(
         )
         .await?;
     }
-    let response = fixture_response(&request)?;
+    streamed(fixture_response(&request)?, &events).await
+}
+
+/// Sends `response`'s text as output deltas first, as a streaming provider
+/// does. Clients see a reply only through its deltas until its turn ends,
+/// so text the turn goes on past, as when a notice arrives at its end, must
+/// stream or it never shows.
+async fn streamed(
+    response: ModelResponse,
+    events: &ProviderEventSender,
+) -> Result<ModelResponse, ProviderError> {
     let ModelResponse::Assistant(blocks) = &response;
     for block in blocks {
         if let ContentBlock::Text(text) = block {
@@ -289,6 +312,10 @@ fn fixture_response(request: &ModelRequest<'_>) -> Result<ModelResponse, Provide
     completed(format!("fixture response: {prompt}"))
 }
 
+/// A first message holding this is never titled: the title agent answers
+/// with nothing, so the session keeps the name it shows until titled.
+const UNTITLED_SESSION: &str = "fixture-untitled-session";
+
 // Decode the title request envelope rather than matching its system instructions.
 fn title_response(request: &ModelRequest<'_>) -> Option<Result<ModelResponse, ProviderError>> {
     let prompt = last_user_text(request)?;
@@ -297,10 +324,10 @@ fn title_response(request: &ModelRequest<'_>) -> Option<Result<ModelResponse, Pr
     let source: String = serde_json::from_str(source).ok()?;
     let title = if let Some(title) = docs_demo::session_title(&source) {
         title
+    } else if source.contains(UNTITLED_SESSION) || agent_message::is_untitled_task(&source) {
+        ""
     } else if source.starts_with("First message:") {
         "Fixture session title"
-    } else if agent_message::is_untitled_task(&source) {
-        ""
     } else {
         "Fixture run title"
     };
@@ -404,10 +431,27 @@ fn completed_tool_call(
     )]))
 }
 
+/// A `codemode` call whose script calls `name` with `arguments` and prints
+/// its content, as a model calls a tool that is not declared. The script
+/// fails when the call does, so the result's status is the call's.
+/// `arguments` is written into the script as JSON, which Starlark reads
+/// only while it holds no `true`, `false` or `null`.
+fn completed_codemode_call(
+    id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> Result<ModelResponse, ProviderError> {
+    let script = format!(
+        "result = call_tool({name:?}, {arguments})\nprint(result[\"content\"])\nif result[\"is_error\"]:\n    fail(result[\"content\"])"
+    );
+    completed_tool_call(id, "codemode", serde_json::json!({ "script": script }))
+}
+
 async fn stream_mid_turn_steer(
     request: ModelRequest<'_>,
     events: ProviderEventSender,
     steering: &mut ProviderSteeringReceiver,
+    after_steer: Duration,
 ) -> Result<ModelResponse, ProviderError> {
     events
         .send(ModelEvent::OutputDelta("waiting for mid-turn steer".into()))
@@ -417,7 +461,7 @@ async fn stream_mid_turn_steer(
             request.accept();
         }
     }
-    fixture_sleep(&request.cancellation, Duration::from_secs(2)).await?;
+    fixture_sleep(&request.cancellation, after_steer).await?;
     completed("waiting for mid-turn steer")
 }
 

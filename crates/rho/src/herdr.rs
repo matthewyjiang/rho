@@ -407,6 +407,7 @@ pub(crate) mod test_support {
                         // Keep the connection open after the framed response so
                         // clients must read a newline rather than waiting for EOF.
                         stream.get_mut().write_all(b"{}\n").await.unwrap();
+                        // timing-ok: holds the connection open after the response; nothing waits on it
                         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     });
                 }

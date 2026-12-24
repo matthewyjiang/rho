@@ -3,19 +3,20 @@
 //! closed.
 
 use super::events::{self, EventStream, Subscriber};
-use super::{Event, Scope};
+use super::{Answered, Event, Scope};
 use crate::cdp::target::{AttachedToTarget, DetachedFromTarget};
 use crate::cdp::{EventKind, SessionId};
 use crate::CloseReason;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::value::RawValue;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 /// What a waiting call receives.
 pub(super) enum Reply {
-    Result(Value),
+    /// The result as text, which the caller decodes into its type.
+    Result(Box<RawValue>),
     Error {
         code: i64,
         message: String,
@@ -25,9 +26,19 @@ pub(super) enum Reply {
     Detached,
 }
 
+/// Where the answer to a call goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Answer {
+    ToCaller,
+    /// Also to the scope's subscribers, as an [`Answered`] event, in its
+    /// place among the others.
+    AmongEvents,
+}
+
 /// A call waiting for its response, and the scope it was sent to.
 struct Pending {
     scope: Scope,
+    answer: Answer,
     reply: oneshot::Sender<Reply>,
 }
 
@@ -39,6 +50,8 @@ pub(super) enum Incoming {
 
 pub(super) struct Shared {
     state: Mutex<State>,
+    /// Why the connection closed, once it has, for callers waiting on it.
+    ended: tokio::sync::watch::Sender<Option<CloseReason>>,
 }
 
 #[derive(Default)]
@@ -50,6 +63,8 @@ struct State {
     /// arrive on the reader thread in order, so a session's events never
     /// race its route.
     routes: HashMap<Scope, Vec<Subscriber>>,
+    /// Told of each target the browser pauses as it opens.
+    paused: Option<mpsc::UnboundedSender<Event>>,
     /// The process watcher that owns the browser, if rho launched it.
     watcher: Watcher,
 }
@@ -77,6 +92,7 @@ impl Shared {
         state.routes.insert(Scope::Browser, Vec::new());
         Self {
             state: Mutex::new(state),
+            ended: tokio::sync::watch::Sender::new(None),
         }
     }
 
@@ -94,6 +110,7 @@ impl Shared {
         &self,
         id: u64,
         scope: &Scope,
+        answer: Answer,
     ) -> Result<oneshot::Receiver<Reply>, Reply> {
         let mut state = self.lock();
         if let Some(reason) = &state.closed {
@@ -104,7 +121,14 @@ impl Shared {
         }
         let (reply, receiver) = oneshot::channel();
         let scope = scope.clone();
-        state.pending.insert(id, Pending { scope, reply });
+        state.pending.insert(
+            id,
+            Pending {
+                scope,
+                answer,
+                reply,
+            },
+        );
         Ok(receiver)
     }
 
@@ -127,6 +151,15 @@ impl Shared {
         stream
     }
 
+    pub(super) fn paused_targets(&self) -> mpsc::UnboundedReceiver<Event> {
+        let (paused, targets) = mpsc::unbounded_channel();
+        let mut state = self.lock();
+        if state.closed.is_none() {
+            state.paused = Some(paused);
+        }
+        targets
+    }
+
     /// How many subscribers `scope`'s route holds.
     #[cfg(test)]
     pub(super) fn subscribers(&self, scope: &Scope) -> usize {
@@ -135,6 +168,17 @@ impl Shared {
 
     pub(super) fn closed(&self) -> Option<CloseReason> {
         self.lock().closed.clone()
+    }
+
+    /// Resolves with why the connection closed, once it has.
+    pub(super) async fn wait_closed(&self) -> CloseReason {
+        let mut ended = self.ended.subscribe();
+        let reason = ended
+            .wait_for(Option::is_some)
+            .await
+            // Never fails: `self` holds the sender.
+            .expect("the connection holds its sender");
+        reason.clone().expect("waited for a reason")
     }
 
     /// Fails every waiting call and ends every event stream. Only the first
@@ -148,7 +192,10 @@ impl Shared {
             let _ = pending.reply.send(Reply::Closed(reason.clone()));
         }
         state.routes.clear();
-        state.closed = Some(reason);
+        state.paused = None;
+        state.closed = Some(reason.clone());
+        drop(state);
+        self.ended.send_replace(Some(reason));
     }
 
     /// The reader or writer thread stopped for `reason`. When the pipe
@@ -189,11 +236,26 @@ impl Shared {
             Incoming::Response { id, reply } => {
                 // A caller that stopped waiting dropped its receiver.
                 if let Some(pending) = state.pending.remove(&id) {
+                    if pending.answer == Answer::AmongEvents {
+                        let event = Arc::new(Answered::event(&pending.scope));
+                        if let Some(route) = state.routes.get_mut(&pending.scope) {
+                            route.retain(|subscriber| subscriber.deliver(&event));
+                        }
+                    }
                     let _ = pending.reply.send(reply);
                 }
             }
             Incoming::Event(event) => {
                 track_session(&mut state, &event);
+                // Read from the raw event, so that one with a field this crate
+                // does not expect still reaches who lets the target go.
+                if event.method == AttachedToTarget::METHOD
+                    && event.params["waitingForDebugger"] == true
+                {
+                    if let Some(paused) = &state.paused {
+                        let _ = paused.send(event.clone());
+                    }
+                }
                 let scope = event.session.clone().map_or(Scope::Browser, Scope::Session);
                 if let Some(route) = state.routes.get_mut(&scope) {
                     let event = Arc::new(event);

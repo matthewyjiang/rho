@@ -1,4 +1,6 @@
-# Workflow authoring
+---
+title: Workflow authoring
+---
 
 Parent: [Workflows](/workflows).
 

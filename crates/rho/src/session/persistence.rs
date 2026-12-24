@@ -12,14 +12,14 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use rho_providers::model::ModelIdentity;
-use rho_providers::model::{ContentBlock, Message, ToolResult};
+use rho_providers::model::{ContentBlock, Message};
 #[cfg(test)]
 use rho_sdk::SessionId;
 use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 
 use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
-use super::tree::{MessageKey, NodeId, ProjectedMessage, RestoredNode, SessionNode};
+use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink};
 use super::{
     index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
@@ -44,9 +44,19 @@ pub(super) const MIN_SESSION_VERSION: u32 = 4;
 /// reference same-node model messages (`display_rows::MODEL_REF_VERSION`);
 /// older binaries reject the header instead of misreading rows.
 pub(super) const SESSION_VERSION: u32 = 5;
+/// Version of a file whose turns run on a runtime its agent's id does not
+/// say: one a handoff moved to another runtime, which its header takes as
+/// that handoff is saved (`engine_change.rs`), or one an agent that isn't its
+/// runtime's own runs (`SessionEngine::AgentSession`), from its creation. An
+/// older binary would reopen it on the runtime the header or the agent
+/// names, so it rejects the header.
+/// Rows are stored as in version 5.
+pub(super) const ENGINE_CHANGE_VERSION: u32 = 6;
+/// Newest header version this binary opens.
+pub(super) const MAX_SESSION_VERSION: u32 = ENGINE_CHANGE_VERSION;
 /// Header versions this binary opens, as the search index reads them.
 pub(super) const SUPPORTED_SESSION_VERSIONS: std::ops::RangeInclusive<u64> =
-    MIN_SESSION_VERSION as u64..=SESSION_VERSION as u64;
+    MIN_SESSION_VERSION as u64..=MAX_SESSION_VERSION as u64;
 #[derive(Clone, Debug)]
 pub(super) struct ResolvedSession {
     pub(super) id: String,
@@ -117,11 +127,13 @@ impl SessionStore {
     /// once on a miss, so a session another process saved before indexing it
     /// is still found.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-        if let Some(cwd) = indexed_workspace(root, id)? {
-            return Ok(Some(cwd));
-        }
-        index::reconcile_all_workspaces(root)?;
-        indexed_workspace(root, id)
+        Ok(find_indexed(root, id)?.map(|found| found.cwd))
+    }
+
+    /// The file of the session saved under exactly `id`, found as
+    /// [`Self::workspace_of`] finds its workspace.
+    pub(super) fn file_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(find_indexed(root, id)?.map(|found| found.path))
     }
 
     /// [`Self::workspace_of`] of each of `ids`, in order, each with its own
@@ -201,7 +213,17 @@ impl SessionStore {
         self.ensure_dir()?;
         match index::list_workspace_sessions(&self.root, &self.cwd) {
             Ok(summaries) => Ok(summaries),
-            Err(_) => self.list_by_scan(),
+            Err(error) => {
+                let sqlite_code = crate::sqlite_support::extended_code(&error);
+                tracing::warn!(
+                    operation = "list a workspace's sessions",
+                    database = sqlite_code.map(|_| "sessions/index.sqlite3"),
+                    sqlite_code,
+                    error = %format_args!("{error:#}"),
+                    "the session index failed; listing transcripts without titles or marks"
+                );
+                self.list_by_scan()
+            }
         }
     }
 
@@ -244,6 +266,34 @@ pub(crate) struct StoredDisplayMessage {
     /// The key a live turn showed the row under (`SessionNode::display_keys`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) key: Option<MessageKey>,
+    /// The subagent the row's `agent` call started
+    /// (`SessionNode::display_subagents`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) subagent: Option<SubagentLink>,
+    /// Who wrote the row, a user message, when the person did not
+    /// (`SessionNode::display_origins`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
+    /// What the row, a tool result, showed that the model did not get
+    /// (`SessionNode::display_outputs`). Only
+    /// `SessionTree::projected_display_rows` fills it: a later node may hold
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
+}
+
+impl StoredDisplayMessage {
+    /// A row that shows `message`, saved at `timestamp`, with no marks.
+    pub(crate) fn new(timestamp: String, message: Message) -> Self {
+        Self {
+            timestamp,
+            message,
+            key: None,
+            subagent: None,
+            message_origin: None,
+            output: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -258,6 +308,12 @@ pub(super) enum SessionEntry {
         agent_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent_fingerprint: Option<String>,
+        /// The instructions of the agent `agent_id` names, as the session
+        /// was created or rebound with, which it keeps when that agent's
+        /// definition changes; `None` in a file written before they were
+        /// kept, or one an external runtime's agent runs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_prompt: Option<crate::agent::PromptPolicy>,
         #[serde(default, skip_serializing_if = "SessionAgentRole::is_root")]
         agent_role: SessionAgentRole,
         /// The root agent a `Delegated` session was rebound from, whose
@@ -409,21 +465,66 @@ impl Session {
         Ok(())
     }
 
+    /// The file's header, and the records after it as they are, for a
+    /// rewrite of its header ([`Self::replace_file`]).
+    pub(super) fn read_for_rewrite(&self) -> anyhow::Result<(SessionEntry, Vec<u8>)> {
+        let mut contents = fs::read(&self.path)?;
+        let rest = match contents.iter().position(|byte| *byte == b'\n') {
+            Some(end) => contents.split_off(end + 1),
+            None => Vec::new(),
+        };
+        if contents.iter().all(u8::is_ascii_whitespace) {
+            anyhow::bail!("session file is empty");
+        }
+        Ok((serde_json::from_slice(&contents)?, rest))
+    }
+
+    /// Replaces the file `cursor` appends to, atomically, with `header`
+    /// then `rest`, records as they are written; the next append and read
+    /// find the file anew. Holds no lock itself: the caller holds
+    /// `cursor`'s.
+    pub(super) fn replace_file(
+        &self,
+        cursor: &mut AppendCursor,
+        header: &SessionEntry,
+        rest: &[u8],
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(header, SessionEntry::Session { .. }),
+            "a session file starts with session metadata"
+        );
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("session file has no parent directory"))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        set_private_file_permissions(temporary.as_file())?;
+        serde_json::to_writer(&mut temporary, header)?;
+        temporary.write_all(b"\n")?;
+        temporary.write_all(rest)?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(&self.path)?;
+        cursor.valid_len = None;
+        cursor.invalidate_tree();
+        Ok(())
+    }
+
     pub(super) fn append_session_metadata(
         &self,
         id: String,
         created_at: u64,
-        agent: Option<(&str, &str)>,
+        agent: Option<&SavedAgent>,
         provenance: SessionProvenance,
         engine: Option<&SessionEngine>,
     ) -> anyhow::Result<()> {
         self.append_entry(&SessionEntry::Session {
-            version: SESSION_VERSION,
+            version: SessionEngine::header_version(engine),
             id,
             timestamp: created_at.to_string(),
             cwd: self.cwd.clone(),
-            agent_id: agent.map(|(id, _)| id.to_string()),
-            agent_fingerprint: agent.map(|(_, fingerprint)| fingerprint.to_string()),
+            agent_id: agent.map(|agent| agent.id.clone()),
+            agent_fingerprint: agent.map(|agent| agent.fingerprint.clone()),
+            agent_prompt: agent.and_then(|agent| agent.prompt.clone()),
             agent_role: SessionAgentRole::Root,
             launch_agent: None,
             origin: Some(provenance.origin),
@@ -431,7 +532,8 @@ impl Session {
             started_by: provenance.started_by.clone(),
             engine: engine.cloned(),
         })?;
-        let _ = index::record_created(self, created_at, agent.map(|(id, _)| id), provenance);
+        let id = agent.map(|agent| agent.id.as_str());
+        let _ = index::record_created(self, created_at, id, engine, provenance);
         Ok(())
     }
 
@@ -487,11 +589,30 @@ impl Session {
 /// The workspace the index names for the session saved under exactly `id`,
 /// without reconciling it; `None` when it names none.
 fn indexed_workspace(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(indexed(root, id)?.map(|found| found.cwd))
+}
+
+/// [`indexed`], the index reconciled once on a miss.
+fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    index::reconcile_all_workspaces(root)?;
+    indexed(root, id)
+}
+
+/// The session indexed under exactly `id`, in whichever workspace it is.
+fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
         .into_iter()
         .filter(|(path, _)| session_id_from_path(path).as_deref() == Some(id))
         .collect();
-    Ok(single_workspace(&exact, id)?.map(|(_, cwd)| cwd.clone()))
+    let found = single_workspace(&exact, id)?;
+    Ok(found.map(|(path, cwd)| ResolvedSession {
+        id: id.to_owned(),
+        path: path.clone(),
+        cwd: cwd.clone(),
+    }))
 }
 
 /// Workspace directory recorded on the session header line.
@@ -542,49 +663,6 @@ fn recoverable_jsonl_end(path: &Path) -> anyhow::Result<(u64, bool)> {
         Err(error) if error.is_eof() => Ok((tail_start as u64, false)),
         Err(error) => Err(error.into()),
     }
-}
-
-/// The active leaf's model history, with placeholders for interrupted tool
-/// calls.
-pub(super) fn history_from_tree(tree: &super::tree::SessionTree) -> anyhow::Result<Vec<Message>> {
-    if tree.active_leaf_id().is_none() {
-        return Ok(Vec::new());
-    }
-    let state = tree.active_state().expect("active leaf has restored state");
-    Ok(insert_interrupted_tool_placeholders(state.model.clone()))
-}
-
-/// The display transcript a load of the active leaf replays, with where each
-/// row was saved.
-pub(super) fn active_display_from_tree(
-    tree: &super::tree::SessionTree,
-) -> anyhow::Result<Vec<ProjectedMessage>> {
-    let Some(leaf) = tree.active_leaf_id() else {
-        return Ok(Vec::new());
-    };
-    let mut messages = tree
-        .projected_display_rows(leaf)?
-        .into_iter()
-        .map(|(origin, row)| ProjectedMessage {
-            turn_end: tree.node(&origin.node).and_then(RestoredNode::turn_end),
-            origin: Some(origin),
-            saved_at: parse_timestamp(&row.timestamp).map(|secs| secs.saturating_mul(1000)),
-            message: row.message,
-            key: row.key,
-        })
-        .collect();
-    normalize_loaded_history_by(
-        &mut messages,
-        |projected| &mut projected.message,
-        |_source, result| ProjectedMessage {
-            origin: None,
-            message: Message::ToolResult(result.into()),
-            saved_at: None,
-            key: None,
-            turn_end: None,
-        },
-    );
-    Ok(messages)
 }
 
 /// Replaces the model history as a compaction would, for test sessions.
@@ -666,11 +744,11 @@ pub(crate) struct PreTreeSession {
 
 pub(super) fn validate_session_version(version: u32, path: &Path) -> anyhow::Result<()> {
     match version {
-        MIN_SESSION_VERSION..=SESSION_VERSION => Ok(()),
+        MIN_SESSION_VERSION..=MAX_SESSION_VERSION => Ok(()),
         1..MIN_SESSION_VERSION => Err(PreTreeSession { version }.into()),
         _ => {
             eprintln!(
-                "warning: skipping session {} with unsupported version {version} (maximum supported: {SESSION_VERSION})",
+                "warning: skipping session {} with unsupported version {version} (maximum supported: {MAX_SESSION_VERSION})",
                 path.display()
             );
             anyhow::bail!("unsupported session version {version}")
@@ -692,6 +770,7 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
         cwd: cwd.to_path_buf(),
         agent_id: None,
         agent_fingerprint: None,
+        agent_prompt: None,
         agent_role: SessionAgentRole::Root,
         launch_agent: None,
         origin: None,
@@ -721,6 +800,9 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 compaction_facts: None,
                 display_messages: (0..prompts.len()).map(StoredDisplayRow::Model).collect(),
                 display_keys: Default::default(),
+                display_subagents: Default::default(),
+                display_origins: Default::default(),
+                display_outputs: Default::default(),
                 turn_end: None,
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
@@ -767,91 +849,6 @@ fn summarize_session_file_with_tree(
     let tree = super::tree::SessionTree::load(path)?;
     let record = tree.summary_record(path, fallback_cwd)?;
     Ok((record, tree))
-}
-
-fn completed_tool_call_ids(message: &Message) -> Vec<&str> {
-    let Some(blocks) = message.completed_assistant_content() else {
-        return Vec::new();
-    };
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::ToolCall(call) => Some(call.id.as_str()),
-            ContentBlock::Text(_) | ContentBlock::Image(_) => None,
-        })
-        .collect()
-}
-
-/// Loaded model history; see [`normalize_loaded_history_by`].
-pub(crate) fn insert_interrupted_tool_placeholders(mut messages: Vec<Message>) -> Vec<Message> {
-    normalize_loaded_history_by(
-        &mut messages,
-        |message| message,
-        |_source, result| Message::ToolResult(result.into()),
-    );
-    messages
-}
-
-/// Loaded display history; see [`normalize_loaded_history_by`].
-pub(crate) fn insert_interrupted_display_placeholders(
-    mut messages: Vec<StoredDisplayMessage>,
-) -> Vec<StoredDisplayMessage> {
-    normalize_loaded_history_by(
-        &mut messages,
-        |stored| &mut stored.message,
-        |source, result| StoredDisplayMessage {
-            timestamp: source.timestamp.clone(),
-            message: Message::ToolResult(result.into()),
-            key: None,
-        },
-    );
-    messages
-}
-
-/// Load-time normalization shared by model and display history: moves rho
-/// 2.x tool-image user messages onto their results, then closes tool calls
-/// that never got a result with a failed placeholder.
-fn normalize_loaded_history_by<T>(
-    messages: &mut Vec<T>,
-    message: impl Fn(&mut T) -> &mut Message,
-    make_placeholder: impl Fn(&T, ToolResult) -> T,
-) {
-    rho_sdk::model::attach_legacy_tool_images(messages, &message);
-    let mut index = 0usize;
-    while index < messages.len() {
-        let mut remaining: std::collections::BTreeSet<String> =
-            completed_tool_call_ids(message(&mut messages[index]))
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-        if remaining.is_empty() {
-            index += 1;
-            continue;
-        }
-        for item in &mut messages[index + 1..] {
-            let Message::ToolResult(result) = message(item) else {
-                continue;
-            };
-            remaining.remove(&result.id);
-            if remaining.is_empty() {
-                break;
-            }
-        }
-        if remaining.is_empty() {
-            index += 1;
-            continue;
-        }
-        let placeholders = remaining
-            .into_iter()
-            .map(|id| make_placeholder(&messages[index], ToolResult::interrupted(id)))
-            .collect::<Vec<_>>();
-        let insert_at = index + 1;
-        let added = placeholders.len();
-        for (offset, placeholder) in placeholders.into_iter().enumerate() {
-            messages.insert(insert_at + offset, placeholder);
-        }
-        index = insert_at + added;
-    }
 }
 
 /// Collapses id-prefix matches to at most one, erroring on an ambiguous prefix.

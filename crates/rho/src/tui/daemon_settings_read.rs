@@ -3,7 +3,7 @@
 //! and the TUI's registration.
 
 use rho_protocol::{
-    methods::{ConfigGet, ConfigRegister, ConfigSchemaMethod, ModelListMethod},
+    methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
     ClientEnvironment, ConfigGetParams, ConfigRegisterParams, ConfigSchemaParams, ModelListParams,
 };
 use tokio::sync::mpsc;
@@ -20,6 +20,16 @@ pub(super) fn route_settings(daemon: &Daemon) -> mpsc::UnboundedReceiver<Setting
     let (sender, changes) = mpsc::unbounded_channel();
     daemon.route_settings(sender);
     changes
+}
+
+impl DaemonView {
+    /// The view of what the settings route carried.
+    pub(super) fn of_settings(change: SettingsChange) -> Self {
+        match change {
+            SettingsChange::Config(changed) => Self::SettingsChanged(Box::new(changed)),
+            SettingsChange::Models(list) => Self::ModelsChanged(Box::new(list)),
+        }
+    }
 }
 
 /// The view of a settings read.
@@ -39,12 +49,12 @@ pub(super) fn settings_loaded(settings: anyhow::Result<DaemonSettings>) -> Daemo
 pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings> {
     let tui_specs = crate::tui::client_settings::tui_setting_specs();
     let tui = async {
-        link.request::<ConfigRegister>(&ConfigRegisterParams {
+        link.ask::<ConfigRegister>(&ConfigRegisterParams {
             client: tui_client(),
             settings: tui_specs.clone(),
         })
         .await?;
-        link.request::<ConfigGet>(&ConfigGetParams {
+        link.ask::<ConfigGet>(&ConfigGetParams {
             namespace: SettingsNamespace::Tui.wire(),
         })
         .await
@@ -57,14 +67,14 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
     };
     let (tui, schema, agent, models) = tokio::join!(
         tui,
-        link.request::<ConfigSchemaMethod>(&ConfigSchemaParams {}),
-        link.request::<ConfigGet>(&agent_get),
-        link.request::<ModelListMethod>(&model_list),
+        link.ask::<ConfigSchemaAnswered>(&ConfigSchemaParams {}),
+        link.ask::<ConfigGet>(&agent_get),
+        link.ask::<ModelListMethod>(&model_list),
     );
     let tui = tui?;
     let models = match models {
         Ok(list) => ListedModels::Listed(list),
-        Err(error) => ListedModels::Unlisted(format!("{error:#}")),
+        Err(error) => ListedModels::Unlisted(error.to_string()),
     };
     Ok(DaemonSettings::new(
         schema?,

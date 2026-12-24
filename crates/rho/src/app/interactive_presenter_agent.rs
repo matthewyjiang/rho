@@ -30,12 +30,14 @@ pub(super) fn agent_progress_card(view: &ToolView, content: &str) -> ToolCard {
 }
 
 pub(super) fn agent_finished_card(view: &ToolView, content: &str, ok: bool) -> ToolCard {
+    // The call ends as the run starts and its card never changes again, so
+    // it says what the call did, not what the run does.
     if let (true, Some(receipt)) = (ok, parse_background_receipt(content)) {
         let mut card = agent_card(
             &view.arguments,
-            ToolCardStatus::Running,
+            ToolCardStatus::Ok,
             receipt.agent_id,
-            "running in background",
+            "started in background",
         );
         prepend_result_body(&mut card, vec![receipt.run_id.to_string()]);
         return card;
@@ -121,12 +123,21 @@ fn agent_card(
     identity: impl Into<String>,
     detail: impl Into<String>,
 ) -> ToolCard {
+    child_card(status, identity, detail, string_value(arguments, "prompt"))
+}
+
+/// The card of a call that starts a child, a subagent or a session: the
+/// agent it runs as, what it is doing, and the prompt it was given.
+pub(super) fn child_card(
+    status: ToolCardStatus,
+    identity: impl Into<String>,
+    detail: impl Into<String>,
+    prompt: Option<&str>,
+) -> ToolCard {
     let mut card = bare_agent_card(status, identity, detail);
     // Keep the prompt intact; the shared renderer limits wrapped rows and lets
     // users expand the card during streaming and after launch.
-    if let Some(prompt) =
-        string_value(arguments, "prompt").filter(|prompt| !prompt.trim().is_empty())
-    {
+    if let Some(prompt) = prompt.filter(|prompt| !prompt.trim().is_empty()) {
         card.body = ToolBody::Lines(prompt.lines().map(str::to_string).collect());
     }
     card
@@ -220,7 +231,10 @@ fn parse_background_receipt(content: &str) -> Option<BackgroundReceipt<'_>> {
     let rest = strip_run_prefix(first)?;
     let (run_id, rest) = rest.split_once(" (")?;
     let (agent_id, suffix) = rest.split_once(") ")?;
-    (suffix == "started in background").then_some(BackgroundReceipt { run_id, agent_id })
+    // A host's receipt adds "through the host".
+    suffix
+        .starts_with("started in background")
+        .then_some(BackgroundReceipt { run_id, agent_id })
 }
 
 struct Snapshot<'a> {

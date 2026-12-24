@@ -20,13 +20,12 @@ use tokio::sync::watch;
 
 use super::{
     auth::{client_credentials, config_and_auths},
-    sessions::Sessions,
+    sessions::{session_environment, Sessions},
 };
 use crate::{
     app::{model_refresh, session_options::model_choices},
     claude_runtime::models::{
-        CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE, CLAUDE_DEFAULT_MODEL_DETAIL,
-        CLAUDE_MODEL_ALIASES,
+        offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
     },
     config::Config,
     credential_store::AppCredentialStore,
@@ -97,23 +96,22 @@ async fn list(credentials: Arc<dyn CredentialStore>) -> Result<ModelList, RpcErr
 /// Claude Code's models as a model setting offers them: its own default,
 /// then each alias, labelled as the TUI's pickers label them.
 fn claude_cli_models() -> Vec<ClaudeCliModel> {
-    let label = |model: &str| provider::model_reference(CLAUDE_CODE_SOURCE_LABEL, model);
-    std::iter::once(ClaudeCliModel {
-        model: None,
-        label: label(CLAUDE_DEFAULT_MODEL_BADGE),
-        detail: CLAUDE_DEFAULT_MODEL_DETAIL.to_owned(),
-    })
-    .chain(CLAUDE_MODEL_ALIASES.iter().map(|alias| ClaudeCliModel {
-        model: Some(alias.name.to_owned()),
-        label: label(alias.name),
-        detail: alias.detail.to_owned(),
-    }))
-    .collect()
+    offered_models()
+        .map(|(model, detail)| ClaudeCliModel {
+            model: model.map(str::to_owned),
+            label: provider::model_reference(
+                CLAUDE_CODE_SOURCE_LABEL,
+                model.unwrap_or(CLAUDE_DEFAULT_MODEL_BADGE),
+            ),
+            detail: detail.to_owned(),
+        })
+        .collect()
 }
 
 /// Answers `rho/model/refresh`: fetches the lists `params` asks for with
 /// its client's credentials, then every session's options and every model
-/// list follow.
+/// list follow. A full refresh also asks agy, when the client's machine has
+/// it, for the models `rho/runtime/list` offers on Antigravity.
 pub(super) async fn refresh(
     params: ModelRefreshParams,
     sessions: &Sessions,
@@ -150,7 +148,14 @@ pub(super) async fn refresh(
                 catalog: None,
             }
         }
-        None => model_refresh::refresh_all(credentials.as_ref(), &config, &auths).await,
+        None => {
+            let ambient = session_environment(&environment)?;
+            let (response, ()) = tokio::join!(
+                model_refresh::refresh_all(credentials.as_ref(), &config, &auths),
+                super::runtimes::refresh_models(&ambient),
+            );
+            response
+        }
     };
     sessions.models_changed().await;
     Ok(response)

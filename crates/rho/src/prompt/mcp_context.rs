@@ -1,27 +1,31 @@
-//! MCP section of the system prompt: connected servers, their exported
-//! name patterns, and fenced server-authored instructions.
+//! The system prompt's lists of tools reached through `codemode`: the
+//! "More tools" built-ins, connected MCP servers with their exported name
+//! patterns, and fenced server-authored instructions.
 
-/// Whether the session offers the `ui` tool, which stays out of context
-/// until `tool_search` loads it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UiTool {
-    Offered,
-    Absent,
+/// The built-in tools a session reaches only through `codemode`, as its
+/// system prompt names them: one line per bundle of them
+/// (`ToolBundle::script_only_summary`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScriptOnlyTools {
+    pub(crate) summaries: Vec<String>,
 }
 
-/// Stable context for the tools `tool_search` loads, shared by startup
-/// assembly and deferred notices: MCP servers, then OpenAPI sources, then
-/// the `ui` tool.
+/// Stable context for the tools a session reaches only through `codemode`,
+/// shared by startup assembly and deferred notices: the built-ins, then MCP
+/// servers, then OpenAPI sources.
 pub(crate) fn tool_sources_context(
     mcp: &crate::tools::mcp::McpSessionReport,
     openapi: &crate::tools::openapi::report::OpenApiReport,
-    ui: UiTool,
+    built_ins: &ScriptOnlyTools,
 ) -> String {
-    let ui = match ui {
-        UiTool::Offered => "\n\n# User interface\n\n`ui` shows the user a form, a choice or a result card in the transcript and returns what they do on it. Load it with top-level `tool_search` before the first call.",
-        UiTool::Absent => "",
-    };
-    mcp_context(mcp) + &openapi.prompt_context() + ui
+    let mut text = String::new();
+    if !built_ins.summaries.is_empty() {
+        text.push_str("\n\n# More tools\n\nCall these through `codemode` with `call_tool(name, args)`; `tool_search` gives their schemas:\n");
+        for summary in &built_ins.summaries {
+            text.push_str(&format!("- {summary}\n"));
+        }
+    }
+    text + &mcp_context(mcp) + &openapi.prompt_context()
 }
 
 /// Stable MCP prompt context.
@@ -37,7 +41,7 @@ fn mcp_context(report: &crate::tools::mcp::McpSessionReport) -> String {
     let mut text = String::new();
     if !servers.is_empty() {
         text.push_str(
-            "\n\n# MCP servers\n\nUse top-level `tool_search` to load connected tools for direct calls on the next model request, or discover and call them inside `codemode` without loading direct schemas:\n",
+            "\n\n# MCP servers\n\nCall their tools through `codemode`; `tool_search` finds them and gives their schemas:\n",
         );
         // Name the exported prefix so a model holding a tool name from server
         // or host instructions can map it without a search round trip. A long

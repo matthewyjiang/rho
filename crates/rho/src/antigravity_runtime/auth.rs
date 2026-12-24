@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::cli_runtime::{run_bounded_probe, CliExecutable, ProbeError};
+use crate::cli_runtime::{run_bounded_probe_in, CliExecutable, ProbeError};
+use crate::runtime_sign_in::SignInState;
 use crate::session_environment::Ambient;
 
 use super::executable::{self, AntigravityExecutableError, AGY_PROGRAM};
@@ -82,30 +83,61 @@ fn classify_models(success: bool, output: &str) -> ModelsProbe {
 /// Probe the `agy` on `PATH`.
 pub(crate) async fn query() -> Result<AntigravityStatus, AntigravityProbeError> {
     let agy = executable::resolve(&Ambient::ThisProcess)?;
-    let version = supported_version(&agy).await?;
-    let models = run_bounded_probe(&agy, &["models"], PROBE_TIMEOUT).await?;
+    let version = supported_version(&agy, &Ambient::ThisProcess).await?;
+    let signed_in = signed_in(&agy, &Ambient::ThisProcess).await?;
+    Ok(AntigravityStatus { version, signed_in })
+}
+
+/// The sign-in a session of `agy` in `environment` uses. agy asks its
+/// service, so this may renew the stored sign-in, and offline an expired one
+/// reads as signed out.
+pub(crate) async fn sign_in_state(agy: &CliExecutable, environment: &Ambient) -> SignInState {
+    match signed_in(agy, environment).await {
+        Ok(true) => SignInState::SignedIn,
+        Ok(false) => SignInState::SignedOut,
+        Err(error) => {
+            // The error may quote the program.
+            tracing::debug!(
+                timed_out = matches!(
+                    error,
+                    AntigravityProbeError::Probe(ProbeError::Timeout { .. })
+                ),
+                "could not read Antigravity's sign-in"
+            );
+            SignInState::Unknown
+        }
+    }
+}
+
+/// Whether `agy models`, run in `environment`, says someone is signed in.
+async fn signed_in(
+    agy: &CliExecutable,
+    environment: &Ambient,
+) -> Result<bool, AntigravityProbeError> {
+    let models = run_bounded_probe_in(agy, &["models"], PROBE_TIMEOUT, environment).await?;
     let output = format!(
         "{}\n{}",
         String::from_utf8_lossy(&models.stdout).trim(),
         String::from_utf8_lossy(&models.stderr).trim()
     );
-    let signed_in = match classify_models(models.status.success(), &output) {
-        ModelsProbe::SignedIn => true,
-        ModelsProbe::SignedOut => false,
-        ModelsProbe::Failed => {
-            return Err(AntigravityProbeError::ExitStatus {
-                command: "models",
-                status: models.status,
-                output: output.trim().to_owned(),
-            })
-        }
-    };
-    Ok(AntigravityStatus { version, signed_in })
+    match classify_models(models.status.success(), &output) {
+        ModelsProbe::SignedIn => Ok(true),
+        ModelsProbe::SignedOut => Ok(false),
+        ModelsProbe::Failed => Err(AntigravityProbeError::ExitStatus {
+            command: "models",
+            status: models.status,
+            output: output.trim().to_owned(),
+        }),
+    }
 }
 
-/// `agy --version`, refusing releases without `agy acp`.
-async fn supported_version(agy: &CliExecutable) -> Result<String, AntigravityProbeError> {
-    let output = run_bounded_probe(agy, &["--version"], PROBE_TIMEOUT).await?;
+/// `agy --version`, run in `environment`, refusing releases without
+/// `agy acp`.
+pub(crate) async fn supported_version(
+    agy: &CliExecutable,
+    environment: &Ambient,
+) -> Result<String, AntigravityProbeError> {
+    let output = run_bounded_probe_in(agy, &["--version"], PROBE_TIMEOUT, environment).await?;
     if !output.status.success() {
         return Err(AntigravityProbeError::ExitStatus {
             command: "--version",
@@ -124,7 +156,7 @@ async fn supported_version(agy: &CliExecutable) -> Result<String, AntigravityPro
 /// hands it the terminal.
 pub(crate) async fn login_preflight() -> Result<CliExecutable, AntigravityProbeError> {
     let agy = executable::resolve(&Ambient::ThisProcess)?;
-    supported_version(&agy).await?;
+    supported_version(&agy, &Ambient::ThisProcess).await?;
     Ok(agy)
 }
 

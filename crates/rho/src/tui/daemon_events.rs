@@ -30,41 +30,51 @@ use std::{
 
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
-    CompactionStatus, CompactionTrigger, ContentBlock, InputRequest, InputRequestId, JobState,
-    LoginId, LoginOutcome, LoginPrompt, MessageId, PlanEntry, PlanStatus, Replay, RetryReason,
-    SessionEvent, SteerId, ToolCallId as WireCallId, ToolCallUpdate, ToolContent, ToolStatus,
-    TurnId, TurnOutcome,
+    ContentBlock, InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt,
+    MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay, SessionEvent, SessionId, SteerId,
+    ToolCallId as WireCallId, ToolCallUpdate, ToolContent, ToolStatus, TurnId, TurnOutcome,
 };
-use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
+use rho_sdk::{SteeringId, ToolCallId};
 
 use super::{
     activity::ProviderRetryHint,
-    compaction_display::{CompactionDisplayFacts, CompactionUiOutcome},
+    compaction_display::CompactionUiOutcome,
+    daemon_background::BackgroundUpdate,
+    daemon_compaction::DaemonCompactions,
     daemon_inputs::{AnswerRefusal, OpenInputs},
+    handoff_display::HandoffUiEnd,
+    handoff_need::HandoffNeed,
+    model_switch::LaunchSwitch,
+    sent_message::user_view,
+    turn_end::{TurnEnd, TurnEnds},
     StreamKind,
 };
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
+    commands::SessionEngine,
     tools::todo::{TodoItem, TodoList, TodoStatus},
 };
 
-/// Why the daemon did not answer a report.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ReportRefusal {
-    pub(super) message: String,
-    /// The session was in a turn or a change: the report can be read once
-    /// that ends.
-    pub(super) busy: bool,
+/// Why the TUI asked the daemon for a rewind preview, which decides what
+/// its answer tells the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum PreviewAsked {
+    /// The person picked the checkpoint, from `/rewind`'s list or by id.
+    Picked,
+    /// The confirmation on screen went stale, as `Moved` says.
+    Again(Moved),
 }
 
-impl From<String> for ReportRefusal {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            busy: false,
-        }
-    }
+/// What made a rewind confirmation on screen stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum Moved {
+    /// The session came to rest while it was open: a turn ended, or a
+    /// reattach replayed the conversation.
+    Session,
+    /// The daemon refused its rewind: the conversation moved on since its
+    /// preview.
+    Conversation,
 }
 
 /// One change to what the TUI shows of a daemon session.
@@ -75,8 +85,11 @@ pub(super) enum DaemonView {
     Clear,
     /// Drop input prompts before rebuilding them from a tail replay.
     InputsReset,
-    /// A user message, as the transcript shows it.
+    /// A user message the person wrote, as the transcript shows it.
     User(String),
+    /// A user message another session sent or rho wrote, as the card that
+    /// names who wrote it ([`super::sent_message`]).
+    Sent(Box<rho_protocol::display::NotificationCard>),
     /// More of the agent's reply or reasoning. `opens` starts a new
     /// transcript row, as a new message does, instead of extending the last.
     /// `replayed` text was said before this TUI followed: history, to
@@ -106,6 +119,8 @@ pub(super) enum DaemonView {
         messages: Vec<serde_json::Value>,
         replayed: bool,
     },
+    /// The session's pull requests changed: all of them.
+    PullRequests(Box<rho_protocol::SessionPullRequests>),
     /// A compaction started: its card opens. `command` when a `/compact`
     /// prompt started it, so the turn is the compaction.
     CompactionStarted {
@@ -119,9 +134,25 @@ pub(super) enum DaemonView {
         outcome: CompactionUiOutcome,
         replayed: bool,
     },
+    /// A handoff started: its card opens, naming where the session goes.
+    /// `command` when a `/handoff` prompt started it, so the turn is the
+    /// handoff, as a `/compact` turn is its compaction.
+    HandoffStarted {
+        handoff: Box<rho_protocol::ContextHandoff>,
+        command: bool,
+    },
+    /// The handoff under way ended as `end` says, `replayed` as a
+    /// compaction's end is.
+    HandoffEnded {
+        end: HandoffUiEnd,
+        replayed: bool,
+    },
     /// The turn a `/compact` prompt started is over, live or replayed:
     /// what follows shows as any turn's does.
     CompactTurnOver,
+    /// The launch asked for another model than a saved session runs, which
+    /// the TUI switches to, asking first when that hands conversation off.
+    LaunchSwitch(LaunchSwitch),
     /// The session's checklist, replacing the last; `None` while it has none.
     Plan(Option<TodoList>),
     /// How full the model's context is.
@@ -140,6 +171,9 @@ pub(super) enum DaemonView {
     },
     Title(String),
     Options(Box<rho_protocol::SessionOptions>),
+    PersistentReasoning(Option<bool>),
+    /// What runs the session's turns, and what it cannot do.
+    Engine(SessionEngine),
     /// On-demand inventory response; ignored if the person closed the picker.
     McpInventory(Result<Box<rho_protocol::SessionMcpInventory>, String>),
     /// What `/mcp reload` did, with the inventory afterwards.
@@ -150,33 +184,53 @@ pub(super) enum DaemonView {
     /// A report the person asked for, as the daemon presents it.
     Report {
         report: rho_protocol::SessionReport,
-        result: Result<serde_json::Value, ReportRefusal>,
+        result: Result<serde_json::Value, super::daemon_reports::ReportRefusal>,
     },
-    /// `/hooks` could not reload the session's hooks, which it keeps, and
-    /// why; the hooks report follows.
-    HooksNotReloaded(String),
+    /// The daemon answered `/hooks`' reload: `refused` says why the session
+    /// keeps the hooks it had. The hooks report follows.
+    HooksReloaded {
+        refused: Option<String>,
+    },
     /// What the interactive login the TUI started in the daemon did.
     Login(LoginUpdate),
-    /// The daemon's jobs, asked for to refresh the subagent rail.
+    /// A push added a subagent to this session's followed job list.
+    SubagentAdded(SessionId),
+    /// The daemon's jobs, asked for to refresh the rails.
     Jobs(Result<Vec<rho_protocol::JobSummary>, String>),
+    /// The sessions that call the person; `None` once nothing follows the
+    /// jobs that say so.
+    SessionCalls(Option<Vec<super::session_states::Calling>>),
     /// The session's processes, asked for to refresh the process rail, and
     /// the output `asked` for the peek view.
     Processes {
         asked: Option<rho_protocol::ProcessOutputParams>,
         result: Result<rho_protocol::SessionProcessesResponse, String>,
     },
+    /// The session's background work, for `/background`.
+    Background(BackgroundUpdate),
     /// The daemon's settings, read once the session attached and again on
     /// each reconnect, or why they could not be read.
     SettingsLoaded(Result<Box<super::daemon_settings::DaemonSettings>, String>),
     /// Settings of a namespace the TUI read changed.
     SettingsChanged(Box<rho_protocol::ConfigChangedParams>),
+    /// A settings write of this TUI's did not save, and why.
+    SettingRefused(String),
     /// The models the settings' model pages offer changed.
     ModelsChanged(Box<rho_protocol::ModelList>),
     /// One background configure request finished, successfully or otherwise.
-    ConfigureFinished,
+    ConfigureFinished {
+        refused: bool,
+    },
     /// The daemon refused this TUI's rewind of the checkpoint because the
     /// conversation moved on since its preview: it previews again.
     RewindMoved(rho_protocol::TreeNodeId),
+    /// The daemon's preview of the rewind of `checkpoint`, asked for as
+    /// `asked` says, or why it could not preview it.
+    RewindPreview {
+        checkpoint: rho_protocol::TreeNodeId,
+        asked: PreviewAsked,
+        answer: Result<Box<rho_protocol::SessionRewindPreviewResponse>, String>,
+    },
     /// Whether a turn runs, as the job's state says.
     Turn(TurnState),
     /// The steer the TUI sent with this id applied: the user row that
@@ -196,6 +250,12 @@ pub(super) enum DaemonView {
     },
     /// Input request `id` no longer times out: a client held it.
     InputHeld(InputRequestId),
+    /// Question `id` moved to `held_by`, the session that may answer it
+    /// now, or, `None`, to the person.
+    InputHolderChanged {
+        id: InputRequestId,
+        held_by: Option<SessionId>,
+    },
     /// Input request `id`'s queued clock started: the daemon answers it at
     /// `deadline_ms`.
     InputTimeoutStarted {
@@ -205,6 +265,8 @@ pub(super) enum DaemonView {
     /// The turn under way started at this instant, before the TUI followed
     /// it: its clock counts from there.
     TurnSince(Instant),
+    /// A turn of the history a reset replays ended short of its answer so.
+    PastTurnEnd(TurnEnd),
     /// The turn sent the provider a model request and waits for its
     /// response, as an in-process step start shows.
     Requesting,
@@ -235,26 +297,19 @@ pub(super) enum LoginUpdate {
     Lost,
 }
 
-impl DaemonView {
-    /// The view of what the settings route carried.
-    pub(super) fn of_settings(change: crate::app::daemon_client::SettingsChange) -> Self {
-        use crate::app::daemon_client::SettingsChange;
-        match change {
-            SettingsChange::Config(changed) => Self::SettingsChanged(Box::new(changed)),
-            SettingsChange::Models(list) => Self::ModelsChanged(Box::new(list)),
-        }
-    }
-}
-
 /// Whether the session runs a turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TurnState {
+    /// The turn waits in line for a slot: before it starts, or to go on
+    /// after it gave its slot back.
+    Queued,
     /// A turn runs.
     Running,
     /// The turn waits for an answer to one of its input requests.
     WaitingForInput,
-    /// No turn runs; the last one ended so.
-    Resting(Rest),
+    /// No turn runs; the last one ended so. The end is the one its receipt
+    /// says, or `None` when there is none to add.
+    Resting(Rest, Option<TurnEnd>),
 }
 
 /// How a session at rest got there.
@@ -274,6 +329,7 @@ pub(super) enum Rest {
 /// Reads one daemon session's events into [`DaemonView`]s.
 #[derive(Default)]
 pub(super) struct DaemonEvents {
+    pub(super) awaiting_persistent: bool,
     /// The message the last text chunk extended, and its kind.
     open_message: Option<(StreamKind, MessageId)>,
     /// What the turn's last agent message said so far, which its answer
@@ -283,7 +339,9 @@ pub(super) struct DaemonEvents {
     running: HashMap<WireCallId, ToolCard>,
     /// Why a turn failed, which that turn's `failed` job state shows.
     failure: Option<(TurnId, String)>,
+    ends: TurnEnds,
     compact_turn: CompactTurn,
+    compactions: DaemonCompactions,
     /// Where the replay under way ends, as its attach answered: the job's
     /// state, and the turn it is of. `None` once the replay is over.
     replay_end: Option<(JobState, Option<TurnId>)>,
@@ -300,6 +358,10 @@ pub(super) struct DaemonEvents {
     /// notice amid the turn's rows, so it follows the turn's rest.
     held_title: Option<String>,
     inputs: OpenInputs,
+    handoff_need: HandoffNeed,
+    /// The model the launch asked for, which waits for the replay to say
+    /// whether switching to it hands conversation off.
+    launch_switch: Option<LaunchSwitch>,
 }
 
 /// Where a turn that a `/compact` prompt started stands, from its
@@ -322,8 +384,11 @@ impl DaemonEvents {
     pub(super) fn replay(&mut self, replay: Replay) -> DaemonView {
         match replay {
             Replay::Reset => {
+                // The launch's switch outlives a reset before the first
+                // replay ended, which a reattach brings.
                 *self = Self {
                     reset: true,
+                    launch_switch: self.launch_switch.take(),
                     ..Self::default()
                 };
                 DaemonView::Clear
@@ -339,26 +404,43 @@ impl DaemonEvents {
     /// open now and says its replay ends with the job in `state`, of turn
     /// `turn`, under way since `turn_since` if it is. The replay follows,
     /// until [`Self::end_replay`]: none of its input requests shows before
-    /// then.
+    /// then, nor `launch`, the switch the launch asked for.
     pub(super) fn attached(
         &mut self,
         inputs: Vec<InputRequest>,
         state: JobState,
         turn: Option<TurnId>,
         turn_since: Option<Instant>,
+        launch: Option<LaunchSwitch>,
     ) {
         self.inputs.attached(inputs);
+        if launch.is_some() {
+            self.launch_switch = launch;
+        }
         self.replay_end = Some((state, turn));
         self.turn_since = turn_since;
     }
 
     /// The replay is over, ending where the attach said: whether a turn
     /// runs, then each request still open.
+    pub(super) fn finish_attachment(&mut self) -> Vec<DaemonView> {
+        let unavailable = std::mem::take(&mut self.awaiting_persistent);
+        let mut views = self.end_replay();
+        if unavailable {
+            views.push(DaemonView::PersistentReasoning(None));
+        }
+        views
+    }
+
     pub(super) fn end_replay(&mut self) -> Vec<DaemonView> {
         let mut views: Vec<_> = self
             .replay_end
             .take()
             .map(|(state, turn)| {
+                let cut = (self.reset && self.compact_turn == CompactTurn::None)
+                    .then(|| self.ends.replayed(state, turn.as_ref()))
+                    .flatten()
+                    .map(DaemonView::PastTurnEnd);
                 let rest = self.turn(state, turn.as_ref());
                 // After the rest, which a `/compact` turn the TUI still
                 // shows busy rests on as its compaction ended.
@@ -370,13 +452,24 @@ impl DaemonEvents {
                     .take()
                     .filter(|_| state.in_progress())
                     .map(DaemonView::TurnSince);
-                std::iter::once(rest).chain(over).chain(since)
+                cut.into_iter().chain([rest]).chain(over).chain(since)
             })
             .into_iter()
             .flatten()
             .collect();
         views.extend(self.inputs.end_replay());
+        views.extend(self.launch_switch.take().map(DaemonView::LaunchSwitch));
         views
+    }
+
+    /// Whether the launch's switch waits for the replay's end.
+    pub(super) fn holds_launch_switch(&self) -> bool {
+        self.launch_switch.is_some()
+    }
+
+    /// Whether a switch to another model would hand conversation off.
+    pub(super) fn has_conversation(&self) -> bool {
+        self.handoff_need.has_conversation()
     }
 
     /// The TUI sent an answer to request `id`.
@@ -393,8 +486,13 @@ impl DaemonEvents {
         self.inputs.refused(id, refusal)
     }
 
-    /// What `event` changes.
-    pub(super) fn map(&mut self, event: SessionEvent) -> Vec<DaemonView> {
+    /// What `event` changes. `origin` is who wrote a user message the
+    /// person did not, as the daemon sends it beside the event.
+    pub(super) fn map(
+        &mut self,
+        event: SessionEvent,
+        origin: Option<MessageOrigin>,
+    ) -> Vec<DaemonView> {
         // Whatever a replay holds after a `/compact` turn's unshown rest
         // comes after that turn.
         let mut views: Vec<_> = (self.compact_turn == CompactTurn::RestedUnshown)
@@ -402,12 +500,13 @@ impl DaemonEvents {
             .flatten()
             .into_iter()
             .collect();
-        views.extend(self.map_event(event));
+        views.extend(self.map_event(event, origin));
         views
     }
 
-    fn map_event(&mut self, event: SessionEvent) -> Vec<DaemonView> {
+    fn map_event(&mut self, event: SessionEvent, origin: Option<MessageOrigin>) -> Vec<DaemonView> {
         let missing_reply = self.reply.observe(&event);
+        self.handoff_need.observe(&event);
         match event {
             SessionEvent::UserMessage { content, steer, .. } => {
                 self.end_messages();
@@ -420,8 +519,11 @@ impl DaemonEvents {
                         .map(DaemonView::SteerApplied),
                 );
                 let text = user_text(&content);
+                if steer.is_none() {
+                    self.compactions.prompted(&text);
+                }
                 if !text.is_empty() {
-                    views.push(DaemonView::User(text));
+                    views.push(user_view(text, origin.as_ref()));
                 }
                 views
             }
@@ -448,11 +550,19 @@ impl DaemonEvents {
                 },
                 DaemonView::Spend(cost_usd_micros),
             ],
-            SessionEvent::Compaction { status, .. } => {
-                let views = compaction(status, self.replay_end.is_some());
-                if matches!(views[..], [DaemonView::CompactionStarted { command: true }]) {
-                    self.compact_turn = CompactTurn::UnderWay;
-                }
+            SessionEvent::Compaction { id, status } => {
+                let views = self
+                    .compactions
+                    .status(id, status, self.replay_end.is_some());
+                self.note_command_turn(&views);
+                views
+            }
+            SessionEvent::Handoff {
+                compaction,
+                handoff,
+            } => {
+                let views = self.compactions.handoff(compaction, *handoff);
+                self.note_command_turn(&views);
                 views
             }
             SessionEvent::ResponseDiscarded => {
@@ -471,7 +581,10 @@ impl DaemonEvents {
             SessionEvent::ProviderRetry {
                 reason,
                 retry_after_ms,
-            } => vec![DaemonView::Retrying(retry_hint(reason, retry_after_ms))],
+            } => vec![DaemonView::Retrying(ProviderRetryHint::of(
+                reason,
+                retry_after_ms,
+            ))],
             SessionEvent::Card {
                 title,
                 plain,
@@ -488,7 +601,12 @@ impl DaemonEvents {
             }
             SessionEvent::Notice { text } => vec![DaemonView::Notice(text)],
             SessionEvent::TurnEnded { turn, outcome } => {
-                let views = self.turn_ended(turn, outcome, missing_reply);
+                self.compactions.turn_ended();
+                let history = self.reset && self.replay_end.is_some();
+                let shows = history && self.compact_turn == CompactTurn::None;
+                let past = self.ends.ended(&turn, &outcome, shows);
+                let mut views = self.turn_ended(turn, outcome, missing_reply);
+                views.extend(past.map(DaemonView::PastTurnEnd));
                 self.end_messages();
                 views
             }
@@ -546,11 +664,20 @@ impl DaemonEvents {
                 self.inputs.resolved(id, resolution).into_iter().collect()
             }
             SessionEvent::InputHeld { id } => self.inputs.held(id).into_iter().collect(),
+            SessionEvent::InputHolderChanged { id, held_by } => self
+                .inputs
+                .holder_changed(id, held_by)
+                .into_iter()
+                .collect(),
             SessionEvent::InputTimeoutStarted { id, deadline_ms } => self
                 .inputs
                 .timeout_started(id, deadline_ms)
                 .into_iter()
                 .collect(),
+            SessionEvent::PersistentReasoning { enabled } => {
+                self.awaiting_persistent = false;
+                vec![DaemonView::PersistentReasoning(enabled)]
+            }
             SessionEvent::OptionsChanged { options } => {
                 vec![DaemonView::Options(options)]
             }
@@ -564,9 +691,11 @@ impl DaemonEvents {
                 }),
                 cost_usd_micros: cost_usd_micros.unwrap_or_default(),
             }],
-            // The process rail reads `rho/session/processes`, which also
-            // carries each process's clock.
-            SessionEvent::Background { .. } => Vec::new(),
+            // The attach response already said what runs now.
+            SessionEvent::Background { .. } if self.replay_end.is_some() => Vec::new(),
+            SessionEvent::Background { work } => {
+                vec![DaemonView::Background(BackgroundUpdate::Work(work))]
+            }
             // The TUI shows the turn's state and the background rail; the
             // daemon's own wake turns arrive as turns.
             SessionEvent::Activity { .. } => Vec::new(),
@@ -575,9 +704,16 @@ impl DaemonEvents {
             // The TUI offers no control for what the sessions this one
             // starts open with.
             SessionEvent::StartedSessionDefaults(_) => Vec::new(),
-            // The TUI does not show a session's pull requests; the agent's
-            // tools report them.
-            SessionEvent::PullRequests { .. } => Vec::new(),
+            SessionEvent::Engine {
+                engine: runtime,
+                capabilities,
+            } => vec![DaemonView::Engine(SessionEngine::new(
+                runtime,
+                capabilities,
+            ))],
+            SessionEvent::PullRequests { pull_requests } => {
+                vec![DaemonView::PullRequests(pull_requests)]
+            }
             // The TUI shows no marks.
             SessionEvent::MarkChanged { .. } => Vec::new(),
             // The TUI shows no browser; the agent's tools report what it
@@ -585,6 +721,17 @@ impl DaemonEvents {
             SessionEvent::Browser { .. } => Vec::new(),
             // `Unknown`, or an event a newer daemon sends.
             _ => Vec::new(),
+        }
+    }
+
+    /// Notes a `/compact` or `/handoff` turn starting among `views`.
+    fn note_command_turn(&mut self, views: &[DaemonView]) {
+        if matches!(
+            views,
+            [DaemonView::CompactionStarted { command: true }
+                | DaemonView::HandoffStarted { command: true, .. }]
+        ) {
+            self.compact_turn = CompactTurn::UnderWay;
         }
     }
 
@@ -597,12 +744,17 @@ impl DaemonEvents {
     /// Whether a turn runs once the job is in `state`, of turn `turn`, as
     /// an event or the attach response says.
     fn turn(&mut self, state: JobState, turn: Option<&TurnId>) -> DaemonView {
+        let resting = |rest| {
+            let end = self.ends.rested(&rest, turn);
+            TurnState::Resting(rest, end)
+        };
         let turn = match state {
-            JobState::Running | JobState::Queued => TurnState::Running,
+            JobState::Queued => TurnState::Queued,
+            JobState::Running => TurnState::Running,
             JobState::WaitingForInput => TurnState::WaitingForInput,
-            JobState::Idle | JobState::Completed => TurnState::Resting(Rest::Ready),
-            JobState::Cancelled | JobState::Interrupted => TurnState::Resting(Rest::Interrupted),
-            JobState::Failed | JobState::TimedOut => TurnState::Resting(Rest::Failed {
+            JobState::Idle | JobState::Completed => resting(Rest::Ready),
+            JobState::Cancelled | JobState::Interrupted => resting(Rest::Interrupted),
+            JobState::Failed | JobState::TimedOut => resting(Rest::Failed {
                 error: self
                     .failure
                     .take()
@@ -611,11 +763,11 @@ impl DaemonEvents {
             }),
             // `Unknown`, or a state a newer daemon sends: shown at rest
             // rather than as a turn that never ends.
-            _ => TurnState::Resting(Rest::Ready),
+            _ => resting(Rest::Ready),
         };
         self.turn_under_way = match turn {
-            TurnState::Running | TurnState::WaitingForInput => true,
-            TurnState::Resting(_) => false,
+            TurnState::Queued | TurnState::Running | TurnState::WaitingForInput => true,
+            TurnState::Resting(..) => false,
         };
         DaemonView::Turn(turn)
     }
@@ -736,13 +888,13 @@ impl DaemonEvents {
                 })
                 .into_iter()
                 .collect(),
-            // A replayed cancel says so too, though the TUI was never busy
-            // with that turn.
-            TurnOutcome::Cancelled => vec![DaemonView::Status("model interrupted".into())],
+            // The job's state follows and says so, once the composer has its
+            // queued messages back (#2712).
+            TurnOutcome::Cancelled => Vec::new(),
             TurnOutcome::TimedOut { timeout_ms } => {
                 let error = format!(
                     "the turn timed out after {}",
-                    humantime::format_duration(std::time::Duration::from_millis(timeout_ms))
+                    humantime::format_duration(Duration::from_millis(timeout_ms))
                 );
                 self.failure = Some((turn, error.clone()));
                 vec![DaemonView::Error(error)]
@@ -802,52 +954,6 @@ fn todo_list(entries: &[PlanEntry]) -> Option<TodoList> {
         })
         .collect();
     (!todos.is_empty()).then_some(TodoList { todos })
-}
-
-/// The compaction card and status line for `status`, `replayed` or live.
-fn compaction(status: CompactionStatus, replayed: bool) -> Vec<DaemonView> {
-    let outcome = match status {
-        CompactionStatus::Started { trigger } => {
-            return vec![DaemonView::CompactionStarted {
-                command: trigger == Some(CompactionTrigger::Command),
-            }]
-        }
-        CompactionStatus::Completed { counts } => {
-            CompactionUiOutcome::from_facts(CompactionDisplayFacts::from_wire(counts))
-        }
-        CompactionStatus::Cancelled => CompactionUiOutcome::Cancelled,
-        CompactionStatus::Failed { error } => CompactionUiOutcome::failed(error),
-        // `Unknown`, or a status a newer daemon sends: every status but
-        // `started` ends the compaction.
-        _ => CompactionUiOutcome::Unchanged {
-            detail: "compaction ended".into(),
-        },
-    };
-    vec![DaemonView::CompactionEnded { outcome, replayed }]
-}
-
-/// The hint for a retry for `reason`, which reads as the SDK reason it came
-/// from. `None` when the provider only sends a failed request again, which
-/// shows without a hint.
-fn retry_hint(reason: RetryReason, retry_after_ms: Option<u64>) -> Option<ProviderRetryHint> {
-    let retry_after = retry_after_ms.map(Duration::from_millis);
-    let reason = match reason {
-        RetryReason::RateLimit => ProviderStreamResetReason::RetryableFailure {
-            kind: ProviderErrorKind::RateLimit,
-            retry_after,
-        },
-        RetryReason::ProviderError => ProviderStreamResetReason::RetryableFailure {
-            kind: ProviderErrorKind::Other,
-            retry_after,
-        },
-        RetryReason::InvalidResponse => ProviderStreamResetReason::InvalidResponse,
-        RetryReason::ContextOverflow => ProviderStreamResetReason::ContextOverflow,
-        RetryReason::RequestFailed => return None,
-        // `Unknown`, or a reason a newer daemon sends: it retries, for a
-        // reason this TUI cannot say.
-        _ => return None,
-    };
-    Some(ProviderRetryHint { reason })
 }
 
 /// Says the session's live title changed.

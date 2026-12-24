@@ -8,20 +8,24 @@ use super::{
 };
 use rho_protocol::{
     Client, ClientError, ClientHello, ClientInfo, HelloResponse, Notifications, VersionMismatch,
+    DAEMON_RESTART_TIMEOUT_SECS,
 };
 
 /// How long a client waits, once the daemon began restarting in place, for
 /// the restarted daemon to answer: `rho daemon restart`, and a client
 /// attaching again after the daemon detached it as restarting.
 //
-// Tripwire. The restart first waits up to `DRAIN_TIMEOUT` (4 s, in
-// `daemon_host::sessions`) from the request for the turns under way to save,
-// as a stop does, then re-executes. Measured with the debug binary, all of
-// `rho daemon restart` with no sessions, 150 runs each: 22 ms median (25 ms
-// max) idle, and 78 ms median (306 ms max) with all 12 cores saturated.
-// 10 s covers the drain and a cold page cache for the new binary.
-// docs/protocol.md gives it to clients as how long to retry after a restart.
-pub(crate) const DAEMON_RESTART_TIMEOUT: Duration = Duration::from_secs(10);
+// Tripwire. The restart first answers the requests the daemon already read,
+// then waits up to `RESTART_DRAIN_TIMEOUT` (10 s, in `daemon_host::sessions`)
+// for the turns under way to save, then re-executes. Measured with the debug
+// binary, all of `rho daemon restart` with no sessions, 150 runs each: 22 ms
+// median (25 ms max) idle, and 78 ms median (306 ms max) with all 12 cores
+// saturated. 20 s covers the drain, seconds of requests before it, a cold page
+// cache for the new binary, and its wait for a config someone is saving
+// (2.25 s, or twice that for a file that never stops changing).
+// Other clients read the number from `rho-protocol` or docs/protocol.md.
+pub(crate) const DAEMON_RESTART_TIMEOUT: Duration =
+    Duration::from_secs(DAEMON_RESTART_TIMEOUT_SECS);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConnectError {
@@ -41,6 +45,14 @@ impl ConnectError {
         match self {
             Self::Handshake(ClientError::VersionMismatch(mismatch)) => Some(*mismatch),
             _ => None,
+        }
+    }
+
+    /// The handshake's failure, if that is what this is.
+    pub(crate) fn into_handshake(self) -> Option<ClientError> {
+        match self {
+            Self::Handshake(error) => Some(error),
+            Self::NotRunning | Self::Io { .. } => None,
         }
     }
 }

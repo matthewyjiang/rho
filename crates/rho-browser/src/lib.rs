@@ -16,8 +16,15 @@
 //! before it is sent. [`proxy::Proxy`] carries every connection the browser
 //! makes, so the caller looks each host up once and decides where it goes.
 //!
+//! [`downloads::Downloads`] saves what one user of the browser downloads
+//! under safe names, within limits, and says what became of each.
+//!
 //! [`tab::Tab`] opens a tab at a fixed viewport and waits for the pages it
-//! loads to be ready to read.
+//! loads to be ready to read. [`screencast::Screencast`] streams a tab's
+//! frames as it draws.
+//!
+//! [`capture::Capture`] keeps what each tab logs and requests, from the
+//! moment it opens.
 //!
 //! [`cdp`] holds the typed subset of the protocol that rho uses. A command
 //! outside it can still be sent with [`Connection::call_raw`].
@@ -29,9 +36,11 @@
 //! This crate knows nothing about agent tools, permissions or rho sessions;
 //! the rho daemon builds those on top.
 
+pub mod capture;
 pub mod cdp;
 mod connection;
 pub mod diagnose;
+pub mod downloads;
 mod error;
 pub mod guard;
 pub mod install;
@@ -40,6 +49,7 @@ pub mod manager;
 mod pipe;
 mod process;
 pub mod proxy;
+pub mod screencast;
 pub mod tab;
 
 pub use connection::{Connection, Event, EventStream, PageSession, StreamEnd, EVENT_BUFFER};

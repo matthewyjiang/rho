@@ -242,6 +242,7 @@ fn compaction_run(record: &CompactionRecord) -> CompactionRun {
             CompactionTriggerKind::ContextOverflow => {
                 rho_protocol::CompactionRunTrigger::ContextOverflow
             }
+            CompactionTriggerKind::Handoff => rho_protocol::CompactionRunTrigger::Handoff,
             CompactionTriggerKind::Other => rho_protocol::CompactionRunTrigger::Unknown,
         },
         outcome: match record.outcome {

@@ -74,11 +74,15 @@ impl PreviewReader {
                 self.tool_offsets.clear();
             }
             AttachmentEvent::Prompt(_)
+            | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)
             | AttachmentEvent::ToolPreview { .. }
+            | AttachmentEvent::ToolContent { .. }
             | AttachmentEvent::Notice(_)
+            | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }

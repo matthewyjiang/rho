@@ -299,3 +299,34 @@ fn an_invalid_hook_is_rejected_at_its_field() {
         }
     }
 }
+
+// Covers: an error about `hooks.toml` never holds a value of the file, nor a
+// hook ID that is itself what is wrong.
+// Owner: hook config validation.
+#[test]
+fn an_error_never_quotes_the_file() {
+    /// No real key.
+    const TOKEN: &str = "sk-MADEUP 7f3a=x";
+    let valid = format!(
+        "version = 1\n[[hook]]\nid = \"a\"\non = \"before_tool_use\"\ntools = [\"bash\"]\ncommand = [\"{PROGRAM}\"]\ntimeout = \"1s\"\nenv = [\"NAME\"]\n"
+    );
+    parse_user(&valid).unwrap();
+    for (from, to) in [
+        ("\"a\"", "\"{}\""),
+        ("\"a\"", "\"{}"),
+        ("version = 1", "version = \"{}\""),
+        ("\"before_tool_use\"", "\"{}\""),
+        ("\"bash\"", "\"{}\""),
+        ("\"bash\"", "\"{}*x\""),
+        ("\"1s\"", "\"{}\""),
+        ("[\"NAME\"]", "[\"{}\"]"),
+        ("[\"NAME\"]", "\"{}\""),
+    ] {
+        let text = valid.replacen(from, &to.replace("{}", TOKEN), 1);
+        let error = error(&text);
+        assert!(
+            !format!("{error:?} {error}").contains("MADEUP"),
+            "{text}{error}"
+        );
+    }
+}

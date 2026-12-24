@@ -7,12 +7,15 @@ use rho_sdk::{
     BoundaryInputRequest, InputBoundary, Rho, RunEvent, SessionOptions, UserInput,
 };
 
-use super::{BackgroundSources, BackgroundWait, Delegation};
+use super::{BackgroundWait, Delegation};
 use crate::{
     app::{
         agent_executor::AgentRunHandle,
-        peer_sessions::{PeerInbox, PeerTurnEnd},
+        background_delivery::BackgroundSources,
+        mesh::addressed::{here, Addressed},
+        peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
+        starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
     subagent::{RunState, RunStatus},
@@ -151,6 +154,7 @@ impl Fixture {
                 processes: Some(&processes),
                 workflows: &workflows,
                 peer_sessions: Some(&peers),
+                answers: None,
             },
             wait,
             None,
@@ -485,10 +489,11 @@ async fn rejected_boundary_restores_terminal_results() {
         .workflows
         .register_start("wf-run", "fixture", "digest", None));
     Fixture::finish_workflow(&fixture.workflows, "wf-run");
-    fixture
-        .peers
-        .expect_for_tests("started")
-        .tell_ended(/*title*/ None, PeerTurnEnd::Cancelled);
+    fixture.peers.expect_for_tests("started").tell_ended(
+        /*title*/ None,
+        PeerTurnEnd::Cancelled,
+        Receipt::new(|| {}),
+    );
     fixture.run.cancel();
     while fixture.run.next_event().await.is_some() {}
     assert!(matches!(
@@ -530,8 +535,150 @@ async fn rejected_boundary_restores_terminal_results() {
             vec!["abc123".to_owned()],
             vec![process_id],
             vec!["wf-run".to_owned()],
-            vec!["started".to_owned()]
+            vec![here("started")]
         )
+    );
+}
+
+// Covers: a turn hears from a started session as its boundary offers that
+// session's notice to the run, before the host learns the run accepted it:
+// the run goes on at once and may reply to that session before the host
+// commits the delivery. A miss lets that reply go uncounted by the peer
+// conversation budget (#2410).
+// Owner: shared CLI/daemon delivery receipts.
+#[tokio::test]
+async fn a_started_sessions_notice_is_heard_once_offered() {
+    let mut fixture = Fixture::new().await;
+    let request = fixture.final_boundary().await;
+    fixture.peers.expect_for_tests("started").tell_ended(
+        /*title*/ None,
+        PeerTurnEnd::Cancelled,
+        Receipt::new(|| {}),
+    );
+
+    let heard = {
+        let mut responding = std::pin::pin!(fixture.host.respond(request));
+        // The first poll offers the notice and waits for the run's receipt,
+        // which this single-threaded runtime cannot give it before the next
+        // await: nothing is committed yet.
+        assert!(futures_util::poll!(&mut responding).is_pending());
+        fixture.peers.heard_from(&here("started"))
+    };
+    fixture.run.cancel();
+    while fixture.run.next_event().await.is_some() {}
+    let _ = fixture.run.outcome().await;
+
+    assert!(heard, "the offered notice's session was not heard from");
+}
+
+// Covers: a result that arrives once a turn marked its session's report to
+// its starter, or wrote it, waits for the session's next turn, and the turn
+// ends on the report; a turn that reports nothing goes on with the result.
+// A miss puts the result ahead of the report, which the model then forgets,
+// or keeps the starter waiting while its session works on the news.
+// Owner: session runtime delegation (natural completion).
+#[tokio::test]
+async fn a_turn_ends_on_the_report_it_wrote() {
+    /// How far the turn's report is as the result arrives.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Report {
+        None,
+        Marked,
+        Written,
+    }
+    let mut seen = Vec::new();
+    for reported in [Report::None, Report::Marked, Report::Written] {
+        let mut fixture = Fixture::build(
+            Child::Absent,
+            BackgroundWait::HostTurns,
+            ProcessManager::new(ProcessLimits::default()),
+            WorkflowRunTracker::new(),
+            /*pull_requests*/ None,
+        )
+        .await;
+        let report = StarterReport::to(here("starter"));
+        fixture.host = fixture.host.ends_on(Some(report.clone()));
+        let request = match reported {
+            Report::None => fixture.final_boundary().await,
+            // Before the request to the model that writes the report.
+            Report::Marked => {
+                report.mark(ReportKind::NeedsDecision);
+                fixture.host.requests.recv().await.unwrap()
+            }
+            Report::Written => {
+                let request = fixture.final_boundary().await;
+                report.mark(ReportKind::NeedsDecision);
+                report.replied("initial answer");
+                request
+            }
+        };
+        let peers = fixture.peers.clone();
+        peers.expect_for_tests("started").tell_ended(
+            /*title*/ None,
+            PeerTurnEnd::Cancelled,
+            Receipt::new(|| {}),
+        );
+        let (host, run) = (&mut fixture.host, &mut fixture.run);
+        tokio::join!(host.respond(request), async {
+            // The run takes the answer to its boundary as it is polled.
+            run.next_event().await;
+        });
+        let (answer, _) = fixture.finish_run().await;
+        seen.push((reported, answer, peers.has_notices()));
+    }
+
+    // (reported, the turn's answer, whether the news still waits)
+    assert_eq!(
+        seen,
+        vec![
+            (Report::None, "result incorporated".to_owned(), false),
+            (Report::Marked, "initial answer".to_owned(), true),
+            (Report::Written, "initial answer".to_owned(), true),
+        ]
+    );
+}
+
+// Covers: started sessions' notices a boundary reserved and then put back
+// come before those that arrived while it held them, in the order they
+// first came, and a newer notice of a session that arrived meanwhile
+// stands in for the one put back. A miss reorders or repeats what the
+// parent is told.
+// Owner: shared CLI/daemon delivery receipts.
+#[tokio::test]
+async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
+    let mut fixture = Fixture::new().await;
+    let tell = |session: &str, title: Option<&str>| {
+        fixture.peers.expect_for_tests(session).tell_ended(
+            title.map(str::to_owned),
+            PeerTurnEnd::Cancelled,
+            Receipt::new(|| {}),
+        );
+    };
+    tell("first", None);
+    tell("second", None);
+
+    let reserved = {
+        let delivery = crate::app::notification_delivery::lock();
+        fixture.host.delivery.collect(&delivery)
+    };
+    tell("second", Some("newer"));
+    tell("third", None);
+    drop(reserved);
+
+    let peers: Vec<(Addressed, Option<String>)> = fixture
+        .peers
+        .take()
+        .notices
+        .into_iter()
+        .map(|notice| (notice.session, notice.name))
+        .collect();
+    assert_eq!(
+        peers,
+        vec![
+            (here("first"), None),
+            (here("second"), Some("newer".to_owned())),
+            (here("third"), None),
+        ]
     );
 }
 
@@ -693,6 +840,7 @@ async fn failed_attach_keeps_held_notices() {
             processes: Some(&processes),
             workflows: &workflows,
             peer_sessions: None,
+            answers: None,
         },
         BackgroundWait::HoldPrompt,
         None,
@@ -766,6 +914,7 @@ async fn only_live_processes_and_task_results_are_background_work() {
             processes: Some(&processes),
             workflows: &workflows,
             peer_sessions: None,
+            answers: None,
         };
         assert_eq!(sources.has_work(SESSION_ID), expected, "{name}");
     }

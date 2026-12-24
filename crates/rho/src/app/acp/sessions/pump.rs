@@ -290,7 +290,7 @@ impl Pump {
             return;
         }
         match routed {
-            Routed::Event { seq, event } => self.event(seq, event).await,
+            Routed::Event { seq, event, .. } => self.event(seq, event).await,
             Routed::Detached(reason) => self.detached(reason).await,
             Routed::Lost => self.end(Attachment::Stale, daemon::lost()),
         }
@@ -595,12 +595,8 @@ impl Pump {
         if answers_request && self.following.is_none() && busy(state) {
             self.following = self.turn.clone().map(Following::Announced);
         }
-        // The attach lists every request still open; a skipped replay did
-        // not say how the others were resolved.
-        self.inputs.retain(&inputs);
-        for request in inputs {
-            self.inputs.open(request, &self.context);
-        }
+        // The attach lists every request still open.
+        self.inputs.reconcile(inputs, &self.context);
     }
 
     /// Whether the followed turn ended unseen, once a replay ending with

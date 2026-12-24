@@ -10,10 +10,9 @@ use rho_sdk::{
 };
 
 use super::{
-    credentials::SessionCredentials, started_sessions::STARTED_SESSION_DEFAULTS_METADATA,
-    ApprovalPolicy, ChildAgents, HostCapabilities, LeftOut, OpenedSession, QuestionSupport,
-    RunShape, SessionBuild, SessionLaunch, SessionPermission, SessionRole, SessionRuntime,
-    SessionStorage, StartedSessions, UnattendedApprovals,
+    credentials::SessionCredentials, ApprovalPolicy, ChildAgents, HostCapabilities, LeftOut,
+    OpenedSession, QuestionSupport, RunShape, SessionBuild, SessionLaunch, SessionPermission,
+    SessionRole, SessionRuntime, SessionStorage, StartedSessions, UnattendedApprovals,
 };
 use crate::{
     agent::{
@@ -22,6 +21,7 @@ use crate::{
     },
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
+        mesh::addressed::Addressed,
         pull_requests::PullRequestInbox,
         session_assembly::BuiltSession,
     },
@@ -43,6 +43,8 @@ pub(super) fn root_agent(config: &Config) -> BoundAgent {
                 model: ModelPolicy::Inherit,
                 reasoning: None,
             },
+            starter_hears: crate::agent::StarterHears::TurnEnds,
+            session_model: crate::agent::SessionModel::StartedSessions,
         }),
         AgentInvocation {
             role: AgentRole::AutomationRoot,
@@ -56,7 +58,11 @@ pub(super) fn root_agent(config: &Config) -> BoundAgent {
 /// A provider on `config`'s model with no scripted turns.
 fn idle_provider(config: &Config) -> Arc<dyn ModelProvider> {
     Arc::new(ScriptedProvider::new(
-        ModelIdentity::new(&config.provider, "scripted", &config.model),
+        ModelIdentity::new(
+            &config.expect_conversation_model().provider,
+            "scripted",
+            &config.expect_conversation_model().model,
+        ),
         Vec::new(),
     ))
 }
@@ -118,6 +124,7 @@ pub(super) async fn built_with(
         approval_receiver: None,
         prompt_template: None,
         prompt: Default::default(),
+        next_prompt: Default::default(),
         diagnostics: RuntimeDiagnostics::new(config),
         tool_sources: None,
         provider_credentials: crate::app::session_assembly::ProviderCredentials::Found,
@@ -199,10 +206,36 @@ pub(in crate::app) async fn idle_woken_runtime_on(
         pull_requests: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
+        starter_report: None,
         idle_turns: super::IdleTurns::Host,
+        cache_warming: super::CacheWarming::Followed(Default::default()),
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, pull_requests).await
+}
+
+/// [`idle_woken_runtime_on`] for a session that reports to a starter, as
+/// session control starts one as such an agent, which asks its own
+/// questions without waiting and takes their answers in turns the daemon
+/// starts.
+pub(in crate::app) async fn reporting_runtime_on(
+    root: &Path,
+    config: &Config,
+    runtime: rho_sdk::Rho,
+    provider: Arc<dyn ModelProvider>,
+) -> SessionRuntime {
+    let host = HostCapabilities {
+        surfaces: None,
+        pull_requests: None,
+        browser: None,
+        peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
+        starter_report: Some(crate::app::starter_report::StarterReport::to(
+            Addressed::Here(rho_sdk::SessionId::new()),
+        )),
+        idle_turns: super::IdleTurns::Host,
+        ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+    };
+    saved_runtime_on(root, config, host, runtime, provider, |_| None).await
 }
 
 /// A runtime around a [`built_with`] session on the SDK `runtime`, saved in
@@ -268,8 +301,9 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             pull_requests: None,
             browser: None,
             peer_sessions: None,
+            starter_report: None,
             questions: QuestionSupport::Unavailable,
-            secret_asks: crate::tools::mcp::McpSecretAsks::Unavailable,
+            session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             children: ChildAgents::InProcess,
             idle_turns: super::IdleTurns::Never,
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
@@ -280,6 +314,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             session_use: super::SessionUse::Run(crate::app::session_assembly::SignIn::Required),
             tool_sources: crate::app::tools_prompt::ToolSourceLoad::Inline,
             cache_warming: crate::app::session_runtime::CacheWarming::None,
+            model_requests: None,
         },
         run: RunShape {
             role: SessionRole::Daemon,
@@ -316,7 +351,7 @@ impl SessionRuntime {
                 writes: Default::default(),
                 workspace_root,
             },
-            config.auth.clone(),
+            config.expect_conversation_model().auth.clone(),
             config.providers.clone(),
         )
     }
@@ -344,10 +379,18 @@ impl SessionRuntime {
             host_mcp: Default::default(),
             added_dirs: Default::default(),
             permission,
-            reopen_notice: None,
             credentials: SessionCredentials::Scripted,
             providers,
         })
+    }
+
+    /// Where the session is saved, for host tests that make saving fail.
+    pub(in crate::app) fn saved_path_for_tests(&self) -> std::path::PathBuf {
+        self.storage
+            .file()
+            .expect("a saved session")
+            .path()
+            .to_owned()
     }
 
     /// The session's live history, for host tests that compare it with what
@@ -367,13 +410,14 @@ impl SessionRuntime {
     /// as a reopen does.
     pub(in crate::app) fn reopen_with_started_sessions_record_for_tests(&mut self, record: &str) {
         self.built.session.advance_revision().unwrap();
-        let snapshot = self
-            .durable_snapshot()
-            .with_metadata(STARTED_SESSION_DEFAULTS_METADATA, record);
+        let snapshot = self.durable_snapshot().with_metadata(
+            crate::session::child_choice::STARTED_SESSION_DEFAULTS_METADATA,
+            record,
+        );
         let stored = self.storage.file().expect("a saved session");
         stored.save_snapshot(&snapshot, &[]).unwrap();
         let saved = StartedSessions::saved_in(stored);
-        self.restore_started_session_defaults(saved);
+        self.restore_child_choice(super::ChildChoice::Own(saved));
     }
 
     /// The session's choice for the sessions it starts as its file keeps
@@ -382,7 +426,7 @@ impl SessionRuntime {
         self.storage
             .file()
             .expect("a saved session")
-            .session_metadata(STARTED_SESSION_DEFAULTS_METADATA)
+            .session_metadata(crate::session::child_choice::STARTED_SESSION_DEFAULTS_METADATA)
             .unwrap()
     }
 }

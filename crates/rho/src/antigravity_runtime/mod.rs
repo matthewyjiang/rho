@@ -13,12 +13,15 @@
 //! - Sign-in belongs to agy and is shared with the agy CLI; `agy acp --login`
 //!   signs in from a terminal ([`auth`]).
 
+mod agent_check;
 pub(crate) mod agent_file;
 pub(crate) mod auth;
 pub(crate) mod executable;
 pub(crate) mod fence;
+pub(crate) mod models;
 pub(crate) mod policy;
 pub(crate) mod session;
+pub(crate) mod usage;
 
 use crate::cli_runtime::status_sink::RuntimeLabel;
 

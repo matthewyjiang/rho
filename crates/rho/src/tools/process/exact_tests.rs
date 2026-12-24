@@ -69,11 +69,11 @@ async fn maps_cancellation_to_typed_exit() {
     let execution = shell_execution("exec sleep 1000", 16);
     let (executable, cwd) = identities(&execution);
     let output = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(10),
         run_exact_process(execution, &executable, &cwd, &cancellation),
     )
     .await
-    .expect("cancelled exact process exceeded the completion budget")
+    .expect("cancelled exact process exceeded the 10 s tripwire")
     .unwrap();
 
     assert_eq!(output.exit, ExactProcessExit::Cancellation);

@@ -26,6 +26,8 @@ fn definition(model: ModelPolicy) -> Arc<AgentDefinition> {
             tools: ToolPolicy::Allow([ToolCapability::ReadFile].into()),
             reasoning: Some(rho_sdk::ReasoningLevel::Low),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     })
 }
 
@@ -42,12 +44,9 @@ fn invocation() -> AgentInvocation {
 #[test]
 fn model_override_replaces_pins_without_widening_authority() {
     let host = Config {
-        provider: "openai-codex".into(),
-        model: "gpt-6.1-sol".into(),
-        auth: "codex".into(),
         permission_mode: PermissionMode::Plan,
         fast_mode: true,
-        ..Config::default()
+        ..Config::with_model("openai-codex", "gpt-6.1-sol", "codex")
     };
     let store = MemoryCredentialStore::default();
     save_provider_api_key(&store, "xai-api-key", "fixture-key").unwrap();
@@ -75,9 +74,9 @@ fn model_override_replaces_pins_without_widening_authority() {
         let config = bound.rho_config().unwrap();
         assert_eq!(
             (
-                config.provider.as_str(),
-                config.model.as_str(),
-                config.auth.as_str(),
+                config.expect_conversation_model().provider.as_str(),
+                config.expect_conversation_model().model.as_str(),
+                config.expect_conversation_model().auth.as_str(),
                 config.permission_mode,
                 config.reasoning,
                 config.fast_mode
@@ -107,9 +106,9 @@ fn model_override_replaces_pins_without_widening_authority() {
     }
     assert_eq!(
         (
-            host.provider.as_str(),
-            host.model.as_str(),
-            host.auth.as_str(),
+            host.expect_conversation_model().provider.as_str(),
+            host.expect_conversation_model().model.as_str(),
+            host.expect_conversation_model().auth.as_str(),
             host.fast_mode
         ),
         ("openai-codex", "gpt-6.1-sol", "codex", true)
@@ -143,12 +142,7 @@ fn model_override_resolves_aliases_and_provider_auth() {
         },
     )
     .unwrap();
-    let mut host = Config {
-        provider: "xai".into(),
-        model: "grok-4.5".into(),
-        auth: "xai-oauth".into(),
-        ..Config::default()
-    };
+    let mut host = Config::with_model("xai", "grok-4.5", "xai-oauth");
     host.model_aliases = crate::model_aliases::ModelAliases::from_entries(
         [
             ("review".into(), "openai-codex/gpt-6.1-sol".into()),
@@ -177,10 +171,10 @@ fn model_override_resolves_aliases_and_provider_auth() {
         let config = bound.rho_config().unwrap();
         assert_eq!(
             (
-                config.provider.as_str(),
-                config.model.as_str(),
-                config.auth.as_str(),
-                config.model_alias.as_deref()
+                config.expect_conversation_model().provider.as_str(),
+                config.expect_conversation_model().model.as_str(),
+                config.expect_conversation_model().auth.as_str(),
+                config.expect_conversation_model().alias.as_deref()
             ),
             expected,
             "{reference}"
@@ -213,12 +207,14 @@ fn model_override_rejects_unavailable_selections_and_external_runtimes() {
     }
     for runtime in [
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: false,
             model: None,
             reasoning: None,
         }),
         AgentRuntimeSpec::Antigravity(crate::agent::AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![crate::agent::AntigravityTool::ReadFile],
             model: None,
         }),
@@ -281,10 +277,11 @@ fn a_model_override_keeps_its_auth_through_credential_changes() {
             &store,
         )
         .unwrap();
-        let mut config = bound.rho_config().unwrap().clone();
+        let config = bound.rho_config().unwrap().clone();
         // OAuth signed out, only a key left.
-        config.settle_inferred_auth(&["xai-api-key".to_owned()]);
-        config.auth
+        let mut chosen = config.expect_conversation_model().clone();
+        chosen.settle_inferred_auth(&["xai-api-key".to_owned()]);
+        chosen.auth
     });
 
     assert_eq!(kept, ["xai-oauth", "xai-oauth"].map(String::from));

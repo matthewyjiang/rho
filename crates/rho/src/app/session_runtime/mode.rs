@@ -5,11 +5,11 @@
 
 use std::path::PathBuf;
 
+use rho_providers::credentials::CredentialStore;
 use rho_sdk::{SessionOptions, SessionSnapshot, SystemPrompt};
 
 use super::{
-    ensure_auto_classifier_model, model_context_window, model_scoped_config, RunShape,
-    SessionRuntime, SettingChangeError,
+    ensure_auto_classifier_model, model_scoped_config, RunShape, SessionRuntime, SettingChangeError,
 };
 use crate::{
     app::{
@@ -36,11 +36,100 @@ pub(crate) struct SessionPermission {
 
 /// What a permission-mode change does when the session already runs the mode.
 #[derive(Clone, Copy)]
-enum SameMode {
+pub(crate) enum SameMode {
     /// Nothing.
     Keep,
     /// Auto rebuilds, reading the classifier model again.
     RebuildAuto,
+}
+
+/// A move of a session's permission mode, checked but not yet applied: the
+/// config the mode runs under and the write grants its policy keeps. Rho's
+/// own sessions and the tools a daemon session serves an agent on another
+/// runtime (`daemon_host/sessions/acp_tools.rs`) move through it, wire the
+/// mode's approvals and policy from it, and take it
+/// ([`SessionPermission::take`]) only once that succeeded, so a failed
+/// move leaves the session as it was.
+pub(crate) struct ModeMove {
+    pub(crate) mode: PermissionMode,
+    /// The session's config in `mode`.
+    pub(crate) config: Config,
+    pub(crate) writes: SessionWriteLog,
+}
+
+impl ModeMove {
+    /// A session's first mode, `mode` under `config`, with no write grants
+    /// yet; [`SettingChangeError::Unsupported`] for a mode `config` cannot
+    /// run: auto without a classifier model.
+    pub(crate) fn first(
+        mode: PermissionMode,
+        config: &Config,
+        credentials: &dyn CredentialStore,
+    ) -> Result<Self, SettingChangeError> {
+        Ok(Self {
+            mode,
+            config: config_in_mode(config, mode, credentials)?,
+            writes: SessionWriteLog::default(),
+        })
+    }
+
+    /// The permission state of a session whose tools resolve against
+    /// `workspace_root`, in this mode.
+    pub(crate) fn into_permission(self, workspace_root: PathBuf) -> SessionPermission {
+        SessionPermission {
+            mode: self.mode,
+            writes: self.writes,
+            workspace_root,
+        }
+    }
+}
+
+impl SessionPermission {
+    /// Checks a move to `mode` under `config`, the session's config
+    /// whatever mode it names: `None` when the session runs `mode` and
+    /// `same` keeps it, [`SettingChangeError::Unsupported`] for a mode
+    /// `config` cannot run (auto without a classifier model). Write grants
+    /// carry across as [`SessionWriteLog::carried_across`] says.
+    pub(crate) fn move_to(
+        &self,
+        mode: PermissionMode,
+        config: &Config,
+        credentials: &dyn CredentialStore,
+        same: SameMode,
+    ) -> Result<Option<ModeMove>, SettingChangeError> {
+        let rebuild_same = match same {
+            SameMode::Keep => false,
+            SameMode::RebuildAuto => mode == PermissionMode::Auto,
+        };
+        if self.mode == mode && !rebuild_same {
+            return Ok(None);
+        }
+        Ok(Some(ModeMove {
+            mode,
+            config: config_in_mode(config, mode, credentials)?,
+            writes: self.writes.clone().carried_across(self.mode, mode),
+        }))
+    }
+
+    /// Takes `moved`, once the session's approvals and policy run its mode.
+    pub(crate) fn take(&mut self, moved: ModeMove) {
+        self.mode = moved.mode;
+        self.writes = moved.writes;
+    }
+}
+
+/// `config` in `mode`, or [`SettingChangeError::Unsupported`] when it
+/// cannot run `mode`: auto without a classifier model.
+pub(crate) fn config_in_mode(
+    config: &Config,
+    mode: PermissionMode,
+    credentials: &dyn CredentialStore,
+) -> Result<Config, SettingChangeError> {
+    let mut config = config.clone();
+    config.permission_mode = mode;
+    ensure_auto_classifier_model(&config, credentials)
+        .map_err(|error| SettingChangeError::Unsupported(error.to_string()))?;
+    Ok(config)
 }
 
 impl SessionRuntime {
@@ -75,24 +164,21 @@ impl SessionRuntime {
         process_config: &Config,
         same: SameMode,
     ) -> Result<(), SettingChangeError> {
-        let rebuild_same = match same {
-            SameMode::Keep => false,
-            SameMode::RebuildAuto => mode == PermissionMode::Auto,
-        };
-        if self.permission.mode == mode && !rebuild_same {
-            return Ok(());
-        }
-        let config = self.config_for_mode(mode, process_config)?;
-
-        let writes = self
+        let config = model_scoped_config(&self.current_model(), process_config);
+        let credentials = self.build.host.environment.credentials();
+        let Some(moved) = self
             .permission
-            .writes
-            .clone()
-            .carried_across(self.permission.mode, mode);
+            .move_to(mode, &config, credentials.as_ref(), same)?
+        else {
+            return Ok(());
+        };
         // `exit_plan_mode` is offered only in plan mode; the rebuilt runtime
         // must see the tool list of the mode it serves.
         self.built.tools.set_plan_exit_registered(mode);
-        if let Err(error) = self.rebuild_runtime(&config, mode, writes.clone()).await {
+        if let Err(error) = self
+            .rebuild_runtime(&moved.config, mode, moved.writes.clone())
+            .await
+        {
             self.built
                 .tools
                 .set_plan_exit_registered(self.permission.mode);
@@ -101,28 +187,8 @@ impl SessionRuntime {
         if let Some(manager) = self.built.tools.subagents() {
             manager.update_permission_mode(mode);
         }
-        self.permission = SessionPermission {
-            mode,
-            writes,
-            workspace_root: std::mem::take(&mut self.permission.workspace_root),
-        };
+        self.permission.take(moved);
         Ok(())
-    }
-
-    /// `process_config` scoped to the session's model, in `mode`, or
-    /// [`SettingChangeError::Unsupported`] when that config cannot run
-    /// `mode`: auto without a classifier model.
-    pub(super) fn config_for_mode(
-        &self,
-        mode: PermissionMode,
-        process_config: &Config,
-    ) -> Result<Config, SettingChangeError> {
-        let mut config = model_scoped_config(&self.current_model(), process_config);
-        config.permission_mode = mode;
-        let credentials = self.build.host.environment.credentials();
-        ensure_auto_classifier_model(&config, credentials.as_ref())
-            .map_err(|error| SettingChangeError::Unsupported(error.to_string()))?;
-        Ok(config)
     }
 
     /// Rebuilds the SDK runtime around the live conversation and the tool
@@ -176,6 +242,7 @@ impl SessionRuntime {
             usage_recording: self.built.runtime.usage_recording(),
             session_writes: writes.clone(),
             credentials: self.build.host.environment.credentials(),
+            secrets: self.build.host.environment.secrets_view(),
         });
         let workspace = WorkspaceOptions {
             root: self.permission.workspace_root.clone(),
@@ -203,8 +270,9 @@ impl SessionRuntime {
                 system_prompt: self.built.prompt.system.clone(),
                 reasoning: self.built.session.reasoning_level(),
                 service_tier: self.built.session.service_tier(),
+                provider_max_retries: config.provider_max_retries,
                 compaction: CompactionConfig::from(config),
-                context_window: model_context_window(&config.provider, &config.model),
+                context_window: self.configured_context_window(),
                 usage_purpose: role.usage_purpose(),
                 usage_parent_session_id: role.parent().cloned(),
                 usage_recording: self.built.runtime.usage_recording(),
@@ -212,6 +280,8 @@ impl SessionRuntime {
                 hooks: self.built.hooks.as_ref(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),
+                next_prompt: self.built.next_prompt.clone(),
+                model_requests: self.build.host.model_requests.clone(),
             },
             *max_steps,
         )
@@ -243,10 +313,10 @@ impl SessionRuntime {
         if moved_to.is_some() {
             let moved = session.snapshot();
             self.built.tools.todo_state().restore(&moved);
-            self.built.tools.code_mode().restore(&moved);
         }
         let previous = std::mem::replace(&mut self.built.runtime, runtime);
         self.built.session = session;
+        self.provider_changed();
         self.built.approval_receiver = approval.receiver;
         if let Some(advisor) = self.built.tools.advisor() {
             advisor.bind_session(self.built.session.clone());

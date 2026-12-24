@@ -1,0 +1,54 @@
+---
+// A homepage section: heading, optional lede (the `lede` slot), then content.
+// `wide` starts the heading at the left, for text beside a capture.
+interface Props {
+  title: string
+  id?: string
+  wide?: boolean
+}
+const { title, id, wide } = Astro.props
+---
+
+<section class:list={['sec', { 'sec--wide': wide }]} id={id}>
+  <header class="sec__head">
+    <h2 class="sec__title">{title}</h2>
+    {Astro.slots.has('lede') && <p class="sec__lede"><slot name="lede" /></p>}
+  </header>
+  <div class="sec__body"><slot /></div>
+</section>
+
+<style>
+  .sec {
+    max-width: 64rem;
+    margin: 0 auto;
+    padding: 7rem 1.5rem 0;
+  }
+  .sec__head {
+    max-width: 40rem;
+    margin: 0 auto 2.5rem;
+    text-align: center;
+  }
+  .sec--wide .sec__head {
+    margin-inline: 0;
+    text-align: start;
+  }
+  .sec__title {
+    margin: 0;
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    color: var(--fg);
+    text-wrap: balance;
+  }
+  .sec__lede {
+    margin: 0.9rem 0 0;
+    font-size: 1.05rem;
+    color: var(--fg-2);
+    line-height: 1.6;
+  }
+  .sec__body :global(p) {
+    margin: 0 0 1rem;
+    line-height: 1.65;
+  }
+</style>

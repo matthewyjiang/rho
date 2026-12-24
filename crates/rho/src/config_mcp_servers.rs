@@ -17,6 +17,7 @@ use rho_protocol::{
 };
 use serde_json::{Map, Value as Json};
 use sha2::Sha256;
+use toml_edit::{Item, Table};
 
 use super::{
     document::decode_table,
@@ -208,7 +209,7 @@ fn apply(
                 }
             }
             let item = entries::to_item(&value)?;
-            decode_table::<McpServerConfig>(&item)?;
+            decode_server(&item)?;
             edited.set_item_at(&path, Some(item));
         }
         McpServerChange::Remove { .. } => {
@@ -239,9 +240,79 @@ fn load_error(identity: &str, value: &Json) -> Option<String> {
     if let Err(error) = validate_identity(identity) {
         return Some(error.to_string());
     }
-    entries::to_item(value)
-        .and_then(|item| decode_table::<McpServerConfig>(&item))
-        .err()
+    mcp_server_from_json(value).err()
+}
+
+/// The server a `[mcp.servers]` table holding `value` configures, read as
+/// the daemon loads `config.toml`.
+pub(crate) fn mcp_server_from_json(value: &Json) -> Result<McpServerConfig, String> {
+    entries::to_item(value).and_then(|item| decode_server(&item))
+}
+
+fn decode_server(item: &Item) -> Result<McpServerConfig, String> {
+    decode_table(item).map_err(|reason| wrong_setting(item).map_or(reason, |wrong| wrong.reason))
+}
+
+/// The one setting that keeps a server from loading.
+pub(super) struct WrongSetting {
+    pub(super) name: String,
+    /// What is wrong, naming the setting.
+    pub(super) reason: String,
+    /// Whether a server has no such setting, so its name is what is wrong.
+    pub(super) unknown: bool,
+}
+
+/// The first setting that alone keeps the server `item` from loading. The
+/// parser cannot say, since it reads the whole table to learn its `transport`
+/// first, so each setting is read again in a server with nothing else to
+/// fault. `None` when one is missing, or two disagree, which the parser's
+/// reason says itself.
+pub(super) fn wrong_setting(item: &Item) -> Option<WrongSetting> {
+    let table = item.clone().into_table().ok()?;
+    let problem = |table: Table| decode_table::<McpServerConfig>(&Item::Table(table)).err();
+    let transport = table.get("transport")?;
+    let mut sound = Table::new();
+    sound.insert("transport", transport.clone());
+    match transport.as_str() {
+        Some("streamable_http") => {
+            sound.insert("url", toml_edit::value("https://localhost"));
+            // Decides whether a plain HTTP `url` is a wrong one.
+            if let Some(allow) = table
+                .get("allow_insecure_http")
+                .filter(|item| item.is_bool())
+            {
+                sound.insert("allow_insecure_http", allow.clone());
+            }
+        }
+        _ => {
+            sound.insert("command", toml_edit::value("true"));
+        }
+    }
+    // The settings others are judged by come first, or those take the blame.
+    let (name, reason) = ["transport", "allow_insecure_http"]
+        .into_iter()
+        .filter_map(|name| Some((name, table.get(name)?)))
+        .chain(table.iter())
+        .find_map(|(name, setting)| {
+            let mut alone = sound.clone();
+            alone.insert(name, setting.clone());
+            Some((name, problem(alone)?))
+        })?;
+    let unknown = reason.starts_with(&format!("unknown field `{name}`"));
+    let reason = if unknown {
+        reason
+    } else {
+        // The parser may name the setting after its reason.
+        let reason = reason
+            .strip_suffix(&format!(", in `{name}`"))
+            .unwrap_or(&reason);
+        format!("`{name}`: {reason}")
+    };
+    Some(WrongSetting {
+        name: name.to_owned(),
+        reason,
+        unknown,
+    })
 }
 
 /// The map of a server that holds secrets of `kind`.

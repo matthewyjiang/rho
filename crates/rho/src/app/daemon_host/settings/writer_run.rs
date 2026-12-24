@@ -55,7 +55,7 @@ impl WriterRun {
         } else {
             Err(RpcError::new(
                 ErrorCode::ConfigConflict,
-                "the settings changed since that revision; read them again",
+                "the settings changed meanwhile; try again",
             ))
         }
     }

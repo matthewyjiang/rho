@@ -1,38 +1,12 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::{add, inspect, remove, restore, Checkout, Holds, Start, Started, WorktreeError};
-
-/// Runs `git args` in `dir`, isolated from the caller's repository and
-/// config, and returns its trimmed stdout.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let mut command = Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    let output = command
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=rho",
-            "-c",
-            "user.email=rho@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use super::{
+    add, merge_of, remove, restore, Added, Checkout, Merge, Start, Started, WorktreeError,
+};
+use crate::git::test_git::git;
 
 // Covers: a session asked to work in a repository's subdirectory gets a
 // worktree under the root, on a new branch from HEAD that the worktree has
@@ -112,15 +86,31 @@ fn repository(home: &Path) -> std::path::PathBuf {
     crate::paths::canonicalize(&repository).unwrap()
 }
 
-// Covers: cleanup reads a worktree with uncommitted, staged, or untracked
-// changes as holding changes, also when the repository's config hides
-// untracked files from `git status` and `git worktree remove`, one whose
-// commit its origin's HEAD lacks as unmerged, and one with nothing new, or
-// whose commit was merged, as merged at its commit, naming the origin's
-// branch, or the origin's commit when detached.
+/// Whether what `added` has checked out is merged.
+async fn merge(added: &Added) -> Merge {
+    let head = git(&added.worktree.path, &["rev-parse", "HEAD"]);
+    merge_of(&added.worktree.origin, &head).await.unwrap()
+}
+
+fn merged(base: &str) -> Merge {
+    Merge::Merged {
+        base: base.to_owned(),
+    }
+}
+
+fn unmerged(base: &str) -> Merge {
+    Merge::Unmerged {
+        base: base.to_owned(),
+    }
+}
+
+// Covers: cleanup reads a worktree whose commit its origin's HEAD lacks as
+// unmerged, and one with nothing new, or whose commit was undone or merged,
+// as merged, naming the origin's branch, or the origin's commit when
+// detached.
 // Owner: session worktrees (git plumbing under the daemon's cleanup).
 #[tokio::test]
-async fn inspect_reads_what_removing_a_worktree_would_lose() {
+async fn a_worktree_is_merged_once_its_origin_has_its_changes() {
     let home = TempDir::new().unwrap();
     let origin = repository(home.path());
     let root = home.path().join("worktrees");
@@ -131,38 +121,20 @@ async fn inspect_reads_what_removing_a_worktree_would_lose() {
     };
     let mut found = Vec::new();
     let mut expected = Vec::new();
-    // What the check finds, given the worktree's commit.
-    type Finds = fn(String) -> Holds;
-    let main: Finds = |commit| Holds::Merged {
-        base: "main".to_owned(),
-        commit,
-    };
-    let changes: Finds = |_| Holds::Changes;
     // What a case does in its new worktree before the check.
     type Arrange<'a> = &'a dyn Fn(&Path);
-    let cases: [(&str, Arrange, Finds); 7] = [
-        ("nothing new", &|_| {}, main),
+    let cases: [(&str, Arrange, Merge); 4] = [
+        ("nothing new", &|_| {}, merged("main")),
+        ("unmerged commit", &commit, unmerged("main")),
+        // The origin has no commit the worktree lacks, but every change.
         (
-            "untracked",
-            &|path| std::fs::write(path.join("new.txt"), "work").unwrap(),
-            changes,
-        ),
-        (
-            "modified",
-            &|path| std::fs::write(path.join("shared.txt"), "edit").unwrap(),
-            changes,
-        ),
-        (
-            "staged",
+            "undone commit",
             &|path| {
-                std::fs::write(path.join("shared.txt"), "edit").unwrap();
-                git(path, &["add", "."]);
+                commit(path);
+                git(path, &["revert", "--no-edit", "HEAD"]);
             },
-            changes,
+            merged("main"),
         ),
-        ("unmerged commit", &commit, |_| Holds::Unmerged {
-            base: "main".to_owned(),
-        }),
         (
             "merged commit",
             &|path| {
@@ -170,40 +142,20 @@ async fn inspect_reads_what_removing_a_worktree_would_lose() {
                 let branch = git(path, &["branch", "--show-current"]);
                 git(&origin, &["merge", "--quiet", "--ff-only", branch.as_str()]);
             },
-            main,
-        ),
-        // Last: the setting is the whole repository's.
-        (
-            "untracked, hidden by config",
-            &|path| {
-                git(path, &["config", "status.showUntrackedFiles", "no"]);
-                std::fs::write(path.join("hidden.txt"), "work").unwrap();
-            },
-            changes,
+            merged("main"),
         ),
     ];
-    for (case, arrange, holds) in cases {
+    for (case, arrange, reads) in cases {
         let added = add(&root, &origin, Start::Head).await.unwrap();
         arrange(&added.worktree.path);
-        found.push((case, inspect(&added.worktree).await.unwrap()));
-        expected.push((
-            case,
-            holds(git(&added.worktree.path, &["rev-parse", "HEAD"])),
-        ));
+        found.push((case, merge(&added).await));
+        expected.push((case, reads));
     }
     git(&origin, &["checkout", "--quiet", "--detach"]);
     let detached = add(&root, &origin, Start::Head).await.unwrap();
-    found.push((
-        "detached origin",
-        inspect(&detached.worktree).await.unwrap(),
-    ));
-    expected.push((
-        "detached origin",
-        Holds::Merged {
-            base: git(&origin, &["rev-parse", "--short", "HEAD"]),
-            commit: git(&origin, &["rev-parse", "HEAD"]),
-        },
-    ));
+    found.push(("detached origin", merge(&detached).await));
+    let short = git(&origin, &["rev-parse", "--short", "HEAD"]);
+    expected.push(("detached origin", merged(&short)));
 
     assert_eq!(found, expected);
 }
@@ -219,7 +171,7 @@ async fn inspect_reads_what_removing_a_worktree_would_lose() {
 // changes of its own, though HEAD has each of its other commits' patches.
 // Owner: session worktrees (git plumbing under the daemon's cleanup).
 #[tokio::test]
-async fn inspect_reads_squash_and_rebase_merges_as_merged() {
+async fn squash_and_rebase_merges_read_as_merged() {
     // The branch edits lines 10 and 12. Line 8 is in the context of its
     // diff, so the origin editing it first gives a merge different patches;
     // line 3 is not.
@@ -316,7 +268,7 @@ async fn inspect_reads_squash_and_rebase_merges_as_merged() {
     ];
     let mut found = Vec::new();
     let mut expected = Vec::new();
-    for (case, origin_edits, merge, merged) in cases {
+    for (case, origin_edits, land, lands) in cases {
         let home = TempDir::new().unwrap();
         let origin = repository(home.path());
         edit_line(&origin, 1, "1");
@@ -329,20 +281,14 @@ async fn inspect_reads_squash_and_rebase_merges_as_merged() {
             git(path, &["rev-parse", "HEAD"])
         });
         edit_line(&origin, origin_edits, "moved on");
-        merge(&origin, path, &commits);
+        land(&origin, path, &commits);
 
-        found.push((case, inspect(&added.worktree).await.unwrap()));
-        let head = git(path, &["rev-parse", "HEAD"]);
+        found.push((case, merge(&added).await));
         expected.push((
             case,
-            match merged {
-                true => Holds::Merged {
-                    base: "main".to_owned(),
-                    commit: head,
-                },
-                false => Holds::Unmerged {
-                    base: "main".to_owned(),
-                },
+            match lands {
+                true => merged("main"),
+                false => unmerged("main"),
             },
         ));
     }
@@ -357,7 +303,7 @@ async fn inspect_reads_squash_and_rebase_merges_as_merged() {
 // Owner: session worktrees (git plumbing under the daemon's cleanup).
 #[cfg(unix)]
 #[tokio::test]
-async fn inspect_reads_a_squash_of_oddly_named_files_as_merged() {
+async fn a_squash_of_oddly_named_files_reads_as_merged() {
     let home = TempDir::new().unwrap();
     let origin = repository(home.path());
     let added = add(&home.path().join("worktrees"), &origin, Start::Head)
@@ -375,13 +321,7 @@ async fn inspect_reads_a_squash_of_oddly_named_files_as_merged() {
     std::fs::write(origin.join("a\tb.txt"), "edited since").unwrap();
     git(&origin, &["commit", "--quiet", "-am", "edit"]);
 
-    assert_eq!(
-        inspect(&added.worktree).await.unwrap(),
-        Holds::Merged {
-            base: "main".to_owned(),
-            commit: git(path, &["rev-parse", "HEAD"]),
-        }
-    );
+    assert_eq!(merge(&added).await, merged("main"));
 }
 
 /// Commits, in the checkout at `dir`, `lines.txt` with line `number` of 20
@@ -635,27 +575,16 @@ async fn a_worktree_from_the_remote_falls_back_to_head() {
 // unmerged forever; one with a commit neither has stays unmerged.
 // Owner: session worktrees (git plumbing under the daemon's cleanup).
 #[tokio::test]
-async fn inspect_reads_a_worktree_the_remote_has_as_merged() {
+async fn a_worktree_the_remote_has_reads_as_merged() {
     let home = TempDir::new().unwrap();
-    let (repo, newer) = behind_its_remote(home.path());
+    let (repo, _) = behind_its_remote(home.path());
     let root = home.path().join("worktrees");
     let clean = add(&root, &repo, Start::Remote).await.unwrap();
     let ahead = add(&root, &repo, Start::Remote).await.unwrap();
     edit_line(&ahead.worktree.path, 3, "three");
 
     assert_eq!(
-        (
-            inspect(&clean.worktree).await.unwrap(),
-            inspect(&ahead.worktree).await.unwrap(),
-        ),
-        (
-            Holds::Merged {
-                base: "origin/main".to_owned(),
-                commit: newer,
-            },
-            Holds::Unmerged {
-                base: "main".to_owned(),
-            },
-        )
+        (merge(&clean).await, merge(&ahead).await),
+        (merged("origin/main"), unmerged("main"))
     );
 }

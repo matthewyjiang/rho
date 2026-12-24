@@ -2,15 +2,19 @@
 //! so a bad call costs nothing.
 
 use super::actions::{Act, Pointer, Target};
+use super::captured::{ConsoleFilter, NetworkFilter, NetworkQuery};
 use super::keys;
+use super::opt_in;
 use super::schema::{Action, DEFAULT_NOTCHES, KEY_REPEAT, SCROLL_NOTCHES, WAIT_SECONDS};
 use super::snapshot::Filter;
-use super::tabs::VIEWPORT;
 use super::text::{self, Destination};
+use crate::browser::VIEWPORT;
+use rho_browser::capture::{Level, RequestId};
 use rho_browser::cdp::input::Modifiers;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde::Deserialize;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 /// A browser tool call's input.
 pub(super) enum Request {
@@ -56,6 +60,14 @@ pub(super) enum TabsRequest {
         element: String,
         tab_id: Option<String>,
     },
+    ReadConsole {
+        filter: ConsoleFilter,
+        tab_id: Option<String>,
+    },
+    ReadNetwork {
+        query: NetworkQuery,
+        tab_id: Option<String>,
+    },
     /// An action on the page: a click, typing, a key or a form field.
     Act {
         act: Act,
@@ -69,6 +81,61 @@ pub(super) enum TabsRequest {
     CloseTab {
         tab_id: String,
     },
+}
+
+/// The tab a call's card links to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CardTab {
+    /// The tab the call names.
+    Named(String),
+    /// The tab that was current as the call started, which it acted on, or
+    /// the one it opened when there was none.
+    ActedOn,
+    /// The current tab once the call ran: the one it opened or switched to.
+    Current,
+    /// None, for a call about the tab list or one that closes a tab.
+    Nothing,
+}
+
+impl CardTab {
+    /// The tab to link, given the current tab `before` the call ran and
+    /// `after` it, as long as the session still `has` it: a call whose tab
+    /// closed, as a popup that closed itself on a click, links none.
+    pub(super) fn linked(
+        self,
+        before: Option<&str>,
+        after: Option<&str>,
+        has: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        match self {
+            Self::Named(id) => Some(id),
+            Self::ActedOn => before.or(after).map(str::to_owned),
+            Self::Current => after.map(str::to_owned),
+            Self::Nothing => None,
+        }
+        .filter(|id| has(id))
+    }
+}
+
+impl TabsRequest {
+    /// The tab the call's card links to.
+    pub(super) fn card_tab(&self) -> CardTab {
+        match self {
+            Self::Navigate { tab_id, .. }
+            | Self::ReadPage { tab_id, .. }
+            | Self::Find { tab_id, .. }
+            | Self::GetPageText { tab_id }
+            | Self::Screenshot { tab_id }
+            | Self::Zoom { tab_id, .. }
+            | Self::Scroll { tab_id, .. }
+            | Self::ScrollTo { tab_id, .. }
+            | Self::ReadConsole { tab_id, .. }
+            | Self::ReadNetwork { tab_id, .. }
+            | Self::Act { tab_id, .. } => tab_id.clone().map_or(CardTab::ActedOn, CardTab::Named),
+            Self::NewTab | Self::SwitchTab { .. } => CardTab::Current,
+            Self::ListTabs | Self::CloseTab { .. } => CardTab::Nothing,
+        }
+    }
 }
 
 /// A rectangle within the viewport, in viewport pixels.
@@ -107,6 +174,16 @@ impl Direction {
 enum ReadFilter {
     Interactive,
     All,
+}
+
+/// `read_console`'s `level` as the model writes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LevelName {
+    Debug,
+    Info,
+    Warning,
+    Error,
 }
 
 #[derive(Deserialize)]
@@ -175,7 +252,13 @@ enum RefTarget {
 }
 
 impl Request {
-    pub(super) fn parse(action: Action, arguments: Value) -> Result<Self, ToolError> {
+    /// The input of a call to `action`. `upload_dir` is where
+    /// `file_upload` takes files from.
+    pub(super) fn parse(
+        action: Action,
+        arguments: Value,
+        upload_dir: Option<&Path>,
+    ) -> Result<Self, ToolError> {
         let tabs = match action {
             Action::Wait => {
                 #[derive(Deserialize)]
@@ -395,6 +478,91 @@ impl Request {
                     tab_id: input.tab_id,
                 }
             }
+            Action::ReadConsole => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    level: Option<LevelName>,
+                    text: Option<String>,
+                    after: Option<u64>,
+                    stacks: Option<bool>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::ReadConsole {
+                    filter: ConsoleFilter {
+                        level: match input.level {
+                            None | Some(LevelName::Debug) => Level::Debug,
+                            Some(LevelName::Info) => Level::Info,
+                            Some(LevelName::Warning) => Level::Warning,
+                            Some(LevelName::Error) => Level::Error,
+                        },
+                        text: input.text,
+                        after: input.after.unwrap_or(0),
+                        stacks: input.stacks.unwrap_or(false),
+                    },
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::ReadNetwork => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    request_id: Option<u64>,
+                    failed: Option<bool>,
+                    #[serde(rename = "type")]
+                    kind: Option<String>,
+                    text: Option<String>,
+                    after: Option<u64>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::ReadNetwork {
+                    query: match input.request_id {
+                        Some(id) => NetworkQuery::One(RequestId(id)),
+                        None => NetworkQuery::List(NetworkFilter {
+                            failed: input.failed.unwrap_or(false),
+                            kind: input.kind,
+                            text: input.text,
+                            after: input.after.unwrap_or(0),
+                        }),
+                    },
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::JavascriptExec => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    text: String,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                TabsRequest::Act {
+                    act: Act::Script(input.text),
+                    tab_id: input.tab_id,
+                }
+            }
+            Action::FileUpload => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Input {
+                    target: RefTarget,
+                    paths: Vec<PathBuf>,
+                    tab_id: Option<String>,
+                }
+                let input: Input = parse(arguments)?;
+                // Offered only with an upload directory.
+                let dir = upload_dir.ok_or_else(|| {
+                    invalid("file_upload is not enabled: set browser.upload_dir in config")
+                })?;
+                let files = opt_in::uploads(dir, &input.paths).map_err(invalid)?;
+                let RefTarget::Ref { element } = input.target;
+                TabsRequest::Act {
+                    act: Act::Upload { element, files },
+                    tab_id: input.tab_id,
+                }
+            }
             Action::NewTab => {
                 parse::<NoInput>(arguments)?;
                 TabsRequest::NewTab
@@ -467,3 +635,7 @@ fn point(x: i64, y: i64) -> Result<(u32, u32), ToolError> {
         )))
     }
 }
+
+#[cfg(test)]
+#[path = "inputs_tests.rs"]
+mod tests;

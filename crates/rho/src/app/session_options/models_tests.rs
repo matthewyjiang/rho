@@ -1,17 +1,23 @@
 use pretty_assertions::assert_eq;
 use rho_protocol as wire;
-use rho_providers::model::{
-    catalog::{ModelCatalogEntry, ModelSelection},
-    display_name::ModelDisplayNameCacheGuard,
-    models_dev::{
-        with_models_dev_cache_dir_for_tests, write_cached_model_metadata_for_tests, ModelMetadata,
+use rho_providers::{
+    model::{
+        catalog::{ModelCatalogEntry, ModelSelection},
+        display_name::ModelDisplayNameCacheGuard,
+        models_dev::{
+            with_models_dev_cache_dir_for_tests, write_cached_model_metadata_for_tests,
+            ModelMetadata,
+        },
+        provider_models::{
+            replace_cached_aliased_provider_models_for_tests,
+            with_provider_models_cache_dir_for_tests,
+        },
     },
-    provider_models::{
-        replace_cached_aliased_provider_models_for_tests, with_provider_models_cache_dir_for_tests,
-    },
+    reasoning::ReasoningLevel,
 };
 
 use super::{model_options, resolve_model, AuthPick, CurrentModel, ModelRefused, OfferedModels};
+use crate::app::session_options::{reasoning::reasoning_options, reasoning_to_wire};
 
 fn entry(provider: &str, model: &str) -> ModelCatalogEntry {
     ModelCatalogEntry {
@@ -37,12 +43,14 @@ fn model_ref(provider: &str, model: &str) -> wire::ModelRef {
     }
 }
 
-/// A choice of `reference` (`provider/model`) labeled `label`.
+/// A choice of `reference` (`provider/model`) labeled `label`, at every
+/// reasoning level, as a model the test catalogs know no reasoning of.
 fn choice(reference: &str, label: &str) -> wire::ModelChoice {
     let (provider, model) = reference.split_once('/').expect("provider/model");
     wire::ModelChoice {
         model: model_ref(provider, model),
         label: label.into(),
+        reasoning: Some(ReasoningLevel::ALL.map(reasoning_to_wire).to_vec()),
     }
 }
 
@@ -83,7 +91,7 @@ fn model_options_list_favorites_first_with_short_unique_labels() {
     ];
     let options = with_catalog_names(&names, || {
         model_options(
-            &current("openai", "gpt-4"),
+            Some(&current("openai", "gpt-4")),
             &["xai/grok-3".into()],
             vec![
                 entry("openai", "gpt-4"),
@@ -117,29 +125,39 @@ fn model_options_list_favorites_first_with_short_unique_labels() {
     assert_eq!(options, expected);
 }
 
-// Covers: the current model must remain selectable even when it is off-catalog
+// Covers: the current model must remain selectable even when it is
+// off-catalog, but a draft with no model set up offers no empty row that
+// setup's model step could confirm.
 // Owner: session options
 #[test]
-fn current_model_absent_from_available_is_appended() {
-    let options = with_catalog_names(&[], || {
-        model_options(
-            &current("custom", "local-model"),
-            &[],
-            vec![entry("xai", "grok-3")],
-        )
-    });
-
-    assert_eq!(
-        options,
-        wire::ModelOptions {
-            current: model_ref("custom", "local-model"),
-            auth: "api-key".into(),
-            available: vec![
+fn current_model_absent_from_available_is_appended_when_it_names_one() {
+    let cases = [
+        (
+            Some(current("custom", "local-model")),
+            vec![
                 choice("xai/grok-3", "grok-3"),
                 choice("custom/local-model", "local-model"),
             ],
-        }
-    );
+        ),
+        (None, vec![choice("xai/grok-3", "grok-3")]),
+    ];
+    for (current, available) in cases {
+        let options = with_catalog_names(&[], || {
+            model_options(current.as_ref(), &[], vec![entry("xai", "grok-3")])
+        });
+        // The protocol sends an empty current model while none is set up.
+        let (provider, model, auth) = current.as_ref().map_or(("", "", ""), |current| {
+            (&*current.provider, &*current.model, &*current.auth)
+        });
+        assert_eq!(
+            options,
+            wire::ModelOptions {
+                current: model_ref(provider, model),
+                auth: auth.into(),
+                available,
+            }
+        );
+    }
 }
 
 // Covers: a current model set by an alias id (Mistral's default
@@ -160,7 +178,7 @@ fn a_current_alias_takes_its_listed_rows_place() {
         )
         .unwrap();
         let options = model_options(
-            &current("mistral", "mistral-small-latest"),
+            Some(&current("mistral", "mistral-small-latest")),
             &[],
             vec![
                 entry("mistral", "mistral-small-2603"),
@@ -212,6 +230,92 @@ fn a_current_alias_takes_its_listed_rows_place() {
     );
 }
 
+// Covers: each listed model carries the reasoning levels a session offers
+// once it runs on that model, so a client can choose the level a switch
+// lands on before it does: a current alias lists its own levels in its
+// listed row's place, and a model whose reasoning cannot be configured
+// lists none, as such a session offers no reasoning
+// Owner: session options
+#[test]
+fn listed_models_carry_the_levels_a_session_on_them_offers() {
+    use ReasoningLevel::{High, Low, Max, Medium, Off};
+    let every = ReasoningLevel::ALL.to_vec();
+    // Each row's model, the levels the catalog caches for it, and the level
+    // a session on it runs at.
+    let rows = [
+        ("mistral-small-latest", Some(vec![Low, High]), High),
+        ("picky", Some(vec![Medium]), Medium),
+        ("fixed", Some(Vec::new()), High),
+        ("unknown", None, High),
+    ];
+    let (listed, offered) = with_catalog_names(&[], || {
+        replace_cached_aliased_provider_models_for_tests(
+            "mistral",
+            &[(
+                "mistral-small-2603",
+                "Mistral Small 4",
+                &["mistral-small-latest"],
+            )],
+        )
+        .unwrap();
+        let cached = rows
+            .iter()
+            .map(|(model, levels, _)| (*model, levels.clone()))
+            .chain([("mistral-small-2603", Some(vec![Off, Max]))]);
+        for (model, levels) in cached {
+            let Some(levels) = levels else { continue };
+            let mut metadata = ModelMetadata::default();
+            metadata.supported_reasoning_levels = Some(levels);
+            metadata.reasoning_capabilities_known = true;
+            write_cached_model_metadata_for_tests("mistral", model, &metadata);
+        }
+        let options = model_options(
+            Some(&current("mistral", "mistral-small-latest")),
+            &[],
+            ["mistral-small-2603", "picky", "fixed", "unknown"]
+                .map(|model| entry("mistral", model))
+                .to_vec(),
+        );
+        let listed = options
+            .available
+            .iter()
+            .map(|choice| (choice.model.model.clone(), choice.reasoning.clone()))
+            .collect::<Vec<_>>();
+        let offered = rows
+            .iter()
+            .map(|(model, _, level)| {
+                let available = reasoning_options(Some(&current("mistral", model)), *level)
+                    .map(|options| options.available)
+                    .unwrap_or_default();
+                (model.to_string(), Some(available))
+            })
+            .collect::<Vec<_>>();
+        (listed, offered)
+    });
+
+    let wire_levels = |levels: Vec<ReasoningLevel>| {
+        Some(
+            levels
+                .into_iter()
+                .map(reasoning_to_wire)
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        listed,
+        vec![
+            (
+                "mistral-small-latest".to_owned(),
+                wire_levels(vec![Low, High])
+            ),
+            ("picky".to_owned(), wire_levels(vec![Medium])),
+            ("fixed".to_owned(), wire_levels(Vec::new())),
+            ("unknown".to_owned(), wire_levels(every)),
+        ]
+    );
+    assert_eq!(offered, listed);
+}
+
 // Covers: a pick no catalog serves is refused with a message naming it, and
 // the current model, even off-catalog, resolves to itself with its auth
 // Owner: session options
@@ -226,14 +330,14 @@ fn resolve_model_keeps_the_current_model_and_refuses_unknown_ones() {
         resolve_model(
             provider,
             model,
-            &current("xai", "grok-3"),
+            Some(&current("xai", "grok-3")),
             AuthPick::AnyOf(&available_auths),
         )
     });
     let kept = resolve_model(
         "custom",
         "local-model",
-        &current("custom", "local-model"),
+        Some(&current("custom", "local-model")),
         AuthPick::AnyOf(&available_auths),
     );
 
@@ -281,7 +385,7 @@ fn a_pick_that_names_its_auth_runs_on_it_or_is_refused() {
         ("xai", "grok-4.7", "codex"),
     ]
     .map(|(provider, model, auth)| {
-        resolve_model(provider, model, &on_key, AuthPick::Named(auth))
+        resolve_model(provider, model, Some(&on_key), AuthPick::Named(auth))
             .map(|selection| selection.auth)
     });
 

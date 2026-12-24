@@ -59,21 +59,13 @@ fn write_probe_queries(output: &mut impl std::io::Write) -> std::io::Result<()> 
 #[cfg(unix)]
 fn probe_terminal_impl() -> std::io::Result<TerminalProbe> {
     use std::io::Read;
-    use std::os::fd::AsRawFd;
     use std::time::{Duration, Instant};
 
     let mut stdout = std::io::stdout();
     write_probe_queries(&mut stdout)?;
 
     let stdin = std::io::stdin();
-    let fd = stdin.as_raw_fd();
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 {
-        return Ok(TerminalProbe::UNANSWERED);
-    }
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Ok(TerminalProbe::UNANSWERED);
-    }
+    let _nonblocking = crate::stdio::NonblockingStdin::acquire()?;
 
     let mut bytes = Vec::new();
     let mut probe = TerminalProbe::UNANSWERED;
@@ -97,7 +89,6 @@ fn probe_terminal_impl() -> std::io::Result<TerminalProbe> {
         }
     }
 
-    let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, flags) };
     Ok(probe)
 }
 

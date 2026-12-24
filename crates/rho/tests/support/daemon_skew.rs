@@ -18,7 +18,7 @@ use super::{
 
 /// What the sandbox's daemon answers the hello of a client that speaks
 /// `protocol` and names `build`, sent as a line on a new connection.
-async fn hello(
+pub(super) async fn hello(
     sandbox: &Sandbox,
     protocol: ProtocolVersion,
     build: &BuildId,

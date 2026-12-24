@@ -8,8 +8,10 @@ use tokio::{
 };
 
 use crate::forward::notification;
+use crate::jsonrpc::CompressionContext;
 use crate::methods::{DaemonStoppingNotification, DaemonStoppingParams};
-use crate::server::CLOSE_GRACE;
+use crate::server_compression::{notification_context, Compressing};
+use crate::server_connection::CLOSE_GRACE;
 use crate::{
     jsonrpc, DaemonEnding, ErrorCode, FrameError, Message, MessageWriter, RequestId, Response,
     RpcError,
@@ -19,8 +21,10 @@ use crate::{
 ///
 /// Responses are unbounded: each answers a request the peer sent, so they
 /// grow only while the peer sends requests faster than it reads the answers.
-/// The socket is private to the daemon's user, so only a buggy frontend does
-/// that, and it costs memory rather than correctness. A request's answer
+/// Only the daemon's user reaches the socket, directly or through the
+/// WebSocket bridge with their token, so only a buggy frontend does that,
+/// and it costs memory rather than correctness. Host stream reads answer
+/// at most 1 MiB each, one waiting per stream. A request's answer
 /// never waits behind events.
 ///
 /// Notifications are bounded: each holds one of the connection's
@@ -32,13 +36,23 @@ pub(crate) type Outbox = mpsc::UnboundedSender<Outgoing>;
 
 /// One message for the connection's writer.
 pub(crate) enum Outgoing {
-    Response(Response),
+    /// A response, which shares compression context with the rest of the
+    /// stream or not.
+    Response(Response, CompressionContext),
+    /// Discard on shutdown; retain the producer's credits until written.
+    WhileConnected(Response, CompressionContext, Vec<OwnedSemaphorePermit>),
     /// Holds its queue permit until written.
     Notification(jsonrpc::Notification, OwnedSemaphorePermit),
     /// [`crate::methods::DAEMON_STOPPING`] with this ending, which a
     /// connection queues at most once, after its forwarders ended, so it
     /// cannot grow the queue and needs no permit to bound it.
     Stopping(DaemonEnding),
+    /// The answer to the connection's hello, after which everything is
+    /// compressed when it holds a slot to.
+    Hello {
+        answer: Response,
+        compressing: Option<Compressing>,
+    },
 }
 
 /// The duty to answer one request handed to the service.
@@ -50,14 +64,32 @@ pub(crate) struct Responder {
     /// `None` once answered.
     id: Option<RequestId>,
     pub(crate) outbox: Outbox,
+    /// Whether the answer shares compression context with the rest.
+    context: CompressionContext,
+    delivery: Delivery,
+}
+
+enum Delivery {
+    Drain,
+    WhileConnected(Vec<OwnedSemaphorePermit>),
 }
 
 impl Responder {
-    pub(crate) fn new(id: RequestId, outbox: &Outbox) -> Self {
+    pub(crate) fn new(id: RequestId, outbox: &Outbox, context: CompressionContext) -> Self {
         Self {
             id: Some(id),
             outbox: outbox.clone(),
+            context,
+            delivery: Delivery::Drain,
         }
+    }
+
+    pub(crate) fn while_connected(mut self, permit: OwnedSemaphorePermit) -> Self {
+        match &mut self.delivery {
+            Delivery::Drain => self.delivery = Delivery::WhileConnected(vec![permit]),
+            Delivery::WhileConnected(credits) => credits.push(permit),
+        }
+        self
     }
 
     pub(crate) fn send(mut self, outcome: Result<Value, RpcError>) {
@@ -67,10 +99,17 @@ impl Responder {
     fn answer(&mut self, outcome: Result<Value, RpcError>) {
         if let Some(id) = self.id.take() {
             // Fails only once the writer is gone; then nobody can hear it.
-            let _ = self.outbox.send(Outgoing::Response(Response {
+            let response = Response {
                 id: Some(id),
                 outcome,
-            }));
+            };
+            let outgoing = match &mut self.delivery {
+                Delivery::Drain => Outgoing::Response(response, self.context),
+                Delivery::WhileConnected(credits) => {
+                    Outgoing::WhileConnected(response, self.context, std::mem::take(credits))
+                }
+            };
+            let _ = self.outbox.send(outgoing);
         }
     }
 }
@@ -92,18 +131,39 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
     mut inbox: mpsc::UnboundedReceiver<Outgoing>,
     closing: watch::Receiver<bool>,
 ) -> Result<(), FrameError> {
+    // The connection's compression slot, held while it compresses.
+    let mut _compressed = None;
     while let Some(outgoing) = inbox.recv().await {
         // The permit returns to the queue once the line is written.
-        let (message, _permit) = match outgoing {
-            Outgoing::Response(response) => (Message::Response(response), None),
+        let mut _permit = None;
+        let _credits;
+        let mut compressing = None;
+        let (message, context) = match outgoing {
+            Outgoing::Hello {
+                answer,
+                compressing: slot,
+            } => {
+                compressing = slot;
+                (Message::Response(answer), CompressionContext::Shared)
+            }
+            Outgoing::Response(response, context) => (Message::Response(response), context),
+            Outgoing::WhileConnected(response, context, credits) => {
+                if *closing.borrow() {
+                    continue;
+                }
+                _credits = credits;
+                (Message::Response(response), context)
+            }
             Outgoing::Notification(notification, permit) => {
-                (Message::Notification(notification), Some(permit))
+                _permit = Some(permit);
+                let context = notification_context(&notification.method);
+                (Message::Notification(notification), context)
             }
             Outgoing::Stopping(ending) => {
                 let params = DaemonStoppingParams::new(ending);
                 let notice = notification::<DaemonStoppingNotification>(&params)
                     .expect("a stopping notice holds only JSON data");
-                (Message::Notification(notice), None)
+                (Message::Notification(notice), CompressionContext::Shared)
             }
         };
         let mut closing = closing.clone();
@@ -113,8 +173,13 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
             tokio::time::sleep(CLOSE_GRACE).await;
         };
         tokio::select! {
-            written = writer.write(&message) => written?,
+            written = writer.write_in(&message, context) => written?,
             () = stalled => return Err(FrameError::Stalled { grace: CLOSE_GRACE }),
+        }
+        // What follows the hello answer's line is compressed.
+        if let Some(slot) = compressing {
+            writer.compress()?;
+            _compressed = Some(slot);
         }
     }
     Ok(())

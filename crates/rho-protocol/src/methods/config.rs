@@ -46,7 +46,8 @@ pub struct SettingSpec {
     pub key: SettingKey,
     pub kind: SettingKind,
     /// Absent for an optional setting that is unset by default, such as a
-    /// timeout that is off until set.
+    /// timeout that is off until set, or, from rho 3.10,
+    /// [`CONVERSATION_MODEL`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<SettingValue>,
     /// The id of the category whose page lists the setting.
@@ -56,7 +57,7 @@ pub struct SettingSpec {
     pub section: Option<String>,
     pub label: String,
     /// What the setting does, without when it applies: [`Self::applies`]
-    /// says that.
+    /// says that. Empty when the label is self-explanatory.
     pub help: String,
     pub applies: Applies,
     /// Whether a project may override the setting once project config
@@ -168,7 +169,9 @@ pub enum Applies {
 }
 
 /// A setting's value; which variant a setting takes follows its
-/// [`SettingKind`]: a choice is [`Self::Text`].
+/// [`SettingKind`]: a choice is [`Self::Text`]. A setting
+/// [`ConfigSchemaAnswer::unlimited`] names takes a whole number, or
+/// [`Self::UNLIMITED`] as [`Self::Text`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SettingValue {
@@ -176,6 +179,12 @@ pub enum SettingValue {
     Integer(u64),
     Text(String),
     Model(ModelSelection),
+}
+
+impl SettingValue {
+    /// The text that turns off the cap a [`SettingKind::Integer`] setting
+    /// sets, in the settings [`ConfigSchemaAnswer::unlimited`] names.
+    pub const UNLIMITED: &'static str = "unlimited";
 }
 
 /// The value of a [`SettingKind::Model`] setting.
@@ -204,6 +213,16 @@ pub const CONFIG_GET: &str = "rho/config/get";
 pub const CONFIG_SET: &str = "rho/config/set";
 /// Notification: settings of a namespace this connection read changed.
 pub const CONFIG_CHANGED: &str = "rho/config/changed";
+
+/// The key of the agent setting that holds the conversation model, the one
+/// a session runs on unless its agent or runtime names another.
+///
+/// From rho 3.10 it is unset until someone chooses a model: while its
+/// [`SettingEntry::value`] is absent, the machine needs setup, and a session
+/// that would run on it fails to open with
+/// [`crate::ErrorCode::ModelRequired`]. An earlier daemon always sends a
+/// value.
+pub const CONVERSATION_MODEL: &str = "model";
 
 /// Whose settings a request names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -333,6 +352,39 @@ pub struct ConfigSchema {
     pub file_only: Vec<FileOnlyTable>,
 }
 
+/// What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and
+/// what that struct cannot take in a protocol minor. A client that reads
+/// only [`ConfigSchema`] ignores the rest; one that reads this type asks
+/// with [`super::ConfigSchemaAnswered`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.
+///
+/// `SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only
+/// public fields and none is `#[non_exhaustive]`, so a field is a major
+/// change, and a client shows no control for a kind it does not know. Until
+/// then the schema publishes [`CONFIG_SCHEMA`]'s result as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ConfigSchemaAnswer {
+    #[serde(flatten)]
+    pub schema: ConfigSchema,
+    /// The [`SettingKind::Integer`] settings that cap something and also
+    /// take [`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no
+    /// cap. A daemon that predates it names none, and its settings take
+    /// only numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlimited: Vec<SettingKey>,
+}
+
+impl ConfigSchemaAnswer {
+    /// `schema`, whose settings `unlimited` also take no cap.
+    pub fn new(schema: ConfigSchema, unlimited: Vec<SettingKey>) -> Self {
+        Self { schema, unlimited }
+    }
+}
+
 /// A settings page; [`SettingSpec::category`] names its `id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigCategory {
@@ -388,7 +440,8 @@ pub struct ConfigGetResponse {
 /// A setting's value and where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SettingEntry {
-    /// Absent for an optional setting that is unset.
+    /// Absent for an optional setting that is unset, such as, from rho
+    /// 3.10, [`CONVERSATION_MODEL`] before anyone chose a model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<SettingValue>,
     pub source: ValueSource,

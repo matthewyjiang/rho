@@ -95,12 +95,11 @@ const TITLE: &str = "Migrate billing tables to ledger";
 impl Fixture {
     async fn new() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let mut config = Config {
-            provider: "titlehost".into(),
-            model: "local-model".into(),
-            auth: rho_providers::provider::KEYLESS_AUTH.into(),
-            ..Config::default()
-        };
+        let mut config = Config::with_model(
+            "titlehost",
+            "local-model",
+            rho_providers::provider::KEYLESS_AUTH,
+        );
         config
             .providers
             .set_endpoint(
@@ -148,8 +147,10 @@ impl Fixture {
 // read-only tools and the two orchestration tools every session has, and
 // nothing that writes or runs.
 // Owner: title agent run
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn the_title_agent_reads_the_workspace_on_the_configured_model() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     let (title, requests) = Fixture::new().await.title(Default::default()).await;
 
     let (head, body) = requests[0].split_once("\r\n\r\n").unwrap();
@@ -191,9 +192,11 @@ async fn the_title_agent_reads_the_workspace_on_the_configured_model() {
 // the hook guards never reaches the title model.
 // Owner: title agent run
 #[cfg(unix)]
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn a_hook_that_denies_a_read_stops_the_title_agents_read() {
     use crate::workspace::{ProjectTrust, ProjectTrusts};
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
 
     let fixture = Fixture::new().await;
     let hooks = fixture.workspace.path().join(".rho");

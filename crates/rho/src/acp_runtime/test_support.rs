@@ -2,20 +2,21 @@
 
 use super::{
     permission::PermissionDecision,
-    policy::{AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer, SessionConfigChoice},
+    policy::{AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, ExtensionAnswer, SessionConfigChoice},
     AcpSessionRequest,
 };
 use crate::{
-    agent::{AgentRuntime, PromptPolicy},
+    agent::AgentRuntime,
     cli_runtime::{
         parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliExecutable,
         CliSessionOverrides,
     },
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
+    runtime_sign_in::SignIn,
     subagent::{self, RunStatus},
 };
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, RequestPermissionRequest, SessionModeId,
+    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionModeId,
 };
 use serde_json::{json, Value};
 use std::{
@@ -37,8 +38,23 @@ pub(super) struct TestPolicy {
     pub(super) plan_exit_to: Option<String>,
     pub(super) auth: Option<String>,
     pub(super) config: Vec<SessionConfigChoice>,
+    /// [`AcpAgentPolicy::load_meta`].
+    pub(super) load_meta: Option<Meta>,
+    /// [`AcpAgentPolicy::step_budget`].
+    pub(super) step_budget: Duration,
     pub(super) argv: Vec<OsString>,
     pub(super) env: Vec<(OsString, OsString)>,
+    pub(super) protocol: AcpProtocol,
+    /// [`AcpAgentPolicy::after_cancel`].
+    pub(super) after_cancel: Option<&'static str>,
+    /// The `_meta` key whose `true` marks a message as a question asked
+    /// after the turn ([`AcpAgentPolicy::asks_after_turn`]).
+    pub(super) question_meta: Option<&'static str>,
+    /// [`AcpAgentPolicy::sign_in`].
+    pub(super) sign_in: Option<SignIn>,
+    /// Why the policy lets no session be used, opened or reopened
+    /// ([`AcpAgentPolicy::opened`], [`AcpAgentPolicy::may_reopen`]).
+    pub(super) refuses: Option<&'static str>,
 }
 
 impl TestPolicy {
@@ -50,13 +66,23 @@ impl TestPolicy {
             plan_exit_to: None,
             auth: None,
             config: vec![],
+            load_meta: None,
+            step_budget: super::handshake::HANDSHAKE_STEP_BUDGET,
             argv: vec![],
             env: vec![],
+            protocol: AcpProtocol::V1,
+            after_cancel: None,
+            question_meta: None,
+            sign_in: None,
+            refuses: None,
         }
     }
 }
 
 impl AcpAgentPolicy for TestPolicy {
+    fn sign_in(&self) -> Option<SignIn> {
+        self.sign_in
+    }
     fn label(&self) -> RuntimeLabel {
         RuntimeLabel {
             starting_activity: "starting fake",
@@ -85,6 +111,9 @@ impl AcpAgentPolicy for TestPolicy {
     fn log_path(&self, output: &Path) -> PathBuf {
         output.with_file_name("fake.stderr.log")
     }
+    fn protocol(&self) -> AcpProtocol {
+        self.protocol
+    }
     fn auth_method(&self, _advertised: &[AuthMethod]) -> Option<AuthMethodId> {
         self.auth.clone().map(AuthMethodId::new)
     }
@@ -94,12 +123,28 @@ impl AcpAgentPolicy for TestPolicy {
     fn session_config(&self) -> Vec<SessionConfigChoice> {
         self.config.clone()
     }
+    fn step_budget(&self) -> Duration {
+        self.step_budget
+    }
+    fn load_meta(&self, _nested: super::NestedAgents) -> Option<Meta> {
+        self.load_meta.clone()
+    }
+    fn opened(&self, _session: &str, _agent_version: Option<&str>) -> Result<(), String> {
+        self.refuses.map_or(Ok(()), |why| Err(why.into()))
+    }
+    fn may_reopen(&self, _session: &str) -> Result<(), String> {
+        self.refuses.map_or(Ok(()), |why| Err(why.into()))
+    }
     fn decide_permission(&self, _request: &RequestPermissionRequest) -> PermissionDecision {
         self.decision
     }
-    /// The fake names the tool an ask is for in `_meta.tool`.
-    fn agent_tool<'a>(&self, request: &'a RequestPermissionRequest) -> Option<&'a str> {
-        request.tool_call.meta.as_ref()?.get("tool")?.as_str()
+    /// The fake names the tool a call is of in its `_meta.tool`, or, as
+    /// agy does, in its name (`mcp_rho_<tool>`).
+    fn agent_tool<'a>(&self, call: super::AgentToolCallRef<'a>) -> Option<&'a str> {
+        match call.meta.and_then(|meta| meta.get("tool")) {
+            Some(tool) => tool.as_str(),
+            None => crate::antigravity_runtime::policy::MCP_TOOL_NAMING.tool_of(call.name?),
+        }
     }
     fn leave_plan(&mut self, _to: crate::permission::PermissionMode) -> bool {
         match self.plan_exit_to.take() {
@@ -116,6 +161,13 @@ impl AcpAgentPolicy for TestPolicy {
             events: vec![],
         })
     }
+    fn after_cancel(&self) -> Option<&'static str> {
+        self.after_cancel
+    }
+    fn asks_after_turn(&self, meta: &Meta) -> bool {
+        self.question_meta
+            .is_some_and(|key| meta.get(key) == Some(&Value::Bool(true)))
+    }
 }
 
 pub(super) fn request(dir: &Path, inbox: Option<ParentMessageInbox>) -> AcpSessionRequest {
@@ -129,7 +181,6 @@ pub(super) fn request(dir: &Path, inbox: Option<ParentMessageInbox>) -> AcpSessi
             reasoning: None,
         },
         prompt: "task".into(),
-        system_prompt: PromptPolicy::Extend(String::new()),
         output_file: dir.join("result.json"),
         cwd: dir.into(),
         cancellation: rho_tools::cancellation::RunCancellation::new(),

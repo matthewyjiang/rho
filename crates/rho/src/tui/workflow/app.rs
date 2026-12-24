@@ -146,6 +146,6 @@ struct RestoreTerminal {
 impl Drop for RestoreTerminal {
     fn drop(&mut self) {
         self.mouse_capture.release();
-        ratatui::restore();
+        crate::tui::synced_backend::restore(crate::tui::synced_backend::TerminalScreen::Alternate);
     }
 }

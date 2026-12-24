@@ -1,6 +1,6 @@
 [package]
 name = "rho-providers"
-version = "3.5.0"
+version = "3.19.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Model provider runtimes, credentials, and model catalog for Rho"
@@ -9,7 +9,8 @@ repository = "https://github.com/matthewyjiang/rho"
 readme = "README.md"
 
 [dependencies]
-rho-sdk = { version = "6.3.0", path = "../rho-sdk" }
+rho-sdk = { version = "6.10.0", path = "../rho-sdk" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { workspace = true }
 http = "1"
@@ -26,6 +27,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zstd = { version = "0.14", default-features = false }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { workspace = true }
+rustls-platform-verifier = "0.7"
 rusqlite = { version = "0.41", features = ["fallible_uint"] }
 memchr = "2"
 keyring = "4.1.2"
@@ -40,6 +42,10 @@ ssh-key = { version = "0.6", features = ["ed25519", "std", "alloc", "getrandom"]
 signature = "2"
 gethostname = "1"
 
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+async-io = "2"
+secret-service = { version = "5.1", features = ["rt-async-io-crypto-rust"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -49,6 +55,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_WindowsProgramming",
 ] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dev-dependencies]
+zbus = { version = "5.16", features = ["p2p"] }
 
 [dev-dependencies]
 # The `rho` binary enables this through starlark; test the same number shape.

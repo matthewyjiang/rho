@@ -4,6 +4,7 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use rho_protocol::RetryReason;
 use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason};
 
 use super::{
@@ -25,7 +26,7 @@ pub(super) fn tree_connector(is_last: bool) -> &'static str {
     }
 }
 
-/// Visible stacked rows shared by the subagent and process rails.
+/// Visible stacked rows shared by the agent and process rails.
 pub(super) const MAX_VISIBLE_RAIL_ROWS: usize = 2;
 
 /// Agent-row identity prefix (glyph + space).
@@ -198,8 +199,11 @@ pub(super) enum ActivityPhase {
     RetryingProvider,
     LoadingToolSources,
     Compacting,
+    HandingOff,
     WaitingForApproval,
     WaitingForInput,
+    /// The turn waits in line for a slot of the agent budget.
+    Queued,
 }
 
 impl ActivityPhase {
@@ -214,8 +218,10 @@ impl ActivityPhase {
             Self::RetryingProvider => "retrying provider",
             Self::LoadingToolSources => "loading external tools",
             Self::Compacting => "compacting context",
+            Self::HandingOff => "handing off",
             Self::WaitingForApproval => "waiting for approval",
             Self::WaitingForInput => "waiting for input",
+            Self::Queued => "queued",
         }
     }
 }
@@ -224,50 +230,147 @@ impl ActivityPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProviderRetryHint {
     pub(super) reason: ProviderStreamResetReason,
+    /// How long the turn waits before it asks again, when the daemon said.
+    /// The wait in `reason` is only what the provider asked for.
+    pub(super) wait: Option<Duration>,
 }
 
 impl ProviderRetryHint {
-    pub(super) fn status_label(self) -> String {
-        let (kind, retry_after) = match self.reason {
-            ProviderStreamResetReason::RetryableFailure { kind, retry_after } => {
-                (Some(kind), retry_after.filter(|delay| !delay.is_zero()))
-            }
-            ProviderStreamResetReason::InvalidResponse => (None, None),
-            // Compaction events follow at once and own the status line.
-            ProviderStreamResetReason::ContextOverflow => (None, None),
-            // Required while the SDK enum stays `#[non_exhaustive]`.
-            _ => (None, None),
+    /// The hint for a retry for `reason`, which reads as the SDK reason it
+    /// came from. `None` when the provider only sends a failed request
+    /// again, which shows without a hint.
+    pub(super) fn of(reason: RetryReason, retry_after_ms: Option<u64>) -> Option<Self> {
+        let reason = match reason {
+            RetryReason::RateLimit => ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::RateLimit,
+                retry_after: None,
+            },
+            RetryReason::ProviderError => ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::Other,
+                retry_after: None,
+            },
+            RetryReason::InvalidResponse => ProviderStreamResetReason::InvalidResponse,
+            RetryReason::ContextOverflow => ProviderStreamResetReason::ContextOverflow,
+            RetryReason::RequestFailed => return None,
+            // `Unknown`, or a reason a newer daemon sends: it retries, for a
+            // reason this TUI cannot say.
+            _ => return None,
         };
-        let rate_limited = kind == Some(ProviderErrorKind::RateLimit);
-        match (rate_limited, retry_after) {
-            (true, Some(delay)) => format!(
-                "rate limited · retry in {}",
-                rho_sdk::format_retry_after(delay)
-            ),
-            (true, None) => "rate limited · retrying".into(),
-            (false, Some(delay)) => format!(
-                "retrying provider · in {}",
-                rho_sdk::format_retry_after(delay)
-            ),
-            (false, None) => "retrying provider response".into(),
+        Some(Self {
+            reason,
+            wait: retry_after_ms.map(Duration::from_millis),
+        })
+    }
+
+    /// The activity rail's text with `left` of the wait to go, in whole
+    /// seconds rounded up so the count ends at `1s`.
+    fn countdown_label(self, left: Duration) -> String {
+        let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+        let retrying = format!(
+            "retrying in {}",
+            crate::subagent::format_elapsed_secs(seconds)
+        );
+        match self.reason {
+            ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::RateLimit,
+                ..
+            } => format!("rate limited · {retrying}"),
+            _ => retrying,
         }
+    }
+
+    /// The status line's text, which stands still, so it leaves out how
+    /// long the wait is.
+    pub(super) fn status_label(self) -> String {
+        match self.reason {
+            ProviderStreamResetReason::RetryableFailure {
+                kind: ProviderErrorKind::RateLimit,
+                ..
+            } => "rate limited · retrying".into(),
+            // Compaction events follow a context overflow at once and own
+            // the status line. The wildcard is required while the SDK enum
+            // stays `#[non_exhaustive]`.
+            _ => "retrying provider response".into(),
+        }
+    }
+}
+
+/// The agents under way, by what they do, as their rows say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct AgentCounts {
+    /// Waiting on a person's answer.
+    pub(super) needs_input: usize,
+    pub(super) working: usize,
+    /// Waiting on another session's answer.
+    pub(super) asks_session: usize,
+    /// Waiting for a slot.
+    pub(super) queued: usize,
+}
+
+impl AgentCounts {
+    pub(super) fn total(self) -> usize {
+        let Self {
+            needs_input,
+            working,
+            asks_session,
+            queued,
+        } = self;
+        needs_input + working + asks_session + queued
+    }
+
+    /// Whether no agent waits, as when there are none.
+    fn all_working(self) -> bool {
+        self.working == self.total()
+    }
+
+    /// How many need a person's answer, if any do.
+    fn asking(self) -> Option<String> {
+        (self.needs_input > 0).then(|| counted_noun(self.needs_input, "needs input", "need input"))
+    }
+
+    /// The agents by what they do, those that need an answer first; `None`
+    /// while all of them work.
+    fn by_state(self) -> Option<String> {
+        if self.all_working() {
+            return None;
+        }
+        let mut parts: Vec<_> = self.asking().into_iter().collect();
+        if self.working > 0 {
+            let agents = counted_noun(self.working, "agent", "agents");
+            parts.push(format!("{agents} working"));
+        }
+        if self.asks_session > 0 {
+            parts.push(counted_noun(
+                self.asks_session,
+                "asks a session",
+                "ask a session",
+            ));
+        }
+        if self.queued > 0 {
+            parts.push(if parts.is_empty() {
+                format!("{} queued", counted_noun(self.queued, "agent", "agents"))
+            } else {
+                format!("{} queued", self.queued)
+            });
+        }
+        Some(parts.join(" · "))
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BackgroundCounts {
-    pub(super) subagent_count: usize,
-    pub(super) job_count: usize,
+    pub(super) agents: AgentCounts,
+    pub(super) process_count: usize,
     pub(super) workflow_count: usize,
 }
 
 impl BackgroundCounts {
     fn is_empty(self) -> bool {
-        self.subagent_count == 0 && self.job_count == 0 && self.workflow_count == 0
+        self.agents.total() == 0 && self.process_count == 0 && self.workflow_count == 0
     }
 
     fn nonzero(self) -> impl Iterator<Item = usize> {
-        [self.subagent_count, self.job_count, self.workflow_count]
+        [self.agents.total(), self.process_count, self.workflow_count]
             .into_iter()
             .filter(|count| *count > 0)
     }
@@ -280,21 +383,41 @@ impl BackgroundCounts {
     }
 }
 
+/// The retry a turn waits for, as of one paint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingRetry {
+    pub(super) hint: ProviderRetryHint,
+    /// How much of the wait is left; `None` once it is over, or when no one
+    /// said how long it is.
+    pub(super) left: Option<Duration>,
+}
+
+impl PendingRetry {
+    fn label(self) -> String {
+        match self.left {
+            Some(left) => self.hint.countdown_label(left),
+            None => self.hint.status_label(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ActivityStatus {
     Parent {
         phase: ActivityPhase,
-        retry: Option<ProviderRetryHint>,
+        retry: Option<PendingRetry>,
         background: BackgroundCounts,
     },
     Background(BackgroundCounts),
-    /// Nothing is running, but the rail still shows finished, undelivered rows.
+    /// Nothing is running, but the rail still shows finished, undelivered
+    /// rows, for as long as nothing gives the model their results: its line
+    /// stays blank.
     FinishedRowsOnly,
 }
 
 impl ActivityStatus {
     pub(super) fn from_parent_and_background(
-        parent: Option<(ActivityPhase, Option<ProviderRetryHint>)>,
+        parent: Option<(ActivityPhase, Option<PendingRetry>)>,
         background: BackgroundCounts,
         rail_occupied: bool,
     ) -> Option<Self> {
@@ -309,12 +432,22 @@ impl ActivityStatus {
             (None, true, false) => None,
         }
     }
+
+    /// Whether its line counts work that runs in the background.
+    fn counts_background(self) -> bool {
+        match self {
+            Self::Parent { background, .. } | Self::Background(background) => {
+                !background.is_empty()
+            }
+            Self::FinishedRowsOnly => false,
+        }
+    }
 }
 
-fn phase_label(phase: ActivityPhase, retry: Option<ProviderRetryHint>) -> String {
+fn phase_label(phase: ActivityPhase, retry: Option<PendingRetry>) -> String {
     if matches!(phase, ActivityPhase::RetryingProvider) {
         if let Some(retry) = retry {
-            return retry.status_label();
+            return retry.label();
         }
     }
     phase.label().to_string()
@@ -337,7 +470,7 @@ fn activity_status_labels(status: ActivityStatus) -> Vec<String> {
             background,
         } => parent_background_rungs(spinner, &phase_label(phase, retry), background),
         ActivityStatus::Background(background) => background_only_rungs(spinner, background),
-        ActivityStatus::FinishedRowsOnly => vec![spinner.into()],
+        ActivityStatus::FinishedRowsOnly => vec![String::new()],
     }
 }
 
@@ -346,63 +479,81 @@ fn parent_background_rungs(spinner: &str, label: &str, counts: BackgroundCounts)
         return vec![format!("{spinner} {label}"), spinner.into()];
     }
     let wide = background_wide(counts);
-    let compact = counts.compact();
+    let short = background_short(counts);
     vec![
         format!("{spinner} {label}  ·  {wide}"),
-        format!("{spinner} {label} · {compact}"),
-        format!("{spinner} {compact}"),
+        format!("{spinner} {label} · {short}"),
+        format!("{spinner} {short}"),
         spinner.into(),
     ]
 }
 
+/// The counts where `background_wide` does not fit: who needs an answer
+/// outlasts every other count.
+fn background_short(counts: BackgroundCounts) -> String {
+    counts.agents.asking().unwrap_or_else(|| counts.compact())
+}
+
 fn background_only_rungs(spinner: &str, counts: BackgroundCounts) -> Vec<String> {
     let wide = background_wide(counts);
-    let compact = counts.compact();
-    if counts.nonzero().count() > 1 {
-        vec![
-            format!("{spinner} {wide}"),
-            format!("{spinner} {compact}"),
-            spinner.into(),
-        ]
-    } else if counts.subagent_count > 0 {
-        vec![
-            format!("{spinner} {wide} working"),
-            format!("{spinner} {wide}"),
-            format!("{spinner} {}", counts.subagent_count),
-            spinner.into(),
-        ]
-    } else {
-        vec![
-            format!("{spinner} {wide} running"),
-            format!("{spinner} {wide}"),
-            format!("{spinner} {compact}"),
-            spinner.into(),
-        ]
+    let mut rungs = Vec::new();
+    // Agents that do not all work already say what each does.
+    if counts.nonzero().count() == 1 && counts.agents.all_working() {
+        let verb = if counts.agents.working > 0 {
+            "working"
+        } else {
+            "running"
+        };
+        rungs.push(format!("{spinner} {wide} {verb}"));
     }
+    rungs.extend([
+        format!("{spinner} {wide}"),
+        format!("{spinner} {}", background_short(counts)),
+        spinner.into(),
+    ]);
+    rungs.dedup();
+    rungs
 }
 
 fn background_wide(counts: BackgroundCounts) -> String {
+    let counted =
+        |count: usize, singular, plural| (count > 0).then(|| counted_noun(count, singular, plural));
     [
-        (counts.subagent_count, "agent", "agents"),
-        (counts.job_count, "job", "jobs"),
-        (counts.workflow_count, "workflow", "workflows"),
+        counts
+            .agents
+            .by_state()
+            .or_else(|| counted(counts.agents.total(), "agent", "agents")),
+        counted(counts.process_count, "process", "processes"),
+        counted(counts.workflow_count, "workflow", "workflows"),
     ]
     .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, singular, plural)| counted_noun(count, singular, plural))
+    .flatten()
     .collect::<Vec<_>>()
     .join(" · ")
 }
 
-/// Status ladder first, then a trailing timer on the widest label.
+/// Status ladder first, then a trailing timer on the widest label while a
+/// turn runs, whose clock `elapsed` is: a queued turn does not run, and
+/// background work started at times of its own, which its rows show.
 ///
-/// Narrow widths drop the timer before degrading the status text, matching
-/// stacked rails that keep elapsed as a trailing column.
-fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Duration>) -> String {
+/// Narrow widths drop `hint`, the key that lists the background work and
+/// `None` when it has none, then
+/// the timer before degrading the status text, matching stacked rails that
+/// keep elapsed as a trailing column.
+fn activity_label(
+    available: usize,
+    status: ActivityStatus,
+    elapsed: Option<Duration>,
+    hint: Option<&str>,
+) -> String {
     let first_frame = LoadingSpinner::FRAMES[0];
     let labels = activity_status_labels(status);
-    let mut candidates = Vec::with_capacity(labels.len() + usize::from(elapsed.is_some()));
-    if let Some(elapsed) = elapsed {
+    let mut candidates = Vec::with_capacity(labels.len() + 2);
+    let runs = match status {
+        ActivityStatus::Parent { phase, .. } => phase != ActivityPhase::Queued,
+        ActivityStatus::Background(_) | ActivityStatus::FinishedRowsOnly => false,
+    };
+    if let Some(elapsed) = elapsed.filter(|_| runs) {
         candidates.push(format!(
             "{} · {}",
             labels[0],
@@ -410,6 +561,9 @@ fn activity_label(available: usize, status: ActivityStatus, elapsed: Option<Dura
         ));
     }
     candidates.extend(labels);
+    if let Some(hint) = hint.filter(|_| status.counts_background()) {
+        candidates.insert(0, format!("{} · {hint}", candidates[0]));
+    }
     candidates
         .into_iter()
         .find(|label| display_width(label) <= available)
@@ -470,8 +624,9 @@ impl LoadingSpinner {
         now: Instant,
         available: usize,
         status: ActivityStatus,
+        background_hint: Option<&str>,
     ) -> Line<'static> {
-        let label = activity_label(available, status, self.elapsed_at(now));
+        let label = activity_label(available, status, self.elapsed_at(now), background_hint);
         let Some(rest) = label.strip_prefix(Self::FRAMES[0]) else {
             return Line::default();
         };

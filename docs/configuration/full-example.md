@@ -1,4 +1,6 @@
-# Configuration file example
+---
+title: Configuration file example
+---
 
 Parent: [Configuration](/configuration).
 
@@ -76,6 +78,14 @@ connection = "api" # api or mcp; missing API credentials do not switch transport
 # base_url = "https://api.github.com"
 # auth = { type = "bearer", token_env = "GITHUB_TOKEN" }
 
+# Pull requests on a GitHub Enterprise host. See /configuration#source-control-forges.
+# [forges."ghe.example.com"]
+# gh = "gh" # as your terminal finds it, or a path
+# Pull requests on any other forge, through an adapter. See /integrations/forge-adapters.
+# [forges."git.example.com"]
+# command = ["rho-forge-gitea", "--url", "https://git.example.com"]
+# env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" } # the adapter's name = yours
+
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 
@@ -85,9 +95,10 @@ base_url = "http://127.0.0.1:8787/v1"
 # catalog_mode = "model-id" # look up unsplit slug/model ids in models.dev
 # edit_tool = "apply_patch" # auto preference: str_replace or apply_patch
 # request_compression = "zstd" # or "gzip"; only if the host decodes that request encoding
+# auth = { command = ["~/bin/composer-token"] } # prints {"token": "...", "expires_at": "..."}
 
 [codemode]
-mode = "on" # "on": natives and codemode declared; "only": tools hidden unless tool_search loads them
+mode = "on" # "on": natives and codemode declared; "only": tools reached only through codemode
 
 [browser]
 # executable = "/usr/bin/google-chrome" # instead of the pinned chrome-headless-shell
@@ -96,7 +107,8 @@ unload_idle_after = "5m" # close the browser after this long unused
 [behavior]
 advisor_mode = false
 enable_subagents = true
-agent_concurrency = 10
+agent_concurrency = 10 # 1 to 512, or "unlimited"
+provider_max_retries = 9 # waits double from 1 second up to 5 minutes; 0 never retries
 workspace_rewind = true # native file-tool checkpoints; restart after changing; false opts out
 edit_tool = "auto" # auto, str_replace, or apply_patch
 permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised
@@ -121,7 +133,8 @@ max_tool_output_lines = 10
 prompt_history_limit = 1000 # 0 disables saving; at most 10000
 cache_miss_notices = false
 show_header_hints = true # keyboard hints under the session header; sign-in hints stay while signed out
-notifications = true # OSC 9 or bell when a turn finishes or needs you while unfocused; off under Herdr
+notifications = true # OSC 9 or bell when a session finishes, fails or needs you while unfocused; off under Herdr
+window_title = true # the session's title, after how many sessions need you
 editing_mode = "default" # or "vim" for vim-style normal/insert editing in the composer
 check_for_updates = true
 minimal_mode = false # true keeps the transcript in terminal scrollback; restart to apply
@@ -141,7 +154,9 @@ open_editor = "ctrl+g"
 jump_to_bottom = "ctrl+end"
 toggle_tool_output = "ctrl+o"
 cycle_streaming_mode = "alt+s"
+open_background = "alt+j"
 cycle_permission_mode = "alt+m"
+open_sessions = "ctrl+t"
 insert_newline = "ctrl+j"
 queue_prompt = "alt+enter" # ctrl+enter always works as a fallback
 paste_image = "ctrl+v"

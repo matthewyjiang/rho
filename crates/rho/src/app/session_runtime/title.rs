@@ -10,6 +10,11 @@
 //! fails, or if no host runs it, the session is listed by its first
 //! message.
 //!
+//! A daemon session an agent of another runtime runs is named the same
+//! way, by rho's title agent, since its agent names none: the daemon asks
+//! at the first prompt it saves while loaded (see
+//! `daemon_host/sessions/acp_turns.rs`).
+//!
 //! The runtime only asks, with a [`SessionEvent::TitleRequested`]: the host
 //! runs the job it carries, and shows the title it saves if the session is
 //! still its own (the daemon, as a `title_changed` event, #1670, which
@@ -37,14 +42,48 @@ pub(crate) struct TitleJob {
     stored_id: String,
 }
 
-/// Whether a runtime asked to name its session: it asks at the first
-/// prompt it saves, and again at the prompt after a turn that failed.
-pub(super) enum TitleState {
+/// Whether a session asked to be named since it was last unasked; its
+/// owner says when it asks.
+pub(crate) enum TitleState {
     Unasked,
     Asked,
 }
 
+impl TitleState {
+    /// Whether to ask now: only the first time since it was last unasked.
+    pub(crate) fn ask(&mut self) -> bool {
+        match std::mem::replace(self, Self::Asked) {
+            Self::Unasked => true,
+            Self::Asked => false,
+        }
+    }
+}
+
+/// The first user message of `messages`, a session's, as its sender wrote
+/// it, which names the session.
+pub(crate) fn first_user_message<'a>(
+    messages: impl IntoIterator<Item = &'a Message>,
+) -> Option<&'a [rho_sdk::model::ContentBlock]> {
+    messages.into_iter().find_map(|message| match message {
+        Message::User(blocks) => Some(&**blocks),
+        Message::System(_)
+        | Message::Assistant(_)
+        | Message::EnrichedAssistant(_)
+        | Message::AbortedAssistant(_)
+        | Message::ToolResult(_)
+        | Message::CompactionSummary(_)
+        | Message::ModelContext(_)
+        | Message::BoundaryInput(_)
+        | Message::ReasoningShift(_) => None,
+    })
+}
+
 impl TitleJob {
+    /// The job that names saved session `stored_id` as `request` asks.
+    pub(crate) fn new(request: TitleRequest, stored_id: String) -> Self {
+        Self { request, stored_id }
+    }
+
     /// Generates and saves the title. Yields it only when this request
     /// saved it: a title someone else set first wins and is not resent, and
     /// a session deleted since its prompt gets none, so no model call names
@@ -87,9 +126,8 @@ impl SessionRuntime {
         prompt: &UserInput,
     ) -> Option<TitleJob> {
         let stored = self.storage.file()?;
-        match std::mem::replace(&mut self.title, TitleState::Asked) {
-            TitleState::Unasked => {}
-            TitleState::Asked => return None,
+        if !self.title.ask() {
+            return None;
         }
         // The first message as its sender wrote it, from the transcript the
         // session saved: `prompt` itself in a new session. The model's
@@ -99,23 +137,10 @@ impl SessionRuntime {
             tracing::debug!(%error, "could not read the session's first message");
             Vec::new()
         });
-        let first = shown
-            .iter()
-            .find_map(|row| match &row.message {
-                Message::User(blocks) => Some(&**blocks),
-                Message::System(_)
-                | Message::Assistant(_)
-                | Message::EnrichedAssistant(_)
-                | Message::AbortedAssistant(_)
-                | Message::ToolResult(_)
-                | Message::CompactionSummary(_)
-                | Message::ModelContext(_)
-                | Message::BoundaryInput(_)
-                | Message::ReasoningShift(_) => None,
-            })
-            .unwrap_or(prompt.blocks());
-        Some(TitleJob {
-            request: TitleRequest {
+        let first =
+            first_user_message(shown.iter().map(|row| &row.message)).unwrap_or(prompt.blocks());
+        Some(TitleJob::new(
+            TitleRequest {
                 config: model_scoped_config(&self.current_model(), process_config),
                 config_path: self.build.launch.config_path.clone(),
                 cwd: self.storage.cwd().to_path_buf(),
@@ -124,8 +149,8 @@ impl SessionRuntime {
                 session: self.built.session.id().clone(),
                 input: crate::title::session_input(first),
             },
-            stored_id: stored.id().to_owned(),
-        })
+            stored.id().to_owned(),
+        ))
     }
 
     /// Has the next prompt ask for a title again, after a turn that

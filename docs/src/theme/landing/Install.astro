@@ -1,0 +1,107 @@
+---
+// Install methods as CSS-only tabs (radio inputs), each a copyable command
+// block. Each tab renders radio, label, panel in that order, so any number of
+// tabs works; the flex `order` moves every panel below the tab row.
+import CopyButton from './CopyButton.astro'
+
+interface Props {
+  name: string
+  tabs: { label: string; lines: string[]; hint?: string }[]
+}
+const { name, tabs } = Astro.props
+---
+
+<div class="inst">
+  {
+    tabs.map((t, i) => (
+      <>
+        <input class="inst__radio" type="radio" name={name} id={`${name}-${i}`} checked={i === 0} />
+        <label class="inst__tab" for={`${name}-${i}`}>{t.label}</label>
+        <div class="inst__panel">
+          <pre class="inst__pre"><code>{t.lines.join('\n')}</code></pre>
+          <div class="inst__copy"><CopyButton text={t.lines.join('\n')} /></div>
+          {t.hint && <small>{t.hint}</small>}
+        </div>
+      </>
+    ))
+  }
+  {Astro.slots.has('default') && <div class="inst__note"><slot /></div>}
+</div>
+
+<style>
+  .inst {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 1.5625rem;
+  }
+  .inst__radio {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .inst__tab {
+    padding-block: 0.45rem;
+    font-size: 0.84rem;
+    font-weight: 550;
+    color: var(--fg-2);
+    cursor: pointer;
+  }
+  .inst__tab:hover {
+    color: var(--fg);
+  }
+  .inst__radio:checked + .inst__tab {
+    color: var(--hot);
+    text-decoration: underline;
+    text-underline-offset: 0.375rem;
+  }
+  .inst__radio:focus-visible + .inst__tab {
+    outline: 2px solid var(--accent);
+  }
+  .inst__panel {
+    display: none;
+    position: relative;
+    order: 99;
+    width: 100%;
+    margin-top: 0.375rem;
+  }
+  .inst__radio:checked + .inst__tab + .inst__panel {
+    display: block;
+  }
+  .inst__pre {
+    margin: 0;
+    padding: 0.9375rem 3.25rem 0.9375rem 0.9375rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-radius: var(--r-panel);
+    background: var(--code-bg);
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    line-height: 1.7;
+    color: var(--fg);
+  }
+  .inst__pre code {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+  }
+  .inst__copy {
+    position: absolute;
+    top: 0.7rem;
+    right: 0.7rem;
+  }
+  small {
+    display: block;
+    margin-top: 0.5rem;
+    color: var(--fg-2);
+  }
+  .inst__note {
+    order: 100;
+    width: 100%;
+    margin-top: 1rem;
+    font-size: 0.92rem;
+    color: var(--fg-2);
+    line-height: 1.6;
+  }
+</style>

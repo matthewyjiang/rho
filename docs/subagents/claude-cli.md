@@ -1,37 +1,41 @@
-# Claude Code as a delegated runtime
+---
+title: Claude Code as a runtime
+---
 
 Parent: [Agents and delegation](/subagents).
 
-Rho can hand a delegated agent to Claude Code instead of running Rho's own loop. The parent stays in Rho. The child uses Claude Code's harness and the user's Claude subscription. Model choice and runtime choice stay separate: picking an Anthropic model on the Rho runtime is not the same as `runtime: claude-cli`.
+Rho can run an agent on Claude Code instead of its own loop, in two ways: as a delegated agent that a Rho session starts with its `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of its own. Either way, Claude Code's harness runs the turns on the user's Claude subscription, and Rho shows the run, attaches to it, and cancels it. Model choice and runtime choice stay separate: picking an Anthropic model on the Rho runtime is not the same as `runtime: claude-cli`.
 
 Rho speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) over stdio to [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp), the ACP adapter for the Claude Agent SDK. The adapter bundles its own Claude Code CLI, so a separate `claude` install is not needed.
 
 ```mermaid
-flowchart LR
+flowchart TD
     parent[Rho parent session] --> agentTool[agent tool]
-    agentTool --> claude[claude-agent-acp child]
+    client[Rho client or sessions tool] --> session[daemon session, runtime claude-cli]
+    agentTool --> claude[claude-agent-acp]
+    session --> claude
     claude --> sub[Claude subscription credential]
-    claude --> attach["/attach view / completion"]
 ```
 
 ## Subscription workaround
 
 Anthropic does not allow third-party clients to sign in with Claude.ai Free/Pro/Max credentials or to route those plans through their own API stacks. Rho's Anthropic provider path is API-key billing only.
 
-`runtime: claude-cli` is the supported **indirect** way to spend a Claude subscription from a Rho session: Rho stays the parent orchestrator, and Claude Code (through `claude-agent-acp`) owns sign-in, the child loop, and plan usage. Rho never sees or stores the subscription token. This is not a substitute for Anthropic API access inside Rho's own runtime, and it is not a root-session Claude Code mode.
+`runtime: claude-cli` is the supported **indirect** way to spend a Claude subscription from Rho: Claude Code (through `claude-agent-acp`) owns sign-in, the agent loop, and plan usage, whether it runs a delegated child or a daemon session. Rho never sees or stores the subscription token. This is not a substitute for Anthropic API access inside Rho's own runtime.
 
 ## When this is useful
 
-Use `runtime: claude-cli` when you want that subscription-backed child while the main session stays on Rho:
+Use `runtime: claude-cli` when you want that subscription-backed agent inside Rho:
 
 - Use a Claude Pro/Max plan on planning, review, or research without making Claude Code the root harness
 - Keep Rho as the orchestrator (fan-out, attach, cancel, session tree) while Claude owns the child loop and credential
 - Reuse Claude Code tool names and permission behaviour for a bounded child task
 - Open the full Claude transcript later with `claude-agent-acp --cli --resume <session-id>` after Rho finishes the run
+- Work with Claude Code in a daemon session of its own that you follow and answer from any Rho client, with some of Rho's tools served to it
 
 Skip this feature when you only need "a subagent on Opus" through Rho's normal provider path (API key or another provider). Set `model:` / `provider:` on a `runtime: rho` agent instead. You do not need Claude Code for that.
 
-Claude-cli agents run through the `agent` tool, or as a [daemon session](/daemon#external-agent-sessions) of their own, which resumes the Claude session each turn. The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
+Your own `runtime: claude-cli` definitions run as delegated agents, through the `agent` tool; a daemon session picks Claude Code by runtime instead (see [Daemon sessions](#daemon-sessions)). The interactive root and `rho run` root cannot bind `runtime: claude-cli`.
 
 ## How to use it
 
@@ -44,14 +48,14 @@ flowchart TD
     launch --> watch[attach cancel resume]
 ```
 
-1. **Install the adapter** (Rho does not ship it). It needs Node.js or Bun:
+1. **Install the adapter** (Rho does not ship it). It needs Node.js:
 
    ```bash
    npm install -g @agentclientprotocol/claude-agent-acp
    claude-agent-acp --cli --version
    ```
 
-   `bun add -g @agentclientprotocol/claude-agent-acp` works too. See [Claude Code adapter](/installation#claude-code-binary-optional).
+   A frontend such as Rho UI can also have the daemon install it, into `~/.rho/runtimes/claude-agent-acp`, which Rho uses when `PATH` has no adapter. For that copy, updating it, and installing with Bun, see [Claude Code adapter](/installation#claude-code-binary-optional).
 
 2. **Sign in from Rho** so Claude Code stores the subscription credential:
 
@@ -59,9 +63,9 @@ flowchart TD
    /login claude-code
    ```
 
-   Or open bare `/login`, pick **Anthropic**, then **Claude Code (delegation only)**. Rho asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai` and never sees or stores the token. Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in).
+   Or open bare `/login`, pick **Anthropic**, then **Claude Code (agent runtime)**. Rho asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai` and never sees or stores the token. Details: [Claude Code runtime sign-in](/authentication-and-models#claude-code-runtime-sign-in).
 
-3. **Write a delegated agent definition** (there is no built-in Claude agent). Run `/agents create` or `/create-agent` for a guided questionnaire, or write a file such as `~/.rho/agents/claude-planner.md`:
+3. **Write a delegated agent definition** (the built-in `claude-cli` agent runs daemon sessions only). Run `/agents create` or `/create-agent` for a guided questionnaire, or write a file such as `~/.rho/agents/claude-planner.md`:
 
    ```markdown
    ---
@@ -82,6 +86,7 @@ flowchart TD
    - Omitting `tools` means no tools. There is no `tools: all`
    - `model:` is a Claude model alias such as `opus`, or a full Claude model name. It is not a Rho `@alias`. In `/agents`, the Model row offers the aliases Rho knows (`fable`, `opus`, `sonnet`, `haiku`) plus a Claude Code default row; a definition that pins a full model name keeps its own row
    - optional `reasoning:` maps to Claude `effort` (`low`/`medium`/`high`/`xhigh`/`max`); omit to inherit Claude's default; `off` and `minimal` are rejected
+   - optional `options:` sets other select config options the adapter offers, one indented `id: value` per line, before the prompt. Its `model` option is refused at parse and its `mode` option fails the run before the prompt: use `model:` and the permission mode ([runtime options](/subagents/definition-schema#runtime-options))
    - Auto and Allow edits run only when every `tools:` entry is a proven no-prompt Claude built-in for that Rho approval class and `inherit_claude_config` is false. Claude runs read-only tools and `allowedTools` entries without asking, so specifiers such as `Bash(git *)`, write/process tools, unknown Claude/plugin/MCP names, or inherited Claude settings refuse spawn. See [Permission modes](#permission-modes). Supervised refuses, because a delegated run cannot ask a human to approve a Claude tool call; a daemon session you open yourself can (see [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions))
 
 4. **Confirm setup** in the TUI:
@@ -108,17 +113,65 @@ flowchart TD
    claude-agent-acp --cli --resume <session-id>
    ```
 
-   `/limits` probes Claude Code `/usage` through a PTY when you are signed in (Claude still owns the token) and falls back to last-observed windows if that probe fails.
+   `/limits` reads Claude Code `/usage` in print mode when you are signed in (Claude still owns the token) and falls back to last-observed windows if that read fails.
 
-## Quick checklist
+## Daemon sessions
+
+A [daemon session](/daemon#external-agent-sessions) can run on Claude Code: name `claude-cli` as the `runtime` in [`rho/session/new`](/protocol#session-runtimes), or in the `sessions` tool's `new`. Install the adapter and sign in as in steps 1 and 2 above; no definition is needed. The session runs as Rho's built-in `claude-cli` agent, whose `tools:` are `Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash`, `WebSearch`, `WebFetch` and `TodoWrite`. That id is reserved, and naming one of your own `runtime: claude-cli` agents as a session's `agent` is refused. Each turn is one run of the adapter: the first turn starts a Claude session, and every later turn resumes it, after a daemon restart too, so Claude keeps the conversation. A person's steer, text and images, goes into the running turn as another `session/prompt` once the adapter has answered ACP v2, as 0.114 does; with a v1 adapter, the daemon refuses it with `EngineUnsupported`.
+
+Unlike a delegated run, every Claude Code daemon session is served some of Rho's own tools (see [Execution details](#execution-details)). A session you open yourself is also attended: Claude's asks reach you, and Supervised is offered (see [Permission modes](#permission-modes)). [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions) covers the rest: its instructions, modes and models, and what only Rho's own loop does.
+
+### Added directories
+
+From Rho 3.30 on, a daemon session on Claude Code opens with directories beside its own, such as the repositories a lead works across: name them in `additional_directories` of [`rho/session/new`](/protocol#a-session-s-setup)'s `setup`. Rho sends them to the adapter as `additionalDirectories` each time the Claude session opens or resumes, saves them with the session, and tells Claude about them and their `AGENTS.md` files from the first turn. A saved directory that no longer exists is left out. Rho's own tools, and the agents they start, reach them as in a Rho session. An adapter too old to take them fails the turn, which says to update it. Adding a directory to a session that is already open works only on Rho's loop.
+
+Claude Code treats an added directory as it treats the session's own folder. Reads there run without asking, in Supervised too. Supervised asks before every edit and every command that isn't read-only, and Plan allows no edits. A directory's own `.claude` settings, skills and commands load only where the project's do (see [Permission modes](#permission-modes)).
+
+## Leads and workers
+
+A daemon session on Claude Code can also run an agent written for Rho's loop, from the same definition: `lead`, `orchestrator`, `pr-worker` ([Leading a goal](/subagents#leading-a-goal)), or your own version of them. So a whole workstream can run through your Claude subscription. [Session runtimes](/protocol#session-runtimes) says which agents can run there; one that can't is refused before its session opens, with the reason.
+
+To start one, a client names both in `rho/session/new`, `agent: lead` and `runtime: claude-cli`, as an agent does in the `sessions` tool's `new`. The daemon must name `agent_runtimes` in its hello; the `sessions` tool asks you to update Rho on a machine whose daemon doesn't. `rho --agent lead` in a terminal always opens on Rho's loop. A session never moves between runtimes as a lead: to change, start a new lead in the same folder, and it reads the same `brief.md`.
+
+What the sessions of a tree run on, when the `new` that starts them names no runtime or model:
+
+| Session | Runs on |
+| --- | --- |
+| Orchestrator | Its starter's runtime, model and effort |
+| PR worker | The runtime and model [chosen for started sessions](/daemon#sessions-other-sessions-start) |
+
+A lead you open on Claude Code starts with Claude Code as that choice, and you can change it. Trees can mix: a lead on Claude Code can have workers on Rho's loop, and the other way around. On a linked machine, a started session runs on that machine's Rho loop unless the `new` names a runtime.
+
+What differs from Rho's loop:
+
+- **Tools.** Claude's own tools stand in for Rho's, such as `Bash` for `shell`, and Rho serves the listed tools Claude lacks, such as `sessions`. A note after the agent's instructions gives the names. An agent that reports to its starter also gets `report_to_starter`, which no definition lists. Nothing else the definition leaves out is served, and Claude starts subagents of its own unless the definition's `tools:` leave out `agent`. A definition without `tools:`, such as `pr-worker`, leaves nothing out.
+- **Compaction.** When Claude Code compacts its conversation, Rho tells the agent, in the same turn or with its next prompt, to reread the files its instructions name, so a lead reads its brief again.
+- **`quiet_handoff`** isn't offered. A lead uses an ordinary `prompt` and ends its turn in one line.
+- **Usage limits.** A turn that hits your Claude usage limit fails with Claude's message, and the session's starter hears it. Nothing retries by itself: prompt the session again after the reset.
+- Side chat, forking, rewinding and Rho's hooks on Claude's own tools don't work, as in every Claude Code session.
+
+Reports, questions and pull request news work as on Rho's loop, as does a [daemon restart](/daemon#sessions-other-sessions-start).
+
+Permission modes:
+
+| Rho mode | Lead you open | Orchestrators and workers |
+| --- | --- | --- |
+| Bypass | Works | Works. The few things Claude still asks about wait in that session for you |
+| Supervised | Works, and asks you | Works. Approvals wait in that session for you, and its starter isn't told |
+| Plan | Works, read only | Works, read only |
+| Auto, Allow edits | Refused | Refused |
+
+Auto and Allow edits are refused because Claude Code would run some shell commands without asking Rho. A started session opens in the mode its `rho/session/new` names, else the one chosen for the sessions its starter starts, else your config's, never its starter's. The `sessions` tool's `new` names none. So when your config's mode is Auto, choose another for the sessions the lead starts; otherwise each of them fails to open and names the modes that work.
+
+## Quick checklist for delegated runs
 
 | Step | Command or field |
 | --- | --- |
-| Install | `claude-agent-acp` on `PATH` (`npm install -g @agentclientprotocol/claude-agent-acp`) |
+| Install | `claude-agent-acp` on `PATH` (`npm install -g @agentclientprotocol/claude-agent-acp`), or Rho's own copy |
 | Sign in | `/login claude-code` |
 | Define | `runtime: claude-cli` + Claude `tools:` / `model:` |
 | Permission mode | Plan or Bypass. Auto / Allow edits only with proven no-prompt `tools:` for that Rho class and `inherit_claude_config: false`. Unknown names fail closed |
-| Launch | Rho parent `agent` tool, or a [daemon session](/daemon#external-agent-sessions) |
+| Launch | Rho parent `agent` tool |
 | Inspect | `/attach`, `/agents`, `/limits` |
 | Messaging | `agents` action `message`; steered into the running turn |
 | Full Claude transcript | `claude-agent-acp --cli --resume <session-id>` |
@@ -140,47 +193,56 @@ A [daemon session you open yourself](/daemon#external-agent-sessions) is attende
 
 ## Execution details
 
-Rho runs `claude-agent-acp` with no arguments in the project directory. Rho owns the parent tree node; Claude owns the child loop and credential. Each ACP setup step (`initialize`, `session/new`, `session/set_mode`) has a 10 s budget. In a [daemon](/daemon#environment) session, Rho finds `claude-agent-acp` on the `PATH` of the client you prompted from and runs it with that client's whole environment, credentials included.
+Rho runs `claude-agent-acp` with no arguments in the project directory. Rho owns the parent tree node; Claude owns the child loop and credential. Each ACP setup step (`initialize`, `session/new`, `session/set_mode`) has a 10 s budget. In a [daemon](/daemon#environment) session, Rho finds `claude-agent-acp` on the `PATH` of the client you prompted from, or else uses [its own copy](/installation#claude-code-binary-optional), and runs it with that client's whole environment, credentials included.
 
 Everything Claude-specific travels in `session/new` `_meta`:
 
 | Field | Behaviour |
 | --- | --- |
-| `systemPrompt` | The agent definition body plus the delegated-child communication contract. `prompt: replace` sends a string, which replaces Claude's system prompt; `prompt: extend` sends `{ "append": ... }`. The prompt never appears on argv |
+| `systemPrompt` | For a delegated run, the agent definition body plus the delegated-child communication contract; for a daemon session, the instructions Rho adds for the session, always as `{ "append": ... }` and only when the session starts ([later changes](/daemon#external-agent-sessions) go ahead of the next prompt). `prompt: replace` sends a string, which replaces Claude's system prompt; `prompt: extend` sends `{ "append": ... }`. The prompt never appears on argv |
 | `claudeCode.options.tools` | Built-in allowlist: the base Claude tool names from `tools:`. A specifier such as `Bash(git *)` still lists `Bash`. An empty list still restricts, so ambient tools are not inherited |
 | `claudeCode.options.allowedTools` | Every declared entry from `tools:` (bare names such as `Read` and patterns such as `Bash(git *)`); these run without asking. `Task` and `Agent` are never listed |
-| `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho |
+| `claudeCode.options.disallowedTools` | `Task` and `Agent`, so Claude nested subagents stay off and fan-out stays under Rho. A [daemon session](/daemon#subagents) on an adapter that speaks ACP v2, unless it runs an [agent of Rho's](#leads-and-workers) whose `tools:` leave out `agent`, and a run of an agent whose `tools:` declares a bare `Task` or `Agent` that a daemon session delegates, are the exception where Claude loads no Claude settings or runs in Bypass: there `tools` lists `Task` and `Agent` instead and this is unset, since the daemon shows each subagent Claude starts as a job of its own. Outside the daemon a declared `Task` or `Agent` stays off |
 | `claudeCode.options.settingSources` | From the [permission mode](#permission-modes) |
 | `claudeCode.options.strictMcpConfig` | `true`: MCP servers only from what the session passes |
 | `claudeCode.options.maxTurns` | Exact configured step/turn cap from the bound launch data |
 | `claudeCode.options.model` | From the agent `model:` field when set, passed through unchanged. Rho also sets `ANTHROPIC_MODEL` to it, because the adapter otherwise takes the session model from your Claude `settings.model`. Omitted when the definition inherits Claude's model. Parent provider/model updates do not overwrite Claude agents |
 | `claudeCode.options.effort` | From agent `reasoning:` when set (`low`, `medium`, `high`, `xhigh`, `max`). Omitted when unset so Claude keeps its default |
 | `claudeCode.options.promptSuggestions` | `false`: Rho never shows Claude's predicted follow-up prompt |
-| `claudeCode.options.persistSession` | Delegated runs leave it unset, so the session can be resumed. Rho's own one-shot calls, such as a Claude Code advisor, set `false` and leave no session behind |
+| `claudeCode.options.persistSession` | Delegated runs and daemon sessions leave it unset, so the session can be resumed. Rho's own one-shot calls, such as a Claude Code advisor, set `false` and leave no session behind |
 
 Rho also sets `MCP_TOOL_TIMEOUT` to the largest value Claude Code accepts, about 24.8 days, so a call to a tool Rho serves Claude over the ACP connection (MCP-over-ACP, server `rho`) waits as long as the tool runs, as Rho's own tool calls do, instead of failing at Claude's default of 60 s.
 
-The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the prompt's stop reason, not the exit code.
+Delegated runs are served no tools of Rho's. A [daemon session that runs on Claude Code](/daemon#external-agent-sessions) is: `questionnaire`, `skill` and others, plus `process`, `agent`, `sessions`, `workflow` and the browser tools when its definition's `tools:` include a bare `Bash`, `get_search_content` with a bare `WebFetch`, and `fetch_content` with both. It also gets `ui` when the client that opened it draws A2UI surfaces. Each call runs as the session's own tool call, in its permission mode and under your Rho hooks, its approvals and questions reaching you as the session's input requests (a served subagent's questions too, but not its approvals, which it settles unattended), and shows as the card a Rho session's call of the tool shows, in place of Claude's own card, kept in the session's journal for clients that attach later. A `ui` call shows its surface there, and with `wait` returns the action you take on it. The results of background work those tools start, an action on a surface no call waits on among them, reach Claude by themselves, framed as Rho's background results: steered into a running turn (or sent as a follow-up prompt as it ends), or ahead of your next prompt once the turn has ended. Results that land while the session is idle wake it with a turn Rho starts on its own when the client that opened it takes such turns (`idle_wake: turn`), or when the session reports to its starter, and only then is it served `watch_pull_request`; otherwise they wait for your next prompt. That work keeps the session loaded while it runs, and so does a result waiting for a turn when Rho will wake the session for it. See [Sessions a Claude Code or Antigravity agent runs](/daemon#external-agent-sessions). Claude Code cuts an MCP tool's description past 4,096 characters (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), so every tool Rho serves keeps its description under that: `ui`'s leaves out the A2UI Express notation, which Rho's instructions for the session carry instead.
 
-Rho does not check sign-in before a run. A signed-out or expired login fails the run at the prompt with `Authentication required`; run `/login claude-code`.
+Rho speaks ACP v2 to the adapter, and falls back to v1 for an adapter that answers v1. Rho remembers that answer for the adapter's path and version while its process lives, so a daemon starts later runs of the same adapter on v1 at once, one process each; an adapter that then reports another version, such as after an upgrade, is asked for v2 again. The task is the first `session/prompt`. The adapter's log goes to `log.txt` in the run directory. Cancel sends `session/cancel`, and Rho terminates the adapter after the last turn. Success or failure comes from the stop reason that ends the turn (on v2, the session's `idle` state), not the exit code.
+
+### Background work
+
+Claude can leave work running after its turn, such as a Bash command or a subagent started in the background, and starts a turn of its own to report each one as it ends. On ACP v2, a delegated run keeps the adapter running until that work has reported: the turns Claude starts on its own count as the run's turns, and the last one's reply is the run's answer. A turn of a [daemon session that runs on Claude Code](/daemon#external-agent-sessions) does not wait, so the session is free again when the prompted turn ends. Two limits apply, and both are tripwires:
+
+- **Background work budget, 10 minutes** after the prompted turn ends. This is the longest a foreground Bash command may run in Claude Code 2.1.334 (`BASH_MAX_TIMEOUT_MS`, default 600000 ms). When work is still running at that point, such as a dev server that never exits, Rho stops the agent. A notice names the budget, its limit and what was still running, and the run keeps the last complete reply.
+- **Follow-up wait, 30 seconds** after the last background item ends, for the turn that reports it. Measured against claude-agent-acp 0.114.0, that turn started 0.49 to 0.75 s after the work ended. The run skips the wait for a background command when a tool call of the same turn finished after it ended: Claude Code had handed the work's result to the model's next step, and in 7 of 7 probed turns no report turn followed. Work that ends during the turn's last step, or after the turn, still gets the wait, and was reported every time (6 of 6).
+
+If a turn Claude starts on its own fails, or the adapter exits while Rho waits, the run ends with the reply from before it, plus a notice. A parent message that arrives while Rho waits goes to Claude as the next turn, and cancelling stops the run at once. On ACP v1 the adapter reports no background work, so Rho ends the run with the prompted turn.
+
+Rho does not check sign-in before a run. When Claude Code is signed out, or its service no longer takes the login, the run fails at the prompt. Rho then says that Claude Code is signed out and which command signs it in; `/login claude-code` does the same. Claude Code may report an ended login as another error, so after a failed run Rho asks `claude-agent-acp --cli auth status` whether anyone is still signed in. It does not where an administrator or an organization manages Claude Code's settings, or where the project's `.claude` settings have an `env` or `apiKeyHelper`, whose credentials the status may miss, nor on macOS while the default Keychain is locked, which would open a password prompt; there you see Claude's own error.
 
 ### Parent messages
 
-Parents can message a running Claude-cli child with the `agents` action `message`. The adapter supports ACP `_session/steering`, so Rho steers each message into the running turn, and attach shows it as steered into the running turn. As when you type into Claude Code mid-turn, a steer interrupts the current response, and a running foreground tool such as Bash moves to the background. When no turn is running or the steer fails, the message is sent as the next turn instead. Claude children do not get `message_parent` or `request_parent_action`.
+Parents can message a running Claude-cli child with the `agents` action `message`. Rho steers each message into the running turn, and attach shows it as steered into the running turn: on ACP v2 as another `session/prompt`, which the adapter inserts into the turn it is busy with, and on v1 through `_session/steering`. As when you type into Claude Code mid-turn, a steer interrupts the current response, and a running foreground tool such as Bash moves to the background. When no turn is running or the adapter refuses the steer, the message is sent as the next turn instead. Claude children do not get `message_parent` or `request_parent_action`.
 
 ### Resources
 
-Each delegated run is one adapter process (Node.js or Bun) driving the bundled Claude CLI. Measured right after `session/new`, a run used about 330 MB resident under Bun and 380 MB under Node.js.
+Each delegated run is one adapter process driving the bundled Claude CLI. Measured right after `session/new`, a run used about 330 MB resident under Bun and 380 MB under Node.js.
 
 ## Usage, limits, and resume
 
 Per-run turns and cost (from ACP `usage_update.cost`) are stored on `result.json`, along with `runtime_model`, the concrete model the adapter reported. The adapter does not report token counts, so Claude runs have none.
 
-During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also probes the signed-in Claude TUI `/usage` panel (`claude-agent-acp --cli`) over a PTY and shows remaining percentages when the panel includes them. Rho never reads Claude's credential files. If the probe fails, `/limits` keeps last-observed windows from a prior claude-cli run.
+During a run, Rho records the rate-limit windows the adapter reports into the `/limits` cache. `/limits` also runs `claude-agent-acp --cli -p /usage --output-format stream-json --verbose`, which answers without a model turn and saves no session, and reads the `usage_report` it prints: the usage endpoint's rows with their exact reset times. Rho never reads Claude's credential files. If the read fails, `/limits` keeps last-observed windows from a prior claude-cli run.
 
-The probe forces classic rendering in its child environment so inherited fullscreen preferences or Claude's automatic renderer fallback do not change the panel layout. Your normal Claude renderer settings are unchanged.
-
-Percentages shown while Claude is still refreshing are not treated as live usage. The probe waits for refresh completion and reads the completed panel. A refresh timeout, load error, or last-known/partial-data fallback leaves the previous observations unchanged rather than stamping cached percentages as newly fetched. The probe does not retry a failed refresh automatically.
+The report holds only the endpoint's current reply. When the endpoint fails or throttles, it carries no rows, and `/limits` keeps the previous observations instead of showing Claude's last-known numbers as live. Rho does not retry a failed read on its own, and reuses a successful one for one minute.
 
 When a run finishes, `result.json` may include `runtime_session_id`; for `runtime: claude-cli` the ACP session id is the Claude session id. Attach and the parent completion entry show it so you can reopen the full Claude transcript with:
 
@@ -188,7 +250,7 @@ When a run finishes, `result.json` may include `runtime_session_id`; for `runtim
 claude-agent-acp --cli --resume <session-id>
 ```
 
-Default concurrency is one global pool of 10 delegated runs (`behavior.agent_concurrency` in config). `RHO_AGENT_CONCURRENCY` is no longer read. `/config` → **Agent** → **Concurrent agents** changes the live cap immediately. Claude-cli runs also take a nested Claude permit capped at 2 by default (`RHO_CLAUDE_AGENT_CONCURRENCY` overrides that nested cap). The Claude pool is always `min(total, claude_cap)`, so the nested env cannot open a 2N fan-out window and Claude never exceeds the global total. The named max is 64.
+Default concurrency is one global pool of 10 delegated runs (`behavior.agent_concurrency` in config). `RHO_AGENT_CONCURRENCY` is no longer read. `/config` → **Agent** → **Concurrent agents** changes the live cap immediately. Claude-cli runs also take a nested Claude permit capped at 2 by default (`RHO_CLAUDE_AGENT_CONCURRENCY` overrides that nested cap). The Claude pool is always `min(total, claude_cap)`, so the nested env cannot open a 2N fan-out window and Claude never exceeds the global total. The highest number either takes is 512. `agent_concurrency = "unlimited"` turns the global cap off and leaves the Claude cap on.
 
 ## Auth ownership
 
@@ -198,11 +260,21 @@ Default concurrency is one global pool of 10 delegated runs (`behavior.agent_con
 | Sign out | Claude Code via `/logout claude-code` or `claude-agent-acp --cli auth logout` (global, not Rho-only) |
 | Credential storage | Claude Code only, shared with any other Claude Code install. Rho never sees or stores the token |
 
+Rho reads the sign-in with `claude-agent-acp --cli --settings <json> auth status`, whose settings point Claude Code's proxy at a closed port. Left with a network, `auth status` may renew an expired login or, when the service refuses, remove it. Measured on Linux, macOS and Windows with Claude Code 2.1.355, the check then leaves the stored login unchanged. Only settings an administrator manages can undo it.
+
 ## Workflows
 
 Workflow plans freeze the resolved `claude-agent-acp` executable with no arguments. Plans made for the earlier `claude -p` runtime refuse to run; plan them again.
 
 ## Protocol facts
+
+Recorded 2026-12-03 against claude-agent-acp 0.114.0 on ACP v2 (Agent SDK 0.3.333, bundled Claude Code 2.1.334):
+
+- Every root `state_update` lists background work in `background`: a background command as its `terminal`, a background subagent as its `subagent`. As each one ends, Claude starts a turn of its own (`running`, its reply, then `idle`). The `running` comes with that turn's first output, 0.49 to 0.75 s after the work ended (Haiku, Sonnet and Opus).
+- A new session starts in the mode your Claude settings name, which can be `bypassPermissions`. The mode is the `mode` config option, so Rho sets it with `session/set_config_option` and checks the agent reports it before the first prompt.
+- A permission ask carries its own `title` and asks about its tool call as its `subject`. A tool call names its tool in `name`, where v1 put it in `_meta.claudeCode.toolName`.
+- AskUserQuestion is offered only to a client that advertises form elicitation, which Rho does for a session a person attends.
+- A `session/prompt` sent while a turn runs is inserted into that turn and answered once inserted, and the turn's one `idle` ends both.
 
 Recorded 2026-11-04 against claude-agent-acp 0.100.0 (Agent SDK 0.3.316, bundled Claude Code 2.1.316):
 

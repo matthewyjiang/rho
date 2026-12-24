@@ -1,133 +1,25 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_sdk::{
-    model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ModelIdentity, ToolCall},
-    provider::{ModelProvider, ScriptedProvider},
-    SessionOptions,
-};
+use rho_protocol::{MessageOrigin, SessionId};
+use rho_sdk::model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ToolCall};
 
-use super::{SaveScope, SessionStorage, TurnDisplay};
+use super::{Anchor, SaveScope, SessionStorage, Steered, StoredSession, TurnDisplay};
 use crate::{
-    app::{session_assembly::BuiltSession, session_runtime::SessionRuntime},
+    agent::{AgentCapabilities, ToolCapability},
+    app::session_runtime::{
+        test_support::idle_built, ChildChoice, ChoiceWrite, SessionRuntime, StartedSessions,
+    },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    session::{tree::TurnEnd, Session as StoredSession},
-    tools::sdk_registry::AppToolSet,
+    permission::PermissionMode,
+    tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
-
-/// A runtime on `provider` and `tools` whose session `id` is saved through
-/// `storage`.
-async fn runtime(
-    id: &str,
-    storage: SessionStorage,
-    provider: Arc<dyn ModelProvider>,
-    tools: AppToolSet,
-) -> SessionRuntime {
-    let config = Config::default();
-    let runtime = rho_sdk::Rho::builder()
-        .provider_shared(Arc::clone(&provider))
-        .build()
-        .unwrap();
-    let session = runtime
-        .session(SessionOptions::new().id(rho_sdk::SessionId::from_string(id).unwrap()))
-        .await
-        .unwrap();
-    let built = BuiltSession {
-        runtime,
-        session,
-        provider,
-        tools,
-        hooks: None,
-        approval_receiver: None,
-        prompt_template: None,
-        prompt: Default::default(),
-        diagnostics: RuntimeDiagnostics::new(&config),
-        tool_sources: None,
-        provider_credentials: crate::app::session_assembly::ProviderCredentials::Found,
-    };
-    SessionRuntime::for_tests(built, storage, &config)
-}
-
-// Covers: both mid-turn checkpoints and settled saves restore loaded tool
-// schemas in a fresh tool host, even when MCP inventory arrives after restore.
-// Owner: session runtime persistence, independent of provider/credential startup.
-#[tokio::test]
-async fn saves_retain_the_loaded_tool_schemas() {
-    use crate::tools::sdk_registry::StaticToolBundle;
-    use rho_sdk::{
-        model::ToolSpec,
-        tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
-        SessionStore, UserInput,
-    };
-    let name = "mcp__docs__lookup";
-    let bundle = || {
-        StaticToolBundle::new(vec![Arc::new(ScriptedTool::new(
-            ToolSpec {
-                name: name.into(),
-                description: "docs".into(),
-                input_schema: serde_json::json!({"type": "object"}),
-            },
-            ScriptedToolOutcome::Success(ToolOutput::text("docs")),
-        ))])
-    };
-    for scope in [SaveScope::Step, SaveScope::Settle] {
-        let home = tempfile::tempdir().unwrap();
-        let stored = StoredSession::create_in_root(home.path(), home.path()).unwrap();
-        let id = stored.id().to_owned();
-        let provider = Arc::new(ScriptedProvider::new(
-            ModelIdentity::new("test", "test", "model"),
-            [],
-        ));
-        let mut tools = AppToolSet::disabled();
-        tools.add_bundle(bundle());
-        let mut host = runtime(&id, SessionStorage::saved(stored), provider.clone(), tools).await;
-        let input = UserInput::text("load docs");
-        let checkpoint = host.install_turn_checkpoint(&input, &input).unwrap();
-        host.built
-            .session
-            .append_message(Message::user_text("load docs"))
-            .unwrap();
-        host.built.tools.code_mode().search_and_load(name, 1);
-        match scope {
-            SaveScope::Step => checkpoint
-                .0
-                .save(host.built.session.snapshot())
-                .await
-                .unwrap(),
-            SaveScope::Settle => host
-                .persist_turn(
-                    &checkpoint,
-                    TurnEnd::Completed,
-                    /*assistant_text*/ None,
-                )
-                .unwrap(),
-        }
-        host.shutdown().await;
-
-        let (stored, _) = StoredSession::open_by_id_in_root(home.path(), home.path(), &id).unwrap();
-        let snapshot = stored
-            .snapshot_for_resume(provider.identity(), "restored".into())
-            .unwrap();
-        let mut restored = AppToolSet::disabled();
-        restored.code_mode().restore(&snapshot);
-        // A newly connected MCP bundle must not erase restored names.
-        restored.add_bundle(bundle());
-        assert_eq!(
-            restored
-                .specs()
-                .iter()
-                .map(|spec| spec.name.as_str())
-                .collect::<Vec<_>>(),
-            vec![name],
-            "{scope:?}"
-        );
-    }
-}
 
 // Covers: a compaction that rewrites history before or during the turn must
 // not make display copy unrelated rows, even once history grows past the
-// turn's old position; the turn then shows its final reply instead.
+// turn's old position; the turn then shows its final reply instead. A
+// continuation of an empty conversation holds to the first row it wrote.
 // Owner: session runtime turn persistence
 #[test]
 fn turn_display_follows_only_history_that_extends_the_turn() {
@@ -140,7 +32,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let shown = Message::user_text("shown");
 
     // Compacted mid-turn, after a save wrote the reply.
-    let mut display = TurnDisplay::new(shown.clone(), input.clone(), 1);
+    let mut display = TurnDisplay::new(shown.clone(), input.clone(), 1, /*user_origin*/ None);
     let extended = vec![earlier.clone(), input.clone(), reply.clone()];
     let pending = display.pending_rows(&extended, SaveScope::Step);
     assert_eq!(pending.rows, vec![shown.clone(), reply.clone()]);
@@ -153,7 +45,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     );
 
     // Compacted before the first save, then grown past the turn's position.
-    let mut display = TurnDisplay::new(shown.clone(), input, 1);
+    let mut display = TurnDisplay::new(shown.clone(), input, 1, /*user_origin*/ None);
     for (history, written) in [
         (vec![summary.clone()], vec![shown]),
         (vec![summary, reply, later.clone(), later], Vec::new()),
@@ -163,6 +55,27 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
         assert_eq!(pending.rows, written);
         display.mark_written(pending);
     }
+
+    // A continuation of an empty conversation, compacted after a save
+    // wrote its first row.
+    let reply = Message::assistant_text("reply");
+    let mut display = TurnDisplay::continuing(Anchor::Empty { first: None });
+    let extended = vec![reply.clone()];
+    let pending = display.pending_rows(&extended, SaveScope::Step);
+    assert_eq!(pending.rows, vec![reply.clone()]);
+    display.mark_written(pending);
+    let next = Message::assistant_text("next");
+    assert!(display.follows(&[reply.clone(), next.clone()]));
+    assert!(!display.follows(&[Message::user_text("summary"), next.clone()]));
+
+    // Its first save stopped at a background result whose row is not
+    // recorded yet, then a compaction rewrote history.
+    let result = Message::BoundaryInput(vec![ContentBlock::Text("result".into())].into());
+    let mut display = TurnDisplay::continuing(Anchor::Empty { first: None });
+    let pending = display.pending_rows(std::slice::from_ref(&result), SaveScope::Step);
+    assert_eq!(pending.rows, Vec::<Message>::new());
+    display.mark_written(pending);
+    assert!(!display.follows(&[Message::user_text("summary"), next]));
 }
 
 // Covers: a turn's saves key its model replies (whole or aborted) and its
@@ -185,8 +98,12 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         content: vec![ContentBlock::Text("partial".into())],
         ..Default::default()
     }));
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0);
-    display.steered.push((steer.clone(), steer_shown.clone()));
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    display.steered.push(Steered {
+        model: steer.clone(),
+        shown: steer_shown.clone(),
+        origin: None,
+    });
     let names = display.turn_keys.clone();
 
     let mut history = vec![input.clone()];
@@ -219,8 +136,56 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         history.extend(added);
         let pending = display.pending_rows(&history, scope);
         assert_eq!(
-            (pending.rows.clone(), pending.keys.clone()),
+            (pending.rows.clone(), pending.marks.keys.clone()),
             (rows, keys.into_iter().collect())
+        );
+        display.mark_written(pending);
+    }
+}
+
+// Covers: a turn's saves mark who wrote its message and each steer on the
+// row that save writes for it, once, at its place in that save; a person's
+// rows carry no mark.
+// Owner: session runtime turn persistence
+#[test]
+fn turn_saves_mark_message_origins_on_their_rows() {
+    let sender = |name: &str| MessageOrigin::session(SessionId::new(name), Some(name.into()));
+    let (prompter, steerer) = (sender("prompter"), sender("steerer"));
+    let input = Message::user_text("input");
+    let reply = Message::assistant_text("reply");
+    let steer = Message::user_text("[from session] use tabs");
+    let steer_shown = Message::user_text("use tabs");
+    let person_steer = Message::user_text("also lint");
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, Some(prompter.clone()));
+    display.steered.push(Steered {
+        model: steer.clone(),
+        shown: steer_shown.clone(),
+        origin: Some(steerer.clone()),
+    });
+    display.steered.push(Steered {
+        model: person_steer.clone(),
+        shown: person_steer.clone(),
+        origin: None,
+    });
+
+    let mut history = vec![input.clone()];
+    for (added, rows, origins) in [
+        (
+            vec![reply.clone()],
+            vec![input, reply.clone()],
+            vec![(0, prompter)],
+        ),
+        (
+            vec![person_steer.clone(), reply.clone(), steer, reply.clone()],
+            vec![person_steer, reply.clone(), steer_shown, reply],
+            vec![(2, steerer)],
+        ),
+    ] {
+        history.extend(added);
+        let pending = display.pending_rows(&history, SaveScope::Settle);
+        assert_eq!(
+            (pending.rows.clone(), pending.marks.origins.clone()),
+            (rows, origins)
         );
         display.mark_written(pending);
     }
@@ -245,7 +210,7 @@ fn only_a_prompt_answered_by_replies_alone_rolls_back() {
     );
     let result = Message::ToolResult(rho_sdk::model::ToolResult::succeeded("call", "file").into());
     let steer = Message::user_text("steer");
-    let display = TurnDisplay::new(input.clone(), input.clone(), 1);
+    let display = TurnDisplay::new(input.clone(), input.clone(), 1, /*user_origin*/ None);
 
     for (history, expected) in [
         (vec![earlier.clone(), input.clone(), reply.clone()], Some(1)),
@@ -274,7 +239,7 @@ fn turn_display_shows_recorded_rows_for_background_results() {
     let card = Message::System("card".into());
     let reply = Message::assistant_text("reply");
     let history = vec![input.clone(), result.clone(), reply.clone()];
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0);
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
 
     let pending = display.pending_rows(&history, SaveScope::Step);
     assert_eq!(pending.rows, vec![input]);
@@ -287,5 +252,81 @@ fn turn_display_shows_recorded_rows_for_background_results() {
     assert_eq!(
         display.pending_rows(&history, SaveScope::Settle).rows,
         Vec::<Message>::new()
+    );
+}
+
+// Covers: a fork whose child settings are edited before its first prompt
+// keeps what its parent's agent saw of files once it is opened again from
+// disk. A miss lets the agent's next `write` wipe out a person's change.
+// Kills: a first save that only the runtime binds the tools at.
+// Owner: session runtime persistence, whoever makes the first save.
+#[tokio::test]
+async fn a_fork_first_saved_by_a_child_edit_keeps_what_its_parent_saw() {
+    use rho_sdk::{ScopedWorkspacePolicy, ToolHost, ToolHostCall, Workspace};
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let notes = root.path().join("notes.md");
+    let config = Config::with_model("test", "model", "none");
+    let file_tools = || {
+        let options = ToolSetOptions::new(AgentCapabilities::new(
+            ["read_file", "write"]
+                .map(|name| ToolCapability::parse(name.to_owned()))
+                .into(),
+        ));
+        AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+    };
+    let call = async |tools: &AppToolSet, name: &str, arguments| {
+        let policy = ScopedWorkspacePolicy::new()
+            .allow_read_paths()
+            .allow_write_paths();
+        let mut host = ToolHost::builder()
+            .workspace(Workspace::new(root.path()).unwrap())
+            .workspace_policy(policy);
+        for tool in tools.tools() {
+            host = host.tool_shared(Arc::clone(tool));
+        }
+        let host = host.build().unwrap();
+        host.invoke(ToolHostCall::new(name, arguments))
+            .await
+            .is_ok()
+    };
+
+    std::fs::write(&notes, "parent saw this\n").unwrap();
+    let parent = StoredSession::create_in_root(root.path(), root.path()).unwrap();
+    let parents = file_tools();
+    parents.bind_storage(Some(&parent));
+    let read = call(&parents, "read_file", json!({"path": "notes.md"})).await;
+
+    let id = rho_sdk::SessionId::new();
+    let mut built = idle_built(&config, id.clone()).await;
+    built.tools = file_tools();
+    let (file_root, file_id) = (root.path().to_owned(), id.to_string());
+    let storage = SessionStorage::unsaved(
+        root.path().to_owned(),
+        Box::new(move || {
+            StoredSession::create_with_id_in_root_for_test(&file_root, &file_root, &file_id)
+        }),
+    );
+    let fork = SessionRuntime::for_tests(built, storage, &config);
+    // As `open_fork` does, once the runtime holds the tools.
+    fork.built.tools.inherit_seen_files(&parent);
+    let plan = StartedSessions::default().with_permission_mode(Some(PermissionMode::Plan));
+    fork.choice_editor()
+        .save(ChildChoice::Own(plan), ChoiceWrite::Edit)
+        .unwrap();
+    fork.shutdown().await;
+
+    std::fs::write(&notes, "a person's change\n").unwrap();
+    let (fork, _) =
+        StoredSession::open_by_id_in_root(root.path(), root.path(), id.as_str()).unwrap();
+    let reopened = file_tools();
+    reopened.bind_storage(Some(&fork));
+    let write = json!({"path": "notes.md", "content": "the agent's\n"});
+    let wrote = call(&reopened, "write", write).await;
+
+    assert_eq!(
+        (read, wrote, std::fs::read_to_string(&notes).unwrap()),
+        (true, false, "a person's change\n".to_owned())
     );
 }

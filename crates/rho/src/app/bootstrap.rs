@@ -26,7 +26,7 @@ use super::{
     agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
     automation, cli_config,
     config_repository::ConfigRepository,
-    daemon_cli, doctor_cli, interactive, login, mcp_cli, plugins_cli,
+    daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
     sdk_config::SdkBootstrapOptions,
     session_runtime::LeftOut,
     sessions_cli, workflow_cli, worktrees_cli,
@@ -44,6 +44,14 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     }
     if workflow_cli::planner_worker_requested(&cli) {
         return workflow_cli::run_planner_worker().await;
+    }
+    // Before config or anything else: the agent that started it speaks MCP
+    // on its stdio, and the relay only passes that on.
+    if let Some(Command::SessionTools(args)) = &cli.command {
+        use crate::acp_runtime::agent_tools::bridge::{relay, TOKEN_ENV};
+        let token =
+            std::env::var(TOKEN_ENV).map_err(|_| anyhow::anyhow!("{TOKEN_ENV} is not set"))?;
+        return relay(&args.endpoint, &token).await;
     }
     let run_output = match &cli.command {
         Some(Command::Run { output, .. }) => Some(*output),
@@ -63,7 +71,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         return Err(error);
     }
     if let Some(output) = run_output {
-        let exit = automation::AutomationExit::configuration(error.to_string());
+        let exit = automation::AutomationExit::configuration(format!("{error:#}"));
         if output == OutputFormat::Jsonl {
             return Err(automation::emit_startup_failure(exit).into());
         }
@@ -132,7 +140,7 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     } = cli_config::settle_bound_config(
         config,
         &bound_agent,
-        &crate::credential_store::AppCredentialStore,
+        Arc::new(crate::credential_store::AppCredentialStore),
         &provider_refresh,
         bound_reasoning_source,
     )
@@ -222,8 +230,16 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
     if let Some(Command::Browser { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(browser_cli::run(command, cli).await));
     }
+    if let Some(Command::Machines { command, json }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(
+            machines_cli::run(command.clone(), *json).await,
+        ));
+    }
     if let Some(Command::Worktrees { command }) = &cli.command {
         return Ok(EarlyDispatch::Handled(worktrees_cli::run(command).await));
+    }
+    if let Some(Command::Forge { command }) = &cli.command {
+        return Ok(EarlyDispatch::Handled(forge_cli::run(command).await));
     }
     if let Some(Command::Doctor { json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(doctor_cli::run(*json, cli).await));
@@ -266,10 +282,16 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         return Ok(EarlyDispatch::Handled(result));
     }
     if let Some(command) = login::command(&cli.command) {
-        // agy owns its sign-in; Rho config and the credential store are not
-        // involved.
+        // agy, the Devin CLI and kiro-cli own their sign-ins; Rho config and the
+        // credential store are not involved.
         let antigravity = |provider: &str| {
             provider.eq_ignore_ascii_case(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
+        };
+        let kiro = |provider: &str| {
+            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Kiro.as_str())
+        };
+        let devin = |provider: &str| {
+            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Devin.as_str())
         };
         match command {
             login::LoginCommand::Cli {
@@ -289,6 +311,47 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
                     crate::antigravity_runtime::auth::login().await,
                 ));
             }
+            login::LoginCommand::Cli {
+                provider,
+                device_auth: true,
+            } if kiro(provider) => anyhow::bail!(
+                "kiro login has no device flow in rho; `kiro-cli login` chooses how it signs in"
+            ),
+            login::LoginCommand::Cli {
+                provider,
+                device_auth: false,
+            }
+            | login::LoginCommand::AcpTerminal { auth: provider }
+                if kiro(provider) =>
+            {
+                return Ok(EarlyDispatch::Handled(
+                    crate::kiro_runtime::auth::login().await,
+                ));
+            }
+            login::LoginCommand::Cli { provider, .. }
+            | login::LoginCommand::AcpTerminal { auth: provider }
+                if devin(provider) =>
+            {
+                use crate::devin_runtime::executable::LoginFlow;
+                // A device code is how `rho login` signs in without a
+                // browser here; the Devin CLI's way is a pasted token.
+                let flow = if matches!(
+                    command,
+                    login::LoginCommand::Cli {
+                        device_auth: true,
+                        ..
+                    }
+                ) {
+                    LoginFlow::PastedToken
+                } else {
+                    LoginFlow::where_browser_is(
+                        rho_providers::auth::browser::BrowserAvailability::from_process(),
+                    )
+                };
+                return Ok(EarlyDispatch::Handled(
+                    crate::devin_runtime::auth::login(flow).await,
+                ));
+            }
             login::LoginCommand::Cli { .. } | login::LoginCommand::AcpTerminal { .. } => {}
         }
         // Custom providers must be registered for `login` to find them. A
@@ -297,7 +360,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         let config_repository = ConfigRepository::new(cli.config.clone());
         let config = config_repository.load()?;
         config.providers.activate()?;
-        let signed_in = login::run(command).await;
+        let signed_in = login::run(command, &config_repository, &config).await;
         return Ok(EarlyDispatch::Handled(signed_in));
     }
     Ok(EarlyDispatch::Continue)
@@ -326,8 +389,6 @@ struct PreparedStartup {
 async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     let config_path = cli.config.clone();
     let config_repository = ConfigRepository::new(config_path.clone());
-    // Ask before loading; loading writes the default config when none exists.
-    let first_run = detect_first_run(&config_repository);
     let mut config = config_repository.load()?;
     // Register every [providers.custom.*] name before refresh, pickers, and /model.
     config.providers.activate()?;
@@ -408,7 +469,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     let provider_refresh = cli_config::refresh_model_cache(&cli, &config, &store).await?;
     let permission_mode_before_override = config.permission_mode;
     let config_changed = cli_config::apply_overrides(&mut config, &cli, &store)?;
-    cli_config::prepare_model_metadata(&config, &store, &provider_refresh).await;
+    cli_config::prepare_model_metadata(&config, Arc::new(store), &provider_refresh).await;
     // Full models.dev snapshot fills in the background for subagent and status
     // labels. Interactive sessions stay cache-only on the first frame, then
     // rewrite the startup prompt once if hydrate lands before the first request.
@@ -447,6 +508,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         rho_providers::model::ReasoningRequestSource::Explicit
     } else {
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault
+    };
+    let first_run = if role == AgentRole::InteractiveRoot {
+        detect_first_run(&bound_agent)
+    } else {
+        None
     };
     // The bound agent's own config, which may pin a model and reasoning,
     // replaces the launch config; an agent on another runtime keeps it.
@@ -487,6 +553,8 @@ struct AutomationStartup<'a> {
 }
 
 async fn run_automation_startup(startup: AutomationStartup<'_>) -> anyhow::Result<()> {
+    // Its subagents run in this process, as many as the config allows.
+    crate::daemon::raise_open_file_limit();
     let persistence = match &startup.cli.command {
         Some(Command::Run { no_save: true, .. }) => SessionPersistence::Ephemeral,
         _ => SessionPersistence::Saved,
@@ -567,24 +635,10 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
     // No thread overlay here: `prepare_startup` already installed these hosts
     // process-wide. An overlay would additionally hide later `/login` additions
     // from every spawned task, since thread-locals do not follow `tokio::spawn`.
-    let sdk_options = SdkBootstrapOptions::from_config(&startup.config, &startup.cwd)?;
-    let credentials = rho_providers::auth::provider_credentials::ApplicationCredentialSource::new(
-        Arc::new(AppCredentialStore),
-    );
-    let provider_result = startup
-        .config
-        .providers
-        .require_endpoint_login(&startup.config.provider)
-        .and_then(|()| {
-            rho_providers::providers::build_sdk_provider_with_source(
-                sdk_options.provider,
-                &credentials,
-            )
-        });
-    let missing_auth_error = match provider_result {
-        Ok(_) => None,
-        Err(error) if is_interactive_startup_unavailable_error(&error) => Some(error.to_string()),
-        Err(error) => return Err(error.into()),
+    // With no model set up there is no provider to try; setup opens.
+    let missing_auth_error = match &startup.config.conversation_model {
+        Some(chosen) => interactive_auth_unavailable(&startup.config, chosen, &startup.cwd)?,
+        None => None,
     };
     interactive::run(interactive::Startup {
         keyring_notice: startup.keyring_notice,
@@ -605,6 +659,36 @@ async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Res
         added_dirs: startup.added_dirs,
     })
     .await
+}
+
+/// Why the conversation model's provider cannot be built yet, as when it
+/// has no credentials, which the TUI shows while it still starts; any
+/// other failure stops startup.
+fn interactive_auth_unavailable(
+    config: &crate::config::Config,
+    chosen: &crate::config::ConversationModel,
+    cwd: &std::path::Path,
+) -> anyhow::Result<Option<String>> {
+    let sdk_options = SdkBootstrapOptions::from_config(config, cwd)?;
+    let credentials = rho_providers::auth::provider_credentials::ApplicationCredentialSource::new(
+        Arc::new(AppCredentialStore),
+    );
+    let provider_result = config
+        .providers
+        .require_endpoint_login(&chosen.provider)
+        .and_then(|()| {
+            rho_providers::providers::build_sdk_provider_with_source(
+                sdk_options.provider,
+                &credentials,
+            )
+        });
+    match provider_result {
+        Ok(_) => Ok(None),
+        Err(error) if is_interactive_startup_unavailable_error(&error) => {
+            Ok(Some(error.to_string()))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn run_credential_store_command(
@@ -699,19 +783,19 @@ fn parse_first_run_override(value: &str) -> Option<SetupEntry> {
 }
 
 /// The setup entry for this launch: the override when it is set, otherwise
-/// [`SetupEntry::Auto`] when Rho is about to create the config file.
-///
-/// Call this before loading the config, because loading writes the defaults.
-fn detect_first_run(repository: &ConfigRepository) -> Option<SetupEntry> {
+/// [`SetupEntry::NoLaunchModel`] when `bound` runs on Rho with no model, as
+/// on a machine where nobody chose a conversation model. An agent on another
+/// runtime runs its own model.
+fn detect_first_run(bound: &super::agent_binding::BoundAgent) -> Option<SetupEntry> {
     if let Ok(value) = std::env::var(FIRST_RUN_OVERRIDE_VAR) {
         if let Some(entry) = parse_first_run_override(&value) {
             return Some(entry);
         }
     }
-    repository
-        .configured_path()
-        .is_ok_and(|path| !path.exists())
-        .then_some(SetupEntry::Auto)
+    bound
+        .rho_config()
+        .is_some_and(|config| config.conversation_model.is_none())
+        .then_some(SetupEntry::NoLaunchModel)
 }
 
 fn validate_terminal_mode(cli: &Cli) -> anyhow::Result<()> {
@@ -729,6 +813,7 @@ fn is_interactive_startup_unavailable_error(error: &ModelError) -> bool {
         error,
         ModelError::MissingCredentials(_)
             | ModelError::Credentials(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::UnsupportedProvider(_)
     )
 }

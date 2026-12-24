@@ -6,11 +6,13 @@
 //!
 //! The session need not be loaded: its workspace is the loaded session's,
 //! else the saved one's. A `list` or `show` asks `git` what that workspace
-//! has checked out, at most `checkout::RESOLVES_AT_ONCE` at a time, and
-//! leases what it names, so the service reads it while clients look. Pull
-//! request text is resolved in that workspace by the one resolver the
-//! agent's tools use (`resolve_pull_request`). Each handler takes `now`
-//! from the daemon host, so tests run them at a fixed time.
+//! has checked out, at most `checkout::RESOLVES_AT_ONCE` at a time, and the
+//! jobs whether it is the worktree the daemon added for the session, whose
+//! branch's pull request is then the session's own; it leases what it
+//! names, so the service reads it while clients look. Pull request text is
+//! resolved in that workspace by the one resolver the agent's tools use
+//! (`PullRequestInbox::resolve`). Each handler takes `now` from the daemon host,
+//! so tests run them at a fixed time.
 //!
 //! A loaded session's clients follow its pull requests as
 //! [`wire::SessionEvent::PullRequests`]: one reporter tells every loaded
@@ -19,7 +21,10 @@
 //! client just read is what the feed last sent. The feed sends only a set
 //! that differs from the last.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
@@ -27,12 +32,14 @@ use rho_sdk::SessionId;
 use super::{
     reopen::{parse_session, saved_workspace},
     store::store_blocking,
-    Sessions,
+    ConfigStore, Sessions,
 };
 use crate::{
     app::pull_requests::{
-        checkout, resolve_pull_request, LinkOrigin, PullRequestError, ShowRead, ShowTarget,
+        checkout::{self, Worktree},
+        ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
     },
+    config::ForgesConfig,
     session::Session as StoredSession,
 };
 
@@ -44,7 +51,7 @@ use crate::{
 // index for the sessions not loaded, which reconciles the index at most once
 // when any is missing (its cost grows with the saved store, not with this
 // limit); `git` twice for each session found, 8 at a time, at the 3 to 4 ms a
-// command measured for `checkout::GIT_DEADLINE`, about 1 s by arithmetic;
+// command measured for `crate::git::GIT_DEADLINE`, about 1 s by arithmetic;
 // and for the poller, 10 summary queries a host every 5 minutes
 // (`gh_query::SUMMARIES_PER_QUERY`), which it logs. A tripwire: more is
 // refused with this limit and the asked count. The protocol publishes it as
@@ -52,7 +59,26 @@ use crate::{
 // validate against the schema.
 const LISTED_SESSIONS: usize = wire::SessionPullRequestListParams::MAX_SESSIONS;
 
+/// Reads `[forges]` through `settings`, which reads `config.toml` again
+/// once it changed and keeps the last that loaded.
+pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
+    let settings = Arc::clone(settings);
+    Box::new(move || {
+        let settings = Arc::clone(&settings);
+        Box::pin(async move {
+            let config = settings.agent_config().await;
+            // None has loaded yet, so there are no entries to keep.
+            config.map_or_else(|_| ForgesConfig::default(), |config| config.forges.clone())
+        })
+    })
+}
+
 impl Sessions {
+    /// Which forge serves a host.
+    pub(in crate::app::daemon_host) fn forges(&self) -> &Arc<ForgeRegistry> {
+        self.pull_requests.service().forges()
+    }
+
     /// `rho/session/pull_request/list` at `now` (unix milliseconds): each
     /// session asked that is loaded or saved, in the order asked, leased
     /// for the listed cadence. An id that is malformed, or whose lookup
@@ -84,13 +110,18 @@ impl Sessions {
             .collect();
         let ids: Vec<SessionId> = named.iter().map(|(_, id)| id.clone()).collect();
         let workspaces = self.pull_request_workspaces(&ids).await;
+        let worktrees = self.jobs.session_worktrees(&ids);
         let (found, workspaces): (Vec<_>, Vec<_>) = named
             .into_iter()
-            .zip(workspaces)
-            .filter_map(|(named, workspace)| Some((named, workspace?)))
+            .zip(workspaces.into_iter().zip(worktrees))
+            .filter_map(|(named, (workspace, own))| {
+                let workspace = workspace?;
+                let worktree = worktree_of(&workspace, own.as_ref());
+                Some((named, (workspace, worktree)))
+            })
             .unzip();
-        let checkouts = checkout::resolve_each(workspaces).await;
         let service = self.pull_requests.service();
+        let checkouts = checkout::resolve_each(service.forges(), workspaces).await;
         let sessions = found
             .into_iter()
             .zip(checkouts)
@@ -119,20 +150,28 @@ impl Sessions {
             _ => return Err(not_known("read")),
         };
         let workspace = self.required_workspace(&id).await?;
+        let service = self.pull_requests.service();
         let target = match &params.target {
             wire::PullRequestTarget::Branch => ShowTarget::Branch,
             wire::PullRequestTarget::Linked { pull_request } => ShowTarget::Linked(
-                resolve_pull_request(pull_request, &workspace)
+                self.pull_requests
+                    .inbox(&id, &workspace)
+                    .resolve(pull_request)
                     .await
-                    .map_err(refusal)?,
+                    .map_err(refusal)?
+                    .pr,
             ),
             // Unreachable, as for `read` above.
             _ => return Err(not_known("target")),
         };
-        let checkout = checkout::resolve(&workspace).await;
-        let detail = self
-            .pull_requests
-            .service()
+        let own = self
+            .jobs
+            .session_worktrees(std::slice::from_ref(&id))
+            .pop()
+            .flatten();
+        let worktree = worktree_of(&workspace, own.as_ref());
+        let checkout = checkout::resolve(service.forges(), &workspace, worktree).await;
+        let detail = service
             .show(&id, checkout, target, read, now)
             .await
             .map_err(refusal)?;
@@ -153,16 +192,19 @@ impl Sessions {
     ) -> Result<wire::SessionPullRequestLinkResponse, RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
-        // Held from the lookup through the save, as a delete holds it until
-        // the session's files are gone: a link never saves a record for a
-        // session deleted meanwhile.
-        let _reopening = self.reopening.lock(&id).await;
         let workspace = self.required_workspace(&id).await?;
-        let linked = self
-            .pull_requests
-            .inbox(&id, &workspace)
-            .link(&params.pull_request, LinkOrigin::User, now)
-            .await
+        let inbox = self.pull_requests.inbox(&id, &workspace);
+        // May wait minutes for a forge adapter, so before the lock, which
+        // opening, forking and deleting the session wait for.
+        let named = inbox.resolve(&params.pull_request).await;
+        let named = named.map_err(refusal)?;
+        // Held from the second lookup through the save, as a delete holds it
+        // until the session's files are gone: a link never saves a record
+        // for a session deleted meanwhile.
+        let _reopening = self.reopening.lock(&id).await;
+        self.required_workspace(&id).await?;
+        let linked = inbox
+            .link_named(named, LinkOrigin::User, now)
             .map_err(refusal)?;
         Ok(wire::SessionPullRequestLinkResponse::new(
             wire::PullRequestId::from(&linked.pr),
@@ -179,14 +221,14 @@ impl Sessions {
     ) -> Result<wire::SessionPullRequestUnlinkResponse, RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
-        // As for a link.
-        let _reopening = self.reopening.lock(&id).await;
         let workspace = self.required_workspace(&id).await?;
-        self.pull_requests
-            .inbox(&id, &workspace)
-            .unlink(&params.pull_request)
-            .await
-            .map_err(refusal)?;
+        let inbox = self.pull_requests.inbox(&id, &workspace);
+        let named = inbox.resolve(&params.pull_request).await;
+        let named = named.map_err(refusal)?;
+        // After the adapter, as for a link.
+        let _reopening = self.reopening.lock(&id).await;
+        self.required_workspace(&id).await?;
+        inbox.unlink_named(named).map_err(refusal)?;
         Ok(wire::SessionPullRequestUnlinkResponse::new(
             self.tell_pull_requests(&id, now),
         ))
@@ -232,7 +274,7 @@ impl Sessions {
 
     /// The workspace of session `id`: the loaded session's, else the saved
     /// one's; `SessionNotFound` when nothing is loaded or saved under it.
-    async fn required_workspace(&self, id: &SessionId) -> Result<PathBuf, RpcError> {
+    pub(super) async fn required_workspace(&self, id: &SessionId) -> Result<PathBuf, RpcError> {
         let loaded = self
             .loaded()
             .get(id)
@@ -290,6 +332,17 @@ impl Sessions {
     }
 }
 
+/// Whose worktree `workspace` is, given the root of the worktree the
+/// daemon added for its session and when, if it did.
+pub(super) fn worktree_of(workspace: &Path, own: Option<&(PathBuf, u64)>) -> Worktree {
+    match own {
+        Some((root, added_at)) if workspace.starts_with(root) => Worktree::Own {
+            added_at: *added_at,
+        },
+        Some(_) | None => Worktree::Shared,
+    }
+}
+
 /// The refusal of a value of `what` this daemon does not know.
 fn not_known(what: &str) -> RpcError {
     RpcError::new(
@@ -306,8 +359,9 @@ fn refusal(error: PullRequestError) -> RpcError {
         // Only a watch reads the forge before it answers, or counts
         // watches; a show keeps what it could not read as trouble.
         PullRequestError::AlreadyEnded { .. }
-        | PullRequestError::NotInstalled
+        | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
+        | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)

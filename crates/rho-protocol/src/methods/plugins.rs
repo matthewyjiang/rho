@@ -5,7 +5,8 @@
 //! Every method acts on the daemon's machine: an install from a URL runs
 //! `git` there, and a path names a directory there. A change applies to
 //! sessions opened afterwards; a loaded session keeps the plugins it
-//! loaded. A daemon that predates these methods answers
+//! loaded. Listing needs no capability; every method that changes plugins
+//! needs `answer`. A daemon that predates these methods answers
 //! [`crate::ErrorCode::MethodNotFound`].
 
 use std::path::PathBuf;
@@ -29,25 +30,28 @@ pub const PLUGINS_LIST: &str = "rho/plugins/list";
 /// package. The package starts enabled. A plugin of the same name already
 /// in that root is [`crate::ErrorCode::PluginExists`] unless the params
 /// force replacing it. A git install is answered once `git` finishes.
+/// Needs capability `answer`: later sessions load what it installs.
 pub const PLUGINS_INSTALL: &str = "rho/plugins/install";
 
 /// Fetch the recorded git source of git-installed plugins again and replace
 /// each whose commit moved, as `rho plugins update` does, keeping whether
 /// it is enabled. One plugin's failure does not stop the rest. Project
 /// plugins are fetched only when the client trusts the project. Answered
-/// once every fetch finishes.
+/// once every fetch finishes. Needs capability `answer`, as
+/// [`PLUGINS_INSTALL`] does.
 pub const PLUGINS_UPDATE: &str = "rho/plugins/update";
 
 /// Enable or disable a plugin, as `rho plugins enable` and `rho plugins
 /// disable` do. The choice is saved in its scope's `plugins.toml`
 /// ([`Plugin::state_path`]); a disabled plugin's files stay in place.
+/// Needs capability `answer`, as [`PLUGINS_INSTALL`] does.
 pub const PLUGINS_SET_ENABLED: &str = "rho/plugins/set_enabled";
 
 /// Remove a plugin's package from its plugins root, and its record from its
 /// scope's `plugins.toml`, as `rho plugins remove --yes` does: the request
 /// is the confirmation, so a client asks its user first. A symlinked
 /// package loses only its link. The plugin's `data/<name>` directory is
-/// left in place.
+/// left in place. Needs capability `answer`, as [`PLUGINS_INSTALL`] does.
 pub const PLUGINS_REMOVE: &str = "rho/plugins/remove";
 
 /// Params of [`PLUGINS_LIST`].

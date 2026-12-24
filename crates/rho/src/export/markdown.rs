@@ -1,34 +1,106 @@
-use std::{ops::Range, sync::OnceLock};
+use std::{borrow::Cow, ops::Range, sync::OnceLock};
 
 use katex::{KatexContext, OutputFormat, Settings};
-use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag};
+use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag, TagEnd};
 
-pub(super) fn to_html(text: &str) -> String {
-    let prepared = prepare_math(text);
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_MATH);
+/// Remove actual Markdown images and their reference definitions together.
+/// The parser leaves image syntax inside code untouched.
+pub(super) fn without_images(text: Cow<'_, str>) -> Cow<'_, str> {
+    if !text.contains("![") {
+        return text;
+    }
+    let mut parser = Parser::new_ext(&text, DIALECT).into_offset_iter();
+    let mut ranges = Vec::new();
+    let mut definitions = Vec::new();
+    let mut linked = std::collections::HashSet::new();
+    while let Some((event, range)) = parser.next() {
+        let (id, image) = match event {
+            Event::Start(Tag::Image { id, .. }) => {
+                ranges.push(range);
+                (id, true)
+            }
+            Event::Start(Tag::Link { id, .. }) => (id, false),
+            _ => continue,
+        };
+        if let Some(def) = parser.reference_definitions().get(&id) {
+            if image {
+                definitions.push(def.span.clone());
+            } else {
+                linked.insert(def.span.start);
+            }
+        }
+    }
+    ranges.extend(
+        definitions
+            .into_iter()
+            .filter(|def| !linked.contains(&def.start)),
+    );
+    if ranges.is_empty() {
+        return text;
+    }
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut remaining = String::new();
+    let mut offset = 0;
+    for range in ranges {
+        if offset < range.start {
+            remaining.push_str(&text[offset..range.start]);
+        }
+        offset = offset.max(range.end);
+    }
+    remaining.push_str(&text[offset..]);
+    Cow::Owned(remaining)
+}
 
+const DIALECT: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_MATH);
+
+pub(super) fn write_html(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    // A zero-byte write lets a cancellable sink stop preparation without
+    // flushing a partial chunk or changing the rendered bytes.
+    let prepared = prepare_math(text, || out.write(&[]).map(drop))?;
     let context = math_context();
     let mut settings = Settings {
         output: OutputFormat::Mathml,
         ..Settings::default()
     };
-    let parser = Parser::new_ext(&prepared.source, options)
+    let parser = Parser::new_ext(&prepared.source, DIALECT)
         .into_offset_iter()
         .map(|(event, range)| {
-            if let Some(math) = prepared
+            if let Ok(index) = prepared
                 .math
-                .iter()
-                .find(|math| math.placeholder_range.start == range.start)
+                .binary_search_by_key(&range.start, |math| math.placeholder_range.start)
             {
+                let math = &prepared.math[index];
                 return math_event(context, &mut settings, &math.tex, math.display, math.syntax);
             }
 
             match event {
                 Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
+                Event::Start(Tag::Link {
+                    dest_url,
+                    link_type,
+                    ..
+                }) => {
+                    if matches!(
+                        link_type,
+                        pulldown_cmark::LinkType::Autolink | pulldown_cmark::LinkType::Email
+                    ) {
+                        Event::Text("".into())
+                    } else {
+                        Event::Text(format!("{dest_url} · ").into())
+                    }
+                }
+                Event::End(TagEnd::Link) | Event::End(TagEnd::Image) => Event::Text("".into()),
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    let path = if dest_url.starts_with("data:") {
+                        "embedded image"
+                    } else {
+                        &dest_url
+                    };
+                    Event::Text(format!("Image: {path} ").into())
+                }
                 Event::InlineMath(tex) if is_ambiguous_inline_math(&prepared.source, range.end) => {
                     Event::Text(CowStr::Boxed(format!("${tex}$").into_boxed_str()))
                 }
@@ -51,9 +123,7 @@ pub(super) fn to_html(text: &str) -> String {
                 event => event,
             }
         });
-    let mut rendered = String::new();
-    html::push_html(&mut rendered, parser);
-    rendered
+    html::write_html_io(out, parser)
 }
 
 fn math_context() -> &'static KatexContext {
@@ -73,14 +143,30 @@ struct ExtractedMath {
     syntax: MathSyntax,
 }
 
-fn prepare_math(text: &str) -> PreparedMarkdown {
+// Check the sink once per buffer of input, not per character.
+const SCAN_INTERVAL: usize = 8 * 1024;
+
+fn prepare_math(
+    text: &str,
+    mut checkpoint: impl FnMut() -> std::io::Result<()>,
+) -> std::io::Result<PreparedMarkdown> {
+    checkpoint()?;
     let protected = protected_markdown_ranges(text);
+    checkpoint()?;
+    // An unsuccessful search rules out the same closer up to the next
+    // protected range. Don't rescan that suffix for every unmatched opener.
+    let mut absent_until = [0; 3];
     let mut protected_index = 0;
     let mut source = String::with_capacity(text.len());
     let mut math = Vec::new();
     let mut index = 0;
 
+    let mut next_check = SCAN_INTERVAL;
     while index < text.len() {
+        if index >= next_check {
+            checkpoint()?;
+            next_check = index + SCAN_INTERVAL;
+        }
         while protected
             .get(protected_index)
             .is_some_and(|range| range.end <= index)
@@ -97,12 +183,20 @@ fn prepare_math(text: &str) -> PreparedMarkdown {
             continue;
         }
 
-        if let Some(delimiter) = MathDelimiter::opening_at(text, index) {
+        if let Some(delimiter) =
+            MathDelimiter::opening_at(text, index).filter(|d| index >= absent_until[*d as usize])
+        {
             let content_start = index + delimiter.open().len();
-            let protected_start = protected.get(protected_index).map(|range| range.start);
-            if let Some(close_start) =
-                find_closing_delimiter(text, content_start, delimiter.close(), protected_start)
-            {
+            let end = protected
+                .get(protected_index)
+                .map_or(text.len(), |range| range.start);
+            if let Some(close_start) = find_closing_delimiter(
+                text,
+                content_start,
+                delimiter.close(),
+                end,
+                &mut checkpoint,
+            )? {
                 let placeholder = format!("<rho-math-{} />", math.len());
                 let placeholder_start = source.len();
                 source.push_str(&placeholder);
@@ -115,6 +209,7 @@ fn prepare_math(text: &str) -> PreparedMarkdown {
                 index = close_start + delimiter.close().len();
                 continue;
             }
+            absent_until[delimiter as usize] = end;
         }
 
         let ch = text[index..]
@@ -125,18 +220,24 @@ fn prepare_math(text: &str) -> PreparedMarkdown {
         index += ch.len_utf8();
     }
 
-    PreparedMarkdown { source, math }
+    Ok(PreparedMarkdown { source, math })
 }
 
 fn find_closing_delimiter(
     text: &str,
     mut index: usize,
     delimiter: &str,
-    protected_start: Option<usize>,
-) -> Option<usize> {
-    while index < text.len() && protected_start.is_none_or(|start| index < start) {
+    end: usize,
+    checkpoint: &mut impl FnMut() -> std::io::Result<()>,
+) -> std::io::Result<Option<usize>> {
+    let mut next_check = index + SCAN_INTERVAL;
+    while index < end {
+        if index >= next_check {
+            checkpoint()?;
+            next_check = index + SCAN_INTERVAL;
+        }
         if starts_with_unescaped(text, index, delimiter) {
-            return Some(index);
+            return Ok(Some(index));
         }
         let ch = text[index..]
             .chars()
@@ -144,11 +245,11 @@ fn find_closing_delimiter(
             .expect("index remains on a character boundary");
         index += ch.len_utf8();
     }
-    None
+    Ok(None)
 }
 
 fn protected_markdown_ranges(text: &str) -> Vec<Range<usize>> {
-    Parser::new(text)
+    Parser::new_ext(text, DIALECT)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {
             Event::Code(_)
@@ -259,3 +360,7 @@ fn fallback_markup(tex: &str, display: MathDisplay, syntax: MathSyntax) -> Strin
         super::escape_html(tex)
     )
 }
+
+#[cfg(test)]
+#[path = "markdown_tests.rs"]
+mod tests;

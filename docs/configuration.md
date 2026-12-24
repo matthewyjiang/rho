@@ -1,4 +1,6 @@
-# Configuration
+---
+title: Configuration
+---
 
 Rho keeps agent settings in `~/.rho/config.toml` by default. The interactive TUI reads two more files of its own: `~/.rho/clients/tui.toml` for its display and composer settings, and `~/.rho/tui.toml` for the theme and keybindings. `RHO_HOME` moves all three.
 
@@ -11,6 +13,8 @@ Unknown keys and out-of-range values in any of these files are load errors. Rho 
 ## Upgrading from Rho 2.x
 
 Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [files](#file-layout). When Rho 3 starts and finds 2.x keys, it moves them and prints what it moved. The next TUI you open shows that summary once.
+
+If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there. It then uses the file's settings without saving them, and says so at every start. To stop that, change the keys below in the source of that file yourself. If you edit the file but leave 2.x keys in it, run `rho daemon stop` afterwards: a running daemon only knows the 2.x file it started with.
 
 | 2.x key | Rho 3 location |
 | --- | --- |
@@ -28,7 +32,7 @@ Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [fil
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
 | `behavior.experimental_workspace_rewind` | Removed |
 
-- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right.
+- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
 - A value already set in `tui.toml` or `clients/tui.toml` wins.
 - Comments and key order stay for keys that do not move.
@@ -58,6 +62,8 @@ max_output_bytes = 64000
 mode = "auto"
 ```
 
+The conversation model has no default. Until `[model]` names both a `provider` and a `model`, or an `@alias` that names its provider, Rho has no model to run: a session or `rho run` that would use it stops with an error saying how to set one up. A table naming only one of them still loads, and is unset the same way. An agent, `--model`, or a client that names a whole model runs without it. The interactive TUI opens its [setup](/authentication-and-models#first-run) until one is chosen, and saves the model chosen there.
+
 The TUI's own settings sit at the top level of `~/.rho/clients/tui.toml`:
 
 ```toml
@@ -66,6 +72,7 @@ show_reasoning_output = true
 output_streaming = "live"
 show_header_hints = true
 notifications = true
+window_title = true
 cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
@@ -86,21 +93,34 @@ cycle_permission_mode = "alt+m"
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
 
+If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux, macOS and Windows can swap the two files in one step; on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
+
+If `config.toml` is a link, as in a dotfiles folder, Rho changes the file it points to and keeps the link. Rho has to be able to write in that file's folder: in a read-only one, such as the Nix store, a save fails with an error that names the file.
+
+When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it. While the file is being saved, `Alt+M` does not wait: it leaves the mode as it is and says so.
+
+A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts has not read the file before and cannot tell whether a `permission_mode` is missing. So if the file sets none and was saved less than two seconds ago, Rho waits until it has been left alone for two seconds. To start without that wait, set `permission_mode`, also if it is `bypass`.
+
+If the file changes during those two seconds, Rho then needs only a quarter of a second without a change. If it does not get one, it stops with the error above. So a save that takes longer than two seconds in all can still make Rho start in Bypass. So can a program that deletes `config.toml` and takes longer than a quarter of a second to write the new one.
+
 ## Common settings
 
 | Goal | Where |
 | --- | --- |
 | Provider, model, reasoning | `[model]`, `/model`, or `/config` → **Models** |
+| Provider retries | [Behavior](#behavior) |
 | Theme, zen, reasoning display, output streaming | `~/.rho/tui.toml` (theme), `~/.rho/clients/tui.toml`, or `/config` → **Display**. See [Theme](/interactive-tui/theme), [Transcript display](/interactive-tui/transcript), and [Text streaming](/interactive-tui#text-streaming) |
 | Permission mode | [Permission modes](/configuration/permissions) |
-| Concurrent agents, subagents, rewind | [Behavior](#behavior) |
+| Concurrent agents, subagents, session depth, rewind | [Behavior](#behavior) |
 | Where session worktrees start | [Git](#git) |
+| Pull requests on GitHub Enterprise, Gitea, GitLab and other forges | [Source control forges](#source-control-forges) |
 | Questionnaire timeout | [Questionnaire timeout](#questionnaire-timeout) |
+| Push notification grace period | [Push notifications](#push-notifications) |
 | Prompt templates | [Prompt templates](#prompt-templates) |
 | Project and global instructions | [AGENTS.md](#project-and-global-instructions), `/init`, and `/remember [global] <text>` |
 | Model-scoped system instructions | [Model prompts](/configuration/model-prompts) |
 | Web search | [Web search](/configuration/web-search) |
-| SpaceXAI image generation | [SpaceXAI](/providers/xai#notes) |
+| SpaceXSI image generation | [SpaceXSI](/providers/xai#notes) |
 | Edit tool | [Edit tool](#edit-tool) |
 | MCP servers | `[mcp.servers]`. Inspect with `/mcp` or `rho mcp list`. See [Model Context Protocol](/integrations/mcp) |
 | OpenAPI sources | `[openapi.<source>]`. See [OpenAPI](/integrations/openapi) |
@@ -121,11 +141,14 @@ cycle_permission_mode = "alt+m"
 | Models | Default model, reasoning, and fast mode for new sessions |
 | Agent | Permission mode, Auto classifier, advisor, delegation, concurrent agents, questionnaire timeout, workspace rewind, cache warming |
 | Context | Auto compaction and max output bytes |
-| Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXAI image generation |
+| Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Notifications | How long a request waits before its push notification goes |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
 
-The theme and **Clear prompt history** at the bottom apply to this terminal only. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
+A change the daemon refuses shows why under the list, and nothing is saved.
+
+The theme and **Clear prompt history** at the bottom are this machine's TUI's own. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
 
 If a hand edit breaks the file, the TUI shows the error. Open sessions keep the last good settings, and new sessions fail to open until you fix it.
 
@@ -134,7 +157,7 @@ When a change applies:
 - Immediately: the Display settings, and concurrent agents.
 - From the next turn of each loaded session: advisor mode, the advisor model and reasoning, auto compaction, and the codemode mode.
 - New sessions: everything else, including the default model, permission mode, edit tool, and web search. `/model`, `/permissions`, and `/fast` change the current session.
-- Restart: keybindings and the theme in `tui.toml`.
+- Restart: hand edits to `tui.toml`, the keybindings and the theme. `/theme` applies and saves a theme at once.
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
 
@@ -142,7 +165,9 @@ When `cache_miss_notices` is on, a completed turn that re-billed a large uncache
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
-`notifications` defaults to on. While the terminal is unfocused, Rho notifies when an approval or questionnaire opens or a turn finishes; queued follow-ups notify once, when Rho waits for you again. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+`notifications` defaults to on. While the terminal is unfocused, Rho notifies when a session needs you, for an approval or a question, and when its turn finishes or fails, naming the session by its title, or by its folder until it has one. That is the open session and [every other one](/interactive-tui/activity#other-sessions) the daemon runs; for another session, a finished turn notifies only if you prompted it. A turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. With several Rho terminals open, one notifies, the one that shows the session if there is one, and none does while you look at any of them. A `--no-save` terminal notifies of its own session only, and looking at it does not quiet the others about theirs. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+
+`window_title` defaults to on. Rho names the terminal window after the session, with the number of sessions that need you in front, as `(2) Fix login`. On exit the window gets its own title back, in terminals that keep it. The Linux console gets none.
 
 Separately from `notifications`, Rho reports its state to terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), such as Ghostty, so tabs and agent dashboards can show it:
 
@@ -228,7 +253,7 @@ Details: [Advisor mode](/configuration/advisor-mode).
 
 A Markdown or text file becomes a slash command. The filename is the command. The file contents are the prompt.
 
-- `~/.rho/prompts/review.md` makes `/prompt:review` available everywhere.
+- `~/.rho/prompts/review.md` makes `/prompt:review` available everywhere. This folder is always in your home, even when `RHO_HOME` redirects Rho's data directory.
 - `.rho/prompts/review.md` makes `/prompt:review` available in that project and its subdirectories.
 - A project file overrides a global file with the same name.
 
@@ -255,7 +280,7 @@ Placeholders put arguments inside the template instead of after it:
 Compare $1 with $2. Focus on: $ARGUMENTS
 ```
 
-A template with any placeholder no longer gets the text appended. Its palette entry lists the arguments it takes, such as `/prompt:compare [$1] [$2] [arguments]`, and Tab completes the command so you can type them first. Template files reload while Rho runs: palette discovery is cached for 2 seconds, while submitting `/prompt:<name>` refreshes the files immediately. Inline `[prompt_templates]` changes apply after a restart.
+A template with any placeholder no longer gets the text appended. Its palette entry lists the arguments it takes, such as `/prompt:compare [$1] [$2] [arguments]`, and Tab completes the command so you can type them first. Template files reload while Rho runs. The session lists its commands in the daemon, so the TUI asks it to read its command files again each time you start typing `/`, and a `/prompt:<name>` the session does not list yet waits for that read before it sends. A file written since then runs without a restart, during a turn too; a name no file holds is refused once the read answers. Skills, workflows, and agent definitions added while Rho runs are listed the same way. Inline `[prompt_templates]` changes apply to new and reopened sessions, without a restart.
 
 ## Model aliases
 
@@ -302,6 +327,10 @@ catalog = "anthropic/claude-opus-4-6"
 ```
 
 The catalog window can sit above a model's long-context price tier. Rho does not clamp it.
+
+With `[providers.cliproxyapi]`, Rho looks up discovered IDs automatically. You don't need `models.toml` unless you want to override the result. An explicit `catalog` takes precedence, even if that source is missing. Otherwise Rho checks the full ID first, so `openai/gpt-5.5` uses that exact models.dev entry.
+
+If there's no exact match, Rho recognizes one account prefix. For example, `work/gpt-5.5` and `work/openai/gpt-5.5` can use the same metadata as `gpt-5.5`. The bare model ID must match exactly one canonical lab, and any lab after the prefix must match it. Rho uses that lab’s prices, not a reseller’s. If only the canonical entry exists, prices stay unknown. Ambiguous and unknown IDs still work. Rho always sends the original ID, including any prefix, to the proxy.
 
 A custom host with `catalog_mode = "model-id"` looks up the unsplit `slug/model` id among models.dev serving providers first. When no provider publishes that id, as with `alibaba/qwen3.8-flash-next`, which only resellers serve, Rho falls back to the canonical [models.dev model page](https://models.dev/models/alibaba/qwen3.8-flash-next/) for the same id. That entry fills the context window, output limit, image input, and whether the model reasons. It has no prices or effort values, so cost stays unknown and, for reasoning models, the picker keeps every level. Set `catalog` or the fields above in `models.toml` to fill the rest.
 
@@ -375,7 +404,15 @@ These keys live under `[behavior]`.
 
 `enable_subagents` controls the `agent` and `agents` tools. It defaults to `true`. Set it to `false` to remove both tools and tell the model not to delegate. The change applies to the next session. `--no-subagents` does the same for one run.
 
-`agent_concurrency` is the maximum number of delegated agents that may run at once, including background runs. It defaults to `10` and must stay between `1` and `64`. A change applies immediately. Running agents keep their slots, and queued agents start in order as slots free up. The daemon shares this budget across all its sessions ([Subagents](/daemon#subagents)). `RHO_AGENT_CONCURRENCY` is no longer read. Claude-cli runs also take a nested cap of 2 by default (`RHO_CLAUDE_AGENT_CONCURRENCY`), always `min(total, claude_cap)`.
+`agent_concurrency` is the maximum number of delegated agents that may run at once, including background runs. It defaults to `10` and takes `1` to `512`, or `"unlimited"` for no cap. A change applies immediately, to and from `"unlimited"` too. Running agents keep their slots, and queued agents start in order as slots free up. A Rho subagent waiting for an answer to its question gives its slot back, and takes one again, ahead of agents yet to start, before its next model request; it shows `queued` meanwhile. The daemon shares this budget across all its sessions ([Subagents](/daemon#subagents)). `RHO_AGENT_CONCURRENCY` is no longer read. Claude-cli runs also take a nested cap of 2 by default (`RHO_CLAUDE_AGENT_CONCURRENCY`), always `min(total, claude_cap)`; `"unlimited"` leaves that cap on. Each agent holds about 3 open files: the daemon and `rho run` raise their own limit on them, up to the system's hard limit, and log a warning when that one is low (`rho run` only with `RHO_LOG` set). The commands agents run inherit it.
+
+Rho 3.28.0 and earlier refuse `"unlimited"` and numbers over `64`: after a downgrade, no new session opens until you change the line.
+
+`max_session_depth` is the deepest a session started through the [`sessions` tool](/sessions#starting-and-driving-other-sessions) or [`rho mcp serve`](/mcp-server#limits) may run: a session a person opens is depth 0, a session it starts is depth 1, and each session in between adds one, across machines too. It defaults to `10` and must be at least `1`. A change applies to sessions opened afterwards, and to `rho mcp serve` when it starts; its `--max-depth` flag overrides it, and a config that does not load leaves it the default, with a warning. A session keeps the depth it opened at however deep the session that prompts it runs. Past the limit, a start is refused with `session depth budget: limit 10, asked 11`, naming this key. It is a tripwire against runaway recursion, not a sandbox.
+
+`max_peer_conversation_hops` is how often two sessions that did not start each other may prompt each other in reply, since a person last prompted either: a `prompt` sent from a turn that the prompted session started, or that took its notice, counts one hop ([peer conversations](/daemon#sessions-other-sessions-start)). It defaults to `20` and must be at least `1`. A change applies to sessions opened afterwards. A person's prompt to either session starts the count over, and a session and one it started never count. Past the limit, the prompt is refused with `peer conversation budget: limit 20, asked 21`, naming both sessions and this key. It is a tripwire against two sessions replying to each other forever.
+
+`provider_max_retries` is how many times one turn asks the model provider again after its first request fails in a way that may pass, such as a refused connection, a rate limit, or a server error. It defaults to `9`; `0` means no retries. The wait before each retry doubles from 1 second and is never longer than 5 minutes, so 9 retries wait about 8.5 minutes in all. When the provider asks for a longer wait (`Retry-After`), Rho takes it, up to the same 5 minutes, so a provider that keeps asking for that long holds a turn for up to 45 minutes. A sign-in failure or another permanent error still ends the turn at once, and a malformed response is retried only once. While a turn waits more than 4 seconds, a notice says which retry comes next and when. Cancel the turn to stop waiting. A change applies to sessions opened afterwards, and to the subagents they start. Session titles use it too, within their 60-second limit. An automatic [compaction](/configuration/compaction) gets as many retries of its own. `/compact`, `/handoff`, the permission classifier, and the advisor ask once and never wait to retry.
 
 `inline_shell` selects the shell for `!` and `!!` in the TUI. It defaults to `bash` on macOS and Linux and `powershell` on Windows. See [inline shell](/inline-shell).
 
@@ -407,6 +444,46 @@ worktree_from_remote = false
 
 Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
+## Source control forges
+
+The [daemon](/daemon#pull-requests) reads and acts on pull requests with GitHub's CLI, `gh`. On github.com it needs no config. `[forges]` adds another host. Each entry is named by its host and has either `gh`, for a GitHub Enterprise server, or `command`, for any other forge.
+
+`gh` says which `gh` to run:
+
+```toml
+[forges."ghe.example.com"]
+gh = "gh"
+```
+
+`gh` is one of:
+
+- A name, such as `"gh"` or `"gh-work"`: the program your terminal would run, [found as `gh` is for github.com](/daemon#pull-requests).
+- An absolute path, or one from your home, such as `"~/bin/gh"`.
+
+Sign that `gh` in to the host on the daemon's machine with `gh auth login --hostname ghe.example.com`.
+
+A github.com entry replaces the `gh` rho finds by itself:
+
+```toml
+[forges."github.com"]
+gh = "/opt/gh/bin/gh"
+```
+
+`command` runs a [forge adapter](/integrations/forge-adapters), a program that connects a forge such as Gitea or GitLab:
+
+```toml
+[forges."git.example.com"]
+command = ["rho-forge-gitea", "--url", "https://git.example.com"]
+env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
+```
+
+- `command` is the program and its arguments. The program is a name on your login `PATH`, an absolute path, or one from your home. rho runs it without a shell, from your home folder. github.com takes no `command`.
+- `env_from_env` is optional. It names the variables the adapter gets from your login environment, as for an [MCP server](/integrations/mcp#stdio-servers): each key is the name the adapter sees, and its value the name in your environment. The adapter gets no other variables but the base ones, such as `PATH` and `HOME`. Put a token in your environment, never in `command`.
+
+A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on github.com and on hosts with an entry.
+
+Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, and one older than `command` refuses an entry with that, so remove them before going back to one.
+
 ## Codemode
 
 The `codemode` tool composes native and MCP sibling tools in a Starlark script. It is available whenever tools are enabled. `[codemode] mode` matches Pi's `codemode.mode` and controls how the other tools are presented:
@@ -417,9 +494,9 @@ mode = "on" # or "only"
 ```
 
 - `on` (default): native sibling tools such as `read_file`, `write`, and `bash` stay declared next to `codemode`; the model may use either.
-- `only`: only `codemode` and `tool_search` are declared by default. Native siblings remain executable through script `call_tool`; top-level `tool_search` can explicitly load its matches for direct calls on the next model request.
+- `only`: only `codemode` and `tool_search` are declared. Native siblings remain executable through script `call_tool`.
 
-`/codemode on|only` changes the next model request without rebuilding the runtime and saves the preference. Neither mode is a permission level: nested calls inherit `permission_mode`. MCP tools start deferred in both modes. Top-level `tool_search` loads only its returned matches, making them directly callable with full argument schemas on the next model request. Script-side `search_tools`, `list_tools`, and `describe_tool` remain read-only: they do not load tools, but scripts can call discovered tools immediately without loading direct schemas. See [Codemode](/tools-workspace/codemode) for the discovery and loading distinction.
+`/codemode on|only` changes the next model request without rebuilding the runtime and saves the preference. Neither mode is a permission level: nested calls inherit `permission_mode`. MCP tools, OpenAPI tools and rarely used built-ins (`workflow`, `rho`, the browser) are script-only in both modes. Top-level `tool_search` returns its matches' full argument schemas for the model to call through `codemode`; it never changes the declared tools. See [Codemode](/tools-workspace/codemode).
 
 Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass exact tool names and argument dictionaries. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
 
@@ -432,13 +509,17 @@ Scripts call one tool with `call_tool(name, args)` or run independent calls conc
 # executable = "/usr/bin/google-chrome" # run this browser instead of downloading one
 # sandbox = false # run pages without Chrome's sandbox; read below first
 unload_idle_after = "5m"
+# javascript_exec = true # offer the javascript_exec tool
+# upload_dir = "/home/me/rho-uploads" # offer file_upload, with files from here
 ```
 
 - `executable`: the absolute path of a Chromium-based browser to run instead, such as a system Chrome. rho starts it with `--headless`, and downloads nothing.
 - `sandbox`: Chrome's sandbox stays on unless this is `false`. rho never turns it off on its own, and logs a warning each time it starts the browser without it.
-- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+- `unload_idle_after`: how long the browser may go unused before it closes, as a duration such as `90s` or `10m`. A client watching a tab keeps it in use, and so do a person who has taken the browser over and a [download](/tools-workspace/browser#downloads) that is still running. It defaults to `5m`, which covers about 72% of the gaps between web tool calls in saved rho sessions. Starting the browser again takes about a tenth of a second, but its tabs are gone.
+- `javascript_exec`: `true` offers the `javascript_exec` tool, which runs the model's JavaScript in the page with the page's own privileges. Off by default. Read [opt-in tools](/tools-workspace/browser#opt-in-tools) first.
+- `upload_dir`: an absolute directory whose files `file_upload` may set on a page's file input. Setting it offers the tool. Files outside it, after following links, are refused; rho never uploads from the workspace.
 
-Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser. A change to `[browser]` takes effect on the next browser call, without restarting the daemon; it closes the running browser.
+Each launch gets a fresh, empty profile in a directory only you can read, deleted when the browser closes. Each session gets its own browser context, so sessions share no cookies or storage with each other or with your own browser. A change to `[browser]` takes effect on the next browser call, without restarting the daemon. A change to `executable`, `sandbox` or `unload_idle_after` closes the running browser; `javascript_exec` and `upload_dir` change only which tools sessions get.
 
 ### When the browser cannot start
 
@@ -471,6 +552,8 @@ The error names the cause rho found and how to fix it:
 
 `prompt_history_limit` in `~/.rho/clients/tui.toml` is how many sent composer prompts Rho keeps in `~/.rho/prompt-history.sqlite3` for up-arrow recall across sessions. `$RHO_HOME` moves that file. It defaults to `1000`, at most `10000`, and `0` disables persistence. Edit it in `/config` → **Display** → **Prompt history limit**. Lowering it deletes the oldest extras. **Clear prompt history** on the root page of `/config` clears the history after asking. This is separate from `/new` and `/clear`, which reset the conversation, not composer recall.
 
+The TUI keeps unsent composer text and attachments in `~/.rho/tui-drafts.sqlite3`, readable by you alone. See [Leave a session](/sessions#leave-a-session).
+
 ## Update checks
 
 `check_for_updates` in `~/.rho/clients/tui.toml` controls whether Rho checks the latest GitHub release at TUI startup. It defaults to `true`. A newer version shows an update notice in the session header and points to `rho update`.
@@ -489,3 +572,14 @@ Negative values, fractions, and strings are invalid. In `/config` → **Agent** 
 The session enforces the timeout even with no client attached, using the value it opened with. Once you start filling in the form, it waits for your answer.
 
 What the TUI shows, and what does not count as consent: [Questionnaire fallbacks](/interactive-tui#questionnaire-fallbacks).
+
+## Push notifications
+
+`push.grace_secs` is how long a request you must answer waits before the daemon sends its [push notification](/push#when-the-daemon-sends), so one you answer at your desk doesn't buzz your phone. It defaults to `10` seconds, from `0` to `3600`; `0` sends at once. It matters only once push is set up (`rho daemon push setup`).
+
+```toml
+[push]
+grace_secs = 30
+```
+
+In `/config` → **Notifications** → **Push grace period**, enter the seconds. A change applies from the next request that starts a notification, without a restart. The 10-second default is not measured yet; it will be sized on a phone.

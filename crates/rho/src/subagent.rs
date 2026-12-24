@@ -89,7 +89,8 @@ pub struct RunStatus {
     /// runs that inherit Claude's default effort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningLevel>,
-    /// Backend that executes this run (`rho`, `claude-cli` or `antigravity`).
+    /// Backend that executes this run (`rho`, `claude-cli`, `antigravity` or
+    /// `devin`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<RecordedRuntime>,
     /// Unix seconds when the Starting boundary was first written.
@@ -162,6 +163,25 @@ pub struct RunStatus {
     /// files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<rho_protocol::SessionWorktree>,
+    /// What failed, when an [`RunState::Error`] run knows it beyond its
+    /// `error` text. Absent for other failures and on older result files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<RunFailure>,
+}
+
+/// A failure of a run's that its reader acts on, beyond showing its error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunFailure {
+    /// The external agent could not reopen the session the run continues
+    /// (`session/resume` or `session/load`), so its conversation is not
+    /// there to continue.
+    ConversationNotRestored,
+    /// The external agent wants a sign-in it does not have.
+    SignInRequired,
+    /// One a newer rho wrote.
+    #[serde(other)]
+    Other,
 }
 
 impl RunStatus {
@@ -278,6 +298,8 @@ fn write_status_inner(path: &Path, status: &RunStatus, force: bool) -> std::io::
 fn write_status_locked(path: &Path, status: &RunStatus, force: bool) -> std::io::Result<()> {
     // One read covers monotonicity and finish-time preservation for same-run updates.
     let existing = if force { None } else { read_status(path) };
+    #[cfg(test)]
+    tests::after_status_read();
     if !force
         && !status.state.is_terminal()
         && existing
@@ -286,8 +308,6 @@ fn write_status_locked(path: &Path, status: &RunStatus, force: bool) -> std::io:
     {
         return Ok(());
     }
-    #[cfg(test)]
-    status_write_hooks::run_after_read(path, status);
     // Durable finish time for attach elapsed, even when a caller forgot to stamp.
     let mut status = status.clone();
     if status.state.is_terminal() && status.finished_at.is_none() {
@@ -438,41 +458,6 @@ pub(crate) fn create_private_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
         std::fs::DirBuilder::new().create(path)
-    }
-}
-
-/// Test-only hooks for deterministic status-write interleaving.
-///
-/// Hooks run while the status-write lock is held, so they must not call
-/// [`write_status`] / [`initialize_status`] (that would deadlock).
-#[cfg(test)]
-pub(crate) mod status_write_hooks {
-    use super::*;
-    use std::sync::Mutex;
-
-    type AfterReadHook = Box<dyn Fn(&Path, &RunStatus) + Send>;
-
-    static AFTER_READ: Mutex<Option<AfterReadHook>> = Mutex::new(None);
-
-    pub(crate) fn set_after_read(hook: impl Fn(&Path, &RunStatus) + Send + 'static) {
-        *AFTER_READ
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(hook));
-    }
-
-    pub(crate) fn clear() {
-        *AFTER_READ
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-    }
-
-    pub(crate) fn run_after_read(path: &Path, status: &RunStatus) {
-        let hook = AFTER_READ
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(hook) = hook.as_ref() {
-            hook(path, status);
-        }
     }
 }
 

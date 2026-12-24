@@ -9,7 +9,7 @@ use super::{
 
 /// Lay the stacked bands out below a fixed history panel, mirroring the
 /// `y`-walk in `build_screen_layout` without standing up a whole `App`.
-fn layout_with_band_heights(subagents: u16, processes: u16, pending: u16) -> ScreenLayout {
+fn layout_with_band_heights(agents: u16, processes: u16, pending: u16) -> ScreenLayout {
     const WIDTH: u16 = 80;
     let history = Rect::new(0, 0, WIDTH, 4);
     let mut y = history.bottom();
@@ -18,10 +18,12 @@ fn layout_with_band_heights(subagents: u16, processes: u16, pending: u16) -> Scr
         y += height;
         rect
     };
-    let subagents = place(subagents);
+    let agents = place(agents);
     let processes = place(processes);
     let workflows = place(0);
     let pending_input = place(pending);
+    let request_divider = place(0);
+    let request = place(0);
     let top_divider = place(1);
     ScreenLayout {
         history,
@@ -30,10 +32,13 @@ fn layout_with_band_heights(subagents: u16, processes: u16, pending: u16) -> Scr
         activity_gap: None,
         activity_rail: None,
         jump_to_bottom: None,
-        subagents,
+        agents,
         processes,
         workflows,
         pending_input,
+        request_divider,
+        request,
+        request_start: 0,
         top_divider,
         composer: place(1),
         bottom_divider: place(1),
@@ -176,47 +181,84 @@ fn interactive_split_follows_claim_priority() {
     let split = split_interactive_budget(InteractiveBudget {
         budget: 8,
         composer_lines: 3,
+        message_rows_kept: 1,
+        desired_request: 0,
         desired_pending: 5,
-        desired_subagents: 2,
+        desired_agents: 2,
         desired_processes: 2,
         desired_workflows: 0,
         activity_floor: 1,
     });
     assert_eq!(split.composer, 1);
     assert_eq!(split.pending_input, 2);
-    assert_eq!(split.subagents, 2);
+    assert_eq!(split.agents, 2);
     assert_eq!(split.processes, 2);
     assert_eq!(split.history, 1);
 
     let grown = split_interactive_budget(InteractiveBudget {
         budget: 10,
         composer_lines: 1,
+        message_rows_kept: 1,
+        desired_request: 0,
         desired_pending: 5,
-        desired_subagents: 2,
+        desired_agents: 2,
         desired_processes: 2,
         desired_workflows: 0,
         activity_floor: 1,
     });
     assert_eq!(grown.composer, 1);
     assert_eq!(grown.pending_input, 4);
-    assert_eq!(grown.subagents, 2);
+    assert_eq!(grown.agents, 2);
     assert_eq!(grown.processes, 2);
     assert_eq!(grown.history, 1);
 
     let starved = split_interactive_budget(InteractiveBudget {
         budget: 4,
         composer_lines: 2,
+        message_rows_kept: 1,
+        desired_request: 0,
         desired_pending: 3,
-        desired_subagents: 2,
+        desired_agents: 2,
         desired_processes: 2,
         desired_workflows: 0,
         activity_floor: 1,
     });
     assert_eq!(starved.composer, 1);
     assert_eq!(starved.pending_input, 2);
-    assert_eq!(starved.subagents, 0);
+    assert_eq!(starved.agents, 0);
     assert_eq!(starved.processes, 0);
     assert_eq!(starved.history, 1);
+}
+
+// Covers: whichever of a request and the message has the keyboard keeps a row
+// on the shortest screens, and a long message its floor on others.
+// Owner: pure layout
+#[test]
+fn a_request_and_a_message_share_the_rows() {
+    for (budget, message_rows_kept, request, composer) in [
+        (1, 0, 1, 0),
+        (1, 1, 0, 1),
+        (3, 1, 2, 1),
+        (8, 1, 4, 3),
+        (20, 0, 9, 5),
+    ] {
+        let split = split_interactive_budget(InteractiveBudget {
+            budget,
+            composer_lines: 5,
+            message_rows_kept,
+            desired_request: 9,
+            desired_pending: 0,
+            desired_agents: 0,
+            desired_processes: 0,
+            desired_workflows: 0,
+            activity_floor: 1,
+        });
+        assert_eq!(
+            (split.request, split.composer),
+            (request, composer),
+            "budget {budget}, message keeps {message_rows_kept}"
+        );
+    }
 }
 
 // Covers: the activity tree must terminate at the last visible rail. Pending
@@ -224,18 +266,17 @@ fn interactive_split_follows_claim_priority() {
 // Owner: pure layout
 #[test]
 fn rail_connectors_ignore_the_pending_input_band() {
-    let layout = layout_with_band_heights(
-        /*subagents*/ 1, /*processes*/ 1, /*pending*/ 2,
-    );
-    assert!(layout.rail_continues_below(StackedBand::Subagents));
+    let layout =
+        layout_with_band_heights(/*agents*/ 1, /*processes*/ 1, /*pending*/ 2);
+    assert!(layout.rail_continues_below(StackedBand::Agents));
     assert!(!layout.rail_continues_below(StackedBand::Processes));
 
-    // Processes hidden: the subagent rail is now the last rail even though
+    // Processes hidden: the agent rail is now the last rail even though
     // pending input still paints below it.
     let no_processes = layout_with_band_heights(1, 0, 2);
-    assert!(!no_processes.rail_continues_below(StackedBand::Subagents));
+    assert!(!no_processes.rail_continues_below(StackedBand::Agents));
 
     let no_pending = layout_with_band_heights(1, 1, 0);
-    assert!(no_pending.rail_continues_below(StackedBand::Subagents));
+    assert!(no_pending.rail_continues_below(StackedBand::Agents));
     assert!(!no_pending.rail_continues_below(StackedBand::Processes));
 }

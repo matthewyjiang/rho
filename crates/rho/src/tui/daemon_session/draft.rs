@@ -7,12 +7,12 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use rho_protocol::{methods::SessionNew, ClientEnvironment, SessionChange, SessionNewParams};
+use rho_protocol::{ClientEnvironment, ErrorCode, SessionChange, SessionNewParams};
 use tokio::sync::watch;
 
 use super::{
     attach::{Attached, Connection},
-    initial_settings::{carry, changes_between, configure_all, ModelChange, Refused},
+    initial_settings::{carry, changes_between, configure_all, open_new, ModelChange, Refused},
     DaemonSession, Following, Target, LOST, NOT_OPENED,
 };
 use crate::{
@@ -26,9 +26,16 @@ use crate::{
     },
 };
 
+/// Why a draft could not open while no model is set up, which the TUI
+/// can choose itself.
+const NO_MODEL: &str =
+    "no model is set up: choose one with /model, after /login if no provider is signed in";
+
 /// A session the first prompt opens.
 pub(super) struct Draft {
     pub(super) options: DraftOptions,
+    // Never carried by SettingOrigins, even when /new keeps the model.
+    persistent_reasoning: bool,
     /// Context a `!` command or `/remember` added, in order, sent once
     /// the session opened and before its first prompt.
     context: Vec<SessionChange>,
@@ -37,6 +44,18 @@ pub(super) struct Draft {
 }
 
 impl DaemonSession {
+    /// The live connection on which this frontend read its model list. A
+    /// replacement connection has no credential context until settings load.
+    pub(in crate::tui) fn settings_link(&self) -> Option<Arc<Link>> {
+        match &self.following {
+            Following::Draft(draft) => draft
+                .settings_link
+                .is_alive()
+                .then(|| draft.settings_link.clone()),
+            Following::Attached(_) => self.live_link().ok(),
+        }
+    }
+
     /// Connects to the daemon, on a connection of its own, for a new
     /// session the first prompt opens with `options`.
     pub(super) async fn drafted(
@@ -53,6 +72,9 @@ impl DaemonSession {
         let pending = vec![
             settings_loaded(settings),
             DaemonView::Options(Box::new(options.options())),
+            DaemonView::PersistentReasoning(
+                options.supports_persistent_reasoning().then_some(false),
+            ),
         ];
         Ok(Self {
             requests: Some(DaemonRequests::new(requests, Arc::clone(&daemon))),
@@ -64,10 +86,20 @@ impl DaemonSession {
             logins: None,
             following: Following::Draft(Box::new(Draft {
                 options,
+                persistent_reasoning: false,
                 context: Vec::new(),
                 settings_link: link,
             })),
         })
+    }
+
+    /// The options of a session not opened yet, as they are now; `None`
+    /// once it opened, whose options the daemon reports.
+    pub(in crate::tui) fn draft_options(&self) -> Option<rho_protocol::SessionOptions> {
+        match &self.following {
+            Following::Draft(draft) => Some(draft.options.options()),
+            Following::Attached(_) => None,
+        }
     }
 
     /// Whether the session waits for its first prompt to open.
@@ -80,10 +112,14 @@ impl DaemonSession {
     /// settings apply before the attach; the rest are the config the
     /// daemon read as it opened the session. One carried from the session
     /// `/new` replaced keeps the new session's own when the daemon
-    /// refuses it. A chosen one the daemon refuses fails the open and
-    /// leaves the draft, so no turn runs on settings nobody chose, and the
-    /// session it made, which nothing follows or saved, is discarded at
-    /// the daemon's next idle sweeps.
+    /// refuses it, but for a model it knows and can't open the session on,
+    /// as when that model's prompt file is broken: that fails the open, as
+    /// a chosen one does, rather than run the prompt on another model
+    /// unsaid. A carried model without credentials stays too, and asks for
+    /// a login. A chosen one the daemon refuses fails the open and leaves
+    /// the draft, so no turn runs on settings nobody chose, and the session
+    /// it made, which nothing follows or saved, is discarded at the
+    /// daemon's next idle sweeps.
     pub(in crate::tui) async fn open_drafted(&mut self) -> anyhow::Result<()> {
         let Following::Draft(draft) = &self.following else {
             return Ok(());
@@ -91,7 +127,26 @@ impl DaemonSession {
         let mut setup = self.launch.setup.clone();
         // The launch's, and those `/add-dir` added since.
         setup.additional_directories = draft.options.added_dirs().to_vec();
-        let params = SessionNewParams {
+        // The daemon opens the session on the model its setup names, else
+        // on the config's, which a chosen one is switched from once open.
+        // The setup names it while `config.toml` names none, and when it is
+        // carried, so a broken prompt file for it fails the open rather
+        // than leave the session on the config's model.
+        let link = self.daemon.reach().await.context(LOST)?;
+        let picked = link
+            .applies_setup_models()
+            .then(|| draft.options.picked_model())
+            .flatten();
+        let carried = draft.options.origins().model_origin() == SettingOrigin::Carried;
+        if carried
+            || self
+                .launch
+                .config_now()
+                .is_none_or(|(settled, _)| settled.conversation_model.is_none())
+        {
+            setup.model = picked.clone();
+        }
+        let mut params = SessionNewParams {
             cwd: self.launch.cwd.clone(),
             environment: ClientEnvironment::of_this_process(),
             agent: self.launch.agent.clone(),
@@ -100,11 +155,26 @@ impl DaemonSession {
             grant: None,
             worktree: false,
         };
-        let created = self
-            .daemon
-            .request::<SessionNew>(&params)
-            .await
-            .context("could not open a daemon session")?;
+        let mut created = open_new(&link, &mut params, picked).await;
+        // A carried model the daemon does not take: the config's.
+        if let Err(refused) = &created {
+            if carried
+                && params.setup.model.is_some()
+                && refused.error_code() == Some(ErrorCode::InvalidParams)
+            {
+                params.setup.model = None;
+                created = open_new(&link, &mut params, /*model*/ None).await;
+            }
+        }
+        let created = match created {
+            Ok(created) => created,
+            Err(refused) if refused.error_code() == Some(ErrorCode::ModelRequired) => {
+                anyhow::bail!(NO_MODEL)
+            }
+            Err(error) => {
+                return Err(anyhow::Error::new(error).context("could not open a daemon session"))
+            }
+        };
         let link = self.daemon.current().await.context(LOST)?;
         let model = if draft.options.switched_model() {
             ModelChange::Switch
@@ -116,8 +186,20 @@ impl DaemonSession {
         // `/new` opened the session at once. Both keep the model-first
         // order, since the model decides what the others may pick. The
         // draft's config may be older than the daemon's, whose own stands.
-        for change in changes_between(&created.options, &draft.options.options(), model) {
-            match draft.options.origins().of(&change) {
+        // Opt-in is required, even if all the other settings came from
+        // config. An older daemon or a differently routed provider must
+        // refuse the open rather than send an ordinary first prompt.
+        let changes = changes_between(&created.options, &draft.options.options(), model);
+        let chosen = changes.into_iter().map(|change| {
+            let origin = draft.options.origins().of(&change);
+            (change, origin)
+        });
+        let opt_in = draft.persistent_reasoning.then_some((
+            SessionChange::PersistentReasoning { enabled: true },
+            SettingOrigin::Chosen,
+        ));
+        for (change, origin) in chosen.chain(opt_in) {
+            match origin {
                 SettingOrigin::Config => {}
                 SettingOrigin::Carried => {
                     carry(&link, &created.session, vec![change]).await;
@@ -199,7 +281,24 @@ impl DaemonSession {
             SessionChange::Model { model, auth, .. } => options.set_model(model, auth.as_deref()),
             SessionChange::Reasoning { level } => options.set_reasoning(*level),
             SessionChange::FastMode { enabled } => options.set_fast_mode(*enabled),
-            SessionChange::PermissionMode { mode } => options.set_permission_mode(*mode),
+            SessionChange::PersistentReasoning { enabled } => {
+                if *enabled && !options.supports_persistent_reasoning() {
+                    Err(SettingChangeError::Unsupported(
+                        "persistent reasoning is not available for this model".into(),
+                    ))
+                } else {
+                    draft.persistent_reasoning = *enabled;
+                    Ok(())
+                }
+            }
+            // Against the classifier models saved since the draft was
+            // made, which a model picker for Auto may just have saved.
+            SessionChange::PermissionMode { mode } => options.set_permission_mode(
+                *mode,
+                made_on
+                    .as_deref()
+                    .expect("a permission mode change moves a setting"),
+            ),
             SessionChange::Context { .. } => {
                 draft.context.push(change.clone());
                 Ok(())
@@ -220,7 +319,9 @@ impl DaemonSession {
             // `SessionChange` is non-exhaustive; the TUI sends only the above.
             _ => Err(SettingChangeError::Unsupported(NOT_OPENED.into())),
         };
-        self.pending.push(DaemonView::ConfigureFinished);
+        self.pending.push(DaemonView::ConfigureFinished {
+            refused: applied.is_err(),
+        });
         match (applied, &change) {
             (Ok(()), SessionChange::AddDirectory { path }) => {
                 // As the daemon says it of an opened session.
@@ -235,8 +336,7 @@ impl DaemonSession {
                 if let Some(made_on) = made_on {
                     draft.options.chose(&change, made_on);
                 }
-                self.pending
-                    .push(DaemonView::Options(Box::new(draft.options.options())));
+                draft.publish_options(&mut self.pending);
             }
             (Err(error), _) => self.pending.push(DaemonView::Error(format!(
                 "{}: {error}",
@@ -251,9 +351,22 @@ impl DaemonSession {
     pub(in crate::tui) fn set_draft_auths(&mut self, auths: &[String]) {
         if let Following::Draft(draft) = &mut self.following {
             if draft.options.set_available_auths(auths) {
-                self.pending
-                    .push(DaemonView::Options(Box::new(draft.options.options())));
+                draft.publish_options(&mut self.pending);
             }
+        }
+    }
+
+    /// Shows what a draft will open with now that `config.toml` changed;
+    /// nothing once the session opened, which keeps the settings it opened
+    /// with. A file that does not load leaves the draft as it was, as the
+    /// daemon keeps its last good settings.
+    pub(in crate::tui) fn config_changed(&mut self) {
+        let Following::Draft(draft) = &mut self.following else {
+            return;
+        };
+        if let Some((config, _)) = self.launch.config_now() {
+            draft.options.follow_config(config);
+            draft.publish_options(&mut self.pending);
         }
     }
 
@@ -265,5 +378,18 @@ impl DaemonSession {
             self.pending
                 .push(DaemonView::Options(Box::new(draft.options.options())));
         }
+    }
+}
+
+impl Draft {
+    fn publish_options(&mut self, pending: &mut Vec<DaemonView>) {
+        let supported = self.options.supports_persistent_reasoning();
+        if !supported {
+            self.persistent_reasoning = false;
+        }
+        pending.push(DaemonView::Options(Box::new(self.options.options())));
+        pending.push(DaemonView::PersistentReasoning(
+            supported.then_some(self.persistent_reasoning),
+        ));
     }
 }

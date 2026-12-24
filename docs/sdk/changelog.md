@@ -1,4 +1,6 @@
-# Rho SDK changelog
+---
+title: Rho SDK changelog
+---
 
 This changelog covers the embeddable `rho-sdk` crate.
 

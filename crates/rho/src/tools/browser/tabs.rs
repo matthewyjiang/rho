@@ -6,10 +6,15 @@
 //! close under it, and lets go when it returns, so an idle session leaves
 //! the browser free to close.
 
+mod sizing;
+
+use super::redact;
 use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
-use crate::browser::SessionBrowser;
+use crate::browser::view::ViewTab;
+use crate::browser::{SessionBrowser, VIEWPORT};
+use rho_browser::capture::{Capture, TabCapture};
 use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
 use rho_browser::cdp::page::GetFrameTree;
 use rho_browser::cdp::runtime::{
@@ -18,20 +23,15 @@ use rho_browser::cdp::runtime::{
 use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::{page::CreateIsolatedWorld, Command};
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
+use rho_browser::downloads::Downloads;
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
 use rho_browser::CdpError;
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
-
-/// Every tab's size: 1280 by 800 CSS pixels, a common laptop viewport. A
-/// screenshot of it costs ⌈1280/28⌉ × ⌈800/28⌉ = 1,334 image tokens, and
-/// fits the 1,568-pixel edge Claude takes without downscaling.
-pub(super) const VIEWPORT: Viewport = Viewport {
-    width: 1280,
-    height: 800,
-};
 
 /// How many tabs a session may have open, a tripwire rather than a target.
 /// Each heavy real page measured 23 to 153 MB of PSS in chrome-headless-shell
@@ -49,7 +49,11 @@ const NEXT_FRAMES: &str =
 /// How long one call to the browser may go unanswered before the tool gives
 /// up on it. The slowest call the tools make, reading Wikipedia's 24,324-node
 /// accessibility tree, took 481 ms (chrome-headless-shell 158, Linux).
-const CALL_LIMIT: Duration = Duration::from_secs(10);
+pub(super) const CALL_LIMIT: Duration = Duration::from_secs(10);
+
+/// How long a closing tab may take to name its frames, for their downloads
+/// to be cancelled. A page too busy to answer is closed all the same.
+const FRAMES_LIMIT: Duration = Duration::from_secs(1);
 
 /// The tabs of one session's browser context.
 pub(super) struct SessionTabs {
@@ -66,11 +70,20 @@ pub(super) struct Tabs {
     /// The tabs the session closed that the browser may still list for a
     /// moment: `Target.closeTarget` answers before the tab is gone.
     closing: Vec<TargetId>,
+    /// The capture of the browser's tabs, unless it could not start.
+    capture: Option<Capture>,
     current: Option<String>,
+    /// The mouse button a person driving the browser holds down.
+    pub(super) person_button: super::person::HeldButton,
     opened: usize,
     /// The tab list the model was last shown, so a call shows it again only
     /// when it changed.
     shown: Vec<TabLine>,
+    /// How many times a person had taken the browser over when the
+    /// session's last call held its tabs.
+    takeovers: u64,
+    /// The viewport the tabs render at.
+    sizing: sizing::Sizing,
 }
 
 pub(super) struct OpenTab {
@@ -80,6 +93,14 @@ pub(super) struct OpenTab {
     /// The isolated world rho's own scripts run in, and the document it
     /// belongs to.
     world: Option<(String, ExecutionContextId)>,
+    /// How many loads of the tab are under way, each held by a [`Loading`]:
+    /// the tab shows loading until the last one ends.
+    loads: Arc<AtomicUsize>,
+    /// The viewport the tab was last asked to render at.
+    size: Viewport,
+    /// What its pages log and request, once found. Kept, so that it can
+    /// still be read when a page closed the tab.
+    capture: Option<TabCapture>,
 }
 
 /// What pages did to the session's tabs since the last look, as
@@ -112,14 +133,124 @@ fn opened_pages<'a>(
 
 /// A call's hold on the session's context and tabs.
 pub(super) struct Held<'a> {
-    pub(super) context: Context,
+    pub(super) context: Arc<Context>,
     pub(super) tabs: tokio::sync::MutexGuard<'a, Tabs>,
     /// Set when the browser closed since the session's last call, taking
     /// its tabs.
     pub(super) lost_tabs: bool,
+    /// Set when a person drove the browser since the session's last call.
+    pub(super) person_drove: bool,
+    pub(super) browser: &'a SessionBrowser,
+}
+
+impl Held<'_> {
+    /// Tells the session's clients its tabs as they are now, with their
+    /// titles and URLs. A tab shown loading stays so: the load that showed
+    /// it ends it.
+    pub(super) async fn show_tabs(&self) {
+        let lines = self.tabs.lines().await;
+        let current = self.tabs.current().map(str::to_owned);
+        let tabs = lines
+            .into_iter()
+            .zip(&self.tabs.open)
+            .map(|(line, open)| ViewTab {
+                id: line.id,
+                target: open.tab.page().target_id().clone(),
+                title: line.title,
+                url: line.url,
+                loading: false,
+            })
+            .collect::<Vec<_>>();
+        self.browser.show_in(self.context.id(), |view| {
+            let loading: Vec<String> = view
+                .tabs
+                .iter()
+                .filter(|tab| tab.loading)
+                .map(|tab| tab.id.clone())
+                .collect();
+            view.tabs = tabs
+                .into_iter()
+                .map(|tab: ViewTab| ViewTab {
+                    loading: loading.contains(&tab.id),
+                    ..tab
+                })
+                .collect();
+            view.current = current;
+        });
+    }
+}
+
+/// Tells `browser`'s clients that tab `open` of `context` is loading,
+/// `url` when it is a new one rather than the page again or a step through
+/// its history, until the returned [`Loading`] drops, and any other load
+/// of the tab with it.
+pub(super) fn show_loading(
+    browser: &SessionBrowser,
+    context: &BrowserContextId,
+    open: &OpenTab,
+    url: Option<&str>,
+) -> Loading {
+    let mut counted = None;
+    browser.show_in(context, |view| {
+        // Under the view's lock, as the count's drop is.
+        open.loads.fetch_add(1, Ordering::Relaxed);
+        counted = Some(Arc::clone(&open.loads));
+        match view.tabs.iter_mut().find(|tab| tab.id == open.id) {
+            Some(tab) => {
+                if let Some(url) = url {
+                    url.clone_into(&mut tab.url);
+                }
+                tab.loading = true;
+            }
+            None => view.tabs.push(ViewTab {
+                id: open.id.clone(),
+                target: open.tab.page().target_id().clone(),
+                title: String::new(),
+                url: url.unwrap_or_default().to_owned(),
+                loading: true,
+            }),
+        }
+    });
+    Loading {
+        browser: browser.clone(),
+        context: context.clone(),
+        tab: open.id.clone(),
+        loads: counted,
+    }
+}
+
+/// A tab shown loading, until this drops: whatever ends its load, or the
+/// call that started it being cancelled.
+pub(super) struct Loading {
+    browser: SessionBrowser,
+    context: BrowserContextId,
+    tab: String,
+    /// The tab's count of loads, which this load is one of, unless the
+    /// browser of `context` had closed when it started.
+    loads: Option<Arc<AtomicUsize>>,
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        let Some(loads) = &self.loads else {
+            return;
+        };
+        self.browser.show_in(&self.context, |view| {
+            if loads.fetch_sub(1, Ordering::Relaxed) > 1 {
+                return;
+            }
+            if let Some(tab) = view.tabs.iter_mut().find(|tab| tab.id == self.tab) {
+                tab.loading = false;
+            }
+        });
+    }
 }
 
 impl SessionTabs {
+    pub(super) fn browser(&self) -> &SessionBrowser {
+        &self.browser
+    }
+
     pub(super) fn new(browser: SessionBrowser) -> Self {
         Self {
             browser,
@@ -127,21 +258,70 @@ impl SessionTabs {
         }
     }
 
-    /// The session's context and tabs, starting the browser if it is not
-    /// running.
+    /// The session's context and tabs for an agent's call, starting the
+    /// browser if it is not running, once no person drives it. A call that
+    /// holds them when a person takes over finishes first.
     pub(super) async fn hold(&self) -> Result<Held<'_>, ToolError> {
         // Locked first, so calls get their contexts in the order they hold
-        // the tabs, and an older context never replaces a newer one.
-        let mut tabs = self.tabs.lock().await;
+        // the tabs, and an older context never replaces a newer one. A
+        // person may take over while this call waits for the lock, so the
+        // agent's turn is checked again once it has it.
+        let (tabs, takeovers) = loop {
+            self.browser.agent_turn().await;
+            let tabs = self.tabs.lock().await;
+            if let Some(takeovers) = self.browser.agent_drives() {
+                break (tabs, takeovers);
+            }
+        };
+        let mut held = self.held(tabs, Some(takeovers)).await?;
+        // The agent acts at its own size, whatever a person who drove
+        // before, or takes over while this call runs, views the tabs at.
+        held.tabs.fit(VIEWPORT).await;
+        Ok(held)
+    }
+
+    /// The session's context and tabs, starting the browser if it is not
+    /// running, whoever drives it.
+    pub(super) async fn hold_now(&self) -> Result<Held<'_>, ToolError> {
+        // Locked first, as in `hold`.
+        let tabs = self.tabs.lock().await;
+        let mut held = self.held(tabs, /*takeovers*/ None).await?;
+        held.tabs.fit(self.browser.viewport()).await;
+        Ok(held)
+    }
+
+    /// `tabs` with the session's context, which it gets once it holds them.
+    /// An agent's call passes the `takeovers` it saw.
+    async fn held<'a>(
+        &'a self,
+        mut tabs: tokio::sync::MutexGuard<'a, Tabs>,
+        takeovers: Option<u64>,
+    ) -> Result<Held<'a>, ToolError> {
         let context = self.browser.context().await.map_err(execution)?;
+        // Recorded only once the call can tell the model, so a call that
+        // could not start the browser leaves the notice to the next one.
+        let person_drove = takeovers.is_some_and(|takeovers| {
+            std::mem::replace(&mut tabs.takeovers, takeovers) != takeovers
+        });
         // A new context has none of the tabs the session had, which went
         // with the browser that closed, or with the context the session
         // released.
         let lost_tabs = tabs.follow(context.id());
+        // Before the context's first tab opens, so that a tab is captured
+        // from its start, and so is one a page opens.
+        tabs.capture = match answer(Capture::of(context.connection(), redact::text)).await {
+            Ok(capture) => Some(capture),
+            Err(error) => {
+                tracing::warn!(%error, "could not capture the browser's console and network");
+                None
+            }
+        };
         Ok(Held {
             context,
             tabs,
             lost_tabs,
+            person_drove,
+            browser: &self.browser,
         })
     }
 
@@ -149,6 +329,10 @@ impl SessionTabs {
     pub(super) async fn release(&self) {
         self.tabs.lock().await.forget();
         self.browser.release().await;
+        self.browser.show(|view| {
+            view.tabs.clear();
+            view.current = None;
+        });
     }
 }
 
@@ -171,6 +355,8 @@ impl Tabs {
         let had_tabs = !self.open.is_empty();
         *self = Self {
             opened: self.opened,
+            takeovers: self.takeovers,
+            sizing: self.sizing,
             ..Self::default()
         };
         had_tabs
@@ -201,14 +387,44 @@ impl Tabs {
                 "This session has {TAB_LIMIT} tabs open, the most it may; close one with close_tab first."
             )));
         }
-        let tab = answer(Tab::open(context.connection(), context.id(), VIEWPORT))
+        let size = self.sizing.viewport();
+        let tab = answer(Tab::open(context.connection(), context.id(), size))
             .await
             .map_err(|error| execution(format!("could not open a tab: {error}")))?;
+        // Waited for, so that the page the tab loads next is captured whole.
+        let capture = self.captured(tab.page().target_id()).await;
         self.opened += 1;
         let id = format!("tab-{}", self.opened);
         self.current = Some(id.clone());
-        self.open.push(OpenTab::new(id, tab));
+        self.open.push(OpenTab {
+            capture,
+            ..OpenTab::new(id, tab, size)
+        });
         Ok(self.open.last_mut().expect("just pushed"))
+    }
+
+    /// What tab `id`, or the current one, logged and requested.
+    pub(super) async fn capture_of(&mut self, id: Option<&str>) -> Result<TabCapture, ToolError> {
+        let open = self.get(id)?;
+        if let Some(capture) = &open.capture {
+            return Ok(capture.clone());
+        }
+        let target = open.tab.page().target_id().clone();
+        let Some(capture) = self.captured(&target).await else {
+            return Err(execution("This tab's console and network were not captured: the browser did not start capture, or the tab closed first. Open a new tab to try again."));
+        };
+        self.get(id)?.capture = Some(capture.clone());
+        Ok(capture)
+    }
+
+    /// The capture of `target`, once it listens.
+    async fn captured(&self, target: &TargetId) -> Option<TabCapture> {
+        let listening = self.capture.as_ref()?.listening(target);
+        let capture = tokio::time::timeout(CALL_LIMIT, listening).await.ok();
+        if capture.is_none() {
+            tracing::warn!(%target, limit = ?CALL_LIMIT, "a tab's capture did not start in time");
+        }
+        capture
     }
 
     /// Takes in the tabs pages in `context` opened since the last look, such
@@ -253,11 +469,17 @@ impl Tabs {
                 found.refused += 1;
                 continue;
             }
-            match answer(Tab::adopt(context.connection(), &target, VIEWPORT)).await {
+            let size = self.sizing.viewport();
+            match answer(Tab::adopt(context.connection(), &target, size)).await {
                 Ok(tab) => {
                     self.opened += 1;
                     let id = format!("tab-{}", self.opened);
-                    self.open.push(OpenTab::new(id.clone(), tab));
+                    // One not found yet is looked up when it is read.
+                    let capture = self.capture.as_ref();
+                    self.open.push(OpenTab {
+                        capture: capture.and_then(|capture| capture.tab(&target)),
+                        ..OpenTab::new(id.clone(), tab, size)
+                    });
                     found.taken.push(id);
                 }
                 // Closed, so that a tab the session could not take in stays
@@ -288,9 +510,18 @@ impl Tabs {
         Ok(())
     }
 
-    /// Closes tab `id`. The last tab opened becomes current if it was.
-    pub(super) async fn close(&mut self, id: &str) -> Result<(), ToolError> {
-        self.get(Some(id))?;
+    /// Closes tab `id`, cancelling those of the session's `downloads` it
+    /// started that still run. The last tab opened becomes current if it was.
+    pub(super) async fn close(&mut self, id: &str, downloads: &Downloads) -> Result<(), ToolError> {
+        let closing = self.get(Some(id))?;
+        let mut frames = vec![closing.tab.frame().clone()];
+        // Of a tab that cannot say in time, only its main frame's.
+        if downloads.is_running() {
+            let tree = closing.tab.page().call(&GetFrameTree {});
+            if let Ok(Ok(tree)) = tokio::time::timeout(FRAMES_LIMIT, tree).await {
+                frames = tree.frame_tree.ids();
+            }
+        }
         let index = self
             .open
             .iter()
@@ -300,6 +531,7 @@ impl Tabs {
         if self.current.as_deref() == Some(id) {
             self.current = self.open.last().map(|tab| tab.id.clone());
         }
+        downloads.close_tab(&frames);
         // A tab the browser already closed is closed all the same.
         let _ = answer(closed.tab.close()).await;
         self.closing.push(closed.tab.page().target_id().clone());
@@ -310,7 +542,13 @@ impl Tabs {
         self.current.as_deref()
     }
 
-    /// The open tabs with their titles and URLs now.
+    /// Whether the session has tab `id`.
+    pub(super) fn has(&self, id: &str) -> bool {
+        self.open.iter().any(|tab| tab.id == id)
+    }
+
+    /// The open tabs with their titles and URLs now, in the order of
+    /// `open`.
     pub(super) async fn lines(&self) -> Vec<TabLine> {
         let mut lines = Vec::with_capacity(self.open.len());
         for open in &self.open {
@@ -348,13 +586,16 @@ impl Tabs {
 }
 
 impl OpenTab {
-    /// `tab` as tab `id`, with no refs yet.
-    pub(super) fn new(id: String, tab: Tab) -> Self {
+    /// `tab`, which renders at `size`, as tab `id`, with no refs yet.
+    pub(super) fn new(id: String, tab: Tab, size: Viewport) -> Self {
         Self {
             id,
             tab,
             refs: Refs::default(),
             world: None,
+            loads: Arc::default(),
+            size,
+            capture: None,
         }
     }
 
@@ -390,6 +631,11 @@ impl OpenTab {
     /// Starts watching for a navigation an input sets off.
     pub(super) fn watch(&self) -> Watch {
         self.tab.watch()
+    }
+
+    /// The browser's tab.
+    pub(super) fn tab(&self) -> &Tab {
+        &self.tab
     }
 
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
@@ -478,6 +724,7 @@ impl OpenTab {
                 context_id: Some(world),
                 return_by_value: true,
                 await_promise: true,
+                timeout: None,
             })
             .await?;
         if let Some(exception) = evaluated.exception_details {
@@ -541,14 +788,14 @@ pub(super) struct Node<'a> {
 
 impl Node<'_> {
     /// The error for a node the page no longer has.
-    fn stale(&self) -> ToolError {
+    pub(super) fn stale(&self) -> ToolError {
         execution(StaleRef(self.name.to_owned()).to_string())
     }
 }
 
 /// `call`, or a timeout error when the browser does not answer within
 /// [`CALL_LIMIT`].
-async fn answer<T>(
+pub(super) async fn answer<T>(
     call: impl std::future::Future<Output = Result<T, CdpError>>,
 ) -> Result<T, String> {
     within_limit(call).await.map_err(|error| error.to_string())
@@ -580,6 +827,10 @@ pub(super) fn execution(message: impl Into<String>) -> ToolError {
 #[cfg(test)]
 #[path = "tabs_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "tabs_turn_tests.rs"]
+mod turn_tests;
 
 #[cfg(test)]
 #[path = "tabs_live_tests.rs"]

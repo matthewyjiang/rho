@@ -61,7 +61,8 @@
 //! has no `LocalDaemon` or `DaemonEndpoint`. A frontend there brings its own
 //! stream, such as a WebSocket that a native server relays to the daemon,
 //! and runs the client's I/O on its own executor
-//! ([`Client::handshake_with_io`]).
+//! ([`Client::handshake_with_io`]). It decodes a compressed stream with
+//! zstd's C library, so that build needs a clang with the wasm32 target.
 //!
 //! # Methods
 //!
@@ -72,27 +73,34 @@
 //!
 //! # Versioning
 //!
-//! [`PROTOCOL_VERSION`] is independent of this crate's version. While its
-//! major is 0 the protocol is unstable: every change to the wire raises the
-//! minor, and a client and daemon work together only when both numbers
-//! match. From major 1 on, a protocol minor only adds optional fields,
-//! methods, notifications, capabilities, error codes, and values of enums
-//! that read unknown values as `Unknown`; receivers ignore fields they do
-//! not know. [`schema::document`] is the protocol as JSON Schema, committed
-//! as `schema/protocol.json`, and CI holds the protocol to these rules: each
-//! change while the major is 0, and each release against the last one's
-//! from major 1 on.
+//! [`PROTOCOL_VERSION`] is independent of this crate's version. Within a
+//! major, 0 included, the protocol only adds to what the last rho release
+//! shipped: optional fields, methods, notifications, error codes, and values
+//! of enums that read unknown values as `Unknown`; receivers ignore fields
+//! they do not know. While the major is 0, a client and daemon work together
+//! only when both numbers match, so an addition does not raise the minor.
+//! From major 1 on it does, and they work together when their majors match.
+//! Where these docs say what a protocol minor may add, a rho release may add
+//! it at major 0 too, and a daemon of an earlier minor is there one of an
+//! earlier release. [`schema::document`] is the protocol as JSON Schema,
+//! committed as `schema/protocol.json` in the layout
+//! [`schema::document_text`] prints, and CI compares each change with the
+//! last release's.
 
 mod browser_relay;
 mod build_id;
 mod client;
+mod client_refused;
+mod compression_switch;
 mod declared;
 pub mod display;
 #[cfg(not(target_family = "wasm"))]
 mod endpoint;
 mod error;
+pub mod forge_adapter;
 mod forward;
 mod frame_stream;
+mod host_streams;
 mod jsonrpc;
 #[cfg(not(target_family = "wasm"))]
 mod local_daemon;
@@ -100,29 +108,64 @@ mod local_daemon;
 mod local_daemon_pipe;
 mod login_relay;
 pub mod methods;
+mod pairing;
+mod pairing_redeem;
+mod push_payload;
+mod root_method_names;
+mod root_methods;
 pub mod schema;
 mod server;
 mod server_browser;
 mod server_calls;
 mod server_codec;
+mod server_compression;
+mod server_connection;
+mod server_control;
+mod server_device;
+mod server_export;
+mod server_global_files;
+mod server_host;
+mod server_host_forge;
+mod server_host_fs;
+mod server_host_git;
+mod server_host_shell;
+mod server_linked;
+mod server_mcp_status;
+mod server_mesh;
 mod server_outbox;
 mod server_read;
 mod server_route;
+mod server_session_order;
 mod server_settings;
+mod server_skills;
 mod server_streams;
 mod server_sync;
+mod server_upload;
+mod server_worktrees;
 mod subscription;
 mod transport;
 mod version;
+mod zstd_codec;
+// Only a daemon encodes: leaving the encoder out keeps a browser client
+// about 38 KB gzipped over one without zstd, where both cost 119 KB.
+#[cfg(not(target_family = "wasm"))]
+mod zstd_encoder;
 
 pub use browser_relay::{browser_frames, BrowserFrameSender, BrowserFrames, FrameRefused};
 pub use build_id::BuildId;
-pub use client::{Client, ClientError, DaemonNotification, Notifications};
+#[cfg(not(target_family = "wasm"))]
+pub use client::upload::{UploadError, UploadProgress, UploadSource};
+pub use client::{
+    Client, ClientError, DaemonNotification, HandshakeOptions, Handshaken, Notifications,
+    RefusedClient,
+};
+pub use compression_switch::COMPRESSION_ENV;
 #[cfg(not(target_family = "wasm"))]
 pub use endpoint::{DaemonEndpoint, SocketPathTooLong};
 pub use error::ErrorCode;
 pub use forward::{ConfigWatch, JobWatch, ModelWatch};
 pub use frame_stream::{frame_channel, FrameReceiver, FrameSender, FrameStream, FrameStreamClosed};
+pub use host_streams::{HostStreamClosed, HostStreamWriter, StreamPacing, TryWriteError};
 pub use jsonrpc::{
     FrameError, Message, MessageReader, MessageWriter, Notification, ParseError, Request,
     RequestId, Response, RpcError, MAX_LINE_BYTES,
@@ -130,198 +173,47 @@ pub use jsonrpc::{
 #[cfg(not(target_family = "wasm"))]
 pub use local_daemon::{LocalDaemon, LocalDaemonError};
 pub use login_relay::{login_relay, LoginRelay, LoginStream};
-pub use methods::DaemonStatusAnswer;
 pub use methods::{
-    AnswerStop, ApprovalAsk, ApprovalSource, Ask, AuthKeyParams, AuthKeyResponse, AuthLogoutParams,
-    AuthLogoutResponse, Budget, CacheWarmProgress, CardTone, Choice, ClientCapability,
-    ClientEnvironment, ClientHello, ClientInfo, ClientRole, CompactionCounts, CompactionId,
-    CompactionStatus, CompactionTrigger, ContentBlock, Cursor, DaemonEnding, DaemonFeature,
-    DaemonInfo, DaemonStatus, DaemonStoppingParams, DefaultAnswer, DefaultStyle, DetachReason,
-    EnvironmentOverride, FinishedJobs, GrantAccess, GrantWorkspaces, HelloAnswer, HelloParams,
-    HelloResponse, IdempotencyKey, InputAnswer, InputAsker, InputRequest, InputRequestId,
-    InputTimeout, JobChangedParams, JobId, JobKind, JobListParams, JobListQuery, JobListResponse,
-    JobLive, JobState, JobSummary, JobUsage, Location, MessageId, Operation, PathScope,
-    PendingUpgrade, PermissionMode, PlanApprovalAsk, PlanEntry, PlanStatus, ProjectTrustMismatch,
-    PromptAuthor, Question, QuestionAnswer, QuestionAsk, QueuePlace, ReplaceParams,
-    ReplaceResponse, Replay, Resolution, RestartParams, RestartResponse, RetryReason, SecretAsk,
-    SecretDestination, SecretValue, Selection, Seq, SessionActivity, SessionAnswerParams,
-    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
-    SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionAnswerResponse,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionCancelResponse,
-    SessionControlAction, SessionDetachParams, SessionDetachResponse, SessionDetachedParams,
-    SessionEvent, SessionEventEnvelope, SessionEventParams, SessionForkParams, SessionForkResponse,
-    SessionGrant, SessionHoldParams, SessionHoldResponse, SessionId, SessionNewParams,
-    SessionNewResponse, SessionObserveParams, SessionPromptAnswer, SessionPromptParams,
-    SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse, SessionRef,
-    SessionSteerParams, SessionSteerResponse, SessionUnsteerParams, SessionUnsteerResponse,
-    SessionWorktree, StatusParams, SteerId, StopParams, StopResponse, StreamId, ToolCallId,
-    ToolCallUpdate, ToolContent, ToolKind, ToolStatus, TurnError, TurnErrorKind, TurnId,
-    TurnOutcome, UncheckedKey, UncheckedReason, UnsteerOutcome, SESSION_ANSWER,
-    SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_HOLD,
+    GuestAccess, GuestCreateParams, GuestCreateResponse, GuestGrant, GuestRevokeParams,
+    GuestRevokeResponse, GuestStatusParams, GuestStatusResponse,
 };
-pub use methods::{
-    Applies, ClientName, ConfigCategory, ConfigChangedParams, ConfigError, ConfigGetParams,
-    ConfigGetResponse, ConfigLayer, ConfigNamespace, ConfigRegisterParams, ConfigRegisterResponse,
-    ConfigRevision, ConfigSchema, ConfigSchemaParams, ConfigSetParams, ConfigSetResponse,
-    ConfigWriter, FileOnlyTable, IntegerUnit, InvalidClientName, ModelRuntime, ModelSelection,
-    SettingChange, SettingChoice, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
-    ValueSource,
+pub use pairing::{
+    AnyPairing, BridgeToken, BridgeTokenError, BridgeUrl, BridgeUrlError, CodePairing, Pairing,
+    PairingCode, PairingCodeError, PairingError, PairingIntent,
 };
-pub use methods::{
-    AuthChooseStoreParams, AuthChooseStoreResponse, CredentialStoreKind, CredentialStoreStatus,
-    StoreSelectedBy,
+pub use pairing_redeem::{PairRequest, PairResponse};
+pub use push_payload::{
+    check_push_key, check_push_token, AskFingerprint, PushContent, PushKeyError, PushTokenError,
+    SealedPush, PUSH_CONTENT_MAX_BYTES, PUSH_CONTENT_VERSION, PUSH_INFO,
 };
-pub use methods::{
-    AuthKind, AuthListParams, AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse,
-    AuthLoginFinishedParams, AuthLoginParams, AuthLoginPromptParams, AuthLoginResponse, AuthStatus,
-    AuthSummary, LoginFlow, LoginId, LoginOutcome, LoginPrompt,
-};
-pub use methods::{
-    BackgroundItem, BackgroundStatus, BackgroundWork, ListedBackgroundWork,
-    ListedSessionBackground, SessionBackground, SessionBackgroundHoldParams,
-    SessionBackgroundHoldResponse, SessionBackgroundListAnswer, SessionBackgroundListParams,
-    SessionBackgroundListResponse, SessionBackgroundStopParams, SessionBackgroundStopResponse,
-    SubagentRef, SESSION_BACKGROUND_HOLD, SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP,
-};
-pub use methods::{
-    BranchLookup, BranchPullRequest, LinkedPullRequest, ListedSessionPullRequests,
-    PullRequestCheck, PullRequestCheckStatus, PullRequestDetail, PullRequestId,
-    PullRequestLinkOrigin, PullRequestMergeMethod, PullRequestMergeable, PullRequestPost,
-    PullRequestRead, PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary,
-    PullRequestTarget, PullRequestThread, PullRequestThreadState, PullRequestTrouble,
-    PullRequestVerdict, SessionPullRequestLinkParams, SessionPullRequestLinkResponse,
-    SessionPullRequestListParams, SessionPullRequestListResponse, SessionPullRequestShowParams,
-    SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
-    SessionPullRequestUnlinkResponse, SessionPullRequests, SESSION_PULL_REQUEST_LINK,
-    SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW, SESSION_PULL_REQUEST_UNLINK,
-};
-pub use methods::{
-    BrowserCloseParams, BrowserCloseResponse, BrowserControlDriver, BrowserControlParams,
-    BrowserControlResponse, BrowserDestination, BrowserDriver, BrowserFrameAckParams,
-    BrowserFrameAckResponse, BrowserFrameParams, BrowserInput, BrowserInputParams,
-    BrowserInputResponse, BrowserKeyAction, BrowserModifiers, BrowserMouseAction,
-    BrowserMouseButton, BrowserNavigateParams, BrowserNavigateResponse, BrowserState, BrowserTab,
-    BrowserTabAction, BrowserTabParams, BrowserTabResponse, BrowserUnwatchParams,
-    BrowserUnwatchResponse, BrowserViewport, BrowserWatchId, BrowserWatchParams,
-    BrowserWatchResponse, SessionBrowser, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME,
-    BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
-    BROWSER_WATCH,
-};
-pub use methods::{
-    CaptureBudget, RewindAction, RewindConversation, RewindFile, RewoundConversation, RewoundFile,
-    RewoundFileResult, SessionRewindParams, SessionRewindPreviewParams,
-    SessionRewindPreviewResponse, SessionRewindResponse, SessionTreeParams, SessionTreeResponse,
-    SessionTreeRow, TreeNodeId, TreePrompt, TreeRowContent, TreeTurn, TreeTurnEnd, TurnCheckpoint,
-    UntrackedEffect, UntrackedEffectKind, SESSION_REWIND, SESSION_REWIND_PREVIEW, SESSION_TREE,
-};
-pub use methods::{
-    ChildThreads, IdleWake, McpServer, SecretAsks, SecretMap, SessionPart, SessionSetup, SignIn,
-    Surfaces, SystemPrompt, SystemPromptMode,
-};
-pub use methods::{
-    ClaudeCliModel, ModelList, ModelListKind, ModelListParams, ModelListRefresh,
-    ModelRefreshOutcome, ModelRefreshParams, ModelRefreshResponse, ModelRefreshTarget,
-};
-pub use methods::{
-    CommandAudience, CommandKind, FastModeOptions, ModelChoice, ModelOptions, ModelRef,
-    PermissionModeOptions, ReasoningLevel, ReasoningOptions, SessionChange, SessionCommand,
-    SessionConfigureParams, SessionConfigureResponse, SessionOptions, StartedSessionDefaults,
-    SESSION_CONFIGURE,
-};
-pub use methods::{
-    CompactionCheck, CompactionContextSize, CompactionExtent, CompactionReread, CompactionRun,
-    CompactionRunOutcome, CompactionRunTrigger, CompactionSize, CompactionSkipReason,
-    CompactionThreshold, CompactionTier, CompletedCompactions, ContextBasis, ContextMessageKind,
-    ContextMessagePart, ContextPromptPart, ContextToolResultPart, ContextToolSchemaPart,
-    HookActivityRecord, HookContract, HookEvent, HookOutcome, HookStatus, HookTools, HookWarning,
-    InvalidHooksFile, PromptSourceKind, ProviderContextBlockId, SessionCompactionReport,
-    SessionContextReport, SessionHooksReport, SessionInspectParams, SessionInspectResponse,
-    SessionProviderContextReport, SessionReport, SessionReportData, SessionReportParams,
-    SessionReportResponse, SkippedHooksFile, SummaryRequestPath, ToolSchemaOrigin, SESSION_INSPECT,
-    SESSION_REPORT,
-};
-pub use methods::{
-    CompareState, ConfigTable, ConfigTableGetParams, ConfigTableGetResponse, ConfigTableSetParams,
-    ConfigTableSetResponse, SealRecipient, SealSuite, SealedSecrets, SecretComparison, SecretItem,
-    SyncCompareParams, SyncCompareResponse, SyncExportParams, SyncExportResponse,
-    SyncRecipientParams, SyncRecipientResponse, TableChange, TableEntry, CONFIG_TABLE_GET,
-    CONFIG_TABLE_SET, SYNC_COMPARE, SYNC_EXPORT, SYNC_RECIPIENT,
-};
-pub use methods::{
-    ConfiguredMcpServer, McpListParams, McpListResponse, McpServerSource, McpTransport, MCP_LIST,
-};
-pub use methods::{
-    DeleteWork, DetailedSessionSummary, ExcerptRole, SearchExcerpt, SearchLocation,
-    SessionDeleteParams, SessionDeleteResponse, SessionListDetailedResponse, SessionListParams,
-    SessionListResponse, SessionRenameParams, SessionRenameResponse, SessionSearchHit,
-    SessionSearchParams, SessionSearchResponse, SessionSummary, SESSION_DELETE, SESSION_LIST,
-    SESSION_LIST_DETAILED, SESSION_RENAME, SESSION_SEARCH,
-};
-pub use methods::{
-    HooksFile, HooksFileScope, HooksFileStatus, HooksListParams, HooksListResponse, HOOKS_LIST,
-};
-pub use methods::{
-    HooksFileGetParams, HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse,
-    HOOKS_FILE_GET, HOOKS_FILE_SET,
-};
-pub use methods::{
-    HooksReloadOutcome, SessionHooksReloadParams, SessionHooksReloadResponse, SESSION_HOOKS_RELOAD,
-};
-pub use methods::{
-    ImportOutcome, ImportedSecret, RevertOutcome, RevertedItem, SyncDiscardParams,
-    SyncDiscardResponse, SyncId, SyncImportKeysParams, SyncImportKeysResponse, SyncItem,
-    SyncItemState, SyncItemStatus, SyncRevertParams, SyncRevertResponse, SyncStatusParams,
-    SyncStatusResponse, SYNC_DISCARD, SYNC_IMPORT_KEYS, SYNC_REVERT, SYNC_STATUS,
-};
-pub use methods::{
-    McpConfigGetParams, McpConfigGetResponse, McpConfigSetParams, McpConfigSetResponse, McpSecret,
-    McpSecretKind, McpSecretSlot, McpServerChange, McpServerEntry, SecretSource, MCP_CONFIG_GET,
-    MCP_CONFIG_SET,
-};
-pub use methods::{
-    McpSecretDeleteParams, McpSecretDeleteResponse, McpSecretSetParams, McpSecretSetResponse,
-    MCP_SECRET_DELETE, MCP_SECRET_SET,
-};
-pub use methods::{
-    NewSessionMark, SessionMark, SessionMarkParams, SessionMarkResponse, SESSION_MARK,
-};
-pub use methods::{
-    Plugin, PluginConflict, PluginInstallSource, PluginScope, PluginSource, PluginStatus,
-    PluginTarget, PluginUpdate, PluginUpdateOutcome, PluginsInstallParams, PluginsInstallResponse,
-    PluginsListParams, PluginsListResponse, PluginsRemoveParams, PluginsRemoveResponse,
-    PluginsSetEnabledParams, PluginsSetEnabledResponse, PluginsUpdateParams, PluginsUpdateResponse,
-    PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_REMOVE, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
-};
-pub use methods::{
-    ProcessChunk, ProcessOutput, ProcessOutputParams, ProcessState, ProcessStream, SessionProcess,
-    SessionProcessesParams, SessionProcessesResponse, SESSION_PROCESSES,
-};
-pub use methods::{
-    SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
-    SessionMcpCompleteResponse, SessionMcpPrompt, SessionMcpPromptArgument, SessionMcpResource,
-    SessionMcpResourceContent, SessionMcpResourceParams, SessionMcpResourceResponse,
-    SESSION_MCP_CATALOG, SESSION_MCP_COMPLETE, SESSION_MCP_RESOURCE,
-};
-pub use methods::{
-    SessionMcpInventory, SessionMcpMode, SessionMcpParams, SessionMcpServer, SessionMcpStatus,
-    SESSION_MCP,
-};
-pub use methods::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer, SessionMcpServerAnswer};
-pub use methods::{
-    SessionMcpReloadOutcome, SessionMcpReloadParams, SessionMcpReloadResponse, SESSION_MCP_RELOAD,
-};
-pub use methods::{
-    SessionSurfaceActionParams, SessionSurfaceActionResponse, SESSION_SURFACE_ACTION,
-};
-pub use methods::{
-    WorktreePruneParams, WorktreePruneResponse, WorktreeReport, WorktreeVerdict, WORKTREE_PRUNE,
-};
-pub use server::{serve_connection, Service, CLOSE_GRACE};
+#[cfg(feature = "push-seal")]
+pub use push_payload::{open_push, seal_push, PushOpenError, PushSealError};
+pub use root_method_names::*;
+pub use root_methods::*;
+pub use server::Service;
+pub use server_compression::{CompressionDeclined, CompressionHooks, MAX_COMPRESSED_CONNECTIONS};
+pub use server_connection::ConnectionId;
+pub use server_connection::{serve_connection, CLOSE_GRACE};
+pub use server_control::ControlService;
+pub use server_device::DeviceService;
+pub use server_export::{TranscriptPart, TranscriptStream};
+pub use server_host::{Caller, HostService};
+pub use server_host_forge::ForgeService;
+pub use server_host_fs::FsService;
+pub use server_host_git::GitService;
+pub use server_host_shell::ShellService;
+pub use server_linked::LinkedService;
+pub use server_mcp_status::McpStatusService;
+pub use server_mesh::MeshService;
+pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_upload::UploadService;
+pub use server_worktrees::WorktreeService;
 pub use subscription::{
     subscription, subscription_of, Published, Publisher, StreamEvent, Subscription,
 };
 pub use transport::CloseOnShutdown;
 pub use version::{
-    BuildSkew, ProtocolVersion, RestartCost, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    BuildSkew, ProtocolVersion, RefusedConnection, RestartCost, VersionFix, VersionMismatch,
+    VersionRefusal, PROTOCOL_VERSION,
 };

@@ -14,6 +14,8 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         state,
         workspace: PathBuf::from("/work"),
         parent: None,
+        parent_address: None,
+        started_by_machine: None,
         grant: None,
         grant_limit: None,
         session: None,
@@ -27,6 +29,9 @@ fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
         live: None,
         worktree: None,
         worktree_stale: false,
+        child: None,
+        seen: Default::default(),
+        prompted_by: None,
     }
 }
 

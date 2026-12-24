@@ -45,7 +45,10 @@ use agent_client_protocol::{
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error as AcpError, JsonRpcResponse, Role,
 };
-use rho_protocol::{methods::SessionList, SessionListParams, SessionPart, SubagentRef};
+use rho_protocol::{
+    methods::{SessionList, SessionListDetailed},
+    SessionListParams, SessionPart, SubagentRef,
+};
 
 use super::{
     daemon_client::Daemon,
@@ -327,17 +330,37 @@ impl Adapter {
         &self,
         request: &ListSessionsRequest,
     ) -> Result<ListSessionsResponse, AcpError> {
-        let params = SessionListParams {
-            cwd: request.cwd.clone(),
-            cursor: request.cursor.clone(),
-            limit: None,
-        };
-        let page = self.daemon.request::<SessionList>(&params).await?;
+        let page = self
+            .daemon
+            .request::<SessionList>(&list_params(request))
+            .await?;
         Ok(requests::session_list(page))
+    }
+
+    /// ACP v2's `session/list`, which lists no child sessions
+    /// ([`requests::root_session_list`]).
+    pub(super) async fn list_root_sessions(
+        &self,
+        request: &ListSessionsRequest,
+    ) -> Result<ListSessionsResponse, AcpError> {
+        let page = self
+            .daemon
+            .request::<SessionListDetailed>(&list_params(request))
+            .await?;
+        Ok(requests::root_session_list(page))
     }
 
     fn toggles(&self) -> host_features::Toggles {
         self.negotiated.get().toggles
+    }
+}
+
+/// The daemon's list params for a `session/list` `request`.
+fn list_params(request: &ListSessionsRequest) -> SessionListParams {
+    SessionListParams {
+        cwd: request.cwd.clone(),
+        cursor: request.cursor.clone(),
+        limit: None,
     }
 }
 

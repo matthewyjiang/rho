@@ -1,10 +1,12 @@
-use ratatui::{
-    layout::{Position, Rect},
-    text::Line,
-};
+use ratatui::layout::Rect;
 
 use super::{
-    activity, composer_layout::content_width, render::display_width, scrollbar::HistoryScrollbar,
+    activity,
+    composer_layout::content_width,
+    render::display_width,
+    request_band::{first_visible_line, MESSAGE_FLOOR_ROWS},
+    scrollbar::HistoryScrollbar,
+    view_composer::ComposerFrame,
     App, HistoryScroll,
 };
 
@@ -67,8 +69,10 @@ fn claim_rows(remaining: &mut usize, desired: usize, floor: usize) -> usize {
 /// Heights claimed from the interactive stack above the top divider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct InteractiveSplit {
+    /// The request band, its divider included.
+    request: usize,
     pending_input: usize,
-    subagents: usize,
+    agents: usize,
     processes: usize,
     workflows: usize,
     composer: usize,
@@ -80,8 +84,12 @@ struct InteractiveSplit {
 struct InteractiveBudget {
     budget: usize,
     composer_lines: usize,
+    /// Rows a request leaves the message box on the shortest screen: one
+    /// while it has the keyboard.
+    message_rows_kept: usize,
+    desired_request: usize,
     desired_pending: usize,
-    desired_subagents: usize,
+    desired_agents: usize,
     desired_processes: usize,
     desired_workflows: usize,
     activity_floor: usize,
@@ -94,8 +102,10 @@ pub(super) struct ChromeRails {
     pub(super) desired_statusline_height: usize,
     pub(super) composer_line_count: usize,
     pub(super) command_line_count: usize,
+    pub(super) message_rows_kept: usize,
+    pub(super) desired_request: usize,
     pub(super) desired_pending: usize,
-    pub(super) desired_subagents: usize,
+    pub(super) desired_agents: usize,
     pub(super) desired_processes: usize,
     pub(super) desired_workflows: usize,
     pub(super) activity_floor: usize,
@@ -131,8 +141,10 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
     let split = split_interactive_budget(InteractiveBudget {
         budget: interactive_budget,
         composer_lines: rails.composer_line_count,
+        message_rows_kept: rails.message_rows_kept,
+        desired_request: rails.desired_request,
         desired_pending: rails.desired_pending,
-        desired_subagents: rails.desired_subagents,
+        desired_agents: rails.desired_agents,
         desired_processes: rails.desired_processes,
         desired_workflows: rails.desired_workflows,
         activity_floor: rails.activity_floor,
@@ -148,12 +160,16 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
 ///
 /// This is deliberately not the paint order — that lives in [`StackedBand::ORDER`],
 /// which paints pending input *below* the rails. Pending input is allocated
-/// first so a busy subagent/process rail can never starve a queued prompt out
+/// first so a busy agent/process rail can never starve a queued prompt out
 /// of the frame, then painted last so it sits adjacent to the composer it will
 /// feed. Do not "fix" the mismatch by aligning the two.
 ///
+/// A request beside a message comes before all of them, as the session waits
+/// on it: it leaves the message a few rows, and history the one that says what
+/// the session waits for.
+///
 /// First pass (floors held for composer + a one-row activity history):
-/// pending reserve (capped at 2), subagents, processes, workflows, then composer.
+/// pending reserve (capped at 2), agents, processes, workflows, then composer.
 /// Second pass: pending may grow into leftover history up to its full desired
 /// height. Remainder is history.
 fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
@@ -161,17 +177,25 @@ fn split_interactive_budget(input: InteractiveBudget) -> InteractiveSplit {
     let keep = composer_floor + input.activity_floor;
 
     let mut remaining = input.budget;
+    let message_floor = input.composer_lines.min(MESSAGE_FLOOR_ROWS);
+    // Even the shortest screen shows whichever of the two has the keyboard.
+    let request_floor = (message_floor + activity::ACTIVITY_RAIL_ROWS)
+        .min(input.budget.saturating_sub(2))
+        .max(input.message_rows_kept);
+    let request = claim_rows(&mut remaining, input.desired_request, request_floor);
     let pending_reserve = claim_rows(&mut remaining, input.desired_pending.min(2), keep);
-    let subagents = claim_rows(&mut remaining, input.desired_subagents, keep);
+    let agents = claim_rows(&mut remaining, input.desired_agents, keep);
     let processes = claim_rows(&mut remaining, input.desired_processes, keep);
     let workflows = claim_rows(&mut remaining, input.desired_workflows, keep);
-    let composer = claim_rows(&mut remaining, input.composer_lines, input.activity_floor);
+    let composer_leaves = input.activity_floor.min(remaining.saturating_sub(1));
+    let composer = claim_rows(&mut remaining, input.composer_lines, composer_leaves);
 
     remaining = remaining.saturating_add(pending_reserve);
     let pending_input = claim_rows(&mut remaining, input.desired_pending, input.activity_floor);
     InteractiveSplit {
+        request,
         pending_input,
-        subagents,
+        agents,
         processes,
         workflows,
         composer,
@@ -210,7 +234,7 @@ pub(super) fn visible_composer_start(
 /// nothing else — no render site can silently disagree with the geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StackedBand {
-    Subagents,
+    Agents,
     Processes,
     Workflows,
     PendingInput,
@@ -219,7 +243,7 @@ pub(super) enum StackedBand {
 impl StackedBand {
     /// Top-to-bottom paint order. See the type docs before reordering.
     pub(super) const ORDER: [Self; 4] = [
-        Self::Subagents,
+        Self::Agents,
         Self::Processes,
         Self::Workflows,
         Self::PendingInput,
@@ -230,7 +254,7 @@ impl StackedBand {
     /// not active work, so the tree terminates at the last rail above it.
     fn is_rail(self) -> bool {
         match self {
-            Self::Subagents | Self::Processes | Self::Workflows => true,
+            Self::Agents | Self::Processes | Self::Workflows => true,
             Self::PendingInput => false,
         }
     }
@@ -247,7 +271,7 @@ impl StackedBand {
 
     fn height(self, split: InteractiveSplit) -> usize {
         match self {
-            Self::Subagents => split.subagents,
+            Self::Agents => split.agents,
             Self::Processes => split.processes,
             Self::Workflows => split.workflows,
             Self::PendingInput => split.pending_input,
@@ -266,10 +290,16 @@ pub(super) struct ScreenLayout {
     pub(super) activity_gap: Option<Rect>,
     pub(super) activity_rail: Option<Rect>,
     pub(super) jump_to_bottom: Option<Rect>,
-    pub(super) subagents: Rect,
+    pub(super) agents: Rect,
     pub(super) processes: Rect,
     pub(super) workflows: Rect,
     pub(super) pending_input: Rect,
+    /// A request drawn above the message box, under its own divider; no
+    /// rows without one.
+    pub(super) request_divider: Rect,
+    pub(super) request: Rect,
+    /// The request's first line painted into `request`.
+    pub(super) request_start: usize,
     pub(super) top_divider: Rect,
     pub(super) composer: Rect,
     pub(super) bottom_divider: Rect,
@@ -283,7 +313,7 @@ impl ScreenLayout {
     /// Rect assigned to one stacked band.
     pub(super) fn band(&self, band: StackedBand) -> Rect {
         match band {
-            StackedBand::Subagents => self.subagents,
+            StackedBand::Agents => self.agents,
             StackedBand::Processes => self.processes,
             StackedBand::Workflows => self.workflows,
             StackedBand::PendingInput => self.pending_input,
@@ -316,12 +346,12 @@ impl App {
         &mut self,
         area: Rect,
         history_len: usize,
-        composer_lines: &[Line<'_>],
-        composer_cursor: Position,
+        composer: &ComposerFrame,
+        request: Option<&ComposerFrame>,
         chrome: InteractiveChrome,
     ) -> ScreenLayout {
         let width = area.width as usize;
-        let cursor_line = (composer_cursor.y as usize).min(composer_lines.len().saturating_sub(1));
+        let cursor_line = (composer.cursor.y as usize).min(composer.lines.len().saturating_sub(1));
         let statusline_height = chrome.bottom.statusline_height;
         let bottom_divider_height = chrome.bottom.bottom_divider_height;
         let command_height = chrome.bottom.command_height;
@@ -335,7 +365,7 @@ impl App {
         let visible_composer_len = split.composer;
         let composer_start = visible_composer_start(
             cursor_line,
-            composer_lines.len(),
+            composer.lines.len(),
             visible_composer_len,
             self.input_ui.composer_view_start(),
         );
@@ -386,18 +416,27 @@ impl App {
         // in agreement, and makes the bands contiguous by construction. Reorder
         // the stack by editing ORDER, never by moving these assignments.
         let empty = Rect::new(area.x, y, area.width, 0);
-        let (mut subagents, mut processes, mut workflows, mut pending_input) =
+        let (mut agents, mut processes, mut workflows, mut pending_input) =
             (empty, empty, empty, empty);
         for band in StackedBand::ORDER {
             let rect = Rect::new(area.x, y, area.width, band.height(split) as u16);
             y = y.saturating_add(rect.height);
             match band {
-                StackedBand::Subagents => subagents = rect,
+                StackedBand::Agents => agents = rect,
                 StackedBand::Processes => processes = rect,
                 StackedBand::Workflows => workflows = rect,
                 StackedBand::PendingInput => pending_input = rect,
             }
         }
+        // A single row is the request's own, not its divider's.
+        let request_divider_height = usize::from(split.request > 1);
+        let request_divider = Rect::new(area.x, y, area.width, request_divider_height as u16);
+        y = y.saturating_add(request_divider.height);
+        let request_height = split.request - request_divider_height;
+        let request_start =
+            request.map_or(0, |request| first_visible_line(request, request_height));
+        let request = Rect::new(area.x, y, area.width, request_height as u16);
+        y = y.saturating_add(request.height);
         let top_divider = if show_top_divider {
             let rect = Rect::new(area.x, y, area.width, 1);
             y = y.saturating_add(1);
@@ -424,10 +463,13 @@ impl App {
             activity_gap,
             activity_rail,
             jump_to_bottom,
-            subagents,
+            agents,
             processes,
             workflows,
             pending_input,
+            request_divider,
+            request,
+            request_start,
             top_divider,
             composer,
             bottom_divider,

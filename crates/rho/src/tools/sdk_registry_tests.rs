@@ -1,8 +1,12 @@
 #[cfg(unix)]
 use std::sync::Mutex;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 use pretty_assertions::assert_eq;
@@ -104,6 +108,102 @@ impl super::super::workflow::WorkflowToolService for RegistryWorkflowService {
     }
 }
 
+/// A tool set with every opt-in tool on, over the built-in agents, and the
+/// config it was built from.
+fn every_tool(root: &std::path::Path, edit_tool: crate::config::EditTool) -> (Config, AppToolSet) {
+    let config = Config {
+        edit_tool,
+        // Every opt-in browser tool, so the registry holds them all.
+        browser: crate::browser::config::BrowserConfig {
+            javascript_exec: true,
+            upload_dir: Some(root.to_owned()),
+            ..Default::default()
+        },
+        ..Config::with_test_model()
+    };
+    let options = ToolSetOptions::default()
+        .advisor(AdvisorSessionStore::new())
+        .delegation(DelegationConfig::new(
+            root.to_owned(),
+            root.join("config.toml"),
+            Some(Arc::new(
+                crate::agent::AgentCatalog::from_sources(Default::default()).unwrap(),
+            )),
+            crate::app::subagent_pool::SubagentPool::Own,
+        ))
+        .workflow(Arc::new(RegistryWorkflowService))
+        // A daemon's browser, which starts nothing until a tool runs.
+        .browser(crate::browser::Browsers::session(
+            crate::browser::Browsers::for_daemon(
+                root,
+                Box::new(|| Box::pin(async { Default::default() })),
+            )
+            .as_ref(),
+            &rho_sdk::SessionId::new(),
+        ));
+    let mut tools = AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+        .with_plan_exit_host(&config);
+    tools.set_plan_exit_registered(crate::permission::PermissionMode::Plan);
+    // Advisor mode is off by default; the registry still owns the name.
+    tools.set_advisor_registered(true);
+    (config, tools)
+}
+
+// Covers: what rho's tools tell a model, their schemas, the agents they
+// offer and the errors that list runtimes included, leaves out Kiro while it
+// is a preview, so no agent starts it unasked; yet `kiro` is accepted, by
+// the schema too, from one told to use it.
+// Owner: application tool registry (the text for models).
+#[test]
+fn text_for_models_leaves_out_kiro_which_still_works() {
+    use crate::app::session_control::Action;
+
+    let root = tempfile::tempdir().unwrap();
+    let (_, tools) = every_tool(root.path(), crate::config::EditTool::default());
+    let mut told: Vec<String> = tools
+        .tools()
+        .iter()
+        .map(|tool| {
+            let spec = tool.spec();
+            format!("{}: {} {}", spec.name, spec.description, spec.input_schema)
+        })
+        .collect();
+    // What `rho mcp serve` tells other agents.
+    told.extend(Action::ALL.into_iter().map(|action| {
+        let schema = serde_json::Value::Object(action.input_schema());
+        format!("{}: {} {schema}", action.name(), action.description())
+    }));
+    let new = |runtime: &str| {
+        let call = json!({"workspace": "/w", "prompt": "go", "runtime": runtime});
+        Action::New.check_arguments(call.as_object().unwrap())
+    };
+    told.push(new("nonsense").unwrap_err().to_string());
+    told.push(
+        "nonsense"
+            .parse::<crate::agent::AgentRuntime>()
+            .unwrap_err()
+            .to_string(),
+    );
+    let on_rho = crate::runtime_options::RuntimeOptionError::OnRho {
+        options: "platform".into(),
+    };
+    told.push(on_rho.to_string());
+
+    let names = |runtime: &str| -> Vec<&String> {
+        let names = told.iter();
+        names
+            .filter(|text| text.to_lowercase().contains(runtime))
+            .collect()
+    };
+    assert_eq!(names("kiro"), Vec::<&String>::new());
+    // The texts that name runtimes are among those read: the `sessions`
+    // tool, the server's `new`, and the three errors.
+    assert_eq!(names("antigravity").len(), 5);
+    let runtime = &Action::New.input_schema()["properties"]["runtime"];
+    assert!(!runtime.to_string().contains("enum"), "{runtime}");
+    assert!(new("kiro").is_ok());
+}
+
 // Covers: hook matcher names must not drift from the application tool registry.
 // Owner: application tool registry.
 #[test]
@@ -127,35 +227,7 @@ fn canonical_tool_names_match_the_unfiltered_registry() {
         crate::config::EditTool::Pinned(rho_tools::EditFormat::ApplyPatch),
         crate::config::EditTool::Pinned(rho_tools::EditFormat::StrReplace),
     ] {
-        let config = Config {
-            edit_tool,
-            ..Config::default()
-        };
-        let options = ToolSetOptions::default()
-            .advisor(AdvisorSessionStore::new())
-            .delegation(DelegationConfig::new(
-                root.path().to_owned(),
-                root.path().join("config.toml"),
-                Some(Arc::new(
-                    crate::agent::AgentCatalog::from_sources(Default::default()).unwrap(),
-                )),
-                crate::app::subagent_pool::SubagentPool::Own,
-            ))
-            .workflow(Arc::new(RegistryWorkflowService))
-            // A daemon's browser, which starts nothing until a tool runs.
-            .browser(crate::browser::Browsers::session(
-                crate::browser::Browsers::for_daemon(
-                    root.path(),
-                    Box::new(|| Box::pin(async { Default::default() })),
-                )
-                .as_ref(),
-                &rho_sdk::SessionId::new(),
-            ));
-        let mut tools = AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
-            .with_plan_exit_host(&config);
-        tools.set_plan_exit_registered(crate::permission::PermissionMode::Plan);
-        // Advisor mode is off by default; the registry still owns the name.
-        tools.set_advisor_registered(true);
+        let (config, tools) = every_tool(root.path(), edit_tool);
         let names = tools.unfiltered_names().collect::<Vec<_>>();
         let selected = config.resolved_edit_tool().tool_name();
         for name in ["apply_patch", "str_replace"] {
@@ -371,6 +443,13 @@ async fn ambiguous_shell_input_reaches_approval_as_structured_process_facts() {
 #[tokio::test]
 async fn sdk_shell_tools_stream_live_output_as_progress_events() {
     let root = tempfile::tempdir().unwrap();
+    // The command holds until the test saw its output live, so the progress
+    // event cannot be the final flush.
+    let gate = root.path().join("go");
+    let command = format!(
+        "printf 'live-marker\\n'; while [ ! -e '{}' ]; do sleep 0.01; done",
+        gate.display()
+    );
     let provider = ScriptedProvider::new(
         ModelIdentity::new("scripted", "test", "model"),
         [
@@ -378,7 +457,7 @@ async fn sdk_shell_tools_stream_live_output_as_progress_events() {
                 ToolCall::new(
                     "shell-1".into(),
                     "bash".into(),
-                    json!({"command": "printf 'live-marker\\n'; sleep 0.3"}),
+                    json!({ "command": command }),
                 ),
             )])),
             ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
@@ -397,11 +476,21 @@ async fn sdk_shell_tools_stream_live_output_as_progress_events() {
     let session = runtime.session(SessionOptions::default()).await.unwrap();
     let mut run = session.start(UserInput::text("run it")).await.unwrap();
     let mut progress_messages = Vec::new();
-    while let Some(event) = run.next_event().await {
-        if let RunEvent::ToolUpdated { progress, .. } = event {
-            progress_messages.push(progress.message().to_string());
+    let tripwire = std::time::Duration::from_secs(30);
+    tokio::time::timeout(tripwire, async {
+        while let Some(event) = run.next_event().await {
+            if let RunEvent::ToolUpdated { progress, .. } = event {
+                if progress.message().contains("live-marker") {
+                    std::fs::write(&gate, "").unwrap();
+                }
+                progress_messages.push(progress.message().to_string());
+            }
         }
-    }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!("the run did not finish within {tripwire:?}: {progress_messages:?}")
+    });
     run.outcome().await.unwrap();
 
     assert!(
@@ -608,7 +697,7 @@ async fn sdk_skill_tool_loads_embedded_agent_creator_without_workspace() {
 
 #[test]
 fn security_declarations_distinguish_network_builtins_from_host_tools() {
-    let config = Config::default();
+    let config = Config::with_test_model();
     let tool_set = AppToolSet::new(
         &config,
         RuntimeDiagnostics::new(&config),
@@ -684,9 +773,8 @@ fn advisor_registration_toggles_without_rebuilding_the_tool_set() {
 #[test]
 fn auto_edit_tool_constructs_the_preferred_provider_format() {
     let config = Config {
-        provider: "anthropic".into(),
         edit_tool: crate::config::EditTool::Auto,
-        ..Config::default()
+        ..Config::with_model("anthropic", "claude-opus-4-8", "anthropic-api-key")
     };
     let tools = AppToolSet::new(
         &config,
@@ -696,4 +784,61 @@ fn auto_edit_tool_constructs_the_preferred_provider_format() {
     assert!(tools.contains("str_replace"));
     assert!(!tools.contains("edit"));
     assert!(!tools.contains("apply_patch"));
+}
+
+// Covers: a session that forgets what its agent saw of a file when it is
+// resumed or forked, so the agent's next `write` wipes out a change.
+// Owner: application tool registry.
+#[tokio::test]
+async fn resumed_and_forked_sessions_remember_the_files_they_saw() {
+    use rho_sdk::{ToolHost, ToolHostCall};
+
+    let root = tempfile::tempdir().unwrap();
+    let notes = root.path().join("notes.md");
+    std::fs::write(&notes, "one\n").unwrap();
+    let stored = crate::session::Session::create_in_root(root.path(), root.path()).unwrap();
+    let config = Config::default();
+    let tools = || {
+        AppToolSet::new(
+            &config,
+            RuntimeDiagnostics::new(&config),
+            ToolSetOptions::new(capabilities(&["read_file", "write"])),
+        )
+    };
+    let call = async |tools: &AppToolSet, name: &str, arguments| {
+        let mut host = ToolHost::builder()
+            .workspace(Workspace::new(root.path()).unwrap())
+            .workspace_policy(
+                ScopedWorkspacePolicy::new()
+                    .allow_read_paths()
+                    .allow_write_paths(),
+            );
+        for tool in tools.tools() {
+            host = host.tool_shared(Arc::clone(tool));
+        }
+        let host = host.build().unwrap();
+        host.invoke(ToolHostCall::new(name, arguments))
+            .await
+            .is_ok()
+    };
+    let write = json!({"path": "notes.md", "content": "agent\n"});
+
+    let first = tools();
+    first.bind_storage(Some(&stored));
+    let read = call(&first, "read_file", json!({"path": "notes.md"})).await;
+    std::fs::write(&notes, "mine\n").unwrap();
+    let resumed = tools();
+    resumed.bind_storage(Some(&stored));
+    let fork = tools();
+    fork.inherit_seen_files(&stored);
+
+    assert_eq!(
+        (
+            read,
+            call(&resumed, "write", write.clone()).await,
+            call(&fork, "write", write).await,
+            std::fs::read_to_string(&notes).unwrap(),
+        ),
+        (true, false, false, "mine\n".to_string())
+    );
 }

@@ -1,4 +1,6 @@
-# Meta Model API
+---
+title: Meta
+---
 
 Rho supports [Meta Model API](https://developer.meta.com/ai/products/meta-model-api/) through its OpenAI-compatible Chat Completions API.
 

@@ -1,12 +1,13 @@
 //! The handle a host shares with whoever acts on a session without holding
-//! its runtime: cancelling or steering its prompt, withdrawing a steer, or
-//! closing it.
+//! its runtime: cancelling or steering its prompt, withdrawing a steer,
+//! closing it, or reading its saved tree.
 
 use std::{future::Future, sync::Arc};
 
+use rho_protocol::MessageOrigin;
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
-use super::prompt_gate::PromptGate;
+use super::{prompt_gate::PromptGate, tree::SavedTree};
 
 /// Why [`SessionHandle::steer`] staged nothing, or
 /// [`SessionHandle::retract`] asked nothing.
@@ -40,46 +41,61 @@ impl SteerError {
 /// runtime back.
 /// Clones are the same handle.
 #[derive(Clone)]
-pub(crate) struct SessionHandle(Arc<PromptGate>);
+pub(crate) struct SessionHandle {
+    gate: Arc<PromptGate>,
+    tree: SavedTree,
+}
 
 impl SessionHandle {
-    pub(super) fn new() -> Self {
-        Self(Arc::new(PromptGate::new()))
+    pub(super) fn new(tree: SavedTree) -> Self {
+        Self {
+            gate: Arc::new(PromptGate::new()),
+            tree,
+        }
     }
 
     /// A handle on no runtime, for a session another engine than Rho's
-    /// loop runs: nothing steers it, and its cancel reaches nothing.
+    /// loop runs: nothing steers it, its cancel reaches nothing, and it has
+    /// no tree.
     pub(in crate::app) fn without_runtime() -> Self {
-        Self::new()
+        Self::new(SavedTree::default())
     }
 
     /// A handle on no runtime, for host tests that publish an empty slot.
     #[cfg(test)]
     pub(in crate::app) fn detached_for_tests() -> Self {
-        Self::new()
+        Self::without_runtime()
     }
 
     pub(super) fn gate(&self) -> &PromptGate {
-        &self.0
+        &self.gate
+    }
+
+    /// The session's saved tree, which reads without waiting for the
+    /// running prompt.
+    pub(crate) fn saved_tree(&self) -> &SavedTree {
+        &self.tree
     }
 
     /// Cancels the running prompt; a no-op while none runs.
     pub(crate) fn cancel(&self) {
-        self.0.cancel();
+        self.gate.cancel();
     }
 
-    /// Stages `input` for the running prompt's next provider turn, as a
-    /// delegated child's parent does. The receipt resolves to the id the
+    /// Stages `input`, written by `origin` when the person did not, for the
+    /// running prompt's next provider turn, as a delegated child's parent
+    /// does. The receipt resolves to the id the
     /// run accepted it under, which its `SteeringApplied` event names, or
     /// fails if the run ends first. Never waits, so a caller may hold a lock
     /// across it.
     pub(crate) fn steer(
         &self,
         input: UserInput,
+        origin: Option<MessageOrigin>,
     ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
     {
-        self.0
-            .steer(input)
+        self.gate
+            .steer(input, origin)
             .ok_or(SteerError::NotRunning)?
             .map_err(SteerError::from_sdk)
     }
@@ -95,7 +111,7 @@ impl SessionHandle {
         impl Future<Output = Result<SteeringRetraction, rho_sdk::Error>> + Send + 'static,
         SteerError,
     > {
-        self.0
+        self.gate
             .retract(id)
             .ok_or(SteerError::NotRunning)?
             .map_err(SteerError::from_sdk)
@@ -104,7 +120,7 @@ impl SessionHandle {
     /// Cancels the running prompt and every later one, for a session that
     /// is being torn down.
     pub(crate) fn close(&self) {
-        self.0.close();
+        self.gate.close();
     }
 }
 

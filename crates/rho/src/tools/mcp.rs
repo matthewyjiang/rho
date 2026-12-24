@@ -23,15 +23,19 @@ mod host;
 mod http_client;
 pub(crate) mod inflight;
 pub(crate) mod oauth;
+mod probe;
+mod probe_redaction;
+mod probe_stores;
 pub(crate) mod progress;
 pub(crate) mod prompt_command;
 mod reload_tool;
 pub(crate) mod report;
 pub(crate) mod result;
 pub(crate) mod roots;
-pub(crate) mod secret_tool;
 pub(crate) mod secrets;
 pub(crate) mod session;
+mod sightings;
+mod stdio_watch;
 mod tool;
 pub(crate) mod validate;
 
@@ -39,12 +43,19 @@ pub(crate) use catalog::{
     McpCatalog, McpCatalogError, McpCompletionSupport, McpResource, McpResourceContent,
 };
 pub(crate) use elicitation::McpElicitationSupport;
-pub(crate) use oauth::McpAuthorizationMode;
+pub(crate) use oauth::{
+    login::{
+        ClientCallback, ClientRedirect, Redirect as McpLoginRedirect,
+        Redirected as McpLoginRedirected,
+    },
+    McpAuthorizationMode,
+};
 pub(crate) use report::{
     McpLoadMode, McpServerReport, McpServerStatus, McpSessionReport, McpSessionSummary,
     McpToolReport, McpTransportSummary,
 };
 pub(crate) use roots::McpRoots;
+pub(crate) use session::begin_login;
 pub(crate) use validate::{
     parse_remote_url, parse_remote_url_with, validate_environment_header_names, validate_identity,
     validate_literal_headers, validate_oauth_client, validate_secret_header_names,
@@ -53,19 +64,9 @@ pub(crate) use validate::{
 
 pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
 pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};
+pub(crate) use probe::{probe, McpProbeSecrets, McpProbeStoredSecrets, McpProbeTokens};
 pub(crate) use reload_tool::McpReloadBundle;
-pub(crate) use secret_tool::McpSecretBundle;
-
-/// Whether a session's host shows a person a masked prompt for an MCP
-/// server's secret and stores what they type in its own credential store,
-/// as the daemon does for a client that declares it. Gives a session that
-/// reloads its servers the `mcp_request_secret` tool.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum McpSecretAsks {
-    Available,
-    #[default]
-    Unavailable,
-}
+pub(crate) use sightings::McpSightings;
 
 /// Whether this session should connect MCP servers or only inventory config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +99,12 @@ pub(crate) struct McpSessionOptions {
     /// stored ([`secrets`]): this process's own store, whatever store the
     /// session's client chose.
     secrets: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// Where servers' OAuth tokens are read and saved: the session
+    /// environment's store, unless a probe of a draft keeps its writes apart.
+    oauth_tokens: Option<Arc<dyn rho_providers::credentials::CredentialStore>>,
+    /// Where each server's start is recorded for `rho/mcp/list`: this
+    /// process's book.
+    sightings: McpSightings,
 }
 
 impl std::fmt::Debug for McpSessionOptions {
@@ -131,6 +138,8 @@ impl McpSessionOptions {
             },
             environment,
             secrets: Arc::new(crate::credential_store::UntrackedCredentialStore),
+            oauth_tokens: None,
+            sightings: McpSightings::process(),
         }
     }
 
@@ -141,6 +150,23 @@ impl McpSessionOptions {
     ) -> Self {
         self.secrets = store;
         self
+    }
+
+    /// Read and save servers' OAuth tokens in `store` instead of the
+    /// session environment's.
+    fn with_oauth_token_store(
+        mut self,
+        store: Arc<dyn rho_providers::credentials::CredentialStore>,
+    ) -> Self {
+        self.oauth_tokens = Some(store);
+        self
+    }
+
+    /// Where servers' OAuth tokens are read and saved.
+    fn oauth_tokens(&self) -> Arc<dyn rho_providers::credentials::CredentialStore> {
+        self.oauth_tokens
+            .clone()
+            .unwrap_or_else(|| self.environment.untracked_credentials())
     }
 
     /// Declare that this run can put a server's question in front of a person.

@@ -11,9 +11,30 @@ use super::ConfigRevision;
 /// Read the user's `~/.rho/hooks.toml` as text, with the revision a
 /// [`HOOKS_FILE_SET`] sends back. A project's hooks file is never read. A
 /// daemon that predates it answers [`crate::ErrorCode::MethodNotFound`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): fold rho/hooks/file/* into rho/hooks/config/* (the whole text as a field of get, and a whole-file change of set).
+///
+/// The whole-file methods shipped first, for copying the user's file
+/// between daemons, and [`super::HOOKS_CONFIG_GET`] came in a later minor,
+/// which cannot remove a method or add to a response older clients match.
+/// Both read the same revision, so a client may mix them on the user's
+/// file until then.
 pub const HOOKS_FILE_GET: &str = "rho/hooks/file/get";
-/// Replace or delete the user's `~/.rho/hooks.toml`. A daemon that predates
-/// it answers [`crate::ErrorCode::MethodNotFound`].
+/// Replace or delete the user's `~/.rho/hooks.toml`. Needs capability
+/// `answer`, since a hook runs a command; a daemon before rho 3.10 did not
+/// ask for it. A daemon that predates the method answers
+/// [`crate::ErrorCode::MethodNotFound`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): fold rho/hooks/file/* into rho/hooks/config/* (the whole text as a field of get, and a whole-file change of set).
+///
+/// The whole-file methods shipped first, for copying the user's file
+/// between daemons, and [`super::HOOKS_CONFIG_SET`] came in a later minor,
+/// which cannot remove a method. Both check the same revision, so a client
+/// may mix them on the user's file until then.
 pub const HOOKS_FILE_SET: &str = "rho/hooks/file/set";
 
 /// Params of [`HOOKS_FILE_GET`].

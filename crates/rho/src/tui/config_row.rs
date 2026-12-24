@@ -9,7 +9,8 @@ use rho_protocol::{SettingKey, SettingValue};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    daemon_settings::SettingsNamespace, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
+    daemon_settings::SettingsNamespace, machines::MachineRow, PickerBadge, PickerBadgeTone,
+    PickerItem, UiPicker,
 };
 use crate::permission::PermissionMode;
 
@@ -22,6 +23,8 @@ pub(super) enum ConfigRow {
     SessionReasoning,
     /// Flips the session's fast mode.
     SessionFastMode,
+    /// Flips the live session’s persistent reasoning opt-in.
+    SessionPersistentReasoning,
     /// Opens the session's permission-mode page.
     SessionPermissionMode,
     /// Sets the session's permission mode.
@@ -51,6 +54,8 @@ pub(super) enum ConfigRow {
         namespace: SettingsNamespace,
         key: SettingKey,
     },
+    /// A row of `/machines`.
+    Machine(MachineRow),
     /// Turns the advisor on with `model`, in one write.
     EnableAdvisor { model: SettingValue },
 }

@@ -12,4 +12,5 @@ mod late_tool_results;
 pub(crate) mod openai_chat;
 pub(crate) mod openai_responses;
 mod openai_shared;
+pub(crate) mod shared_content;
 mod tool_images;

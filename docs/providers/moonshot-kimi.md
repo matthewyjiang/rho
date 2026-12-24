@@ -1,4 +1,6 @@
-# Moonshot and Kimi Code
+---
+title: Moonshot and Kimi Code
+---
 
 Rho supports Moonshot's OpenAI-compatible Chat Completions API through two explicit provider selections. Neither selection uses the Anthropic Messages API.
 

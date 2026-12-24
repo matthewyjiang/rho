@@ -1,0 +1,49 @@
+# Changelog
+
+## [0.3.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.1...rho-browser-v0.3.0) (2026-12-24)
+
+
+### Features
+
+* **browser:** let agents download files into a private session directory ([#2754](https://github.com/matthewyjiang/rho/issues/2754)) ([c7121f7](https://github.com/matthewyjiang/rho/commit/c7121f729aaf589d93ae3b5c879be644f7c19baf))
+* **browser:** show agents why a page failed to load ([#2741](https://github.com/matthewyjiang/rho/issues/2741)) ([ef04d52](https://github.com/matthewyjiang/rho/commit/ef04d5214d777abd5e42b73b9295f7daa350f120))
+
+
+### Bug Fixes
+
+* **browser:** keep a request's kind when network capture restarts ([#2803](https://github.com/matthewyjiang/rho/issues/2803)) ([97ded64](https://github.com/matthewyjiang/rho/commit/97ded64b68f8af976aae906ce6e3b626e78a0b0a))
+
+## [0.2.1](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.0...rho-browser-v0.2.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **browser:** keep a person's hold on the browser they drive ([#2629](https://github.com/matthewyjiang/rho/issues/2629)) ([c374d82](https://github.com/matthewyjiang/rho/commit/c374d8271717669f9c464c84a746b0f1e800db8d))
+
+## [0.2.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.1.0...rho-browser-v0.2.0) (2026-12-04)
+
+
+### Features
+
+* **browser:** render a person's tabs at the size they view them ([#2228](https://github.com/matthewyjiang/rho/issues/2228)) ([f64b316](https://github.com/matthewyjiang/rho/commit/f64b316e9eaae58a26edc2fd3916a160a050eb09))
+
+## 0.1.0 (2026-12-03)
+
+
+### Features
+
+* **browser:** add rho-browser crate with a pipe CDP client ([#2124](https://github.com/matthewyjiang/rho/issues/2124)) ([38f8401](https://github.com/matthewyjiang/rho/commit/38f8401c3ed0234e0df21092b47a49c4867397d1))
+* **browser:** download and verify the pinned chrome-headless-shell ([#2128](https://github.com/matthewyjiang/rho/issues/2128)) ([08fb0e3](https://github.com/matthewyjiang/rho/commit/08fb0e3bad3b21677e18df1384fee1cde530962c))
+* **browser:** share a lazy, idle-closing browser and add rho browser install ([#2136](https://github.com/matthewyjiang/rho/issues/2136)) ([faf80e2](https://github.com/matthewyjiang/rho/commit/faf80e239dc28195d53a8708b5991fc0aec30abd))
+* **daemon:** let a person drive a session's browser ([#2177](https://github.com/matthewyjiang/rho/issues/2177)) ([d3efdaa](https://github.com/matthewyjiang/rho/commit/d3efdaa8abff8f61d838fea9f07ddfbe11c42550))
+* **daemon:** report a session's browser ([#2161](https://github.com/matthewyjiang/rho/issues/2161)) ([f7902ad](https://github.com/matthewyjiang/rho/commit/f7902ad16a1acedc484cd783d12157031a4bca32))
+* **daemon:** stream a session's browser tab ([#2167](https://github.com/matthewyjiang/rho/issues/2167)) ([221bb1c](https://github.com/matthewyjiang/rho/commit/221bb1cea5ae50dcc40015ea4fd9cd1b5ae3bdd3))
+* **tools:** add browser page actions ([#2152](https://github.com/matthewyjiang/rho/issues/2152)) ([f11ef0c](https://github.com/matthewyjiang/rho/commit/f11ef0c28f2e3c5e172c7a52de40a8371c693263))
+* **tools:** give daemon sessions browser tools ([#2142](https://github.com/matthewyjiang/rho/issues/2142)) ([5230ebd](https://github.com/matthewyjiang/rho/commit/5230ebdaa003639fa54a8e89dad1d4d653c686b4))
+* **tools:** opt-in javascript_exec and file_upload ([#2180](https://github.com/matthewyjiang/rho/issues/2180)) ([0ec80b0](https://github.com/matthewyjiang/rho/commit/0ec80b03ad45dde4da514b998a2d76afed6e00ba))
+* **tools:** take tabs a page opens into the session ([#2154](https://github.com/matthewyjiang/rho/issues/2154)) ([f4077ad](https://github.com/matthewyjiang/rho/commit/f4077ad76dd033e78f587d5278423c042038305c))
+
+
+### Bug Fixes
+
+* **browser:** connect only to addresses rho checked, through its own proxy ([#2148](https://github.com/matthewyjiang/rho/issues/2148)) ([d0bdc92](https://github.com/matthewyjiang/rho/commit/d0bdc920afb30979367218f6ea2bd1c60a5cefa5))

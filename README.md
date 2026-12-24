@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/prompt-dark.png">
+  <img src="docs/public/prompt.png" width="64" height="64" alt="">
+</picture>
+
 # Rho
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/matthewyjiang/rho)
@@ -12,7 +17,7 @@ Rho is a fast Rust agent harness with a small footprint and opinionated defaults
 ## Why Rho
 
 - **Native Rust CLI**: Size-optimized release builds with a terminal-first interface.
-- **Bring your own provider**: OpenAI, Kimi, SpaceXAI, Anthropic, Gemini, Copilot, Ollama, Ollama Cloud, OpenRouter, and more. Use API keys or subscription plans.
+- **Bring your own provider**: OpenAI, Kimi, SpaceXSI, Anthropic, Gemini, Copilot, Ollama, Ollama Cloud, OpenRouter, and more. Use API keys or subscription plans.
 - **Agent orchestration**: Delegate work across providers, including [Claude Code agents](https://matthewyjiang.github.io/rho/subagents/claude-cli) backed by your Claude subscription. Setup: [agents and delegation](https://matthewyjiang.github.io/rho/subagents).
 - **Embeddable SDK**: Build headless Rust agents with explicit providers, tools, sessions, and cancellation.
 
@@ -31,6 +36,8 @@ Install on macOS and Linux:
 ```bash
 curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh
 ```
+
+The Linux binary is x86_64 and needs glibc 2.28 or newer, as in Amazon Linux 2023, Debian 10, RHEL 8, and Ubuntu 20.04. See [Installation](https://matthewyjiang.github.io/rho/installation).
 
 On Windows PowerShell:
 

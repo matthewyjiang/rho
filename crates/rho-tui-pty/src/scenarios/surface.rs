@@ -111,6 +111,21 @@ fn typing_reached_the_composer(harness: &mut PtyHarness) -> Result<()> {
     Ok(())
 }
 
+/// The keyboard's button shows without color, which this scenario has none of.
+fn cancel_is_filled(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("Cancel filled in reverse video", STREAM, |screen| {
+        (0..screen.rows()).any(|row| {
+            let filled: String = screen
+                .inverse_columns(row)
+                .into_iter()
+                .filter_map(|col| screen.cell(row, col))
+                .map(|cell| cell.contents)
+                .collect();
+            filled.replace(' ', "") == "[Cancel]"
+        })
+    })
+}
+
 const ESCAPE_STEPS: &[Step] = &[
     Step::Phase("startup"),
     Step::WaitText {
@@ -145,6 +160,8 @@ const ESCAPE_STEPS: &[Step] = &[
     // From the first control, back past the last one to Cancel.
     Step::Key(Key::Up),
     Step::Key(Key::Up),
+    Step::Custom(cancel_is_filled),
+    Step::Key(Key::Enter),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "surface call returned: cancel",
@@ -170,7 +187,8 @@ pub(super) const ESCAPE: Scenario = Scenario::new(
     DEFAULT_SIZE,
     ESCAPE_STEPS,
     /*smoke*/ false,
-);
+)
+.with_env(&[("NO_COLOR", "1")]);
 
 const IDLE_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -199,8 +217,20 @@ const IDLE_STEPS: &[Step] = &[
         text: "Architecture diagram",
         timeout: STREAM,
     },
-    // From the first control, back past the last one, the Apply button.
-    Step::Key(Key::Up),
+    Step::Phase("open_the_section_then_use_its_action"),
+    Step::Key(Key::Tab), // modal
+    Step::Key(Key::Tab), // section title
+    Step::WaitText {
+        text: "▸ Changes due 2026-01-31",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "The selected tags will be applied.",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab), // Docs
+    Step::Key(Key::Tab), // Apply
     Step::Key(Key::Enter),
     Step::WaitText {
         text: r#"surface action delivered: apply tags=["rust"] when="2026-01-31""#,
@@ -259,6 +289,16 @@ const RESET_STEPS: &[Step] = &[
         text: "Type a message",
         timeout: STREAM,
     },
+    Step::Key(Key::Alt('u')),
+    Step::Key(Key::Up),
+    Step::Key(Key::Up),
+    Step::Key(Key::Up),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "The selected tags will be applied.",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Esc),
     Step::SubmitText("hello second"),
     Step::WaitText {
         text: "fixture response: hello second",
@@ -282,6 +322,10 @@ const RESET_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Custom(drawn_once_after_reset),
+    Step::WaitText {
+        text: "The selected tags will be applied.",
+        timeout: STREAM,
+    },
     Step::Phase("replayed_surface_still_acts"),
     Step::Key(Key::Alt('u')),
     Step::Key(Key::Right),

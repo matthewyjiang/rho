@@ -1,5 +1,199 @@
 # Changelog
 
+## [2.31.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.30.0...rho-agent-tools-v2.31.0) (2026-12-24)
+
+
+### Features
+
+* **protocol:** write a file's text on the daemon's machine ([#2705](https://github.com/matthewyjiang/rho/issues/2705)) ([b21fe29](https://github.com/matthewyjiang/rho/commit/b21fe2929690747cfe0878694449757acd3d1ce7))
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+* **tools:** refuse to overwrite a file that changed since the agent read it ([#2779](https://github.com/matthewyjiang/rho/issues/2779)) ([57d5b5a](https://github.com/matthewyjiang/rho/commit/57d5b5ab282b41c6624d9f035a45f0549524f3ea))
+
+## [2.30.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.29.0...rho-agent-tools-v2.30.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** list, edit and delete per-model prompts from a frontend ([#2685](https://github.com/matthewyjiang/rho/issues/2685)) ([e2352fd](https://github.com/matthewyjiang/rho/commit/e2352fdfc55349189bb095344d45a7bed77c6dcd))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.9.0 to 6.9.1
+
+## [2.29.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.28.0...rho-agent-tools-v2.29.0) (2026-12-23)
+
+
+### Features
+
+* **sessions:** run rho's agents, such as lead, on Claude Code ([#2631](https://github.com/matthewyjiang/rho/issues/2631)) ([1ae95bd](https://github.com/matthewyjiang/rho/commit/1ae95bd5a7824a956c10f7a2c399894142a2027b))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.8.0 to 6.9.0
+
+## [2.28.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.27.0...rho-agent-tools-v2.28.0) (2026-12-22)
+
+
+### Features
+
+* **daemon:** act on a pull request by its id alone, on GitHub Enterprise too ([#2627](https://github.com/matthewyjiang/rho/issues/2627)) ([8d28de6](https://github.com/matthewyjiang/rho/commit/8d28de6ebc46898339a84e149083d0a289cde327))
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
+## [2.27.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.26.0...rho-agent-tools-v2.27.0) (2026-12-22)
+
+
+### Features
+
+* **daemon:** install Claude Code's adapter for a frontend ([#2610](https://github.com/matthewyjiang/rho/issues/2610)) ([69dc503](https://github.com/matthewyjiang/rho/commit/69dc503c39301a3fe911cfac11083179549d7bd8))
+
+## [2.26.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.25.0...rho-agent-tools-v2.26.0) (2026-12-21)
+
+
+### Features
+
+* **daemon:** keep guest links alive after the owner disconnects ([#2607](https://github.com/matthewyjiang/rho/issues/2607)) ([b5ba0b5](https://github.com/matthewyjiang/rho/commit/b5ba0b5b57ec869b8a882f7dcdf44408f39a71bd))
+
+## [2.25.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.24.0...rho-agent-tools-v2.25.0) (2026-12-19)
+
+
+### Features
+
+* **limits:** expose local CLIProxyAPI window weights for plan estimates ([#2585](https://github.com/matthewyjiang/rho/issues/2585)) ([9ab9fa1](https://github.com/matthewyjiang/rho/commit/9ab9fa1c72d9d17ba872a332c87ee3aa0ebab73f))
+
+## [2.24.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.23.0...rho-agent-tools-v2.24.0) (2026-12-18)
+
+
+### Features
+
+* **daemon:** download saved session transcripts ([#2580](https://github.com/matthewyjiang/rho/issues/2580)) ([70d7906](https://github.com/matthewyjiang/rho/commit/70d7906facdd30fcacca64f136d7dffa7530ab86))
+
+## [2.23.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.22.0...rho-agent-tools-v2.23.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
+## [2.22.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.21.0...rho-agent-tools-v2.22.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+
+## [2.21.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.20.0...rho-agent-tools-v2.21.0) (2026-12-13)
+
+
+### Features
+
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+
+## [2.20.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.19.0...rho-agent-tools-v2.20.0) (2026-12-12)
+
+
+### Features
+
+* **protocol:** show when Devin needs a sign-in in the runtime list ([#2513](https://github.com/matthewyjiang/rho/issues/2513)) ([84e172a](https://github.com/matthewyjiang/rho/commit/84e172aaba720e2e1cc20e62d086ad77326868d3))
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+
+## [2.19.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.18.0...rho-agent-tools-v2.19.0) (2026-12-11)
+
+
+### Features
+
+* **protocol:** check a push's fingerprint when answering from the lock screen ([#2505](https://github.com/matthewyjiang/rho/issues/2505)) ([993f878](https://github.com/matthewyjiang/rho/commit/993f878ece3927ad35023c30b233dd769f72fb97))
+
+## [2.18.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.17.0...rho-agent-tools-v2.18.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** let a linked machine vouch for a device, so it pairs once for all ([#2474](https://github.com/matthewyjiang/rho/issues/2474)) ([9b911ae](https://github.com/matthewyjiang/rho/commit/9b911aef5d44bdb5340cc9d349b93276c6361904))
+
+## [2.17.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.16.0...rho-agent-tools-v2.17.0) (2026-12-10)
+
+
+### Features
+
+* **daemon:** let a linked machine start sessions without a session ([#2433](https://github.com/matthewyjiang/rho/issues/2433)) ([259e0d7](https://github.com/matthewyjiang/rho/commit/259e0d71426cf758525cf98eda9d7bab890190c0))
+
+## [2.16.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.15.0...rho-agent-tools-v2.16.0) (2026-12-09)
+
+
+### Features
+
+* **protocol:** change one part of a link's grant ([#2430](https://github.com/matthewyjiang/rho/issues/2430)) ([8ca0d7e](https://github.com/matthewyjiang/rho/commit/8ca0d7ec91de3ae07b84bb7b056c4cc13878169d))
+
+## [2.15.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.14.0...rho-agent-tools-v2.15.0) (2026-12-09)
+
+
+### Features
+
+* **protocol:** name each daemon and add SessionAddress ([#2381](https://github.com/matthewyjiang/rho/issues/2381)) ([e9adf6f](https://github.com/matthewyjiang/rho/commit/e9adf6ff80d17e0b00a1042a6119cd79549aa210))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.4.0 to 6.5.0
+
+## [2.14.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.13.0...rho-agent-tools-v2.14.0) (2026-12-07)
+
+
+### Features
+
+* **protocol:** list agents and edit agent files over the daemon ([#2379](https://github.com/matthewyjiang/rho/issues/2379)) ([b01a3fd](https://github.com/matthewyjiang/rho/commit/b01a3fd8533504f339098754ad4f7cf97c276355))
+
+## [2.13.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.12.0...rho-agent-tools-v2.13.0) (2026-12-07)
+
+
+### Features
+
+* **protocol:** register a device for push, with content sealed to its own key ([#2323](https://github.com/matthewyjiang/rho/issues/2323)) ([7b596c8](https://github.com/matthewyjiang/rho/commit/7b596c87304066383f7d05b6f6be2d147cfd68e9))
+
+## [2.12.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.11.0...rho-agent-tools-v2.12.0) (2026-12-06)
+
+
+### Features
+
+* **protocol:** name the device API's setters and keep the pairing code out of Debug ([#2341](https://github.com/matthewyjiang/rho/issues/2341)) ([7e66966](https://github.com/matthewyjiang/rho/commit/7e66966cc4e166372789aa109ff4883091ee819a))
+
+## [2.11.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.10.0...rho-agent-tools-v2.11.0) (2026-12-05)
+
+
+### Features
+
+* **daemon:** show whether a bridge machine has a newer rho (rho/daemon/update/check) ([#2298](https://github.com/matthewyjiang/rho/issues/2298)) ([8a4a1a8](https://github.com/matthewyjiang/rho/commit/8a4a1a8333e27e7a9629ac01f5e6a0ec070aa341))
+
+## [2.10.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.9.1...rho-agent-tools-v2.10.0) (2026-12-04)
+
+
+### Features
+
+* **protocol:** let a person's client size the browser it drives ([#2226](https://github.com/matthewyjiang/rho/issues/2226)) ([4c177be](https://github.com/matthewyjiang/rho/commit/4c177bedc19c5488f66012eb5f16439acec7cbfe))
+
+## [2.9.1](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.9.0...rho-agent-tools-v2.9.1) (2026-12-03)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.3.0 to 6.4.0
+
 ## [2.9.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.8.0...rho-agent-tools-v2.9.0) (2026-12-01)
 
 

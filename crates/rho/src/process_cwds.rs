@@ -1,6 +1,7 @@
 //! The working directories of the processes running now, so worktree
 //! cleanup keeps one a shell, build, or `rho run --worktree` still works in
-//! though no daemon session knows of it.
+//! though no daemon session knows of it, and so does the removal of a dropped
+//! session's folder.
 
 use std::path::PathBuf;
 
@@ -10,10 +11,15 @@ use std::path::PathBuf;
 /// exit, or deny access, while it reads are left out. It reads every
 /// process, so it runs off the async runtime's workers.
 pub(crate) async fn scan() -> Option<Vec<PathBuf>> {
-    tokio::task::spawn_blocking(platform::scan)
+    tokio::task::spawn_blocking(scan_blocking)
         .await
         .ok()
         .flatten()
+}
+
+/// [`scan`], for work already off the async runtime's workers.
+pub(crate) fn scan_blocking() -> Option<Vec<PathBuf>> {
+    platform::scan()
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

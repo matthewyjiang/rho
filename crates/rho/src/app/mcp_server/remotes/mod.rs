@@ -17,6 +17,15 @@
 //! Remotes are read from the credential store on every call, as tokens are
 //! ([`Machines`]), so adding or removing one applies from the next call,
 //! and a host sees the new `server` choices when it lists the tools again.
+//!
+//! A call names another machine one way: `server`, a remote, or `machine`
+//! or a qualified session id (`<machine>:<id>`), a machine linked with this
+//! one, which this machine's daemon reaches (`docs/mesh.md`); a call naming
+//! both is refused. A forwarded call names no linked machine either: the
+//! remote serves it on its own sessions alone.
+//!
+//! Remotes are deprecated: linked machines replace them, and `rho mcp
+//! remote` and `rho mcp serve` say so on stderr (`app::mcp_cli::remote`).
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -27,19 +36,29 @@ use futures_util::future::join_all;
 use rho_protocol::SessionId;
 use serde_json::{Map, Value};
 
-use super::{token_store, tool::ServedTool};
+use super::{
+    control::ActError,
+    lasts::{control_lasts, Lasts},
+    token_store,
+    tool::ServedTool,
+    Asker,
+};
 use crate::{
-    app::session_control::{Action, Caller, ControlError, DaemonUse, SessionControl, WaitResult},
+    app::{
+        mesh::addressed,
+        session_control::{wait_arguments, Action, Caller, ControlError, WaitResult},
+    },
     caller_context::{CallerContext, Scope, Workspaces},
 };
 
 mod client;
 mod store;
 
-pub(crate) use client::{call, wait, Asked, Lasts, RemoteError, CALL_TIMEOUT, FORWARDED, LASTING};
+pub(crate) use client::{call, wait, Asked, RemoteError, CALL_TIMEOUT, FORWARDED, LASTING};
 pub(crate) use store::{check_name, check_url, Remote, RemoteSet};
 
 /// The argument that names a call's server.
+// NEXT_MAJOR(cli): remove rho mcp remote and the server argument; the mesh replaces them.
 const SERVER: &str = "server";
 
 /// Why a call could not be routed or failed where it went. Its `Display`
@@ -49,8 +68,12 @@ pub(crate) enum RouteError {
     /// The call named no server, or one there is not.
     #[error("{0}")]
     Server(String),
+    /// The server refused the call before it went anywhere.
     #[error(transparent)]
     Control(#[from] ControlError),
+    /// This machine's daemon refused or failed it.
+    #[error(transparent)]
+    Act(#[from] ActError),
     #[error(transparent)]
     Remote(#[from] RemoteError),
 }
@@ -63,25 +86,12 @@ impl RouteError {
         match self {
             Self::Server(_) => Lasts::ForGood,
             Self::Control(error) => control_lasts(error),
+            Self::Act(error) => error.lasts(),
             Self::Remote(RemoteError::Failed { lasts, .. }) => *lasts,
             Self::Remote(RemoteError::Unreachable { .. } | RemoteError::Refused { .. }) => {
                 Lasts::ForNow
             }
         }
-    }
-}
-
-/// Whether calling again could change the core's `error`.
-pub(crate) fn control_lasts(error: &ControlError) -> Lasts {
-    if error.is_unknown_session() {
-        return Lasts::ForGood;
-    }
-    match error {
-        ControlError::Refused(_) => Lasts::ForGood,
-        ControlError::UnknownSession(_)
-        | ControlError::Invalid(_)
-        | ControlError::NotSteerable(_)
-        | ControlError::Daemon(_) => Lasts::ForNow,
     }
 }
 
@@ -102,37 +112,45 @@ pub(crate) enum Route {
 }
 
 impl Target {
-    /// Runs `action` with `arguments` for `caller` on this server.
+    /// Runs `action` with `arguments` for `call`'s caller on this server.
     pub(crate) async fn call(
         &self,
-        control: &SessionControl,
-        caller: &Caller,
+        call: Asker<'_>,
         action: Action,
         arguments: Map<String, Value>,
     ) -> Result<Value, RouteError> {
+        let caller = call.caller;
         match self {
-            Self::Local => Ok(control.call(caller, action, arguments).await?),
+            Self::Local => Ok(call.control.call(caller, action, arguments).await?),
             Self::Remote(remote) => {
                 caller.grant.permit(action).map_err(ControlError::from)?;
                 let arguments = for_any_release(action, arguments)?;
-                Ok(call(remote, action, arguments, &forwarded(caller), Asked::ByCall).await?)
+                Ok(
+                    client::call(remote, action, arguments, &forwarded(caller), Asked::ByCall)
+                        .await?,
+                )
             }
         }
     }
 
-    /// Refuses `caller` a follow of `session` it may not `wait` for. A
-    /// remote checks as its `wait` does, on [`Self::now`].
+    /// Refuses `call`'s caller a follow of `session` it may not `wait` for.
+    /// A remote checks as its `wait` does, on [`Self::now`].
     pub(crate) async fn check_follow(
         &self,
-        control: &SessionControl,
-        caller: &Caller,
+        call: Asker<'_>,
         session: &SessionId,
     ) -> Result<(), RouteError> {
         match self {
-            Self::Local => Ok(control
-                .check_follow(caller, session, DaemonUse::Call)
+            Self::Local => Ok(call
+                .control
+                .check(
+                    call.caller,
+                    Action::Wait,
+                    wait_arguments(session, /*timeout_secs*/ 0, /*cursor*/ None),
+                )
                 .await?),
-            Self::Remote(_) => Ok(caller
+            Self::Remote(_) => Ok(call
+                .caller
                 .grant
                 .permit(Action::Wait)
                 .map_err(ControlError::from)?),
@@ -142,19 +160,30 @@ impl Target {
     /// Where `session` is now, as a `wait` that does not wait reports it.
     pub(crate) async fn now(
         &self,
-        control: &SessionControl,
-        caller: &Caller,
+        call: Asker<'_>,
         session: &SessionId,
     ) -> Result<WaitResult, RouteError> {
         match self {
-            Self::Local => Ok(control.now(session).await?),
+            Self::Local => {
+                let arguments =
+                    wait_arguments(session, /*timeout_secs*/ 0, /*cursor*/ None);
+                let waited = call
+                    .control
+                    .call(call.caller, Action::Wait, arguments)
+                    .await?;
+                Ok(serde_json::from_value(waited).map_err(|error| {
+                    ControlError::Invalid(format!(
+                        "the daemon's `wait` answered something else: {error}"
+                    ))
+                })?)
+            }
             Self::Remote(remote) => {
                 Ok(wait(
                     remote,
                     session,
                     /*timeout_secs*/ 0,
                     /*cursor*/ None,
-                    &forwarded(caller),
+                    &forwarded(call.caller),
                     Asked::ByCall,
                 )
                 .await?)
@@ -199,14 +228,17 @@ fn for_any_release(
 }
 
 /// The context a call for a remote carries there: the caller's depth and
-/// access. Its workspaces are paths on this machine, which name nothing on
+/// access, and the mode cap and origin a linked machine's line of sessions
+/// carries. Its workspaces are paths on this machine, which name nothing on
 /// another, so the remote's token for the hub bounds them there instead.
 fn forwarded(caller: &Caller) -> CallerContext {
+    let scope = &caller.grant.scope;
     CallerContext {
         depth: caller.depth,
         scope: Scope {
-            access: caller.grant.scope.access,
-            workspaces: Workspaces::Any,
+            origin: scope.origin.clone(),
+            max_mode: scope.max_mode,
+            ..Scope::of(scope.access, Workspaces::Any)
         },
     }
 }
@@ -250,6 +282,7 @@ impl Servers {
     /// The machines a call that arrived as `arrival` may name, as they
     /// are now: none but this one for a forwarded call.
     pub(crate) async fn load(&self, arrival: Arrival) -> Machines {
+        let forwarded = matches!(arrival, Arrival::Forwarded(_));
         let remotes = match arrival {
             Arrival::Forwarded(_) => Ok(RemoteSet::default()),
             Arrival::Direct => token_store::load_fresh::<RemoteSet>()
@@ -265,6 +298,7 @@ impl Servers {
         Machines {
             local: self.local.clone(),
             remotes,
+            forwarded,
         }
     }
 }
@@ -276,6 +310,21 @@ impl Servers {
 pub(crate) struct Machines {
     local: String,
     remotes: Result<RemoteSet, String>,
+    /// Whether a hub forwarded the call, which names no linked machine.
+    forwarded: bool,
+}
+
+/// Whether `arguments` name a machine linked with this one: by `machine`,
+/// or by a session id qualified with one, `<machine>:<id>`.
+fn names_machine(arguments: &Map<String, Value>) -> bool {
+    let machine = arguments
+        .get("machine")
+        .is_some_and(|value| !value.is_null());
+    let qualified = arguments
+        .get("session")
+        .and_then(Value::as_str)
+        .is_some_and(|session| addressed::split_qualified(session).is_some());
+    machine || qualified
 }
 
 /// How a tool takes `server` on a hub.
@@ -324,8 +373,11 @@ impl Machines {
     /// Where a call to `tool` goes, taking `server` out of its
     /// `arguments`. With no remotes, every call is this server's, and
     /// `server` may name it. With remotes, every call names its server,
-    /// but for a `list` that names none, which lists every one, and an
-    /// `unwatch`, which this server answers.
+    /// but for a `list` that names none, which lists every one, an
+    /// `unwatch`, which this server answers, and a call that names a
+    /// linked machine instead, which this server's daemon reaches. A call
+    /// naming both a server and a linked machine is refused, and so is a
+    /// forwarded one naming a linked machine.
     pub(crate) fn route(
         &self,
         tool: ServedTool,
@@ -341,6 +393,21 @@ impl Machines {
                 )))
             }
         };
+        match (&named, names_machine(arguments), self.forwarded) {
+            (_, false, _) => {}
+            (Some(_), true, _) => {
+                return Err(RouteError::Server(format!(
+                    "name the machine one way: `{SERVER}` names a remote server, `machine` or a session id `<machine>:<id>` a machine linked with this one; `{name_of_tool}` names both"
+                )))
+            }
+            (None, true, true) => {
+                return Err(RouteError::Server(
+                    "a call a hub forwards is served on this machine's sessions only, never on a machine linked with it".to_owned(),
+                ))
+            }
+            // This machine's daemon reaches it.
+            (None, true, false) => return Ok(Route::One(Target::Local)),
+        }
         let Some(name) = named else {
             return match (self.is_hub(), Naming::of(tool)) {
                 (false, _) | (true, Naming::Here) => Ok(Route::One(Target::Local)),
@@ -430,12 +497,7 @@ impl Machines {
 
     /// `list` on this server and on every remote at once: each one's
     /// sessions, or why it could not list them, by server.
-    pub(crate) async fn list_every(
-        &self,
-        control: &SessionControl,
-        caller: &Caller,
-        arguments: Map<String, Value>,
-    ) -> Value {
+    pub(crate) async fn list_every(&self, call: Asker<'_>, arguments: Map<String, Value>) -> Value {
         let targets: Vec<(&str, Target)> = std::iter::once((self.local.as_str(), Target::Local))
             .chain(
                 self.remotes()
@@ -446,7 +508,7 @@ impl Machines {
         let lists = join_all(
             targets
                 .iter()
-                .map(|(_, target)| target.call(control, caller, Action::List, arguments.clone())),
+                .map(|(_, target)| target.call(call, Action::List, arguments.clone())),
         )
         .await;
         let servers = targets

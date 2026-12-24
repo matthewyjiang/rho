@@ -7,7 +7,7 @@ use {
     crate::agent::{PromptPolicy, ToolCapability},
     crate::config::Config,
     crate::diagnostics::RuntimeDiagnostics,
-    crate::prompt::{self, HostPrompt},
+    crate::prompt::{self, model_prompts::ModelPromptProblem, HostPrompt},
     crate::tools::{
         advisor::AdvisorSessionStore,
         sdk_registry::{AppToolSet, DelegationConfig, ToolSetOptions},
@@ -16,7 +16,21 @@ use {
 
 use super::{active_prompt::ActivePrompt, agent_binding::BoundAgent};
 
+/// When the model a session opens on is the one it runs on, which decides
+/// when a broken prompt file of that model's refuses the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModelSettles {
+    /// As it opens: the file refuses the open.
+    AtOpen,
+    /// Its host may first switch it to another, as a reopen does to the
+    /// model the session saved: the file is kept as the problem
+    /// `SessionRuntime::check_model_prompt` then reports, unless the switch
+    /// replaced the prompt. The host must check it before the first turn.
+    AfterOpen,
+}
+
 pub(crate) struct ToolsAndPromptOptions<'a> {
+    pub(crate) model_settles: ModelSettles,
     pub(crate) config: &'a Config,
     pub(crate) config_path: PathBuf,
     pub(crate) cwd: &'a Path,
@@ -33,9 +47,9 @@ pub(crate) struct ToolsAndPromptOptions<'a> {
     /// Whether this run can put an MCP server's question in front of a person.
     /// Only a host that answers questionnaires may declare `elicitation`.
     pub(crate) mcp_elicitation: crate::tools::mcp::McpElicitationSupport,
-    /// Whether this run's host asks a person for an MCP server's secret,
-    /// which gives a session that reloads its servers `mcp_request_secret`.
-    pub(crate) mcp_secret_asks: crate::tools::mcp::McpSecretAsks,
+    /// Whether this run's host asks a person for a secret for the session's
+    /// commands, which gives the session `request_secret`.
+    pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
     /// Whether this run starts MCP servers from user config and Agent Plugins
     /// and loads OpenAPI sources.
     pub(crate) tool_source_attach: ToolSourceAttach,
@@ -345,7 +359,9 @@ pub(crate) async fn assemble_tools_and_prompt(
     };
     let ToolSourcesOutcome { mcp, openapi } = sources;
     let mut tools = if options.no_tools {
-        AppToolSet::disabled_for(options.environment.credentials()).with_mcp(mcp)
+        AppToolSet::disabled_for(options.environment.credentials())
+            .with_mcp(mcp)
+            .with_person_browser(options.browser.clone())
     } else {
         let mut tool_options = ToolSetOptions::new(capabilities)
             .process_keep_warm(options.process_keep_warm)
@@ -383,8 +399,9 @@ pub(crate) async fn assemble_tools_and_prompt(
     };
     tools.attach_openapi(openapi);
     if let Some(reload_options) = reload_options {
-        tools.allow_mcp_reload(reload_options, options.mcp_secret_asks);
+        tools.allow_mcp_reload(reload_options, options.session_secret_asks);
     }
+    tools.allow_session_secrets(options.session_secret_asks);
     if let Some(manager) = tools.subagents() {
         manager.update_added_dirs(options.added_dirs.clone());
     }
@@ -400,7 +417,7 @@ pub(crate) async fn assemble_tools_and_prompt(
         PromptBase::Template(extra) => {
             // The bound model, not the host one: a delegated agent that
             // pins its own model must be told the model it is running on.
-            let running = options.agent.prompt_model();
+            let running = options.agent.prompt_model()?;
             let advisor = advisor_capable
                 .then(|| crate::tools::advisor::advisor_model(options.config))
                 .flatten()
@@ -417,22 +434,30 @@ pub(crate) async fn assemble_tools_and_prompt(
                 advisor.as_ref(),
                 plugin_skills,
             );
-            template.replace_tool_sources(&mcp_report, &openapi_report, tools.ui_tool());
+            template.replace_tool_sources(&mcp_report, &openapi_report, &tools.script_only_tools());
             template.set_added_dirs(options.added_dirs);
             let mut retained = String::new();
             if !launch_delegation_enabled {
                 prompt::append_subagents_disabled_instruction(&mut retained);
             }
-            if !extra.is_empty() {
-                retained.push_str(&format!("\n\n# Agent instructions\n\n{extra}"));
-            }
-            if let Some(suffix) = suffix {
-                retained.push_str(&format!("\n\n{suffix}"));
-            }
             template.append_retained(&retained);
+            template.append_agent_instructions(extra);
+            if let Some(suffix) = suffix {
+                template.append_retained(&format!("\n\n{suffix}"));
+            }
             template.set_host_prompt(options.host_prompt.cloned());
-            let built = match template.build(&running) {
-                Ok(built) => built,
+            let built = match (options.model_settles, template.build(&running)) {
+                (_, Ok(built)) => Ok(ActivePrompt::from_prepared(built)),
+                (ModelSettles::AtOpen, Err(error)) => Err(error),
+                (ModelSettles::AfterOpen, Err(error)) => {
+                    error.downcast::<ModelPromptProblem>().map(|problem| {
+                        ActivePrompt::from_prepared(template.render(&running, /*selected*/ None))
+                            .refusing(problem)
+                    })
+                }
+            };
+            let prompt = match built {
+                Ok(prompt) => prompt,
                 Err(error) => {
                     if let Some(pending) = pending_tool_sources {
                         pending.abort();
@@ -444,7 +469,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             // Advisor steering lives on the tool description / enable
             // notice, not here, so mid-session /advisor toggles never
             // require a prompt rewrite.
-            (ActivePrompt::from_prepared(built), Some(template))
+            (prompt, Some(template))
         }
     };
     prompt.install(options.diagnostics, tools.advisor());

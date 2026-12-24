@@ -27,11 +27,11 @@ use crate::{
         turn::TurnIo,
         QuestionSupport,
     },
-    app::subagent_host_input::{ChildAsker, SubagentHostInputRequest},
     permission::PermissionMode,
+    session_secrets::EnvName,
     tools::{
-        mcp::secret_tool::{PendingSecret, SecretOutcome, SecretRequest},
         plan_exit::{PlanExitDecision, PlanPermissionRequest},
+        request_secret::{PendingSecret, SecretOutcome, SecretRequest, SecretTarget},
     },
 };
 
@@ -86,8 +86,6 @@ struct Harness {
     approvals: UnboundedSender<PendingApproval>,
     plans: UnboundedSender<PlanPermissionRequest>,
     secrets: UnboundedSender<PendingSecret>,
-    /// Where the session's subagents put their questions.
-    child_questions: tokio::sync::mpsc::Sender<SubagentHostInputRequest>,
     cancel: CancellationToken,
     /// What the session's hooks were told.
     hooks: Arc<RecordingObserver>,
@@ -100,7 +98,6 @@ impl Harness {
         let (approvals, mut approval_rx) = unbounded_channel();
         let (plans, mut plan_rx) = unbounded_channel();
         let (secrets, mut secret_rx) = unbounded_channel();
-        let (child_questions, mut child_rx) = tokio::sync::mpsc::channel(4);
         let (events_tx, events) = unbounded_channel();
         let (control, control_rx) = unbounded_channel();
         let cancel = CancellationToken::new();
@@ -121,10 +118,10 @@ impl Harness {
                     approvals: ApprovalSource::Channel(&mut approval_rx),
                     plan_approvals: Some(&mut plan_rx),
                     secret_asks: Some(&mut secret_rx),
-                    displays: None,
+                    recorder: None,
+                    instructions: None,
                     hooks: dispatcher,
                     session: &session,
-                    child_questions: Some(&mut child_rx),
                     diagnostics: &diagnostics,
                 },
                 &mut io,
@@ -138,7 +135,6 @@ impl Harness {
             approvals,
             plans,
             secrets,
-            child_questions,
             cancel,
             hooks,
             pump,
@@ -209,12 +205,10 @@ fn secret() -> (PendingSecret, oneshot::Receiver<SecretOutcome>) {
         PendingSecret {
             request: SecretRequest {
                 call_id: ToolCallId::new(),
-                server: "probe".into(),
-                name: "TOKEN".into(),
                 reason: None,
-                destination: rho_protocol::SecretDestination::Process {
-                    command: "python3".into(),
-                    args: vec!["probe.py".into()],
+                target: SecretTarget {
+                    name: EnvName::parse("TOKEN").unwrap(),
+                    turn: crate::session_environment::SecretsView::default().turn(),
                 },
             },
             reply,
@@ -351,7 +345,7 @@ async fn answers_reach_the_request_they_name() {
     });
     harness.answer(TurnControl::AnswerSecret {
         id: SecretAskId(0),
-        outcome: SecretOutcome::Stored,
+        outcome: SecretOutcome::Given,
     });
     drop(abandoned_answer);
     assert_eq!(harness.next().await, Seen::PlanWithdrawn(PlanApprovalId(1)));
@@ -370,7 +364,7 @@ async fn answers_reach_the_request_they_name() {
             },
             ApprovalDecision::AllowForSession,
             PlanExitDecision::approve(PermissionMode::AllowEdits),
-            SecretOutcome::Stored,
+            SecretOutcome::Given,
         )
     );
 
@@ -430,88 +424,6 @@ async fn hooks_hear_of_each_request_put_to_the_host() {
                 (HookInputKind::Question, "Confirm".into()),
             ],
             Vec::new(),
-        )
-    );
-}
-
-/// A question a subagent asks, and where its answer arrives.
-fn child_question() -> (
-    SubagentHostInputRequest,
-    HostInputId,
-    oneshot::Receiver<Result<rho_sdk::HostInputResponse, rho_sdk::Error>>,
-) {
-    let request = question();
-    let id = request.id().clone();
-    let (response, answered) = oneshot::channel();
-    let asked = SubagentHostInputRequest {
-        asker: ChildAsker {
-            run_id: "ab12cd".into(),
-            agent_id: "worker".into(),
-            session: None,
-        },
-        request,
-        response,
-    };
-    (asked, id, answered)
-}
-
-// Covers: a subagent's question reaches the host as a question of the
-// turn, named by a notice, and the host's answer reaches the subagent, not
-// the parent's run; one whose subagent stops waiting is withdrawn, and one
-// still open when the turn is cancelled is withdrawn
-// and its subagent told nobody will answer, as is one asked afterwards.
-// Owner: session runtime turn pump.
-#[tokio::test]
-async fn a_subagents_question_is_answered_through_the_turn() {
-    let mut harness = Harness::start(QuestionSupport::Available);
-    let (asked, answered_id, answered) = child_question();
-    harness.child_questions.send(asked).await.unwrap();
-    let first = [harness.next().await, harness.next().await];
-    harness.answer(TurnControl::AnswerQuestion {
-        id: answered_id.clone(),
-        answer: Ok(rho_sdk::HostInputResponse::new().answer("go", ["yes"])),
-    });
-    let answer = answered.await.expect("the answer reaches the subagent");
-    let answer_told = harness.next().await;
-
-    let (asked, abandoned_id, abandoned) = child_question();
-    harness.child_questions.send(asked).await.unwrap();
-    let abandoned_ask = [harness.next().await, harness.next().await];
-    drop(abandoned);
-    let given_up = harness.next().await;
-
-    let (asked, open_id, open) = child_question();
-    harness.child_questions.send(asked).await.unwrap();
-    let second = [harness.next().await, harness.next().await];
-    harness.cancel.cancel();
-    let withdrawn = harness.next().await;
-    let (late, _, late_reply) = child_question();
-    harness.child_questions.send(late).await.unwrap();
-
-    assert_eq!(
-        (
-            first,
-            answer
-                .ok()
-                .and_then(|answer| answer.answers().get("go").cloned()),
-            answer_told,
-            abandoned_ask,
-            given_up,
-            second,
-            withdrawn,
-            open.await.is_err(),
-            late_reply.await.is_err(),
-        ),
-        (
-            [Seen::Notice, Seen::QuestionAsked(answered_id)],
-            Some(vec!["yes".to_owned()]),
-            Seen::Notice,
-            [Seen::Notice, Seen::QuestionAsked(abandoned_id.clone())],
-            Seen::QuestionWithdrawn(abandoned_id),
-            [Seen::Notice, Seen::QuestionAsked(open_id.clone())],
-            Seen::QuestionWithdrawn(open_id),
-            true,
-            true,
         )
     );
 }

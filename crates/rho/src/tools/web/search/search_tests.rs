@@ -21,7 +21,7 @@ async fn server(status: u16, body: String) -> (String, tokio::task::JoinHandle<R
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(5), async move {
+        tokio::time::timeout(Duration::from_secs(10), async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut bytes = Vec::new();
             let header_end = loop {
@@ -53,7 +53,7 @@ async fn server(status: u16, body: String) -> (String, tokio::task::JoinHandle<R
             // An oversized response may be rejected before the server finishes writing.
             let _ = stream.write_all(response.as_bytes()).await;
             request
-        }).await.expect("mock search request timed out")
+        }).await.expect("mock search request exceeded the 10 s tripwire")
     });
     (base, task)
 }

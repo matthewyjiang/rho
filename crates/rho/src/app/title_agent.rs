@@ -110,6 +110,10 @@ async fn ask(
             return Err(timed_out());
         }
     }?;
+    anyhow::ensure!(
+        outcome.stop_reason() != StopReason::Refusal,
+        crate::usage::CONTENT_FILTERED
+    );
     // Any other stop is judged by the answer it left.
     anyhow::ensure!(
         outcome.stop_reason() != StopReason::MaxSteps,
@@ -131,20 +135,21 @@ fn bind_title_agent(
     config: &Config,
     environment: &SessionEnvironment,
 ) -> anyhow::Result<BoundAgent> {
-    let model = title_model_from_config(config);
+    let model = title_model_from_config(config)?;
     let mut host = config.clone();
     // The prompt names the read tools, and the step budget was measured
     // with them declared: `only` would hide them behind `codemode`.
     host.codemode = CodemodeConfig::default();
-    host.provider = model.provider;
-    host.model = model.model;
-    host.auth = model.auth;
+    host.run_conversation_on(model.provider, model.model, model.auth);
     let mut definition = internal_definition(SESSION_TITLE_AGENT_ID).clone();
     match &mut definition.runtime {
         // The config's reasoning for the title agent, else the definition's
         // own, fitted to what the title model takes.
         AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning = Some(model.reasoning),
-        AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+        AgentRuntimeSpec::ClaudeCli(_)
+        | AgentRuntimeSpec::Antigravity(_)
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => {
             unreachable!("the title agent is defined on the Rho runtime")
         }
     }

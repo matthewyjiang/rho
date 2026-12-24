@@ -1,10 +1,8 @@
-use std::path::PathBuf;
-
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, BackgroundStatus, JobId, JobKind, JobState, JobSummary};
+use rho_protocol as wire;
 use serde_json::{json, Value};
 
-use super::{child_options, run_ended};
+use super::{child_options, AfterStop, ChildState, Stopped};
 
 fn model_ref(provider: &str, model: &str) -> wire::ModelRef {
     wire::ModelRef {
@@ -27,10 +25,12 @@ fn a_childs_selects_offer_only_their_current_value() {
                 wire::ModelChoice {
                     model: model_ref("xai", "grok-3"),
                     label: "Grok 3".into(),
+                    reasoning: None,
                 },
                 wire::ModelChoice {
                     model: model_ref("openai", "gpt-4"),
                     label: "gpt-4".into(),
+                    reasoning: None,
                 },
             ],
         },
@@ -73,84 +73,80 @@ fn a_childs_selects_offer_only_their_current_value() {
     );
 }
 
-fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
-    JobSummary {
-        id: JobId::new(id),
-        kind,
-        state,
-        workspace: PathBuf::from("/work"),
-        parent: None,
-        session: Some(wire::SessionId::new(session)),
-        run: None,
-        workflow_run: None,
-        result_pending: false,
-        created_at: 0,
-        updated_at: 0,
-        error: None,
-        queue: None,
-        live: None,
-        grant: None,
-        grant_limit: None,
-        worktree: None,
-        worktree_stale: false,
-    }
-}
-
-// Covers: a child whose relay stopped without hearing how its run ended,
-// as one never listed, ends as the latest subagent job that wrote its
-// session ended, not as a session job of the same id; a run still under
-// way, or one the daemon knows nothing of, says nothing yet.
-// Owner: ACP v2 child session state
+// Covers: a link and a relay's stop meet on the child's state in either
+// order. A link that comes while the relay observes makes it observe again
+// once its session's stream ends, once per link; a link before the
+// relay's observe is found by that observe; one after the relay stopped
+// needs a relay anew; a relay that lost the daemon stops though linked. A
+// miss leaves a started child that a prompt loaded unfollowed, so the
+// host never sees its turn, or loops observing.
+// Owner: ACP v2 child relays
 #[test]
-fn a_childs_end_is_its_runs_job_state() {
-    use JobKind::{Session, Subagent};
-    use JobState::{Cancelled, Completed, Failed, Interrupted, Running, TimedOut};
+fn a_link_while_its_relay_observes_has_it_observe_again() {
+    #[derive(Debug)]
+    enum Step {
+        Observe,
+        Link,
+        Stop(Stopped),
+    }
+    #[derive(Debug, PartialEq)]
+    enum Heard {
+        Link { relayed: bool },
+        Stop(AfterStop),
+    }
+    use Step::{Link, Observe, Stop};
     let cases = [
         (
-            "a completed run",
-            vec![job("j", Subagent, "c", Completed)],
-            Some(BackgroundStatus::Completed),
-        ),
-        (
-            "a run that timed out failed",
-            vec![job("j", Subagent, "c", TimedOut)],
-            Some(BackgroundStatus::Failed),
-        ),
-        (
-            "a cancelled run",
-            vec![job("j", Subagent, "c", Cancelled)],
-            Some(BackgroundStatus::Cancelled),
-        ),
-        (
-            "an interrupted run ended unseen",
-            vec![job("j", Subagent, "c", Interrupted)],
-            Some(BackgroundStatus::Unknown),
-        ),
-        (
-            "a run under way has not ended",
-            vec![job("j", Subagent, "c", Running)],
-            None,
-        ),
-        (
-            "the latest run of the session counts, and no session job",
+            vec![Observe, Link, Stop(Stopped::Ended)],
             vec![
-                job("old", Subagent, "c", Failed),
-                job("new", Subagent, "c", Completed),
-                job("turns", Session, "c", Cancelled),
+                Heard::Link { relayed: true },
+                Heard::Stop(AfterStop::ObserveAgain),
             ],
-            Some(BackgroundStatus::Completed),
         ),
         (
-            "another session's run says nothing",
-            vec![job("j", Subagent, "other", Completed)],
-            None,
+            vec![
+                Observe,
+                Link,
+                Stop(Stopped::Ended),
+                Observe,
+                Stop(Stopped::Ended),
+            ],
+            vec![
+                Heard::Link { relayed: true },
+                Heard::Stop(AfterStop::ObserveAgain),
+                Heard::Stop(AfterStop::Stop),
+            ],
+        ),
+        (
+            vec![Observe, Link, Observe, Stop(Stopped::Ended)],
+            vec![Heard::Link { relayed: true }, Heard::Stop(AfterStop::Stop)],
+        ),
+        (
+            vec![Observe, Stop(Stopped::Ended), Link],
+            vec![Heard::Stop(AfterStop::Stop), Heard::Link { relayed: false }],
+        ),
+        (
+            vec![Observe, Link, Stop(Stopped::Lost)],
+            vec![Heard::Link { relayed: true }, Heard::Stop(AfterStop::Stop)],
         ),
     ];
-    for (case, jobs, expected) in cases {
-        assert_eq!(
-            run_ended(&jobs, &wire::SessionId::new("c")),
-            expected,
-            "{case}"
-        );
+    for (steps, expected) in cases {
+        let name = format!("{steps:?}");
+        let mut state = ChildState::default();
+        let heard: Vec<Heard> = steps
+            .into_iter()
+            .filter_map(|step| match step {
+                Observe => {
+                    state.observing();
+                    None
+                }
+                Link => Some(Heard::Link {
+                    relayed: state.relinked(),
+                }),
+                Stop(stopped) => Some(Heard::Stop(state.relay_stopped(stopped))),
+            })
+            .collect();
+
+        assert_eq!(heard, expected, "{name}");
     }
 }

@@ -341,3 +341,114 @@ async fn accepted_input_survives_event_consumer_loss() {
     ));
     assert_eq!(core.persistence_snapshot().history(), expected);
 }
+
+// Covers: the host can suppress a redundant step, but cannot hide other
+// assistant content, consume a steer, or finish on a stale call id.
+// Owner: SDK orchestration.
+#[tokio::test]
+async fn finish_after_tool_requires_an_idle_matching_model_turn() {
+    use crate::{
+        model::{ToolCall, ToolSpec},
+        tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
+        StopReason,
+    };
+    let call = |id: &str| {
+        ContentBlock::ToolCall(ToolCall::new(
+            id.into(),
+            "work".into(),
+            serde_json::json!({}),
+        ))
+    };
+    struct RewriteStep;
+    impl crate::Compactor for RewriteStep {
+        fn compact<'a>(&'a self, request: crate::CompactionRequest) -> crate::CompactionFuture<'a> {
+            let mut messages = request.messages().to_vec();
+            if let [.., Message::EnrichedAssistant(reply), Message::ToolResult(result)] =
+                messages.as_mut_slice()
+            {
+                if result.id == "removed" {
+                    messages.truncate(messages.len() - 2);
+                } else if result.id == "last" {
+                    std::sync::Arc::make_mut(reply)
+                        .content
+                        .retain(|block| matches!(block, ContentBlock::ToolCall(_)));
+                }
+            }
+            Box::pin(async move { crate::CompactionOutput::new(messages) })
+        }
+    }
+    let prose = ContentBlock::Text("earlier progress".into());
+    for (blocks, requested, steer_after, expected) in [
+        (vec![call("last")], "last", None, ""),
+        (vec![call("last")], "first", None, "continued"),
+        (vec![call("removed")], "removed", None, "continued"),
+        (vec![call("last")], "last", Some(1), "continued"),
+        (vec![call("last")], "last", Some(2), "continued"),
+        (vec![prose.clone(), call("last")], "last", None, "continued"),
+        (vec![call("other"), call("last")], "last", None, "continued"),
+    ] {
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [
+                vec![prose.clone(), call("first")],
+                blocks,
+                vec![ContentBlock::Text("continued".into())],
+            ]
+            .map(|content| ScriptedTurn::completed(ModelResponse::Assistant(content))),
+        );
+        let runtime = Rho::builder()
+            .provider(provider.clone())
+            .compactor(RewriteStep)
+            .compaction_policy(crate::CompactionPolicy::at_context_tokens(
+                std::num::NonZeroU64::MIN,
+            ))
+            .tool(ScriptedTool::new(
+                ToolSpec {
+                    name: "work".into(),
+                    description: "work".into(),
+                    input_schema: serde_json::json!({"type":"object"}),
+                },
+                ScriptedToolOutcome::Success(ToolOutput::text("ok")),
+            ))
+            .build()
+            .unwrap();
+        let session = runtime.session(SessionOptions::default()).await.unwrap();
+        let (source, mut requests) = boundary_input_channel();
+        session.set_boundary_inputs(Some(source)).unwrap();
+        let mut run = session.start(UserInput::text("work")).await.unwrap();
+        let mut completed = Vec::new();
+        loop {
+            tokio::select! {
+                Some(request) = requests.recv() => {
+                    let calls = provider.recorded_requests().len();
+                    if request.boundary() == InputBoundary::BeforeProvider && steer_after == Some(calls) {
+                        run.request_steer_retractable(UserInput::text("more")).unwrap().await.unwrap();
+                    }
+                    if request.boundary() == InputBoundary::BeforeProvider && calls == 2 {
+                        request.finish_after_tool(requested.into());
+                    } else {
+                        assert!(request.respond(None).await);
+                    }
+                }
+                event = run.next_event() => match event {
+                    Some(RunEvent::Completed { outcome }) => completed.push(outcome),
+                    Some(_) => {}
+                    None => break,
+                }
+            }
+        }
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(outcome.stop_reason(), StopReason::EndTurn);
+        assert_eq!(outcome.text(), expected);
+        if expected.is_empty() {
+            assert!(outcome.content().is_empty());
+            assert_eq!(provider.recorded_requests().len(), 2);
+            let history = session.history();
+            assert_eq!(history[1].completed_assistant_content().unwrap()[0], prose);
+            assert!(
+                matches!(history.last(), Some(Message::ToolResult(result)) if result.id == "last" && result.content == "ok")
+            );
+        }
+        assert_eq!(completed, vec![outcome]);
+    }
+}

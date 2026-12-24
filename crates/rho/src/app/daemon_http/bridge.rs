@@ -5,7 +5,15 @@
 //!   (no trailing newline required; compact JSON emitted toward the client).
 //! - Maximum message/frame size matches [`rho_protocol::MAX_LINE_BYTES`]
 //!   (16 MiB); a larger message closes with `Size` (1009).
-//! - Binary frames are refused with Close code `Unsupported` (1003).
+//! - Binary frames from the client are refused with Close code
+//!   `Unsupported` (1003).
+//! - Once the daemon answers a `rho/hello` naming a codec, which it does only
+//!   for a hello that offered one, everything it sends after that answer
+//!   reaches the client as
+//!   **binary frames**: its compressed stream, split wherever a read ends.
+//!   The client joins the payloads back into the stream. The daemon keeps
+//!   its cap on compressed connections and its separate frames for
+//!   messages that may carry secrets; the bridge never decodes the stream.
 //! - A single incoming text frame is compacted to a single line before reaching
 //!   the local daemon socket so pretty-printed JSON works cleanly and malformed
 //!   input containing raw newlines can never smuggle a second JSON-RPC line.
@@ -18,31 +26,45 @@
 //! daemon has answered what it already read when that matters, and the writer
 //! sends it last.
 
-use std::{future::Future, time::Duration};
+use std::{
+    borrow::Cow,
+    collections::VecDeque,
+    fmt,
+    future::Future,
+    io,
+    pin::Pin,
+    sync::{Mutex, PoisonError},
+    task::{Context, Poll},
+    time::Duration,
+};
 
+use bytes::{BufMut, BytesMut};
 use futures_util::{
     stream::{SplitSink, SplitStream},
     SinkExt, StreamExt,
 };
 use rho_protocol::{
     methods::{
-        AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST, AUTH_LOGIN, AUTH_LOGOUT, HOOKS_LIST, MCP_LIST,
-        MODEL_LIST, MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_SET_ENABLED,
-        PLUGINS_UPDATE, SESSION_ATTACH, SESSION_FORK, SESSION_NEW, SESSION_PROMPT,
+        AGENTS_FILE_DELETE, AGENTS_FILE_GET, AGENTS_FILE_SET, AGENTS_LIST, AGENTS_MODEL_SET,
+        AUTH_CHOOSE_STORE, AUTH_CLIPROXYAPI_GET, AUTH_CLIPROXYAPI_SET, AUTH_KEY, AUTH_LIST,
+        AUTH_LOGIN, AUTH_LOGOUT, HELLO, HOOKS_LIST, MCP_LIST, MCP_LOGIN, MCP_PROBE, MODEL_LIST,
+        MODEL_REFRESH, PLUGINS_INSTALL, PLUGINS_LIST, PLUGINS_SET_ENABLED, PLUGINS_UPDATE,
+        RUNTIME_LIST, RUNTIME_LOGIN, RUNTIME_SIGN_IN_STATUS, SESSION_ATTACH, SESSION_CONTROL_ACT,
+        SESSION_FORK, SESSION_NEW, SESSION_PROMPT, SKILLS_FILE_GET, SKILLS_LIST,
     },
-    FrameError, MessageReader, MAX_LINE_BYTES,
+    DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
 };
 use serde_json::{Map, Value};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     sync::mpsc,
-    time::Instant,
+    time::{Instant, Sleep},
 };
 use tokio_tungstenite::{
     tungstenite::{
         protocol::{
             frame::{coding::CloseCode, CloseFrame},
-            WebSocketConfig,
+            Role, WebSocketConfig,
         },
         Error as WsError, Message as WsMessage,
     },
@@ -58,6 +80,14 @@ use tokio_tungstenite::{
 // 16 × `MAX_LINE_BYTES` in the worst case, where 128 allowed 2 GiB.
 const OUTGOING_QUEUE: usize = 16;
 
+/// Most bytes of the daemon's compressed stream one binary frame carries.
+//
+// A read returns what the daemon flushed, one message or a few, so most
+// frames are far smaller. 64 KiB bounds a stalled client's queue at
+// 16 × 64 KiB = 1 MiB, where text frames allow 16 × `MAX_LINE_BYTES`, and
+// keeps the 2–10 byte frame header under 0.02% of a full frame.
+const STREAM_FRAME_BYTES: usize = 64 * 1024;
+
 /// Keepalive ping interval, so reverse proxies and tunnels do not drop idle
 /// attached connections.
 //
@@ -65,32 +95,67 @@ const OUTGOING_QUEUE: usize = 16;
 // `proxy_read_timeout`, AWS ALB `idle_timeout`).
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How long the bridge waits to hear anything from the client, a frame or
-/// the pong to a keepalive ping, before treating the connection as dead.
+/// How long the bridge waits to hear from the client, before treating the
+/// connection as dead: any byte it sends (part of a frame, or the pong to a
+/// keepalive ping), or room it makes by taking what the bridge sends it.
 //
-// Two ping intervals: a live client answers each ping within one.
-const IDLE_TIMEOUT: Duration = PING_INTERVAL.saturating_mul(2);
+// Silence on a live, lossy link is TCP's retransmission backoff: a pong
+// lost k times in a row lands about 2^k - 1 RTOs late (RTO about 1 s at a
+// 760 ms RTT). Measured on plane-geo, 2026-12-03 (netem, 760 ms RTT, one
+// flow per network namespace, a ping every 30 s and its echo, 60 min):
+// the longest silence was 34.0 s over 4 flows at `loss 3.1%`, and 91.6 s
+// over 8 at `loss gemodel 0.8% 25% 100% 0%` (one pong 62.3 s late, 6
+// losses). 300 s covers 8 losses in a row (about 255 s) after a 30 s ping
+// gap; past that, the client should reconnect.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The longest a WebSocket that was cut off, as when its token was revoked,
+/// goes on delivering what the daemon sends for the requests it already
+/// forwarded, before it closes anyway.
+//
+// What the daemon already has for the connection is delivered within its
+// own `CLOSE_GRACE` (1 s, measured: 16 MiB of event lines in 92 ms), which
+// it gives each write once the bridge stops sending. Waiting longer would
+// only keep a revoked device receiving the output of slow requests.
+pub(super) const CUT_OFF_DRAIN: Duration = rho_protocol::CLOSE_GRACE;
 
 /// Protocol methods whose `params` include `environment: ClientEnvironment`.
 /// A test holds this to the protocol schema.
-const ENVIRONMENT_METHODS: [&str; 17] = [
+const ENVIRONMENT_METHODS: [&str; 32] = [
     SESSION_NEW,
     SESSION_FORK,
     SESSION_PROMPT,
     SESSION_ATTACH,
     AUTH_LIST,
+    AUTH_CLIPROXYAPI_GET,
+    AUTH_CLIPROXYAPI_SET,
     AUTH_KEY,
     AUTH_LOGOUT,
     AUTH_LOGIN,
     AUTH_CHOOSE_STORE,
     MODEL_LIST,
     MODEL_REFRESH,
+    RUNTIME_LIST,
+    RUNTIME_SIGN_IN_STATUS,
+    RUNTIME_LOGIN,
     MCP_LIST,
+    MCP_LOGIN,
+    MCP_PROBE,
     HOOKS_LIST,
     PLUGINS_LIST,
     PLUGINS_INSTALL,
     PLUGINS_UPDATE,
     PLUGINS_SET_ENABLED,
+    AGENTS_LIST,
+    AGENTS_MODEL_SET,
+    AGENTS_FILE_GET,
+    AGENTS_FILE_SET,
+    AGENTS_FILE_DELETE,
+    SKILLS_LIST,
+    SKILLS_FILE_GET,
+    // The daemon refuses it from the bridge (`LocalOnly`); listed so the
+    // list stays the schema's.
+    SESSION_CONTROL_ACT,
 ];
 
 /// WebSocket configuration sized to match `rho-protocol`'s 16 MiB message cap.
@@ -100,15 +165,45 @@ pub(super) fn websocket_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_LINE_BYTES))
 }
 
-/// Relays one authenticated WebSocket connection to `daemon` until either
-/// side closes or `draining` resolves. Draining stops reading the client,
-/// delivers every answer the daemon still sends for requests it already
-/// read, then closes with `Away` so the client reconnects.
+/// Relays one authenticated WebSocket connection, upgraded on `socket`, to
+/// `daemon` until either side closes, the client falls silent for
+/// [`IDLE_TIMEOUT`], `draining` resolves, or `cut_off` does. Draining stops
+/// reading the client, delivers every answer the daemon still sends for
+/// requests it already read, then closes with `Away` so the client
+/// reconnects. `cut_off` resolves with a close, as when the connection's
+/// token was revoked: the bridge stops reading the client at once, delivers
+/// the daemon's answers to what it already read, for at most
+/// [`CUT_OFF_DRAIN`], then the client gets that close.
 pub(super) async fn relay_websocket<S, D>(
+    socket: S,
+    daemon: D,
+    relayed: &Relayed<'_>,
+    draining: impl Future<Output = ()>,
+    cut_off: impl Future<Output = CloseFrame>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+    D: AsyncRead + AsyncWrite + Unpin,
+{
+    let ws = WebSocketStream::from_raw_socket(
+        ClientSocket::new(socket),
+        Role::Server,
+        Some(websocket_config()),
+    )
+    .await;
+    relay_frames(ws, daemon, relayed, draining, cut_off).await;
+}
+
+/// [`relay_websocket`], over a WebSocket already open on either side: the
+/// bridge's, upgraded from a client's request, or one this daemon dialed
+/// to a linked machine's bridge (`super::peer`). The WebSocket's far end
+/// is "the client" here and `daemon` the local end, whichever of the two
+/// sends the requests ([`Flow`]).
+pub(super) async fn relay_frames<S, D>(
     ws: WebSocketStream<S>,
     daemon: D,
-    host_env: &Map<String, Value>,
+    relayed: &Relayed<'_>,
     draining: impl Future<Output = ()>,
+    cut_off: impl Future<Output = CloseFrame>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
     D: AsyncRead + AsyncWrite + Unpin,
@@ -116,16 +211,31 @@ pub(super) async fn relay_websocket<S, D>(
     let (ws_sink, ws_stream) = ws.split();
     let (daemon_read, daemon_write) = tokio::io::split(daemon);
     let (frames, outgoing) = mpsc::channel::<WsMessage>(OUTGOING_QUEUE);
+    let hello = PendingHellos::default();
+    let hello = &hello;
     let relay = async move {
-        let outbound = daemon_to_client(daemon_read, frames.clone());
+        let outbound = daemon_to_client(daemon_read, frames.clone(), hello);
         tokio::pin!(outbound);
+        let inbound = client_to_daemon(ws_stream, daemon_write, relayed, hello, draining, cut_off);
         let first = tokio::select! {
-            ended = client_to_daemon(ws_stream, daemon_write, host_env, draining) => First::Client(ended),
+            ended = inbound => First::Client(ended),
             close = &mut outbound => First::Daemon(close),
         };
         let close = match first {
             First::Client(Inbound::ClientGone) => None,
             First::Client(Inbound::Refused(close)) => Some(close),
+            First::Client(Inbound::CutOff(close)) => {
+                if tokio::time::timeout(CUT_OFF_DRAIN, &mut outbound)
+                    .await
+                    .is_err()
+                {
+                    eprintln!(
+                        "rho daemon serve: closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
+                        relayed.opener
+                    );
+                }
+                Some(close)
+            }
             First::Client(Inbound::Draining) => {
                 (&mut outbound).await;
                 Some(close_frame(CloseCode::Away, "server going away".to_owned()))
@@ -150,8 +260,11 @@ enum First {
 enum Inbound {
     /// The client closed or vanished; nothing more can reach it.
     ClientGone,
-    /// The client broke the wire contract; close at once with this frame.
+    /// Close at once with this frame: the client broke the wire contract.
     Refused(CloseFrame),
+    /// The connection was cut off, as when its token was revoked: deliver
+    /// the daemon's answers to what it already read, then close with this.
+    CutOff(CloseFrame),
     /// The server is draining; deliver the daemon's remaining answers first.
     Draining,
     /// The daemon stopped accepting requests; its side decides the close.
@@ -184,49 +297,117 @@ async fn write_frames<S>(
     let _ = sink.close().await;
 }
 
+/// Which daemon output the relay is in, as far as the `rho/hello`s it
+/// forwarded decide it. Both relay directions run in one task, so the lock
+/// never waits; it is there for the relay to be `Send`.
+#[derive(Default)]
+struct PendingHellos(Mutex<DaemonOutput>);
+
+enum DaemonOutput {
+    /// Lines, with the ids of the hellos the daemon has not answered yet,
+    /// oldest first, as it answers them. An answer naming a codec
+    /// switches what follows to the daemon's compressed stream; the daemon
+    /// names one only for a hello that offered it.
+    Lines(VecDeque<RequestId>),
+    /// The compressed stream, which no later hello's answer changes.
+    Compressed,
+}
+
+impl Default for DaemonOutput {
+    fn default() -> Self {
+        Self::Lines(VecDeque::new())
+    }
+}
+
+impl PendingHellos {
+    fn forwarded(&self, id: RequestId) {
+        match &mut *self.lock() {
+            DaemonOutput::Lines(pending) => pending.push_back(id),
+            DaemonOutput::Compressed => {}
+        }
+    }
+
+    /// Whether the daemon's `line` answers the oldest pending hello naming
+    /// a codec. Parses a line only while a hello is pending.
+    fn switched_by(&self, line: &[u8]) -> bool {
+        let mut output = self.lock();
+        let DaemonOutput::Lines(pending) = &mut *output else {
+            return false;
+        };
+        let Some(oldest) = pending.front() else {
+            return false;
+        };
+        let Ok(Message::Response(Response {
+            id: Some(id),
+            outcome,
+        })) = Message::parse(line)
+        else {
+            return false;
+        };
+        if id != *oldest {
+            return false;
+        }
+        pending.pop_front();
+        let switched = outcome.is_ok_and(|result| result.get("compression").is_some());
+        if switched {
+            *output = DaemonOutput::Compressed;
+        }
+        switched
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DaemonOutput> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// Forwards client text frames to the daemon, one NDJSON line each, until
-/// the client stops, breaks the wire contract, or `draining` resolves. Shuts
-/// the daemon write half on the way out, so the daemon answers what it
-/// already read and then closes its side.
+/// the client stops, breaks the wire contract, falls silent, `draining`
+/// resolves, or `cut_off` does. Shuts the daemon write half on the way out,
+/// so the daemon answers what it already read and then closes its side.
 async fn client_to_daemon<S, W>(
     mut stream: SplitStream<WebSocketStream<S>>,
     mut daemon: W,
-    host_env: &Map<String, Value>,
+    relayed: &Relayed<'_>,
+    hello: &PendingHellos,
     draining: impl Future<Output = ()>,
+    cut_off: impl Future<Output = CloseFrame>,
 ) -> Inbound
 where
     S: AsyncRead + AsyncWrite + Unpin,
     W: AsyncWrite + Unpin,
 {
     tokio::pin!(draining);
+    tokio::pin!(cut_off);
     let ended = loop {
         let next = tokio::select! {
             biased;
+            close = &mut cut_off => break Inbound::CutOff(close),
             () = &mut draining => break Inbound::Draining,
-            next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => next,
+            next = stream.next() => next,
         };
         let message = match next {
-            Err(_) => {
-                tracing::debug!(
-                    "WebSocket client silent for {IDLE_TIMEOUT:?} (IDLE_TIMEOUT); dropping it"
-                );
-                break Inbound::ClientGone;
-            }
-            Ok(None) => break Inbound::ClientGone,
-            Ok(Some(Err(WsError::Capacity(error)))) => {
+            None => break Inbound::ClientGone,
+            Some(Err(WsError::Capacity(error))) => {
                 tracing::debug!(%error, "WebSocket client sent an oversized message");
                 break Inbound::Refused(too_large("message"));
             }
-            Ok(Some(Err(error))) => {
+            // Also how a silent client ends: its socket fails the read.
+            Some(Err(error)) => {
                 tracing::debug!(%error, "WebSocket read failed");
                 break Inbound::ClientGone;
             }
-            Ok(Some(Ok(message))) => message,
+            Some(Ok(message)) => message,
         };
         match message {
-            WsMessage::Text(text) => match prepare_daemon_line(text.as_str(), host_env) {
+            WsMessage::Text(text) => match prepare_daemon_line(text.as_str(), relayed) {
                 Ok(line) => {
-                    if daemon.write_all(&line).await.is_err() || daemon.flush().await.is_err() {
+                    // Before the write: the daemon's answer may be read
+                    // while the write still waits.
+                    if let Some(id) = line.hello {
+                        hello.forwarded(id);
+                    }
+                    let bytes = &line.bytes;
+                    if daemon.write_all(bytes).await.is_err() || daemon.flush().await.is_err() {
                         break Inbound::DaemonGone;
                     }
                 }
@@ -241,7 +422,7 @@ where
                 ));
             }
             WsMessage::Close(_) => break Inbound::ClientGone,
-            // tungstenite answers pings itself; any frame proves the client lives.
+            // tungstenite answers pings itself; `ClientSocket` saw the bytes.
             WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Frame(_) => {}
         }
     };
@@ -249,10 +430,113 @@ where
     ended
 }
 
+/// The client's socket, which fails a read once the client has been silent
+/// for [`IDLE_TIMEOUT`]. Bytes count rather than frames: on a slow uplink
+/// one large frame takes longer than that to arrive whole, and a client
+/// mid-frame can send no pong. So does a write that waited for room, since
+/// only the client taking bytes makes room: on a slow downlink the bridge
+/// may send one large frame for longer than that, and a client mid-frame
+/// gets no ping to answer. A write that never waits proves nothing; pings
+/// to a dead client fit in the kernel's buffer.
+pub(super) struct ClientSocket<S> {
+    socket: S,
+    silence: Pin<Box<Sleep>>,
+    /// The last write waited for room.
+    write_waited: bool,
+}
+
+impl<S> ClientSocket<S> {
+    pub(super) fn new(socket: S) -> Self {
+        Self {
+            socket,
+            silence: Box::pin(tokio::time::sleep(IDLE_TIMEOUT)),
+            write_waited: false,
+        }
+    }
+
+    fn heard(&mut self) {
+        self.silence.as_mut().reset(Instant::now() + IDLE_TIMEOUT);
+    }
+
+    fn wrote(&mut self, written: &Poll<io::Result<usize>>) {
+        match written {
+            Poll::Pending => self.write_waited = true,
+            Poll::Ready(Ok(bytes)) if *bytes > 0 && self.write_waited => {
+                self.write_waited = false;
+                self.heard();
+            }
+            Poll::Ready(_) => self.write_waited = false,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let read = Pin::new(&mut this.socket).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            this.heard();
+        } else if read.is_pending() && this.silence.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("the client was silent for {IDLE_TIMEOUT:?} (IDLE_TIMEOUT)"),
+            )));
+        }
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let written = Pin::new(&mut this.socket).poll_write(cx, buf);
+        this.wrote(&written);
+        written
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let written = Pin::new(&mut this.socket).poll_write_vectored(cx, bufs);
+        this.wrote(&written);
+        written
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.socket.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.socket).poll_shutdown(cx)
+    }
+}
+
 /// Forwards daemon NDJSON lines to the client, one text frame each, until
-/// the daemon closes its side or the client stops accepting frames. Returns
-/// the close frame that describes how the daemon side ended.
-async fn daemon_to_client<R>(daemon: R, frames: mpsc::Sender<WsMessage>) -> CloseFrame
+/// the daemon closes its side or the client stops accepting frames, and
+/// the rest of the stream as binary frames once it answers `hello` naming
+/// a codec. Returns the close frame that describes how the daemon side
+/// ended.
+async fn daemon_to_client<R>(
+    daemon: R,
+    frames: mpsc::Sender<WsMessage>,
+    hello: &PendingHellos,
+) -> CloseFrame
 where
     R: AsyncRead + Unpin,
 {
@@ -260,17 +544,13 @@ where
     loop {
         let line = match reader.read_line().await {
             Ok(Some(line)) => line,
-            Ok(None) => {
-                return close_frame(CloseCode::Normal, "daemon closed the connection".to_owned())
-            }
+            Ok(None) => return daemon_closed(),
             Err(FrameError::LineTooLong { .. }) => {
                 return too_large("a daemon message");
             }
-            Err(error) => {
-                tracing::debug!(%error, "daemon read failed");
-                return close_frame(CloseCode::Error, "daemon stream failed".to_owned());
-            }
+            Err(error) => return daemon_failed(&error),
         };
+        let switched = hello.switched_by(&line);
         let text = match String::from_utf8(line) {
             Ok(text) => text,
             Err(error) => {
@@ -279,13 +559,70 @@ where
             }
         };
         if frames.send(WsMessage::Text(text.into())).await.is_err() {
-            // The writer is gone, so no close frame can reach the client.
-            return close_frame(CloseCode::Normal, "client gone".to_owned());
+            return client_gone();
+        }
+        if switched {
+            let (daemon, buffered) = reader.into_parts();
+            return daemon_stream_to_client(daemon, buffered, frames).await;
         }
     }
 }
 
-fn close_frame(code: CloseCode, reason: String) -> CloseFrame {
+/// Forwards the daemon's compressed stream, `buffered` first, as binary
+/// frames of what each read returns, until the daemon closes its side or
+/// the client stops accepting frames.
+async fn daemon_stream_to_client<R>(
+    mut daemon: R,
+    buffered: Vec<u8>,
+    frames: mpsc::Sender<WsMessage>,
+) -> CloseFrame
+where
+    R: AsyncRead + Unpin,
+{
+    if !buffered.is_empty()
+        && frames
+            .send(WsMessage::Binary(buffered.into()))
+            .await
+            .is_err()
+    {
+        return client_gone();
+    }
+    let mut read = BytesMut::with_capacity(STREAM_FRAME_BYTES);
+    loop {
+        match daemon
+            .read_buf(&mut (&mut read).limit(STREAM_FRAME_BYTES))
+            .await
+        {
+            Ok(0) => return daemon_closed(),
+            Ok(_) => {}
+            Err(error) => return daemon_failed(&error),
+        }
+        if frames
+            .send(WsMessage::Binary(read.split().freeze()))
+            .await
+            .is_err()
+        {
+            return client_gone();
+        }
+        read.reserve(STREAM_FRAME_BYTES);
+    }
+}
+
+fn daemon_closed() -> CloseFrame {
+    close_frame(CloseCode::Normal, "daemon closed the connection".to_owned())
+}
+
+fn daemon_failed(error: &dyn std::fmt::Display) -> CloseFrame {
+    tracing::debug!(%error, "daemon read failed");
+    close_frame(CloseCode::Error, "daemon stream failed".to_owned())
+}
+
+/// The writer is gone, so no close frame can reach the client.
+fn client_gone() -> CloseFrame {
+    close_frame(CloseCode::Normal, "client gone".to_owned())
+}
+
+pub(super) fn close_frame(code: CloseCode, reason: String) -> CloseFrame {
     CloseFrame {
         code,
         reason: reason.into(),
@@ -298,6 +635,69 @@ fn too_large(what: &str) -> CloseFrame {
         CloseCode::Size,
         format!("{what} exceeds MAX_LINE_BYTES ({MAX_LINE_BYTES} bytes)"),
     )
+}
+
+/// What the bridge adds to what a WebSocket's client sends the daemon.
+pub(super) struct Relayed<'a> {
+    /// The server's environment, the base of the client's.
+    pub(super) host_env: &'a Map<String, Value>,
+    /// Whose token authenticated the WebSocket, which every `rho/hello`
+    /// the client sends names to the daemon in place of whatever the
+    /// client sent ([`stamp_opener`]).
+    pub(super) opener: &'a Opener,
+    /// Which end sends the requests.
+    pub(super) flow: Flow,
+}
+
+/// Which end of a relayed WebSocket sends the requests, and so which end
+/// the bridge vouches for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flow {
+    /// The WebSocket's far end asks and the daemon answers: a device's or
+    /// a linked machine's connection to this daemon. Its hellos carry its
+    /// opener ([`stamp_opener`]), and its requests the host's environment.
+    Asks,
+    /// The local end asks the WebSocket's far end, which answers: a
+    /// reverse channel, on which a daemon calls a linked machine's daemon
+    /// (`super::peer`). The answering daemon's own relay vouches for the
+    /// asking one, so frames pass as they are, one line each. No hello is
+    /// read, so the relay never switches to a codec: the asking daemon
+    /// offers none (`crate::app::mesh::supervisor`), and a binary frame
+    /// closes the relay.
+    Answers,
+}
+
+/// Whose token opened a WebSocket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Opener {
+    /// A paired device, by its token's name: its hellos carry
+    /// `bridge_device`.
+    Device(String, String),
+    /// A linked machine, by its daemon's id and the name this machine calls
+    /// it: its hellos carry `bridge_peer`, as an agent's with no
+    /// capability, and its sessions get this machine's environment alone.
+    Machine(DaemonIdentity),
+}
+
+impl fmt::Display for Opener {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(name, _) => write!(formatter, "daemon token {name:?}"),
+            Self::Machine(peer) => {
+                write!(formatter, "linked machine {:?} ({})", peer.name, peer.id)
+            }
+        }
+    }
+}
+
+/// One client frame, ready for the daemon.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DaemonLine {
+    /// One compact NDJSON line, `\n` included.
+    pub(super) bytes: Vec<u8>,
+    /// The id of a `rho/hello`, whose answer may switch the daemon's side
+    /// to a codec.
+    pub(super) hello: Option<RequestId>,
 }
 
 /// A daemon line over [`MAX_LINE_BYTES`] once the host environment was
@@ -313,42 +713,113 @@ pub(super) struct TooLarge {
 /// - Valid JSON is compacted to one line, so pretty-printed messages from
 ///   non-Rust clients work without breaking NDJSON framing.
 /// - For methods that accept `ClientEnvironment`, `host_env` is used as the
-///   base environment with any entries supplied by the client overlaid on top.
+///   base environment with any entries supplied by the client overlaid on
+///   top; a linked machine's entries are dropped, as its machine's
+///   environment is not this one's, and would carry its project trust and
+///   credentials.
 /// - Invalid JSON has raw `\r`/`\n` replaced by spaces so one WebSocket frame
 ///   can never smuggle multiple lines; the daemon still answers with a normal
 ///   JSON-RPC `ParseError`.
+/// - A hello names its id, so the bridge knows the answer that may switch
+///   the daemon's side to a codec, and carries the WebSocket's opener
+///   ([`stamp_opener`]), which the client cannot set. A hello that is not
+///   JSON the daemon refuses anyway.
 pub(super) fn prepare_daemon_line(
     frame: &str,
-    host_env: &Map<String, Value>,
-) -> Result<Vec<u8>, TooLarge> {
-    let mut bytes = match serde_json::from_str::<Value>(frame) {
-        Ok(mut value) => {
-            apply_host_environment(&mut value, host_env);
-            serde_json::to_vec(&value).expect("a serde_json::Value always serializes")
+    relayed: &Relayed<'_>,
+) -> Result<DaemonLine, TooLarge> {
+    // Raw CR and LF are whitespace between JSON tokens and invalid inside
+    // strings, so flattening them first changes no valid frame, and the
+    // daemon parses exactly the line the bridge parsed.
+    let frame = if frame.contains(['\r', '\n']) {
+        Cow::Owned(frame.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(frame)
+    };
+    let mut hello = None;
+    let parsed = match relayed.flow {
+        Flow::Asks => serde_json::from_str::<Value>(&frame).ok(),
+        Flow::Answers => None,
+    };
+    let mut bytes = match parsed {
+        Some(mut value) => {
+            let overlay = match relayed.opener {
+                Opener::Machine(_) => Overlay::Replace,
+                Opener::Device(..) => Overlay::Merge,
+            };
+            apply_host_environment(&mut value, relayed.host_env, overlay);
+            let is_hello = value.get("method").and_then(Value::as_str) == Some(HELLO);
+            if is_hello {
+                stamp_opener(&mut value, relayed.opener);
+            }
+            let bytes = serde_json::to_vec(&value).expect("a serde_json::Value always serializes");
+            if is_hello {
+                hello = hello_id(&bytes);
+            }
+            bytes
         }
-        Err(_) => frame
-            .bytes()
-            .map(|byte| {
-                if matches!(byte, b'\r' | b'\n') {
-                    b' '
-                } else {
-                    byte
-                }
-            })
-            .collect(),
+        None => frame.into_owned().into_bytes(),
     };
     if bytes.len() > MAX_LINE_BYTES {
         return Err(TooLarge { bytes: bytes.len() });
     }
     bytes.push(b'\n');
-    Ok(bytes)
+    Ok(DaemonLine { bytes, hello })
+}
+
+/// Sets what a hello's params say opened its connection to `opener`, so
+/// the daemon hears only the bridge's word for it: `bridge_device` for a
+/// device, or `bridge_peer` for a linked machine, with the role `agent` and
+/// no capability, so its connection never answers for a person here.
+/// Whatever the client sent of these is replaced. Params that are not an
+/// object become one carrying `opener` alone; the daemon refuses such a
+/// hello either way.
+fn stamp_opener(hello: &mut Value, opener: &Opener) {
+    let Some(object) = hello.as_object_mut() else {
+        return;
+    };
+    let mut params = match object.remove("params") {
+        Some(Value::Object(params)) => params,
+        _ => Map::new(),
+    };
+    params.remove("bridge_device");
+    params.remove("bridge_generation");
+    params.remove("bridge_peer");
+    match opener {
+        Opener::Device(name, generation) => {
+            params.insert(
+                "bridge_generation".to_owned(),
+                Value::from(generation.as_str()),
+            );
+            params.insert("bridge_device".to_owned(), Value::from(name.as_str()));
+        }
+        Opener::Machine(peer) => {
+            let peer = serde_json::to_value(peer).expect("an identity encodes");
+            params.insert("bridge_peer".to_owned(), peer);
+            params.insert("role".to_owned(), Value::from("agent"));
+            params.insert("capabilities".to_owned(), Value::Array(Vec::new()));
+        }
+    }
+    object.insert("params".to_owned(), Value::Object(params));
+}
+
+/// How [`apply_host_environment`] makes a request's environment of the
+/// client's.
+#[derive(Clone, Copy)]
+enum Overlay {
+    /// The host's, with the client's entries over it.
+    Merge,
+    /// The host's alone, whatever the client sent.
+    Replace,
 }
 
 /// For environment-bearing protocol requests, overlays client-provided
 /// `params.environment` entries onto `host_env` (or supplies `host_env` when
-/// `environment` is omitted). A non-object `environment` is left alone so
-/// the daemon still rejects it with `InvalidParams`.
-fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>) {
+/// `environment` is omitted), or, with [`Overlay::Replace`], puts
+/// `host_env` in their place. A non-object `environment` the client's
+/// entries would merge with is left alone so the daemon still rejects it
+/// with `InvalidParams`.
+fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>, overlay: Overlay) {
     let Some(object) = message.as_object_mut() else {
         return;
     };
@@ -362,16 +833,25 @@ fn apply_host_environment(message: &mut Value, host_env: &Map<String, Value>) {
     let Some(params) = object.get_mut("params").and_then(Value::as_object_mut) else {
         return;
     };
-    let environment = match params.remove("environment") {
-        None => Value::Object(host_env.clone()),
-        Some(Value::Object(client)) => {
+    let environment = match (params.remove("environment"), overlay) {
+        (_, Overlay::Replace) | (None, Overlay::Merge) => Value::Object(host_env.clone()),
+        (Some(Value::Object(client)), Overlay::Merge) => {
             let mut merged = host_env.clone();
             merged.extend(client);
             Value::Object(merged)
         }
-        Some(malformed) => malformed,
+        (Some(malformed), Overlay::Merge) => malformed,
     };
     params.insert("environment".to_owned(), environment);
+}
+
+/// The id of the hello `line` as the daemon reads it, which its answer
+/// echoes; none when the daemon cannot read it as a request.
+fn hello_id(line: &[u8]) -> Option<RequestId> {
+    match Message::parse(line) {
+        Ok(Message::Request(request)) => Some(request.id),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

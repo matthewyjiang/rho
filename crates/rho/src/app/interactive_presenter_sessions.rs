@@ -10,13 +10,30 @@
 use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFamily, ToolHeader};
 use serde_json::Value;
 
-use super::format::{push_error_output, split_body_lines, string_arg, truncate};
-use crate::tools::sessions::{result, Route};
+use super::{
+    agent_format::child_card,
+    format::{push_error_output, split_body_lines, string_arg, truncate},
+};
+use crate::{
+    app::mesh::addressed,
+    tools::sessions::{result, Route},
+};
 
 #[path = "interactive_presenter_sessions/control.rs"]
 mod control;
 #[path = "interactive_presenter_sessions/history.rs"]
 mod history;
+
+/// What a sessions call's title names after its action, where its card's
+/// header detail does not say it (see [`control::title_target`]). A title
+/// is set once, so it names the action rather than the header's verb, whose
+/// tense would outlive the call.
+pub(crate) fn title_target(arguments: &Value) -> Option<String> {
+    match Route::of(arguments)? {
+        Route::Control(action) => control::title_target(action, arguments),
+        Route::History(_) => None,
+    }
+}
 
 /// A header verb in both tenses.
 #[derive(Clone, Copy)]
@@ -30,30 +47,34 @@ impl Verb {
         Self { running, done }
     }
 
-    /// The header naming `target`, in the tense of a card with `status`: an
-    /// interrupted call never ended, so it keeps the running verb.
+    /// The header naming `target`, in the tense of a card with `status`.
     fn header(self, status: ToolCardStatus, target: impl Into<String>) -> ToolHeader {
-        let verb = match status {
+        ToolHeader::status_first(self.tense(status), target)
+    }
+
+    /// The verb in the tense of a card with `status`: an interrupted call
+    /// never ended, so it keeps the running verb.
+    fn tense(self, status: ToolCardStatus) -> &'static str {
+        match status {
             ToolCardStatus::Ok | ToolCardStatus::Error => self.done,
             ToolCardStatus::Running | ToolCardStatus::Interrupted | ToolCardStatus::Unknown => {
                 self.running
             }
             // A status a newer protocol adds.
             _ => self.running,
-        };
-        ToolHeader::status_first(verb, target)
+        }
     }
 }
 
 /// The card of a call with `arguments` before it finished, from its
 /// arguments alone.
 pub(super) fn preview_card(arguments: &Value, status: ToolCardStatus) -> ToolCard {
-    let header = match Route::of(arguments) {
-        Some(Route::History(action)) => history::preview_header(action, arguments, status),
-        Some(Route::Control(action)) => control::preview_header(action, arguments, status),
-        None => ToolHeader::call(crate::session::search::TOOL_NAME, None),
-    };
-    ToolCard::new(status, ToolFamily::Default, header)
+    let card = |header| ToolCard::new(status, ToolFamily::Default, header);
+    match Route::of(arguments) {
+        Some(Route::History(action)) => card(history::preview_header(action, arguments, status)),
+        Some(Route::Control(action)) => control::preview_card(action, arguments, status),
+        None => card(ToolHeader::call(crate::session::search::TOOL_NAME, None)),
+    }
 }
 
 /// The card of a finished call. A failure shows its error; a result the
@@ -86,20 +107,26 @@ fn body(lines: Vec<String>) -> ToolBody {
     }
 }
 
-/// The short form of a session id or handle, as `rho sessions` shows it.
+/// The short form of a session id or handle, as `rho sessions` shows it,
+/// after its machine's name for another machine's session: `laptop:1a2b3c4d`.
 fn short_id(id: &str) -> String {
-    id.chars().take(8).collect()
+    let short = |id: &str| id.chars().take(8).collect::<String>();
+    match addressed::split_qualified(id) {
+        Some((machine, id)) => addressed::qualified(machine, &short(id)),
+        None => short(id),
+    }
 }
 
-/// `text`'s first non-empty line, quoted and shortened to fit a header or
-/// fact, and whether that left any of `text` out.
+/// `text`, a message a call sends, as its card quotes it: its first line
+/// with text as plain text, shortened to fit a header or fact (its
+/// [`crate::title::placeholder`]), and whether that shows any of `text`
+/// otherwise than as sent, left out or its Markdown dropped, so the card
+/// has the whole message to expand.
 fn quoted_first_line(text: &str) -> (String, bool) {
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let first = lines.next().unwrap_or_default();
-    let shown = truncate(first, 72);
-    let whole = first.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cut = shown != whole || lines.next().is_some();
-    (format!("\"{shown}\""), cut)
+    let shown = crate::title::placeholder(text).unwrap_or_default();
+    let whole = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let changed = shown != whole;
+    (format!("\"{shown}\""), changed)
 }
 
 /// `count` and `noun`, plural unless `count` is 1.

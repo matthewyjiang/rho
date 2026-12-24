@@ -4,7 +4,10 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 #[cfg(unix)]
-use crate::app::pull_requests::model::{BranchId, Budget, RepoId};
+use crate::{
+    app::pull_requests::model::{BranchId, Budget, Head, RepoId},
+    executable::write_program,
+};
 
 // Covers: why a read failed decides what the user is told to do: install
 // gh, sign in to the host, or nothing they can fix. gh's first line, without
@@ -48,6 +51,14 @@ fn failures_tell_not_installed_and_signed_out_from_the_rest() {
 
 /// Environment variables, by name.
 type Vars<'a> = [(&'a str, &'a Path)];
+
+/// An environment, the account's login shell, and the `gh` found and how.
+#[cfg(unix)]
+type Case<'a> = (
+    &'a Vars<'a>,
+    Option<&'a PathBuf>,
+    Option<(&'a PathBuf, GhFoundBy)>,
+);
 
 /// An environment of `vars`, for [`GhCli::new`].
 fn env<'a>(vars: &'a Vars<'a>) -> impl Fn(&str) -> Option<OsString> + 'a {
@@ -122,35 +133,19 @@ fn mise_shims_are_where_mise_puts_them() {
         (&[("MISE_SHIMS_DIR", relative), ("HOME", home)], None),
         (&[], None),
     ];
-    let gh = if cfg!(windows) { "gh.exe" } else { "gh" };
     for (vars, expected) in cases {
-        let cli = GhCli::new(env(vars));
-        assert_eq!(
-            cli.mise_gh,
-            expected.map(|shims| shims.join(gh)),
-            "{vars:?}"
-        );
+        let cli = GhCli::new(ForgeProgram::gh(), env(vars));
+        assert_eq!(cli.mise_shims, expected, "{vars:?}");
     }
-}
-
-/// Writes `script` to `path` as a program. A child process writes it: a
-/// write fd held by this test binary can be inherited across a concurrent
-/// test's fork, and exec of the fresh script would then fail with ETXTBSY.
-#[cfg(unix)]
-fn write_program(path: &Path, script: &str) {
-    let written = std::process::Command::new("/bin/sh")
-        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
-        .arg(script)
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(written.success(), "writing {}", path.display());
 }
 
 // Covers: a daemon started with a bare PATH still finds gh through the
 // user's login shell, after whatever its login files print, else among
 // mise's shims, which come after the login shell; a file that can't run is
-// skipped.
+// skipped. The login shell is SHELL, else the account's, as the daemon's
+// reader asks it: an auto-started daemon's environment never names SHELL.
+// Each says how it was found, which `rho/forge/status` answers. An empty
+// folder stands for a bare PATH: GitHub's Linux runners have gh in /usr/bin.
 // Owner: OS or process
 #[cfg(unix)]
 #[tokio::test]
@@ -182,23 +177,41 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
     );
     let no_shell = dir.join("no-such-shell");
     let skipping = PathBuf::from(std::env::join_paths([&unrunnable, &bin]).unwrap());
-    let cases: [(&Vars<'_>, Option<&PathBuf>); 6] = [
+    // Each environment, the account's login shell, and what is found.
+    let cases: [Case<'_>; 8] = [
         (
             &[
                 ("PATH", &bin),
                 ("SHELL", &shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
-            Some(&gh),
+            None,
+            Some((&gh, GhFoundBy::Path)),
         ),
-        (&[("PATH", &skipping)], Some(&gh)),
+        (&[("PATH", &skipping)], None, Some((&gh, GhFoundBy::Path))),
         (
             &[
                 ("PATH", &empty),
                 ("SHELL", &shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
-            Some(&via_login),
+            None,
+            Some((&via_login, GhFoundBy::LoginShell)),
+        ),
+        (
+            &[("PATH", &empty), ("MISE_SHIMS_DIR", &shims)],
+            Some(&shell),
+            Some((&via_login, GhFoundBy::LoginShell)),
+        ),
+        // SHELL wins over the account's.
+        (
+            &[
+                ("PATH", &empty),
+                ("SHELL", &no_shell),
+                ("MISE_SHIMS_DIR", &shims),
+            ],
+            Some(&shell),
+            Some((&via_mise, GhFoundBy::Mise)),
         ),
         (
             &[
@@ -206,14 +219,24 @@ async fn gh_is_found_on_the_path_else_through_the_login_shell_else_mise() {
                 ("SHELL", &no_shell),
                 ("MISE_SHIMS_DIR", &shims),
             ],
-            Some(&via_mise),
+            None,
+            Some((&via_mise, GhFoundBy::Mise)),
         ),
-        (&[("PATH", &empty), ("MISE_SHIMS_DIR", &unrunnable)], None),
-        (&[("PATH", &empty), ("SHELL", &no_shell)], None),
+        (
+            &[("PATH", &empty), ("MISE_SHIMS_DIR", &unrunnable)],
+            None,
+            None,
+        ),
+        (&[("PATH", &empty), ("SHELL", &no_shell)], None, None),
     ];
-    for (vars, expected) in cases {
-        let cli = GhCli::new(env(vars));
-        assert_eq!(cli.find().await.as_ref(), expected, "{vars:?}");
+    for (vars, account, expected) in cases {
+        let mut cli = GhCli::new(ForgeProgram::gh(), env(vars));
+        if let Some(account) = account {
+            cli = cli.or_login_shell(account.into());
+        }
+        let found = cli.find().await;
+        let found = found.as_ref().map(|(gh, how)| (gh, *how));
+        assert_eq!(found, expected, "{vars:?}, account's shell {account:?}");
     }
 }
 
@@ -234,7 +257,7 @@ async fn a_read_takes_what_gh_printed_whatever_it_exits_with() {
     let plan = FetchPlan {
         branches: vec![BranchId {
             repo: gone.clone(),
-            branch: "main".to_owned(),
+            head: Head::Branch("main".to_owned()),
         }],
         links: Vec::new(),
         details: Vec::new(),
@@ -277,14 +300,71 @@ async fn a_read_takes_what_gh_printed_whatever_it_exits_with() {
         let bin = dir.join(format!("bin{ix}"));
         std::fs::create_dir(&bin).unwrap();
         write_program(&bin.join("gh"), &format!("#!/bin/sh\n{asked}\n{body}\n"));
-        let cli = GhCli::new(env(&[("PATH", &bin)]));
+        let cli = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &bin)]));
         assert_eq!(cli.read("github.com", &plan).await, expected, "{body}");
     }
 
-    let nowhere = GhCli::new(env(&[("PATH", &dir.join("empty"))]));
+    let nowhere = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &dir.join("empty"))]));
     let read = nowhere.read("github.com", &plan).await;
     assert!(
         matches!(read, Err(ReadError::NotInstalled(_))),
         "no gh: {read:?}"
     );
+}
+
+// Covers: a gh that an upgrade moved is found again by the sign-in check
+// alone, the first thing asked of a host without an entry, and until then
+// reads as missing rather than as holding no sign-in.
+// Owner: OS or process
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sign_in_check_finds_a_gh_that_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    for folder in [&old, &new] {
+        std::fs::create_dir(folder).unwrap();
+        let script = "#!/bin/sh\n[ \"$3\" = --hostname=ghe.example.com ]\n";
+        write_program(&folder.join("gh"), script);
+    }
+    let path = PathBuf::from(std::env::join_paths([&old, &new]).unwrap());
+    let cli = GhCli::new(ForgeProgram::gh(), env(&[("PATH", &path)]));
+
+    assert_eq!(cli.signed_in("ghe.example.com").await, Ok(true));
+    assert_eq!(cli.signed_in("other.example.com").await, Ok(false));
+    std::fs::remove_dir_all(&old).unwrap();
+    let gone = cli.signed_in("ghe.example.com").await;
+    assert!(matches!(gone, Err(ReadError::NotInstalled(_))), "{gone:?}");
+    assert_eq!(cli.signed_in("ghe.example.com").await, Ok(true));
+}
+
+// Covers: a token variable that gh gives for any host is no sign-in for one,
+// or rho would send it to whatever host an origin names.
+// Owner: OS or process
+#[cfg(unix)]
+#[tokio::test]
+async fn a_token_for_any_host_is_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    write_program(
+        &gh,
+        "#!/bin/sh\n[ -n \"$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN\" ]\n",
+    );
+    let mut command = Command::new(&gh);
+    command
+        .env("GH_ENTERPRISE_TOKEN", "x")
+        .env("GITHUB_ENTERPRISE_TOKEN", "x");
+    assert_eq!(holds_sign_in(command, "gitlab.com").await, Ok(false));
+}
+
+// Covers: a gh that hangs leaves it unknown whether it holds a sign-in: a
+// failure, which keeps a watch, not a refusal, which ends one.
+// Owner: OS or process
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_check_that_hangs_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    write_program(&gh, "#!/bin/sh\nexec /bin/sleep 1000\n");
+    let held = holds_sign_in(Command::new(&gh), "ghe.example.com").await;
+    assert!(matches!(held, Err(ReadError::Failed(_))), "{held:?}");
 }

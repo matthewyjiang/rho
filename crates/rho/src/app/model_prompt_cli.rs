@@ -45,7 +45,11 @@ pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Resu
                 .provider
                 .as_deref()
                 .or(explicit_provider)
-                .unwrap_or(&config.provider),
+                .or(config
+                    .conversation_model
+                    .as_ref()
+                    .map(|chosen| chosen.provider.as_str()))
+                .ok_or(crate::config::ModelRequired)?,
         );
         (provider.to_owned(), resolved.model)
     } else {

@@ -1,4 +1,6 @@
-# Poolside
+---
+title: Poolside
+---
 
 Rho supports the [Poolside API Platform](https://platform.poolside.ai) through its OpenAI-compatible Chat Completions API.
 

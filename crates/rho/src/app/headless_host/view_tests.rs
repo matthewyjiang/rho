@@ -26,6 +26,7 @@ use tokio::{sync::Semaphore, time::timeout};
 use super::{HeadlessView, ParentQuestions};
 use crate::{
     app::{
+        agent_concurrency::holding_the_only_slot,
         session_runtime::{
             unattended_runtime_on, QuestionSupport, SessionRuntime, Turn, TurnOutcome,
         },
@@ -209,6 +210,7 @@ async fn run_prompt(
     let prompt = runtime.begin_prompt(config).await.unwrap();
     let input = UserInput::text("go");
     let turn = Turn {
+        origin: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -232,6 +234,7 @@ fn parent_of(bridge: &SubagentHostInputBridge) -> ParentQuestions {
             agent_id: "worker".into(),
             session: None,
         },
+        slot: holding_the_only_slot().1,
     }
 }
 
@@ -270,7 +273,7 @@ async fn questions_go_to_a_listening_parent_or_are_declined() {
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let config = Config::default();
+        let config = Config::with_test_model();
         let tool = HostInputTool::new();
         let bridge = SubagentHostInputBridge::new();
         let (questions, parent) = match asked {
@@ -309,7 +312,7 @@ async fn questions_go_to_a_listening_parent_or_are_declined() {
 #[tokio::test]
 async fn a_question_waiting_on_the_parent_does_not_stall_the_run() {
     let root = tempfile::tempdir().unwrap();
-    let config = Config::default();
+    let config = Config::with_test_model();
     let tool = HostInputTool::new();
     let bridge = SubagentHostInputBridge::new();
     let mut requests = bridge.bind_parent();

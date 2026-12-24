@@ -1,4 +1,6 @@
-# Math rendering
+---
+title: Math rendering
+---
 
 Parent: [Interactive TUI](/interactive-tui).
 Related: [Transcript display](/interactive-tui/transcript).

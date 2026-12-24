@@ -169,6 +169,24 @@ fn backspace_removes_the_selected_follow_up() {
     );
 }
 
+// Covers: Del in the list of sessions, opened with Ctrl+T while the queue had
+// the keys, asks about a session and does not discard a queued message.
+// Owner: interactive TUI pending-input
+#[tokio::test]
+async fn the_queue_takes_no_keys_under_the_list_of_sessions() {
+    let mut app = test_app();
+    app.pending.push_follow_up(prompt("queued"));
+    app.handle_pending_input_key(key(KeyCode::Char('q'), KeyModifiers::ALT));
+    assert!(app.handle_sessions_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL)));
+
+    assert!(!app.handle_pending_input_key(key(KeyCode::Delete, KeyModifiers::NONE)));
+
+    assert_eq!(
+        *app.pending.queued_prompts(),
+        VecDeque::from([prompt("queued")])
+    );
+}
+
 // Covers: a rejected retraction must wait for SteeringApplied before changing the transcript.
 // Owner: interactive TUI pending-input
 #[test]
@@ -225,8 +243,8 @@ fn pending_input_renders_below_subagent_and_process_rails() {
     };
 
     let mut app = test_app();
-    app.subagent_panel
-        .ingest(vec![crate::tools::agent::SubagentSnapshot {
+    app.agent_rail.ingest_runs(
+        vec![crate::tools::agent::SubagentSnapshot {
             prior_notices: Vec::new(),
             persistence: crate::session::SessionPersistence::Saved,
             id: "run-1".into(),
@@ -239,7 +257,9 @@ fn pending_input_renders_below_subagent_and_process_rails() {
                 last_activity: Some("read".into()),
                 ..RunStatus::default()
             },
-        }]);
+        }],
+        &std::collections::HashMap::new(),
+    );
     app.process_panel.ingest(vec![LiveProcessSummary {
         process_id: "proc-1".into(),
         command: "cargo build".into(),

@@ -155,7 +155,7 @@ async fn worker(
                 }
             },
             routed = next_routed(fork.as_mut()) => match routed {
-                Some(Routed::Event { seq, event }) => {
+                Some(Routed::Event { seq, event, .. }) => {
                     let Some(open) = fork.as_mut() else {
                         continue;
                     };
@@ -207,6 +207,7 @@ fn fork_setup(mut setup: SessionSetup) -> SessionSetup {
     setup.without.remove(&SessionPart::Saving);
     setup.surfaces = Surfaces::default();
     setup.secret_asks = SecretAsks::default();
+    setup.session_secret_asks = SecretAsks::default();
     setup.idle_wake = IdleWake::default();
     setup
 }
@@ -216,7 +217,7 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
     let mut memory_only = setup.clone();
     memory_only.without.insert(SessionPart::Saving);
     let forked = daemon
-        .request::<SessionFork>(&SessionForkParams {
+        .ask::<SessionFork>(&SessionForkParams {
             session: parent.clone(),
             environment: ClientEnvironment::of_this_process(),
             setup: memory_only,
@@ -225,7 +226,7 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
     let id = forked.session;
     let routed = daemon.route_channel(&id);
     let attached = daemon
-        .request::<SessionAttach>(&SessionAttachParams {
+        .ask::<SessionAttach>(&SessionAttachParams {
             session: id.clone(),
             after: None,
             environment: ClientEnvironment::of_this_process(),
@@ -250,7 +251,7 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
 
 async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow::Result<()> {
     daemon
-        .request::<SessionPrompt>(&SessionPromptParams {
+        .ask::<SessionPrompt>(&SessionPromptParams {
             session: id.clone(),
             content: vec![ContentBlock::Text { text: prompt }],
             timeout_ms: None,
@@ -265,7 +266,7 @@ async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow:
 
 async fn cancel(daemon: &Daemon, id: &SessionId) {
     let _ = daemon
-        .request::<SessionCancel>(&SessionCancelParams {
+        .ask::<SessionCancel>(&SessionCancelParams {
             session: id.clone(),
         })
         .await;
@@ -275,14 +276,14 @@ async fn cancel(daemon: &Daemon, id: &SessionId) {
 /// the daemon discards it once it is idle and nothing follows it.
 async fn delete(daemon: &Daemon, id: &SessionId) {
     if let Err(error) = daemon
-        .request::<SessionDelete>(&SessionDeleteParams {
+        .ask::<SessionDelete>(&SessionDeleteParams {
             session: id.clone(),
             unless_attached: false,
             work: rho_protocol::DeleteWork::Refuse,
         })
         .await
     {
-        tracing::debug!(%error, session = %id, "could not delete side chat fork");
+        tracing::debug!(?error, session = %id, "could not delete side chat fork");
     }
 }
 
@@ -342,6 +343,7 @@ async fn apply(
         | SessionEvent::Card { .. }
         | SessionEvent::InputResolved { .. }
         | SessionEvent::InputHeld { .. }
+        | SessionEvent::InputHolderChanged { .. }
         | SessionEvent::InputTimeoutStarted { .. }
         | SessionEvent::OptionsChanged { .. }
         | SessionEvent::SteeringDelivered { .. }
@@ -349,6 +351,7 @@ async fn apply(
         | SessionEvent::Background { .. }
         | SessionEvent::Activity { .. }
         | SessionEvent::Agent { .. }
+        | SessionEvent::Engine { .. }
         | SessionEvent::PullRequests { .. }
         | SessionEvent::Browser { .. } => return,
         // `Unknown`, or an event a newer daemon sends.
@@ -380,14 +383,14 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
         // unanswered by the person.
         Ask::Question(_) => (InputAnswer::Dismiss, None),
         // Nor does it ask for secrets; one asked all the same is declined.
-        Ask::Secret(_) => (InputAnswer::Decline, None),
+        Ask::Secret(_) | Ask::SessionSecret(_) => (InputAnswer::Decline, None),
         // `Unknown`, or an ask a newer daemon sends: the turn waits on it
         // until the person cancels it.
         _ => return None,
     };
     // A request that closed meanwhile needs no answer.
     let _ = daemon
-        .request::<SessionAnswer>(&SessionAnswerParams {
+        .ask::<SessionAnswer>(&SessionAnswerParams {
             session: id.clone(),
             request: request.id,
             answer,

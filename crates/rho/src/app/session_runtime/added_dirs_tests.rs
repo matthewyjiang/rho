@@ -10,11 +10,7 @@ use crate::{app::session_runtime::test_support::idle_runtime, config::Config};
 #[tokio::test]
 async fn an_added_directory_is_granted_to_the_sessions_tools() {
     let (home, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let config = Config {
-        provider: "test".into(),
-        model: "model".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("test", "model", "none");
     let mut runtime = idle_runtime(home.path(), &config).await;
     let dir = outside.path().canonicalize().unwrap();
     let nested = dir.join("nested");

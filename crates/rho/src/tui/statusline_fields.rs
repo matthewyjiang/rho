@@ -40,7 +40,9 @@ pub(in crate::tui) enum StatusClick {
 /// inert.
 pub(super) fn click_action(key: FieldKey) -> Option<StatusClick> {
     match key {
-        FieldKey::Context | FieldKey::Cost | FieldKey::Rate => Some(StatusClick::Command("/info")),
+        FieldKey::Context | FieldKey::Cost | FieldKey::Rate | FieldKey::CacheWarm => {
+            Some(StatusClick::Command("/info"))
+        }
         FieldKey::Permission => Some(StatusClick::PermissionMode),
         FieldKey::Provider | FieldKey::Model => Some(StatusClick::Command("/model")),
         FieldKey::Reasoning => Some(StatusClick::CycleReasoning),

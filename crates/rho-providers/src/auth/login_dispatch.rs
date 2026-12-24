@@ -163,7 +163,8 @@ impl ProviderAuthentication {
     pub fn method(provider_or_auth: &str) -> Result<AuthenticationMethod, AuthenticationError> {
         let profile = resolve_login_profile(provider_or_auth)?;
         Ok(match profile.auth_kind() {
-            ProviderAuthKind::None => AuthenticationMethod::None,
+            // The user's own command signs in, so there is nothing to ask.
+            ProviderAuthKind::None | ProviderAuthKind::Command { .. } => AuthenticationMethod::None,
             ProviderAuthKind::ApiKey { entry_label, .. } => {
                 AuthenticationMethod::ApiKey { entry_label }
             }
@@ -180,7 +181,7 @@ impl ProviderAuthentication {
                 provider_label: "Meta",
             },
             ProviderAuthKind::XaiOAuth { .. } => AuthenticationMethod::Interactive {
-                provider_label: "SpaceXAI",
+                provider_label: "SpaceXSI",
             },
             ProviderAuthKind::OllamaDeviceKey { .. } => AuthenticationMethod::Interactive {
                 provider_label: "Ollama Cloud",
@@ -244,7 +245,9 @@ impl ProviderAuthentication {
             return Ok(interactive_login(started?, availability));
         }
         let started = match profile.auth_kind() {
-            ProviderAuthKind::None | ProviderAuthKind::ApiKey { .. } => {
+            ProviderAuthKind::None
+            | ProviderAuthKind::ApiKey { .. }
+            | ProviderAuthKind::Command { .. } => {
                 return Err(AuthenticationError::NotInteractive(provider_or_auth.into()));
             }
             ProviderAuthKind::CodexOAuth { .. } => start_codex(mode).await?,
@@ -556,8 +559,8 @@ async fn start_xai(mode: InteractiveLoginMode) -> Result<StartedLogin, Authentic
             .await
             .map_err(flow_error)?;
         return Ok(StartedLogin {
-            provider_label: "SpaceXAI",
-            prompt: authorize_prompt(login.authorize_url.clone(), "SpaceXAI"),
+            provider_label: "SpaceXSI",
+            prompt: authorize_prompt(login.authorize_url.clone(), "SpaceXSI"),
             completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
                 xai_oauth::complete_xai_browser_login(login)
                     .await
@@ -573,7 +576,7 @@ async fn start_xai(mode: InteractiveLoginMode) -> Result<StartedLogin, Authentic
         .await
         .map_err(flow_error)?;
     Ok(StartedLogin {
-        provider_label: "SpaceXAI",
+        provider_label: "SpaceXSI",
         prompt: device_prompt(
             login.verification_uri.clone(),
             login.user_code.clone(),

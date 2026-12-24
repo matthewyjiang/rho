@@ -1,9 +1,24 @@
 //! How a session's turns are recorded in the job registry once it is added.
 
-use super::{stopping, writing};
-use crate::app::daemon_host::jobs::{JobRecord, JobRegistry, RegisterError, SessionJob};
+use super::{stopping, unattended::SavedOpening, writing};
+use crate::app::{
+    daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob},
+    mesh::addressed::Addressed,
+};
 use rho_protocol::{ErrorCode, RpcError};
 use rho_sdk::SessionId;
+
+/// What a session's job records of it as the session opens.
+pub(super) struct JobOpening {
+    /// The agent it runs as.
+    pub(super) agent: JobAgent,
+    /// The title it opens with, its saved one, if it has one.
+    pub(super) title: Option<String>,
+    /// The session it reports to, if it reports to its starter.
+    pub(super) reports_to: Option<Addressed>,
+    /// What the daemon opens it with later with no client.
+    pub(super) opening: SavedOpening,
+}
 
 /// How a session's turns are recorded once it is added.
 pub(super) enum SessionJobRecord {
@@ -21,12 +36,31 @@ impl SessionJobRecord {
         }
     }
 
-    /// Records the job in `jobs` as the one of `session`'s turns, refusing
-    /// it when the registry no longer agrees, as when another job began
-    /// writing the session while it reopened (#1661).
-    pub(super) fn claim(self, jobs: &JobRegistry, session: &SessionId) -> Result<(), RpcError> {
+    /// Records the job in `jobs` as the one of `session`'s turns, which
+    /// open as `opening` says, refusing it when the registry no longer agrees, as
+    /// when another job began writing the session while it reopened
+    /// (#1661).
+    pub(super) fn claim(
+        self,
+        jobs: &JobRegistry,
+        session: &SessionId,
+        opening: JobOpening,
+    ) -> Result<(), RpcError> {
+        let JobOpening {
+            agent,
+            title,
+            reports_to,
+            opening,
+        } = opening;
         match (self, jobs.session_job(session)) {
             (Self::Register(record), SessionJob::New) => {
+                let record = JobRecord {
+                    agent: Some(agent),
+                    title,
+                    reports_to,
+                    opening: Some(opening),
+                    ..record
+                };
                 jobs.register(record).map_err(|error| match error {
                     // Stopping, or restarting for an upgrade.
                     RegisterError::Closed => stopping(),
@@ -41,6 +75,12 @@ impl SessionJobRecord {
                 // carries, held to the job's limit, so its record says the
                 // same.
                 jobs.set_grant(&record.id, record.grant);
+                jobs.set_agent(&record.id, agent);
+                jobs.set_reports_to(&record.id, reports_to.as_ref());
+                jobs.set_opening(&record.id, opening);
+                if let Some(title) = title {
+                    jobs.set_title(&record.id, &title);
+                }
                 Ok(())
             }
             (_, SessionJob::Busy(job)) => Err(writing(&job, session)),

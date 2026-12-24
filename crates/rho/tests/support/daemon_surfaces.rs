@@ -4,14 +4,15 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionCancel, SessionSurfaceAction},
-    Client, IdleWake, JobState, Seq, SessionAttachResponse, SessionCancelParams, SessionEvent,
-    SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId, ToolContent,
-    ToolStatus,
+    methods::{SessionAttachQueried, SessionCancel, SessionSurfaceAction},
+    Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
+    SessionAttachParams, SessionAttachQuery, SessionAttachResponse, SessionCancelParams,
+    SessionEvent, SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId,
+    ToolContent, ToolStatus,
 };
 use serde_json::{json, Value};
 
-use super::sessions::{is_state, Follower, Sandbox};
+use super::sessions::{is_state, settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON};
 
 /// The provider id of the `ui` call every test here prompts.
 const CALL: &str = "show";
@@ -40,25 +41,6 @@ fn drawing() -> SessionSetup {
 /// Attaches to `session` as a client that draws surfaces.
 async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Follower, SessionAttachResponse) {
     Follower::attach_with_setup(sandbox, session, Vec::new(), None, drawing()).await
-}
-
-/// Searches for the `ui` tool in a turn of its own, as the model does
-/// before its first call: the tool stays out of context until
-/// `tool_search` loads it. Returns what the search found.
-async fn search_ui(
-    sandbox: &Sandbox,
-    client: &Client,
-    session: &SessionId,
-    follower: &mut Follower,
-) -> String {
-    let search = json!({
-        "id": "load",
-        "name": "tool_search",
-        "arguments": {"query": "ui show the user a form"},
-    });
-    sandbox.prompt_tool_call(client, session, &search).await;
-    follower.read_until(is_state(JobState::Completed)).await;
-    text(&shown_of("load", &follower.events).1)
 }
 
 /// What `events` say of the `ui` call.
@@ -157,20 +139,19 @@ async fn a_block_that_does_not_compile_is_the_calls_error_and_shows_nothing() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut follower, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
     let call = json!({
         "id": CALL,
         "name": "ui",
         "arguments": {"express": "root = Nope(\"x\")"},
     });
-    let searched = follower.events.len();
+    let before = follower.events.len();
 
     sandbox.prompt_tool_call(&client, &session, &call).await;
     follower.read_until(is_state(JobState::Completed)).await;
 
     let (status, content) = shown(&follower.events);
     // The fixture answers with the tool result it read.
-    let answer: String = follower.events[searched..]
+    let answer: String = follower.events[before..]
         .iter()
         .filter_map(|(_, event)| match event {
             SessionEvent::AgentMessageChunk { text, .. } => Some(text.as_str()),
@@ -188,6 +169,38 @@ async fn a_block_that_does_not_compile_is_the_calls_error_and_shows_nothing() {
     );
 }
 
+// Covers: the model must be able to read the Express notation, which the
+// `ui` description leaves out to stay small: a call with `notation: true`
+// returns it to the model and shows nothing
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notation_call_returns_the_notation_and_shows_nothing() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
+    let (mut follower, _) = follow(&sandbox, &session).await;
+    let call = json!({"id": CALL, "name": "ui", "arguments": {"notation": true}});
+
+    sandbox.prompt_tool_call(&client, &session, &call).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+
+    let (status, content) = shown(&follower.events);
+    // The fixture answers with the tool result it read.
+    let answer: String = follower
+        .events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            SessionEvent::AgentMessageChunk { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        (status, surface(&content), answer.is_empty()),
+        (Some(ToolStatus::Completed), None, false),
+        "answer: {answer}"
+    );
+}
+
 // Covers: a surface's messages are not saved, so a client that resets, and
 // one that attaches once the daemon reloaded the session, must get them
 // again from the saved call, the same as live
@@ -195,12 +208,9 @@ async fn a_block_that_does_not_compile_is_the_calls_error_and_shows_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_surface_reaches_clients_live_after_a_reset_and_after_a_reload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut live, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut live).await;
 
     sandbox
         .prompt_tool_call(&client, &session, &confirm(false))
@@ -244,7 +254,6 @@ async fn a_waiting_call_returns_the_users_action() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut follower, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
 
     sandbox
         .prompt_tool_call(&client, &session, &confirm(true))
@@ -272,7 +281,8 @@ async fn a_waiting_call_returns_the_users_action() {
 }
 
 // Covers: an action on a surface whose call returned must start a turn on
-// an idle session that wakes for results, and reach the model there
+// an idle session that wakes for results, and reach the model there; the
+// turn is the person's who acted, so a client alerts them when it ends
 // Owner: daemon session
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
@@ -288,7 +298,6 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
         )
         .await;
     let (mut follower, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
     sandbox
         .prompt_tool_call(&client, &session, &confirm(false))
         .await;
@@ -315,9 +324,10 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
             serde_json::from_str(text.rsplit_once("\n\n")?.1).ok()
         })
         .collect();
+    let prompted_by = settled_job(&sandbox, &client, &session).await.prompted_by;
     assert_eq!(
-        delivered,
-        vec![action["action"].clone()],
+        (delivered, prompted_by),
+        (vec![action["action"].clone()], Some(PromptedBy::Person)),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -332,7 +342,6 @@ async fn a_session_whose_client_did_not_ask_for_surfaces_has_no_ui_tool() {
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
-    search_ui(&sandbox, &client, &session, &mut follower).await;
 
     sandbox
         .prompt_tool_call(&client, &session, &confirm(false))
@@ -359,8 +368,7 @@ async fn a_waiting_call_is_refused_while_no_follower_draws_surfaces() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
-    let (mut drawer, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut drawer).await;
+    let (drawer, _) = follow(&sandbox, &session).await;
     drawer.leave().await;
     let (mut follower, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
 
@@ -385,9 +393,7 @@ async fn a_waiting_call_is_refused_while_no_follower_draws_surfaces() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_that_showed_nothing_shows_nothing_after_a_reload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     sandbox
@@ -411,12 +417,9 @@ async fn a_call_that_showed_nothing_shows_nothing_after_a_reload() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_wait_keeps_its_surface_after_a_reload() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut live, _) = follow(&sandbox, &session).await;
-    search_ui(&sandbox, &client, &session, &mut live).await;
     sandbox
         .prompt_tool_call(&client, &session, &confirm(true))
         .await;
@@ -452,4 +455,209 @@ async fn a_cancelled_wait_keeps_its_surface_after_a_reload() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a client that a window cut off from a surface must get it whole
+// with the next live call that updates it, while a client beside it that
+// has the surface gets the same call as it was made
+// Owner: daemon session feed, over the wire
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_update_builds_the_surface_for_the_client_a_window_cut_off() {
+    let ui = |id: &str, surface: &str, express: &str| json!({"id": id, "name": "ui", "arguments": {"surface": surface, "express": express}});
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
+    let (mut uncut, _) = follow(&sandbox, &session).await;
+    for call in [
+        ui("make", "form", "root = Text($/n)\n$/n = 1"),
+        ui("other", "other", "root = Text(\"other\")"),
+    ] {
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        settled_job(&sandbox, &client, &session).await;
+    }
+    let (cut, mut notifications) = sandbox.connect_following().await;
+    let query = SessionAttachQuery::new(SessionAttachParams {
+        session: session.clone(),
+        after: None,
+        environment: sandbox.client_environment(),
+        setup: drawing(),
+    })
+    .with_window(ReplayWindow::new(1));
+    let attached = cut.request::<SessionAttachQueried>(&query).await.unwrap();
+
+    let update = ui("update", "form", "$/n = 2");
+    sandbox.prompt_tool_call(&client, &session, &update).await;
+    let mut events = Vec::new();
+    while shown_of("update", &events).0 != Some(ToolStatus::Completed) {
+        let notification = tokio::time::timeout(DEADLINE, notifications.recv())
+            .await
+            .expect("the daemon sends the update")
+            .expect("the connection stays open");
+        if let DaemonNotification::SessionEvent(params) = notification {
+            events.push((params.seq, params.event));
+        }
+    }
+    uncut
+        .read_until(|event| {
+            matches!(event, SessionEvent::ToolCall(update)
+                if update.id == ToolCallId::new("update")
+                    && update.status == Some(ToolStatus::Completed))
+        })
+        .await;
+
+    let kinds = |events: &[(Seq, SessionEvent)]| -> Vec<String> {
+        let (_, content) = shown_of("update", events);
+        let Some(ToolContent::Surface { messages, .. }) = surface(&content) else {
+            panic!("expected a surface, got {content:?}");
+        };
+        let keys = messages.iter().flat_map(|m| m.as_object().unwrap().keys());
+        keys.filter(|key| *key != "version").cloned().collect()
+    };
+    assert_eq!(
+        (
+            attached.earlier.is_some(),
+            kinds(&events),
+            kinds(&uncut.events)
+        ),
+        (
+            true,
+            ["deleteSurface", "createSurface", "updateDataModel"]
+                .map(str::to_owned)
+                .to_vec(),
+            vec!["updateDataModel".to_owned()],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// Every `ui` call `events` show a surface under, in the order they first
+/// do: its id, its surface item and its latest status. A client takes one
+/// surface from a call, the first it carries.
+fn shown_calls(
+    events: &[(Seq, SessionEvent)],
+) -> Vec<(ToolCallId, ToolContent, Option<ToolStatus>)> {
+    let mut calls: Vec<(ToolCallId, ToolContent, Option<ToolStatus>)> = Vec::new();
+    for (_, event) in events {
+        let SessionEvent::ToolCall(update) = event else {
+            continue;
+        };
+        if let Some((_, _, status)) = calls.iter_mut().find(|(id, ..)| *id == update.id) {
+            *status = update.status.or(*status);
+        } else if let Some(shown) = update.content.as_deref().and_then(surface) {
+            calls.push((update.id.clone(), shown.clone(), update.status));
+        }
+    }
+    calls
+}
+
+// Covers: a `codemode` script's `ui` calls are not in the session's history,
+// yet every surface they show must reach clients, each under a call of its
+// own, and come back the same after a reset and a reload, where the user can
+// still act on it: whether the script returned, failed, or was cancelled
+// while one of its calls waited
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scripts_surfaces_reach_clients_live_after_a_reset_and_after_a_reload() {
+    enum End {
+        Returns,
+        Fails,
+        Cancelled,
+    }
+    let ui = |surface: &str, express: &str, wait: bool| {
+        let wait = if wait { "True" } else { "False" };
+        format!(
+            "call_tool(\"ui\", {{\"surface\": \"{surface}\", \"express\": {}, \"wait\": {wait}}})\n",
+            json!(express)
+        )
+    };
+    let confirm = confirm(false)["arguments"]["express"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let script = [
+        ui("merge", &confirm, false),
+        ui("side", r#"root = Text("first")"#, false),
+        ui(
+            "side",
+            r#"surface("side", update=true)
+root = Text("second")"#,
+            false,
+        ),
+    ]
+    .concat();
+    for (case, end, last, status) in [
+        ("returns", End::Returns, "", ToolStatus::Completed),
+        ("fails", End::Fails, "fail(\"boom\")", ToolStatus::Failed),
+        (
+            "cancelled",
+            End::Cancelled,
+            &*ui("wait", &confirm, true),
+            ToolStatus::Failed,
+        ),
+    ] {
+        let sandbox = Sandbox::new();
+        let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
+        let session = sandbox.new_session_with_setup(&client, drawing()).await;
+        let (mut live, _) = follow(&sandbox, &session).await;
+        let call = json!({
+            "id": CALL,
+            "name": "codemode",
+            "arguments": {"script": format!("{script}{last}")},
+        });
+
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        let rests = match end {
+            End::Returns | End::Fails => JobState::Completed,
+            End::Cancelled => {
+                live.read_until(|event| {
+                    matches!(event, SessionEvent::ToolCall(update)
+                        if update.status == Some(ToolStatus::InProgress)
+                            && update.content.as_deref().is_some_and(|content| surface(content).is_some()))
+                })
+                .await;
+                client
+                    .request::<SessionCancel>(&SessionCancelParams {
+                        session: session.clone(),
+                    })
+                    .await
+                    .unwrap();
+                JobState::Cancelled
+            }
+        };
+        live.read_until(is_state(rests)).await;
+        let live_calls = shown_calls(&live.events);
+        let (mut reset, _) = follow(&sandbox, &session).await;
+        reset.read_until(call_is(status)).await;
+        let reset_calls = shown_calls(&reset.events);
+        drop((live, reset));
+        sandbox.wait_unloaded(&session, 1).await;
+        let (mut reloaded, _) = follow(&sandbox, &session).await;
+        reloaded.read_until(call_is(status)).await;
+        let reloaded_calls = shown_calls(&reloaded.events);
+        // Panics unless the session has the surface and its button.
+        act(&client, &session, pressed(&live_calls[0].1)).await;
+
+        let surfaces: Vec<_> = live_calls
+            .iter()
+            .map(|(id, content, status)| {
+                let ToolContent::Surface { surface, .. } = content else {
+                    unreachable!("shown_calls lists surfaces");
+                };
+                (id.as_str() != CALL, surface.as_str(), *status)
+            })
+            .collect();
+        let shown = |surface| (true, surface, Some(ToolStatus::Completed));
+        let mut expected = vec![shown("merge"), shown("side"), shown("side")];
+        if matches!(end, End::Cancelled) {
+            expected.push(shown("wait"));
+        }
+        assert_eq!(surfaces, expected, "{case}");
+        assert_eq!(
+            (&reset_calls, &reloaded_calls),
+            (&live_calls, &live_calls),
+            "{case}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
 }

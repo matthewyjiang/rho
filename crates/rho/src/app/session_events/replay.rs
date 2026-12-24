@@ -2,13 +2,13 @@
 //! without running tools.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use rho_protocol::{
-    display::Presentation, CompactionId, CompactionStatus, MessageId, PlanEntry, SearchLocation,
+    display::Presentation, MessageId, MessageOrigin, PlanEntry, SearchLocation,
     SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
 };
 use rho_sdk::{
@@ -16,17 +16,31 @@ use rho_sdk::{
     tool::ToolMetadata,
 };
 
-use self::finished::{FinishedCalls, JoinedEvents};
+pub(crate) use self::entries::{newest_fitting, Boundary};
+pub(crate) use self::newest::NewestTurns;
+pub(crate) use self::surfaces::{OwedSurfaces, SavedSurfaces, WholeSurfaces};
+use self::{
+    entries::TurnEntries,
+    finished::{FinishedCalls, JoinedEvents},
+    ids::MessageIds,
+    surfaces::ShownSurfaces,
+};
 use super::{
-    card,
-    message_ids::{keyed_message_id, KeyedPart},
-    opened_call, plan_entries, result_content, status_update, tools, user_content, CallIds,
-    FeedEvent, UNNAMED_TOOL_TITLE,
+    deferred::DeferrableIndex,
+    message_ids::KeyedPart,
+    opened_call,
+    origins::replayed_origin,
+    plan_entries, result_content,
+    script_surfaces::{script_surface, ScriptSurfaceState},
+    status_update, tools, user_content, CallIds, FeedEvent, UNNAMED_TOOL_TITLE,
 };
 use crate::{
     app::{interactive_presenter::InteractiveToolPresenter, session_runtime::SessionTools},
-    display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::{DisplayRowOrigin, MessageKey, ProjectedMessage, TurnEnd},
+    display_transcript::DisplayTranscript,
+    session::tree::{
+        DisplayRowOrigin, MessageKey, ProjectedMessage, ShownOutput, ShownSurface, SubagentLink,
+        TurnEnd,
+    },
     tools::{
         agent::starts_subagent,
         mcp::exported_name::McpToolNames,
@@ -87,6 +101,17 @@ pub(crate) struct SavedTurn {
     rendered: usize,
     /// How many events a client is sent.
     sent: usize,
+    /// How many bytes each event a client is sent takes as JSON, event and
+    /// notification, in order, until the transcript sums them.
+    sizes: Vec<u32>,
+    /// What a deferral may leave out of the events sent, until the
+    /// transcript takes it.
+    deferrable: DeferrableIndex,
+    /// Where the events sent last show each surface, until the transcript
+    /// takes it.
+    surfaces: ShownSurfaces,
+    /// Where its events pass each saved row.
+    entries: TurnEntries,
 }
 
 /// A call replay opened: its wire id, and what its tool reported at start.
@@ -104,13 +129,13 @@ struct OpenedCall {
     /// tool or never ran showed the user nothing, though its arguments may
     /// be a block the session's surfaces would take now.
     surface: Option<Arc<SurfaceContent>>,
+    /// What the `ui` calls of a `codemode` script showed, as saved with its
+    /// result. The script never runs again.
+    script_surfaces: Vec<Arc<ShownSurface>>,
     /// The background process a `process` call started. While the session
     /// still runs it, as each replay checks, the call shows its output in
     /// the process's terminal, as it does live.
     process: Option<String>,
-    /// The subagent an `agent` call started, as the session's subagents
-    /// knew it when the turn saved; none after a daemon restart.
-    subagent: Option<rho_protocol::SubagentRef>,
 }
 
 impl SavedTurn {
@@ -125,25 +150,19 @@ impl SavedTurn {
     ) -> Self {
         let mcp_tools = tools.mcp_report().tool_names();
         let plan = plan_entries(&tools.todo_state());
-        let mut showed: HashMap<&str, VecDeque<bool>> = HashMap::new();
-        let mut succeeded: HashMap<&str, Vec<bool>> = HashMap::new();
+        let mut results: HashMap<&str, VecDeque<&ProjectedMessage>> = HashMap::new();
         for row in rows {
             if let Message::ToolResult(result) = &row.message {
-                showed
+                results
                     .entry(result.id.as_str())
                     .or_default()
-                    .push_back(crate::tools::ui::showed(result));
-                succeeded
-                    .entry(result.id.as_str())
-                    .or_default()
-                    .push(!result.is_failure());
+                    .push_back(row);
             }
         }
         let mut calls = Capture {
             tools,
             ids,
-            showed,
-            succeeded,
+            results,
             opened: Vec::new(),
         };
         // Rendering once, a row at a time, records the calls, finds the
@@ -151,31 +170,21 @@ impl SavedTurn {
         // `FinishedCalls`, without holding the events.
         let processes = calls.tools.processes().cloned();
         let mut replay = Replay::new(workspace, &mcp_tools, processes.clone());
-        let mut unencodable = Vec::new();
-        let mut rendered = 0;
-        let mut finished_calls = FinishedCalls::default();
-        let mut ready = VecDeque::new();
-        let mut sent = 0;
-        let mut check = |events: Vec<FeedEvent>| {
-            for event in events {
-                if event.encoded_len().is_none() {
-                    unencodable.push(rendered);
-                } else {
-                    finished_calls.push(event, &mut ready);
-                }
-                rendered += 1;
-            }
-            sent += ready.len();
-            ready.clear();
-        };
+        let mut count = Count::default();
+        let mut entries = TurnEntries::default();
         for row in rows {
             replay.row(row, &mut calls);
-            check(replay.take_events());
+            count.take(replay.take_events());
+            // A script's surfaces go before its result, which does not repeat
+            // them, so no replay may start between the two.
+            let settled = count.settled_at().filter(|_| replay.scripts.is_empty());
+            entries.row(row.origin.as_ref(), settled);
         }
         replay.finish(&plan);
-        check(replay.take_events());
-        finished_calls.finish(&mut ready);
-        sent += ready.len();
+        count.take(replay.take_events());
+        count.finished_calls.finish(&mut count.ready);
+        count.send_ready();
+        entries.end(count.sent);
         Self {
             rows: rows.to_vec(),
             workspace: workspace.to_owned(),
@@ -183,10 +192,67 @@ impl SavedTurn {
             calls: calls.opened,
             processes,
             plan,
-            rendered,
-            sent,
-            unencodable,
+            rendered: count.rendered,
+            sent: count.sent,
+            sizes: count.sizes,
+            deferrable: count.deferrable,
+            surfaces: count.surfaces,
+            unencodable: count.unencodable,
+            entries,
         }
+    }
+}
+
+/// What capture counts as it renders a turn, without holding its events.
+#[derive(Default)]
+struct Count {
+    /// Where the events JSON cannot hold are among those rendered.
+    unencodable: Vec<usize>,
+    rendered: usize,
+    /// How many events a client is sent so far.
+    sent: usize,
+    /// How many bytes each of those takes.
+    sizes: Vec<u32>,
+    /// What a deferral may leave out of those.
+    deferrable: DeferrableIndex,
+    /// Where those last show each surface.
+    surfaces: ShownSurfaces,
+    finished_calls: FinishedCalls,
+    ready: VecDeque<FeedEvent>,
+}
+
+impl Count {
+    /// Counts `events`, just rendered, as `FinishedCalls` sends them.
+    fn take(&mut self, events: Vec<FeedEvent>) {
+        for event in events {
+            if event.encoded_len().is_none() {
+                self.unencodable.push(self.rendered);
+            } else {
+                self.finished_calls.push(event, &mut self.ready);
+            }
+            self.rendered += 1;
+        }
+        self.send_ready();
+    }
+
+    /// Counts the events `FinishedCalls` let go as sent.
+    fn send_ready(&mut self) {
+        for event in self.ready.drain(..) {
+            let index = self.sent;
+            self.sent += 1;
+            // A joined call holds two encodable events, and one event is far
+            // below 4 GiB.
+            let size = event.encoded_len().unwrap_or_default();
+            self.sizes.push(u32::try_from(size).unwrap_or(u32::MAX));
+            self.deferrable.record(index, &event.event);
+            self.surfaces.record(index, &event.event);
+        }
+    }
+
+    /// How many events are sent so far, when no call open is held for its
+    /// result, so those events show every row rendered so far.
+    fn settled_at(&self) -> Option<usize> {
+        self.finished_calls.is_settled().then_some(self.sent)
     }
 }
 
@@ -269,29 +335,64 @@ pub(crate) struct SavedTranscript {
     turns: Vec<Arc<SavedTurn>>,
     /// How many events a replay sends.
     sent: usize,
+    /// Where a replay's events pass each saved entry, counted from its
+    /// first event, ascending.
+    boundaries: Vec<Boundary>,
+    /// How many bytes the replay's events through each take as JSON.
+    totals: Vec<u64>,
+    /// What a deferral may leave out of the replay's events.
+    deferrable: DeferrableIndex,
+    /// Where the replay's events last show each surface.
+    surfaces: ShownSurfaces,
 }
 
 impl SavedTranscript {
-    pub(crate) fn push(&mut self, turn: SavedTurn) {
+    pub(crate) fn push(&mut self, mut turn: SavedTurn) {
+        let offset = self.sent;
+        self.boundaries
+            .extend(turn.entries.boundaries().iter().map(|boundary| Boundary {
+                index: offset + boundary.index,
+                entry: boundary.entry.clone(),
+            }));
+        debug_assert_eq!(turn.sizes.len(), turn.sent, "one size per event sent");
+        let mut total = self.totals.last().copied().unwrap_or_default();
+        self.totals
+            .extend(std::mem::take(&mut turn.sizes).into_iter().map(|size| {
+                total += u64::from(size);
+                total
+            }));
+        self.deferrable
+            .append(offset, std::mem::take(&mut turn.deferrable));
+        self.surfaces
+            .append(offset, std::mem::take(&mut turn.surfaces));
         self.sent += turn.sent;
         self.turns.push(Arc::new(turn));
     }
 
-    /// How many events [`Self::events`] yields.
+    /// The events that replay the last turn pushed, as [`Self::events_from`]
+    /// does.
+    pub(crate) fn last_turn_events(
+        &self,
+    ) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
+        self.turns.last().cloned().into_iter().flat_map(turn_events)
+    }
+
+    /// How many events the transcript's replay sends.
     pub(crate) fn len(&self) -> usize {
         self.sent
     }
 
-    /// The wire events that replay every turn, in order, the same each
-    /// time, each with when its row was saved if the session file says.
-    /// They render a row at a time as the replay is taken, so a reset never
-    /// holds a long session's events at once.
+    /// Every turn's events, [`Self::events_from`] the first.
+    #[cfg(test)]
     pub(crate) fn events(&self) -> impl Iterator<Item = FeedEvent> + Send + Sync + 'static {
-        self.turns.clone().into_iter().flat_map(|turn| {
-            let sent = turn.sent;
-            JoinedEvents::new(TurnEvents::new(turn), sent)
-        })
+        self.events_from(0)
     }
+}
+
+/// The events that replay saved `turn`, rendered as they are taken.
+fn turn_events(turn: Arc<SavedTurn>) -> JoinedEvents<TurnEvents> {
+    let sent = turn.sent;
+    JoinedEvents::new(TurnEvents::new(turn), sent)
 }
 
 /// Where replay gets the wire id and start metadata of each call it opens.
@@ -306,13 +407,10 @@ trait CallSource {
 struct Capture<'a> {
     tools: SessionTools<'a>,
     ids: &'a mut CallIds,
-    /// Whether each saved result under an id says its call showed a
-    /// surface, in the rows' order: the answer for the calls opened under
-    /// the id, in theirs. A call the rows hold no result for showed none.
-    showed: HashMap<&'a str, VecDeque<bool>>,
-    /// Whether each saved result under an id says its call succeeded, in
-    /// the rows' order.
-    succeeded: HashMap<&'a str, Vec<bool>>,
+    /// The saved results under each id, in the rows' order: those of the
+    /// calls opened under the id, in theirs. They say what a call showed; one
+    /// the rows hold no result for showed nothing.
+    results: HashMap<&'a str, VecDeque<&'a ProjectedMessage>>,
     opened: Vec<OpenedCall>,
 }
 
@@ -324,11 +422,10 @@ impl CallSource for Capture<'_> {
                 Some(tool.start_metadata(&call.arguments))
             })
             .unwrap_or_default();
-        let showed = call.is_some_and(|_| {
-            self.showed
-                .get_mut(saved)
-                .and_then(VecDeque::pop_front)
-                .unwrap_or(false)
+        let result = call.and_then(|_| self.results.get_mut(saved)?.pop_front());
+        let showed = result.is_some_and(|row| match &row.message {
+            Message::ToolResult(result) => crate::tools::ui::showed(result),
+            _ => false,
         });
         let surface = call
             .filter(|call| showed && call.name == crate::tools::ui::TOOL_NAME)
@@ -336,24 +433,23 @@ impl CallSource for Capture<'_> {
                 let request = SurfaceRequest::of_arguments(&call.arguments)?;
                 self.tools.surfaces()?.show(saved, &request).ok()
             });
+        let script_surfaces = result
+            .and_then(|row| row.output.as_deref())
+            .zip(self.tools.surfaces())
+            .map(|(output, host)| {
+                let shown = output.surfaces.iter();
+                shown.filter(|shown| host.restore(shown)).cloned().collect()
+            })
+            .unwrap_or_default();
         let process = call
             .filter(|call| starts_process(&call.name, &call.arguments))
             .and_then(|_| self.tools.processes()?.process_started_by(saved));
-        // Only the one call under its id that succeeded started a run: a
-        // provider that reuses ids may have given another call this one's.
-        let started = self
-            .succeeded
-            .get(saved)
-            .is_some_and(|succeeded| succeeded.as_slice() == [true]);
-        let subagent = call
-            .filter(|call| started && starts_subagent(&call.name))
-            .and_then(|_| tools::subagent(self.tools.subagents(), saved));
         let opened = OpenedCall {
             id: self.ids.open(saved),
             start,
             surface,
+            script_surfaces,
             process,
-            subagent,
         };
         self.opened.push(opened.clone());
         opened
@@ -388,8 +484,8 @@ impl CallSource for Numbered {
             id: self.0.open(saved),
             start: ToolMetadata::default(),
             surface: None,
+            script_surfaces: Vec::new(),
             process: None,
-            subagent: None,
         }
     }
 }
@@ -455,6 +551,9 @@ struct Replay {
     processes: Option<ProcessManager>,
     /// The latest call opened under each saved id, for its results.
     calls: HashMap<String, ReplayedCall>,
+    /// The saved ids of the scripts that showed surfaces and wait for their
+    /// result.
+    scripts: HashSet<String>,
     /// How many calls replay opened.
     opened: usize,
     message_ids: MessageIds,
@@ -463,6 +562,15 @@ struct Replay {
     saved_at: Option<u64>,
     /// How the turn whose final save holds the row being rendered ended.
     turn_end: Option<TurnEnd>,
+    /// The run the row being rendered, an `agent` call's result, links, as
+    /// saved with it.
+    subagent: Option<SubagentLink>,
+    /// Who wrote the row being rendered, a user message, when the person
+    /// did not, as saved with it.
+    message_origin: Option<MessageOrigin>,
+    /// What the row being rendered, a tool result, showed that the model
+    /// did not get, as saved for it.
+    output: Option<Arc<ShownOutput>>,
     /// The id of the first event that showed the row being rendered, for
     /// [`row_locations`].
     shown: Option<SearchLocation>,
@@ -487,7 +595,8 @@ struct ReplayedCall {
     /// The terminal its process shows output in, which its results show
     /// after their own content.
     terminal: Option<rho_protocol::ToolContent>,
-    /// The subagent it started, which its results show last.
+    /// The subagent it started, as saved with its result, which its
+    /// results show last. A call saved by a daemon before 3.10 has none.
     subagent: Option<rho_protocol::SubagentRef>,
 }
 
@@ -531,10 +640,14 @@ impl Replay {
                 mcp_tools.clone(),
             ),
             calls: HashMap::new(),
+            scripts: HashSet::new(),
             opened: 0,
             message_ids: MessageIds::default(),
             saved_at: None,
             turn_end: None,
+            subagent: None,
+            message_origin: None,
+            output: None,
             shown: None,
             events: Vec::new(),
         }
@@ -546,6 +659,9 @@ impl Replay {
             .enter(row.origin.as_ref(), row.key.as_ref());
         self.saved_at = row.saved_at;
         self.turn_end = row.turn_end;
+        self.subagent = row.subagent.clone();
+        self.message_origin = row.message_origin.clone();
+        self.output = row.output.clone();
         self.shown = None;
         self.message(&row.message, calls);
     }
@@ -597,15 +713,17 @@ impl Replay {
         }
         match message.semantic() {
             SemanticMessage::ToolResult(_) => unreachable!("matched above"),
-            SemanticMessage::User(blocks) | SemanticMessage::BoundaryInput(blocks) => {
+            semantic @ (SemanticMessage::User(blocks) | SemanticMessage::BoundaryInput(blocks)) => {
                 let content = user_content(blocks);
                 if !content.is_empty() {
                     let message = self.message_ids.next(KeyedPart::Whole);
-                    self.push(WireEvent::UserMessage {
+                    let mut event = FeedEvent::from(WireEvent::UserMessage {
                         message,
                         content,
                         steer: None,
                     });
+                    event.origin = replayed_origin(&semantic, self.message_origin.as_ref());
+                    self.push(event);
                 }
             }
             SemanticMessage::Assistant(blocks) => self.agent(blocks, calls),
@@ -631,16 +749,10 @@ impl Replay {
                     return;
                 };
                 for row in &transcript.0 {
-                    let event = match row {
-                        // The event that ended it live, its start left out:
-                        // a client draws the card it drew live.
-                        DisplayRow::Compaction(counts) => FeedEvent::from(WireEvent::Compaction {
-                            id: self.message_ids.compaction(),
-                            status: CompactionStatus::Completed { counts: *counts },
-                        }),
-                        DisplayRow::Notification(_) | DisplayRow::Notice(_) => card(row),
-                    };
-                    self.push(event);
+                    let ids = &mut self.message_ids;
+                    for event in rows::replayed_row(row, || ids.compaction()) {
+                        self.push(event);
+                    }
                 }
             }
             // Display rows never hold model-only entries.
@@ -678,7 +790,8 @@ impl Replay {
     }
 
     fn call(&mut self, call: &model::ToolCall, calls: &mut dyn CallSource) {
-        let opened_as = calls.open(&call.id, Some(call));
+        let mut opened_as = calls.open(&call.id, Some(call));
+        let script_surfaces = std::mem::take(&mut opened_as.script_surfaces);
         let OpenedCall {
             id,
             start: metadata,
@@ -712,6 +825,12 @@ impl Replay {
             )
         };
         self.open(&call.id, opened_as, call.clone(), Vec::new(), opened);
+        if !script_surfaces.is_empty() {
+            self.scripts.insert(call.id.clone());
+        }
+        for shown in &script_surfaces {
+            self.push(script_surface(shown, ScriptSurfaceState::Shown));
+        }
     }
 
     /// A result updates the latest call opened under its id; results replace
@@ -720,10 +839,21 @@ impl Replay {
     fn result(&mut self, result: &Arc<ToolResult>, calls: &mut dyn CallSource) {
         let status = result_status(result, self.turn_end);
         let ok = status == ToolStatus::Completed;
+        let output = self.output.as_deref();
+        self.scripts.remove(&result.id);
         if let Some(call) = self.calls.get_mut(&result.id) {
             call.status = status;
             call.results.push(Arc::clone(result));
-            let shown = self.presenter.historical(&call.call, ok, &result.content);
+            // Saved with the result, so a call under a reused id never
+            // shows another's.
+            if starts_subagent(&call.call.name) {
+                if let Some(link) = &self.subagent {
+                    call.subagent = Some(tools::subagent_ref(link));
+                }
+            }
+            let shown = self
+                .presenter
+                .historical(&call.call, ok, &result.content, output);
             let update = WireEvent::tool_call(ToolCallUpdate {
                 content: Some(call.content()),
                 display: Some(shown.presentation),
@@ -740,7 +870,9 @@ impl Replay {
             "tool".into(),
             serde_json::Value::Object(Default::default()),
         );
-        let shown = self.presenter.historical(&call, ok, &result.content);
+        let shown = self
+            .presenter
+            .historical(&call, ok, &result.content, output);
         let orphan = ToolCallUpdate {
             title: Some(UNNAMED_TOOL_TITLE.to_owned()),
             kind: Some(rho_protocol::ToolKind::Other),
@@ -778,7 +910,7 @@ impl Replay {
             terminal: opened_as
                 .process
                 .and_then(|process| tools::terminal(self.processes.as_ref(), &process)),
-            subagent: opened_as.subagent,
+            subagent: None,
         };
         self.opened += 1;
         if let Some(superseded) = self.calls.insert(saved.to_owned(), call) {
@@ -824,88 +956,18 @@ fn location(event: &WireEvent) -> Option<SearchLocation> {
     }
 }
 
-/// Ids for replayed messages that stay the same each time a session loads.
-///
-/// A message of a row a live turn keyed takes the id it was shown under
-/// live, from the key. Any other is named after the display row it was
-/// saved in, so an id is unique to one insertion, even of text saved twice.
-/// One saved row can replay as several messages (text after a tool call, a
-/// reasoning summary), which are numbered in order.
-#[derive(Default)]
-struct MessageIds {
-    /// Where the current row was saved, `{node}-{row}`.
-    saved: String,
-    row: RowIds,
-}
-
-/// How the current row's messages are named.
-enum RowIds {
-    /// After where it was saved, its messages numbered in order.
-    Saved { part: u32 },
-    /// From the key a live turn saved it with, as live names them.
-    Keyed { key: MessageKey, stretches: u32 },
-}
-
-impl Default for RowIds {
-    fn default() -> Self {
-        Self::Saved { part: 0 }
-    }
-}
-
-impl MessageIds {
-    /// Moves on to the row saved at `origin` with `key`. A row the load
-    /// added has neither and names no message of its own, so it continues
-    /// the previous row.
-    fn enter(&mut self, origin: Option<&DisplayRowOrigin>, key: Option<&MessageKey>) {
-        if let Some(DisplayRowOrigin { node, row }) = origin {
-            self.saved = format!("{node}-{row}");
-            self.row = match key {
-                Some(key) => RowIds::Keyed {
-                    key: key.clone(),
-                    stretches: 0,
-                },
-                None => RowIds::default(),
-            };
-        }
-    }
-
-    /// The id of the current row's next message, which is `part` of it.
-    fn next(&mut self, part: KeyedPart) -> MessageId {
-        match &mut self.row {
-            RowIds::Keyed { key, .. } => keyed_message_id(key, part),
-            RowIds::Saved { part: next } => {
-                *next += 1;
-                saved_id(&self.saved, *next - 1)
-            }
-        }
-    }
-
-    /// The id of the current row's next stretch of agent text.
-    fn agent(&mut self) -> MessageId {
-        match &mut self.row {
-            RowIds::Keyed { key, stretches } => {
-                *stretches += 1;
-                keyed_message_id(key, KeyedPart::Agent(*stretches - 1))
-            }
-            RowIds::Saved { part } => {
-                *part += 1;
-                saved_id(&self.saved, *part - 1)
-            }
-        }
-    }
-
-    /// The id of the compaction the current saved row shows. A compaction
-    /// row is its node's own, so the id is unique to that compaction, across
-    /// sessions too, and the same on every load: a client that keeps its
-    /// transcript across reconnects updates the card it has rather than
-    /// adding one.
-    fn compaction(&self) -> CompactionId {
-        CompactionId::new(format!("saved-compaction-{}", self.saved))
-    }
-}
-
+#[path = "replay_entries.rs"]
+mod entries;
 #[path = "replay_finished.rs"]
 mod finished;
+#[path = "replay_ids.rs"]
+mod ids;
+#[path = "replay_newest.rs"]
+mod newest;
+#[path = "replay_rows.rs"]
+mod rows;
+#[path = "replay_surfaces.rs"]
+mod surfaces;
 
 #[cfg(test)]
 #[path = "replay_tests.rs"]

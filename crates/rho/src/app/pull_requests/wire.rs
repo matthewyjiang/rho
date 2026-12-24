@@ -7,6 +7,7 @@ use rho_protocol as wire;
 use rho_sdk::SessionId;
 
 use super::{
+    adapter::run::{AdapterFailed, FailedAs},
     checkout::Checkout,
     gh::ReadError,
     model::{
@@ -72,35 +73,54 @@ fn linked(
 /// What `checkout` is on, and what the last lookup of its branch found.
 /// A branch never answered is still looking; a lookup that failed keeps
 /// what the one before it found, and says why, as does a failed read of
-/// the pull request it found.
+/// the pull request it found. A detached head or default branch looked up
+/// by commit says what it is on until a pull request is found. While a
+/// lookup by commit finds none, the checkout shows the one it keeps
+/// ([`State::kept`]).
 fn branch(
     state: &State,
     paused: &impl Fn(&str) -> Option<Budget>,
     checkout: &Checkout,
 ) -> wire::BranchPullRequest {
-    let branch = match checkout {
+    let (branch, unfound) = match checkout {
         Checkout::NotGit => {
             return wire::BranchPullRequest::new(None, wire::BranchLookup::NotGit, None)
         }
-        Checkout::Detached { commit } => {
-            let lookup = wire::BranchLookup::Detached {
+        Checkout::Detached { commit, lookup } => {
+            let on = wire::BranchLookup::Detached {
                 commit: commit.clone(),
             };
-            return wire::BranchPullRequest::new(None, lookup, None);
+            match lookup {
+                Some(lookup) => (&lookup.branch, Some(on)),
+                None => return wire::BranchPullRequest::new(None, on, None),
+            }
         }
         Checkout::NoForge { branch } => {
             let lookup = wire::BranchLookup::NoForge;
             return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
         }
-        Checkout::Branch(branch) => branch,
+        Checkout::DefaultBranch { branch, lookup } => {
+            let on = wire::BranchLookup::DefaultBranch;
+            match lookup {
+                Some(lookup) => (&lookup.branch, Some(on)),
+                None => return wire::BranchPullRequest::new(Some(branch.clone()), on, None),
+            }
+        }
+        Checkout::Branch { branch, .. } => (branch, None),
     };
-    let name = Some(branch.branch.clone());
+    let name = branch.head.branch().map(str::to_owned);
     if state.is_default(branch) {
         return wire::BranchPullRequest::new(name, wire::BranchLookup::DefaultBranch, None);
     }
     let read = state.branches.get(branch);
     let found = read.and_then(|read| read.found.as_ref());
-    let lookup = match found {
+    let kept = match found {
+        Some(Found::Pr(_)) => None,
+        Some(Found::None | Found::OnlyForks(_)) | None => state
+            .kept(checkout)
+            .and_then(|kept| state.branches.get(kept)?.found.as_ref()),
+    };
+    let lookup = match kept.or(found) {
         None => wire::BranchLookup::Looking,
         Some(Found::None) => wire::BranchLookup::None,
         Some(Found::OnlyForks(forks)) => wire::BranchLookup::OnlyForks {
@@ -119,8 +139,12 @@ fn branch(
             }
         }
     };
+    let lookup = match (lookup, unfound) {
+        (found @ wire::BranchLookup::Found { .. }, _) | (found, None) => found,
+        (_, Some(on)) => on,
+    };
     let found_trouble = state
-        .found(branch)
+        .found_for(checkout)
         .and_then(|pr| state.snapshots.get(pr))
         .and_then(|snapshot| snapshot.trouble.as_ref());
     let own = read
@@ -153,8 +177,19 @@ fn trouble(
         Trouble::Failed(ReadError::SignedOut(_)) => wire::PullRequestTrouble::SignedOut {
             host: host.to_owned(),
         },
-        Trouble::Failed(ReadError::Failed(why)) => wire::PullRequestTrouble::Failed {
-            message: why.clone(),
+        Trouble::Failed(ReadError::NoForge(_)) => wire::PullRequestTrouble::NoForge {
+            host: host.to_owned(),
+        },
+        Trouble::Failed(ReadError::Adapter(AdapterFailed {
+            kind: FailedAs::NotFound,
+            message,
+        })) => wire::PullRequestTrouble::NotFound {
+            message: message.clone(),
+        },
+        Trouble::Failed(
+            ReadError::Failed(message) | ReadError::Adapter(AdapterFailed { message, .. }),
+        ) => wire::PullRequestTrouble::Failed {
+            message: message.clone(),
         },
     })
 }
@@ -172,14 +207,19 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             title,
             url,
             state,
-            change:
-                ChangeKey {
-                    updated_at,
-                    head_oid,
-                    rollup,
-                },
+            change,
+            opened_at: _,
+            merged_at: _,
+            mergeable,
+            review,
         } = summary;
-        Self::new(
+        let ChangeKey {
+            updated_at,
+            head_oid,
+            repos,
+            rollup,
+        } = change;
+        let mut sent = Self::new(
             id.into(),
             title,
             url,
@@ -187,7 +227,17 @@ impl From<&PrSummary> for wire::PullRequestSummary {
             (*rollup).into(),
             head_oid,
             updated_at,
-        )
+        );
+        if state.is_open() {
+            sent.mergeable = mergeable.map(Into::into);
+            sent.review = review.map(Into::into);
+        }
+        sent.repos = repos
+            .iter()
+            .map(|each| wire::PullRequestRepoHead::new(&each.owner, &each.name, &each.head_oid))
+            .collect();
+        sent.seen = change.seen();
+        sent
     }
 }
 
@@ -204,7 +254,6 @@ impl From<&Detailed> for wire::PullRequestDetail {
             additions,
             deletions,
             changed_files,
-            review,
             checks,
             checks_total,
             // The protocol doesn't carry these yet: clients see only the
@@ -215,22 +264,27 @@ impl From<&Detailed> for wire::PullRequestDetail {
             older_posts,
             threads,
             older_threads,
-            mergeable,
             merge_methods,
             viewer,
             merged_by,
             merge_commit,
+            actions,
+            custom,
         } = detail;
         let mut sent = Self::new(summary.into(), at / 1000);
         sent.author.clone_from(author);
         sent.head.clone_from(head);
         sent.base.clone_from(base);
         sent.body.clone_from(body);
-        sent.additions = *additions;
-        sent.deletions = *deletions;
-        sent.changed_files = *changed_files;
-        sent.review = (*review).into();
-        sent.mergeable = (*mergeable).into();
+        let counts = [additions, deletions, changed_files];
+        sent.counts_incomplete = counts.iter().any(|count| count.is_none());
+        sent.additions = additions.unwrap_or_default();
+        sent.deletions = deletions.unwrap_or_default();
+        sent.changed_files = changed_files.unwrap_or_default();
+        // An adapter that didn't say.
+        let unsaid = wire::PullRequestReview::Unknown;
+        sent.review = summary.review.map_or(unsaid, Into::into);
+        sent.mergeable = detail.mergeable().into();
         sent.merge_methods = merge_methods.iter().map(|&method| method.into()).collect();
         sent.checks = checks.iter().map(Into::into).collect();
         sent.checks_total = *checks_total;
@@ -241,6 +295,10 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.viewer.clone_from(viewer);
         sent.merged_by.clone_from(merged_by);
         sent.merge_commit.clone_from(merge_commit);
+        sent.actions.clone_from(actions);
+        sent.custom_actions.clone_from(&custom.actions);
+        sent.custom_groups.clone_from(&custom.groups);
+        sent.scheduled.clone_from(&custom.scheduled);
         sent
     }
 }
@@ -310,6 +368,7 @@ impl From<LinkOrigin> for wire::PullRequestLinkOrigin {
         match origin {
             LinkOrigin::User => Self::User,
             LinkOrigin::Agent => Self::Agent,
+            LinkOrigin::Branch => Self::Branch,
         }
     }
 }
@@ -332,6 +391,7 @@ impl From<Rollup> for wire::PullRequestRollup {
             Rollup::Pending => Self::Pending,
             Rollup::Passing => Self::Passing,
             Rollup::Failing => Self::Failing,
+            Rollup::Unsaid => Self::Unknown,
         }
     }
 }

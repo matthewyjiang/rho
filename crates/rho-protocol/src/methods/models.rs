@@ -41,9 +41,14 @@ pub struct ModelListParams {
 pub struct ModelList {
     /// The models rho runs that the client's credentials reach
     /// ([`super::ModelRuntime::Rho`]), the user's favorites first, labelled
-    /// as a session's [`super::ModelOptions::available`] labels them. A
-    /// change to the favorites alone sends no [`MODEL_CHANGED`]; the order
-    /// follows at the next change above.
+    /// as a session's [`super::ModelOptions::available`] labels them. The
+    /// rest are grouped by provider, each provider's default model first,
+    /// so a setup screen may preselect a provider's first row. A default
+    /// that is a favorite is listed with the favorites instead, and a
+    /// default the provider serves under a floating alias is the row of the
+    /// model the alias names. A provider rho names no default for lists the
+    /// model its own list names first, in id order. A change to the favorites alone sends no
+    /// [`MODEL_CHANGED`]; the order follows at the next change above.
     pub models: Vec<ModelChoice>,
     /// The models a [`super::ModelRuntime::ClaudeCli`] setting may take:
     /// the CLI's own default first, then the aliases it resolves to its

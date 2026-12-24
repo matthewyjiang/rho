@@ -130,6 +130,22 @@ pub(crate) struct RunArtifactSink {
     join: Option<JoinHandle<()>>,
 }
 
+/// Publishes `status` on `tx`, first taking the title the channel shows when
+/// `status` has none. The title task writes the title into the live slot and
+/// then into the channel, beside this sink, so it can land after this sink
+/// last merged the slot; a snapshot without it would erase it. Each run has
+/// its own channel, and a run's title never goes back to none: the daemon's
+/// job takes it from the channel. Taken inside the channel's lock, so the
+/// title task's write is either seen here or lands after.
+fn send_keeping_title(tx: &watch::Sender<RunStatus>, status: &mut RunStatus) {
+    tx.send_modify(|shown| {
+        if status.title.is_none() {
+            status.title.clone_from(&shown.title);
+        }
+        *shown = status.clone();
+    });
+}
+
 fn merge_title_from_slot(status: &mut RunStatus, live_title: Option<&LiveRunTitle>) {
     if status.title.is_some() {
         return;
@@ -152,39 +168,63 @@ impl RunArtifactSink {
         prompt: &str,
         status_tx: Option<watch::Sender<RunStatus>>,
     ) -> anyhow::Result<Self> {
+        Self::open_with_prompt(
+            path,
+            identity,
+            AttachmentEvent::Prompt(prompt.to_string()),
+            status_tx,
+        )
+    }
+
+    /// Open a new run boundary with a pre-built opening prompt event.
+    pub(crate) fn open_with_prompt(
+        path: PathBuf,
+        identity: &RunArtifactIdentity,
+        opening: AttachmentEvent,
+        status_tx: Option<watch::Sender<RunStatus>>,
+    ) -> anyhow::Result<Self> {
         let status = identity.starting_status();
         subagent::initialize_status(&path, &status)?;
-        Self::from_started(path, status, prompt, status_tx, None, JournalStart::New)
+        Self::from_started(
+            path,
+            status,
+            Some(opening),
+            status_tx,
+            None,
+            JournalStart::New,
+        )
     }
 
     /// Continue after the launcher already wrote the Starting boundary.
     ///
     /// Used when the executor stamps `result.json` before the task runs so the
     /// handle and external attach see identity immediately. Skips a second
-    /// force-replace; still opens the journal where `journal` says and
+    /// force-replace; still opens the journal where `journal` says, records
+    /// `opening` for the run's prompt (see [`super::PromptRecord`]), and
     /// starts the background writer.
     pub(crate) fn continue_from(
         path: PathBuf,
         status: RunStatus,
-        prompt: &str,
+        opening: Option<AttachmentEvent>,
         status_tx: Option<watch::Sender<RunStatus>>,
         live_title: Option<LiveRunTitle>,
         journal: JournalStart,
     ) -> anyhow::Result<Self> {
-        Self::from_started(path, status, prompt, status_tx, live_title, journal)
+        Self::from_started(path, status, opening, status_tx, live_title, journal)
     }
 
     fn from_started(
         path: PathBuf,
         mut status: RunStatus,
-        prompt: &str,
+        opening: Option<AttachmentEvent>,
         status_tx: Option<watch::Sender<RunStatus>>,
         live_title: Option<LiveRunTitle>,
         journal: JournalStart,
     ) -> anyhow::Result<Self> {
         let (attachment, attachment_error) = match AttachmentWriter::open(&path, journal) {
             Ok(mut writer) => {
-                match writer.write_event(&AttachmentEvent::Prompt(prompt.to_string())) {
+                let written = opening.map_or(Ok(()), |event| writer.write_event(&event));
+                match written {
                     Ok(()) => (Some(writer), None),
                     Err(error) => (
                         None,
@@ -206,7 +246,7 @@ impl RunArtifactSink {
             write_status_best_effort(&path, &status, &status_write_failed);
         }
         if let Some(tx) = &status_tx {
-            tx.send_replace(status.clone());
+            send_keeping_title(tx, &mut status);
         }
 
         let (tx, rx) = mpsc::sync_channel::<WriterCommand>(QUEUE_CAPACITY);
@@ -250,7 +290,7 @@ impl RunArtifactSink {
         self.merge_live_title();
         self.last_write = Instant::now();
         if let Some(tx) = &self.status_tx {
-            tx.send_replace(self.status.clone());
+            send_keeping_title(tx, &mut self.status);
         }
         self.enqueue(WriterCommand::Status(self.status.clone()));
     }
@@ -265,6 +305,16 @@ impl RunArtifactSink {
         if self.last_write.elapsed() >= REPORT_THROTTLE {
             self.publish();
         }
+    }
+
+    /// Shows the run back in line for a slot it gave back.
+    pub(crate) fn mark_queued(&mut self) {
+        if self.status.state.is_terminal() {
+            return;
+        }
+        self.status.state = RunState::Queued;
+        self.status.last_activity = Some("waiting for a slot".into());
+        self.publish();
     }
 
     pub(crate) fn mark_running(&mut self, activity: impl Into<String>) {
@@ -311,10 +361,14 @@ impl RunArtifactSink {
             | AttachmentEvent::ToolPreview { .. }
             | AttachmentEvent::ToolUpdated { .. } => true,
             AttachmentEvent::Prompt(_)
+            | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::ToolStarted { .. }
             | AttachmentEvent::ToolFinished { .. }
+            | AttachmentEvent::ToolContent { .. }
             | AttachmentEvent::Notice(_)
+            | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }
@@ -344,6 +398,11 @@ impl RunArtifactSink {
         }
     }
 
+    /// Keeps `result` as the run's answer, cut to the status's text limit.
+    pub(crate) fn set_result(&mut self, result: String) {
+        self.status.result = Some(bound_text(result));
+    }
+
     /// Finish successfully. Idempotent once terminal.
     pub(crate) fn finish_ok(&mut self, result: Option<String>) {
         if self.status.state.is_terminal() {
@@ -351,7 +410,7 @@ impl RunArtifactSink {
         }
         self.status.state = RunState::Ok;
         if let Some(result) = result {
-            self.status.result = Some(bound_text(result));
+            self.set_result(result);
         }
         self.status.last_activity = Some("completed".into());
         self.status.mark_finished_now();
@@ -447,7 +506,7 @@ impl RunArtifactSink {
                     }
                     write_status_best_effort(&path, &status, &status_write_failed);
                     if let Some(tx) = status_tx {
-                        tx.send_replace(status);
+                        send_keeping_title(&tx, &mut status);
                     }
                 });
             }
@@ -456,7 +515,7 @@ impl RunArtifactSink {
         }
         self.sync_attachment_error();
         if let Some(tx) = &self.status_tx {
-            tx.send_replace(self.status.clone());
+            send_keeping_title(tx, &mut self.status);
         }
     }
 

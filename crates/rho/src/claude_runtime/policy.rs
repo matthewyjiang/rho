@@ -10,14 +10,15 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionModeId, SessionUpdate,
+    AuthMethod, AuthMethodId, Meta, RequestPermissionRequest, SessionConfigOption, SessionModeId,
+    SessionUpdate,
 };
 use serde_json::{json, Map, Value};
 
 use crate::{
     acp_runtime::{
-        agent_tools::SERVER_NAME, permission::PermissionDecision, person::Attendance,
-        AcpAgentPolicy, AcpSpawnPlan, ExtensionAnswer,
+        agent_tools::McpToolNaming, permission::PermissionDecision, person::Attendance,
+        AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
     },
     agent::PromptPolicy,
     cli_runtime::{
@@ -26,6 +27,7 @@ use crate::{
         CliExecutable,
     },
     permission::PermissionMode,
+    runtime_sign_in::SignIn,
 };
 
 use super::{
@@ -34,6 +36,9 @@ use super::{
     rate_limit::ClaudeRateLimitRecorder,
     session::CLAUDE_LABEL,
 };
+
+/// How Claude Code names an MCP server's tools: `mcp__rho__<tool>`.
+pub(crate) const MCP_TOOL_NAMING: McpToolNaming = McpToolNaming::separated_by("__");
 
 /// `usage_update._meta` key carrying the SDK's rate-limit event.
 const RATE_LIMIT_META: &str = "_claude/rateLimit";
@@ -123,12 +128,18 @@ impl ClaudeAcpPolicy {
         self.fence.as_ref().ok()
     }
 
-    /// `_meta` for `session/new`; requires a fence.
-    fn meta(&self, fence: &ClaudeFence) -> Meta {
+    /// `_meta` for `session/new`; requires a fence. Claude's own subagent
+    /// tools are on only where the run records the children they start.
+    fn meta(&self, fence: &ClaudeFence, nested: NestedAgents) -> Meta {
         let shape = &self.shape;
         let mut options = Map::new();
         let mut tools = fence::tool_base_names(&shape.tools);
-        for &added in fence.added_tools() {
+        // Claude's subagent tools: off, or on with the run recording them.
+        let (nested_tools, nested_off) = match fence.nested_agents(nested) {
+            NestedAgents::Off => (&[][..], Some(fence::NESTED_AGENT_TOOLS)),
+            NestedAgents::Recorded => (&fence::NESTED_AGENT_TOOLS[..], None),
+        };
+        for &added in fence.added_tools().iter().chain(nested_tools) {
             if !tools.iter().any(|tool| tool == added) {
                 tools.push(added.to_owned());
             }
@@ -141,10 +152,9 @@ impl ClaudeAcpPolicy {
         if !allowed.is_empty() {
             options.insert("allowedTools".into(), json!(allowed));
         }
-        options.insert(
-            "disallowedTools".into(),
-            json!(fence::DISALLOWED_NESTED_AGENT_TOOLS),
-        );
+        if let Some(off) = nested_off {
+            options.insert("disallowedTools".into(), json!(off));
+        }
         options.insert("settingSources".into(), json!(fence.setting_sources()));
         options.insert("strictMcpConfig".into(), json!(true));
         options.insert("maxTurns".into(), json!(shape.max_turns));
@@ -228,13 +238,22 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
         None
     }
 
+    fn sign_in(&self) -> Option<SignIn> {
+        Some(SignIn::ClaudeCode)
+    }
+
     fn session_mode(&self) -> Option<SessionModeId> {
         self.fence()
             .map(|fence| SessionModeId::new(fence.session_mode()))
     }
 
-    fn session_meta(&self) -> Option<Meta> {
-        self.fence().map(|fence| self.meta(fence))
+    fn session_meta(&self, nested: NestedAgents) -> Option<Meta> {
+        self.fence().map(|fence| self.meta(fence, nested))
+    }
+
+    /// Keeps the options the adapter offered, for `rho/runtime/list`.
+    fn config_seen(&self, options: &[SessionConfigOption]) {
+        super::models::OPTIONS_CACHE.record(options);
     }
 
     /// Claude asks only outside its own approvals: in Plan and `default`
@@ -247,21 +266,22 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
             .map_or(PermissionDecision::Reject, |fence| fence.decide(request))
     }
 
-    /// claude-agent-acp names the tool an ask is for in
-    /// `_meta.claudeCode.toolName`, as Claude Code names an MCP tool:
-    /// `mcp__<server>__<tool>`. `strictMcpConfig` keeps every server but
-    /// the run's own out, so one named for Rho's server is Rho's.
-    fn agent_tool<'a>(&self, request: &'a RequestPermissionRequest) -> Option<&'a str> {
-        request
-            .tool_call
+    /// claude-agent-acp names the tool a call is of as Claude Code names an
+    /// MCP tool ([`MCP_TOOL_NAMING`]): on v1 in `_meta.claudeCode.toolName`,
+    /// on v2 in the call's `name`, which 0.114.0 moves it to.
+    /// `strictMcpConfig` keeps every server but the run's own out, so one
+    /// named for Rho's server is Rho's.
+    fn agent_tool<'a>(&self, call: AgentToolCallRef<'a>) -> Option<&'a str> {
+        let from_meta = call
             .meta
-            .as_ref()?
-            .get("claudeCode")?
-            .get("toolName")?
-            .as_str()?
-            .strip_prefix("mcp__")?
-            .strip_prefix(SERVER_NAME)?
-            .strip_prefix("__")
+            .and_then(|meta| meta.get("claudeCode")?.get("toolName")?.as_str());
+        MCP_TOOL_NAMING.tool_of(from_meta.or(call.name)?)
+    }
+
+    /// claude-agent-acp 0.114.0 speaks v2, which reports Claude's own
+    /// subagents and background work; an older adapter answers v1.
+    fn protocol(&self) -> AcpProtocol {
+        AcpProtocol::V2
     }
 
     fn leave_plan(&mut self, to: PermissionMode) -> bool {

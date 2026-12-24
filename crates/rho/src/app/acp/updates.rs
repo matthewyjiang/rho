@@ -197,6 +197,7 @@ impl Updates {
             | SessionEvent::InputRequested { .. }
             | SessionEvent::InputResolved { .. }
             | SessionEvent::InputHeld { .. }
+            | SessionEvent::InputHolderChanged { .. }
             | SessionEvent::InputTimeoutStarted { .. }
             | SessionEvent::OptionsChanged { .. }
             // The pump reports them, where the protocol has a place for them.
@@ -207,6 +208,8 @@ impl Updates {
             | SessionEvent::Agent { .. }
             // Nor for what the sessions it starts open with.
             | SessionEvent::StartedSessionDefaults(_)
+            // Nor for what runs the session and what that can do.
+            | SessionEvent::Engine { .. }
             // Nor for a session's pull requests.
             | SessionEvent::PullRequests { .. }
             // Nor for how a person marked the session.
@@ -535,14 +538,23 @@ fn tool_contents(content: &[wire::ToolContent], features: HostFeatures) -> Vec<T
                             .meta(markers::subagent(child)),
                     )
                 }
-                // A peer session a `sessions` call named: ACP v2's `session`
-                // content may only name a session the host already knows,
-                // through its own setup or a child's announcement, and a
-                // peer session is neither. The call's text names it.
+                // A session a `sessions` call started is a child of this
+                // one, which ACP v2 announces and maps this to a `session`
+                // content item naming (`v2::updates`); one it named is
+                // followed again if it is such a child. v1 has no such
+                // content: the call's text names the session.
+                wire::ToolContent::Session(reference) if features.child_sessions() => {
+                    ToolCallContent::Content(
+                        agent_client_protocol::v1::schema::Content::new(ContentBlock::from(""))
+                            .meta(markers::session(reference)),
+                    )
+                }
                 wire::ToolContent::Session(_) => return None,
                 // ACP has no content that shows a browser tab; the call's
                 // text names it.
-                wire::ToolContent::Browser { .. } => return None,
+                wire::ToolContent::Browser { .. } | wire::ToolContent::BrowserElement(_) => {
+                    return None
+                }
                 // `Moved` marks the diffs above; `Unknown`, content a newer
                 // daemon sends, or a terminal or child a v1 host could not
                 // show.

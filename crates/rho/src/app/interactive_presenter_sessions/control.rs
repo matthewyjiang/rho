@@ -1,21 +1,28 @@
 //! Cards for the calls that act on sessions the daemon has: every action
 //! of `session_control`. Results name the session's `title` where it has
-//! one; a card names a session by its title, else its short id.
+//! one; a card names a session by its title, else its short id. A `new`
+//! call's card reads as an `agent` call's does, since both start a child:
+//! the agent it runs as, then `starting session` or `started session`.
 
 use std::{collections::BTreeMap, path::Path};
 
 use rho_protocol::{
-    display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader},
-    Ask, InputRequest, JobState, QuestionAsk, SessionId, TurnOutcome,
+    display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily},
+    Ask, InputRequest, JobState, QuestionAsk, QueuePlace, SessionId, TurnOutcome,
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
-use super::{body, counted, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
+use super::{
+    body, child_card, counted, quoted_first_line, result, session_arg, short_id, string_arg, Verb,
+};
+use crate::agent::{agent_display_name_on, AgentRuntime};
 use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
     SteerResult, Titled, WaitResult,
 };
+use crate::paths::dir_name;
+use crate::presentation::tool_output::strip_escapes;
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -30,32 +37,91 @@ fn verb(action: Action) -> Verb {
     }
 }
 
-/// The header before the result: a new session's first prompt, else the
-/// session the arguments name, shortened.
-pub(super) fn preview_header(
-    action: Action,
-    arguments: &Value,
-    status: ToolCardStatus,
-) -> ToolHeader {
-    let target = match action {
-        Action::List => "sessions".to_owned(),
-        Action::New => first_prompt(arguments),
+/// The card before the result: a new session's (see [`new_card`]), else
+/// one naming the session the arguments name, shortened.
+pub(super) fn preview_card(action: Action, arguments: &Value, status: ToolCardStatus) -> ToolCard {
+    let named = |target: String| {
+        ToolCard::new(
+            status,
+            ToolFamily::Default,
+            verb(action).header(status, target),
+        )
+    };
+    match action {
+        Action::List => named("sessions".to_owned()),
+        Action::New => new_card(arguments, status),
         Action::Read
         | Action::Prompt
         | Action::Steer
         | Action::Cancel
         | Action::Wait
-        | Action::Answer => session_arg(arguments),
-    };
-    verb(action).header(status, target)
+        | Action::Answer => named(session_arg(arguments)),
+    }
 }
 
-/// A new session's first prompt, quoted: it has no title yet.
-fn first_prompt(arguments: &Value) -> String {
-    string_arg(arguments, "prompt").map_or_else(
-        || "session".to_owned(),
-        |prompt| quoted_first_line(&prompt).0,
-    )
+/// A `new` call's card, as an `agent` call's: the agent the session runs as,
+/// then what the call did, and its first prompt, whose first line leads the
+/// facts, since a finished call's card shows its body only when expanded.
+/// A session on rho's default agent is named `session`, so the detail says
+/// no more than the verb.
+fn new_card(arguments: &Value, status: ToolCardStatus) -> ToolCard {
+    let did = match status {
+        ToolCardStatus::Error => "could not start",
+        _ => verb(Action::New).tense(status),
+    };
+    let (identity, detail) = match agent_label(arguments) {
+        Some(agent) => (agent, format!("{did} session")),
+        None => ("session".into(), did.to_owned()),
+    };
+    let prompt = string_arg(arguments, "prompt");
+    let mut card = child_card(status, identity, detail, prompt.as_deref());
+    if let Some(prompt) = &prompt {
+        card.push_fact(ToolFact::Meta {
+            text: quoted_first_line(prompt).0,
+        });
+    }
+    card
+}
+
+/// What a call's title names after its action where its card's header
+/// does not: a new session's first prompt, quoted, then the agent it runs
+/// as, since the header's detail is only the verb.
+pub(super) fn title_target(action: Action, arguments: &Value) -> Option<String> {
+    match action {
+        Action::New => {
+            let prompt = string_arg(arguments, "prompt").map_or_else(
+                || "session".to_owned(),
+                |prompt| quoted_first_line(&prompt).0,
+            );
+            Some(match agent_label(arguments) {
+                Some(agent) => format!("{prompt} ({agent})"),
+                None => prompt,
+            })
+        }
+        Action::List
+        | Action::Read
+        | Action::Prompt
+        | Action::Steer
+        | Action::Cancel
+        | Action::Wait
+        | Action::Answer => None,
+    }
+}
+
+/// The agent a new session runs as, as a person is shown it: the agent the
+/// call names, with the runtime it names, else that runtime's own agent;
+/// none for rho's default agent (see [`agent_display_name_on`]).
+fn agent_label(arguments: &Value) -> Option<std::borrow::Cow<'_, str>> {
+    let runtime = arguments
+        .get("runtime")
+        .and_then(Value::as_str)
+        .and_then(|name| name.parse::<AgentRuntime>().ok())
+        .unwrap_or_default();
+    let agent = arguments
+        .get("agent")
+        .and_then(Value::as_str)
+        .or(runtime.session_agent())?;
+    agent_display_name_on(agent, runtime)
 }
 
 /// The card of a call that succeeded with `content`, if it reads as the
@@ -85,7 +151,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
         Action::List => list_card(card, result(content)?, arguments),
         Action::New => {
             let started: NewResult = result(content)?;
-            let mut card = card(first_prompt(arguments));
+            let mut card = new_card(arguments, status);
             let mut place = vec![
                 short_id(started.session.as_str()),
                 dir_name(&started.workspace),
@@ -96,17 +162,9 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
                     .map(|tree| format!("worktree {}", tree.branch)),
             );
             card.push_fact(meta(place.join(" · ")));
-            let runs_as: Vec<String> = [
-                string_arg(arguments, "agent").map(|agent| format!("as {agent}")),
-                string_arg(arguments, "model"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            if !runs_as.is_empty() {
-                card.push_fact(meta(runs_as.join(" · ")));
+            if let Some(model) = string_arg(arguments, "model") {
+                card.push_fact(meta(model));
             }
-            push_message_body(&mut card, string_arg(arguments, "prompt"));
             card
         }
         Action::Prompt | Action::Steer => {
@@ -144,6 +202,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
                 summary.push_str(" · more available");
             }
             card.push_fact(meta(summary));
+            // Kept whole: the transcript names the commands the session ran.
             card.body = body(window.text.lines().map(str::to_owned).collect());
             card
         }
@@ -188,27 +247,44 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
             text: filters.join(" · "),
         });
     }
-    let state_width = listed
+    let standings: Vec<String> = listed
         .sessions
         .iter()
-        .map(|entry| state_name(entry.state).chars().count())
+        .map(|entry| standing(entry.state, entry.queue.as_ref()))
+        .collect();
+    let state_width = standings
+        .iter()
+        .map(|standing| standing.chars().count())
         .max()
         .unwrap_or_default();
-    let rows = listed.sessions.iter().map(|entry| {
-        let title = entry.title.as_deref().unwrap_or("untitled");
-        let place = match &entry.worktree {
-            Some(tree) => format!("worktree {}", tree.branch),
-            None => dir_name(&entry.workspace),
-        };
-        format!(
-            "{:state_width$}  {}  {:40}  {place}",
-            state_name(entry.state),
-            short_id(entry.session.as_str()),
-            super::truncate(title, 40),
-        )
-        .trim_end()
-        .to_owned()
-    });
+    let ids: Vec<String> = listed
+        .sessions
+        .iter()
+        .map(|entry| short_id(entry.session.as_str()))
+        .collect();
+    let id_width = ids
+        .iter()
+        .map(|id| id.chars().count())
+        .max()
+        .unwrap_or_default();
+    let rows = listed
+        .sessions
+        .iter()
+        .zip(&standings)
+        .zip(&ids)
+        .map(|((entry, standing), id)| {
+            let title = entry.title.as_deref().unwrap_or("untitled");
+            let place = match &entry.worktree {
+                Some(tree) => format!("worktree {}", tree.branch),
+                None => dir_name(&entry.workspace),
+            };
+            format!(
+                "{standing:state_width$}  {id:id_width$}  {:40}  {place}",
+                super::truncate(title, 40),
+            )
+            .trim_end()
+            .to_owned()
+        });
     card.body = body(rows.collect());
     card
 }
@@ -243,14 +319,18 @@ fn wait_card(
     arguments: &Value,
 ) -> ToolCard {
     let standing = if !waited.done {
-        "still running"
+        match waited.state {
+            JobState::Queued => standing(waited.state, waited.queue.as_ref()),
+            _ => "still running".to_owned(),
+        }
     } else {
         match waited.inputs.first().map(|input| &input.ask) {
             Some(Ask::Question(_)) => "needs an answer",
             Some(Ask::Approval(_) | Ask::PlanApproval(_)) => "needs approval",
-            Some(Ask::Secret(_)) => "needs a secret",
+            Some(Ask::Secret(_) | Ask::SessionSecret(_)) => "needs a secret",
             Some(_) | None => state_name(waited.state),
         }
+        .to_owned()
     };
     let mut card = card(format!("{name} · {standing}"));
     let mut lines = Vec::new();
@@ -263,11 +343,12 @@ fn wait_card(
             push_answer(&mut card, &mut lines, text);
         }
         Some(TurnOutcome::Failed { error }) => {
-            let first = error.message.lines().next().unwrap_or_default();
+            let message = strip_escapes(&error.message);
+            let first = message.lines().next().unwrap_or_default();
             card.push_fact(ToolFact::Error {
                 text: super::truncate(first, 160),
             });
-            lines.extend(error.message.lines().map(str::to_owned));
+            lines.extend(message.lines().map(str::to_owned));
         }
         Some(TurnOutcome::TimedOut { timeout_ms }) => card.push_fact(ToolFact::Meta {
             text: format!("timed out after {}s", timeout_ms / 1000),
@@ -294,6 +375,7 @@ fn wait_card(
 
 /// A final answer: its first line on the card, all of it to expand.
 fn push_answer(card: &mut ToolCard, body: &mut Vec<String>, text: &str) {
+    let text = strip_escapes(text);
     let first = text.lines().map(str::trim).find(|line| !line.is_empty());
     if let Some(first) = first {
         card.push_fact(ToolFact::Meta {
@@ -316,12 +398,16 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
                 input.id
             )
         }
+        Ask::Approval(ask) if ask.reason.is_empty() => "waits for a person to approve".to_owned(),
         Ask::Approval(ask) => format!("waits for a person to approve: {}", ask.reason),
         Ask::PlanApproval(_) => "waits for a person to approve its plan".to_owned(),
         Ask::Secret(ask) => format!(
             "waits for a person to give {} for MCP server {}",
             ask.name, ask.server
         ),
+        Ask::SessionSecret(ask) => {
+            format!("waits for a person to give {} for its commands", ask.name)
+        }
         // `Unknown`, or an ask a newer daemon sends.
         _ => "waits for a person".to_owned(),
     };
@@ -404,6 +490,15 @@ fn push_answers(card: &mut ToolCard, arguments: &Value) {
     }
 }
 
+/// A session's state as cards say it, with its turn's place in line for
+/// the agent budget while it is queued.
+fn standing(state: JobState, queue: Option<&QueuePlace>) -> String {
+    match queue {
+        Some(place) => format!("{} #{}", state_name(state), place.position),
+        None => state_name(state).to_owned(),
+    }
+}
+
 /// A session state as cards say it.
 fn state_name(state: JobState) -> &'static str {
     match state {
@@ -419,12 +514,4 @@ fn state_name(state: JobState) -> &'static str {
         // `Unknown`, or a state a newer daemon sends.
         _ => "unknown",
     }
-}
-
-/// The last component of `path`, which names a workspace well enough.
-fn dir_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
 }

@@ -1,8 +1,8 @@
 //! Scripted scenario runner.
 
-use std::{path::PathBuf, time::Duration};
+use std::{net::TcpListener, path::PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::{
     artifacts::ArtifactWriter,
@@ -25,10 +25,6 @@ pub enum Step {
         text: &'static str,
         timeout: WaitTimeout,
     },
-    WaitQuiet {
-        quiet_for: Duration,
-        timeout: WaitTimeout,
-    },
     /// Paced plain keys, for the composer. See [`PtyHarness::type_text`].
     TypeText(&'static str),
     /// One burst of plain keys, for fields without paste-burst detection.
@@ -42,7 +38,12 @@ pub enum Step {
         cols: u16,
     },
     AssertText(&'static str),
+    /// Fails if the text is on screen now. Use it after a positive wait on a
+    /// frame that must already have removed the text.
+    AssertTextGone(&'static str),
     AssertRawContains(&'static str),
+    /// Close the stalled listener, failing pending requests.
+    ReleaseListener,
     ExitCommand,
     CtrlCExit,
     WaitExit {
@@ -154,10 +155,11 @@ impl ScenarioRunner {
     }
 
     pub fn run(&self, scenario: &Scenario) -> Result<ScenarioOutcome> {
-        let home = IsolatedHome::new()?;
+        let mut home = IsolatedHome::new()?;
         if let Some(setup) = scenario.setup {
             setup(&home)?;
         }
+        let mut listener = home.stalled_listener.take();
         let mut plan = RhoLaunchPlan::matrix(&self.binary, &home, scenario.size);
         for (key, value) in scenario.env {
             plan = plan.with_env(*key, *value);
@@ -183,7 +185,7 @@ impl ScenarioRunner {
                 ) {
                     exited = true;
                 }
-                apply_step(&mut harness, step)?;
+                apply_step(&mut harness, &mut listener, step)?;
             }
             if !exited && harness.is_running() {
                 harness.quit_with_exit_command()?;
@@ -215,7 +217,11 @@ impl ScenarioRunner {
     }
 }
 
-fn apply_step(harness: &mut PtyHarness, step: &Step) -> Result<()> {
+fn apply_step(
+    harness: &mut PtyHarness,
+    listener: &mut Option<TcpListener>,
+    step: &Step,
+) -> Result<()> {
     match step {
         Step::Phase(name) => {
             harness.set_phase(*name);
@@ -223,15 +229,19 @@ fn apply_step(harness: &mut PtyHarness, step: &Step) -> Result<()> {
         }
         Step::WaitText { text, timeout } => harness.wait_for_text(text, *timeout),
         Step::WaitTextGone { text, timeout } => harness.wait_for_text_gone(text, *timeout),
-        Step::WaitQuiet { quiet_for, timeout } => harness.wait_for_quiet(*quiet_for, *timeout),
         Step::TypeText(text) => harness.type_text(text),
         Step::TypeIntoField(text) => harness.type_into_field(text),
         Step::SubmitText(text) => harness.submit_text(text),
         Step::Key(key) => harness.inject_key(key),
         Step::Paste(text) => harness.paste(text),
-        Step::Resize { rows, cols } => harness.resize(*rows, *cols),
+        Step::Resize { rows, cols } => harness.resize_and_wait_repaint(*rows, *cols),
         Step::AssertText(text) => harness.assert_screen_contains(text),
+        Step::AssertTextGone(text) => harness.assert_screen_lacks(text),
         Step::AssertRawContains(text) => harness.assert_raw_contains(text.as_bytes()),
+        Step::ReleaseListener => {
+            drop(listener.take().context("no stalled listener to release")?);
+            Ok(())
+        }
         Step::ExitCommand => {
             let code = harness.quit_with_exit_command()?;
             ensure_clean_exit(code, "ExitCommand")

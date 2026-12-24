@@ -19,15 +19,19 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{Replace, SessionAttach, SessionCancel, Status},
     AnswerStop, Client, ClientHello, ClientInfo, Cursor, DaemonEnding, DaemonFeature,
-    DaemonNotification, DaemonStoppingParams, DetachReason, IdleWake, JobState, Notifications,
-    PendingUpgrade, ReplaceParams, Replay, SessionAttachParams, SessionAttachResponse,
-    SessionCancelParams, SessionEvent, SessionId, SessionSetup, StatusParams, TurnId, TurnOutcome,
+    DaemonNotification, DaemonStoppingParams, DetachReason, IdleWake, JobState, MessageOrigin,
+    Notifications, PendingUpgrade, ReplaceParams, Replay, RhoNotice, SessionAttachParams,
+    SessionAttachResponse, SessionCancelParams, SessionEvent, SessionId, SessionSetup,
+    StatusParams, TurnId, TurnOutcome,
 };
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::net::UnixStream;
 
-use super::sessions::{settled_job, Sandbox, DEADLINE, REPLY};
+use super::{
+    message_origins::replayed_user_messages,
+    sessions::{settled_job, Sandbox, DEADLINE, REPLY},
+};
 
 /// `rho` installed at a path a test replaces, as an upgrade does: at first
 /// a symlink to the binary under test.
@@ -79,8 +83,15 @@ pub(super) fn fifo(path: PathBuf) -> PathBuf {
 /// Opens FIFO `gate` for writing once something opened it to read, and
 /// writes a line, which lets that reader go on.
 pub(super) async fn open_gate(sandbox: &Sandbox, gate: &Path) {
+    let mut writer = held_reader(sandbox, gate).await;
+    writer.write_all(b"go\n").unwrap();
+}
+
+/// Opens FIFO `gate` for writing once something opened it to read. That
+/// reader gets what is written, up to where the file is dropped.
+pub(super) async fn held_reader(sandbox: &Sandbox, gate: &Path) -> fs::File {
     // Without a reader, a non-blocking open fails at once with ENXIO.
-    let mut writer = sandbox
+    sandbox
         .poll_until("something to wait on the gate", async || {
             fs::OpenOptions::new()
                 .write(true)
@@ -88,8 +99,7 @@ pub(super) async fn open_gate(sandbox: &Sandbox, gate: &Path) {
                 .open(gate)
                 .ok()
         })
-        .await;
-    writer.write_all(b"go\n").unwrap();
+        .await
 }
 
 /// Everything the daemon sends on a connection until it closes it.
@@ -511,7 +521,8 @@ async fn a_replaced_daemon_tells_its_clients_and_exits() {
 // does, attaches again. That attach finds a new
 // turn running, which continues the interrupted one, streams to that
 // client, shown as the daemon's notice rather than a message the user
-// sent, and completes with the model's answer. The daemon's continuing
+// sent, and completes with the model's answer; a later replay shows the
+// note it began with as rho's, not the user's. The daemon's continuing
 // turn runs with no limit, so it never continues a turn of a session opened
 // to take no daemon turns, as `rho run --detach` opens one, nor a turn that
 // had a time limit: such a session stays interrupted when the same client
@@ -567,6 +578,8 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
     // among it. The continuing turn is what follows, live.
     let followed = after_replay(&followed, reattached.replay_events);
     let status = follower.request::<Status>(&StatusParams {}).await.unwrap();
+    let (_reader, _, replayed) = replayed_user_messages(&sandbox, &session).await;
+    let written_by: Vec<_> = replayed.into_iter().map(|(_, origin)| origin).collect();
 
     assert_eq!(
         (
@@ -579,6 +592,7 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
             told(followed),
             turn_ended(followed),
             status.pid,
+            written_by,
         ),
         (
             true,
@@ -598,6 +612,7 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
                 }
             )),
             daemon.id(),
+            vec![None, Some(MessageOrigin::rho(RhoNotice::Restart))],
         ),
         "daemon log:\n{}",
         sandbox.isolated.daemon_log()

@@ -91,11 +91,11 @@ fn rejects_github_urls_whose_segments_could_inject_git_arguments() {
 }
 
 fn search_config(provider: &str, model: &str, mode: WebSearchMode) -> Config {
-    let mut config = Config {
-        provider: provider.into(),
-        model: model.into(),
-        ..Config::default()
-    };
+    let mut config = Config::with_model(
+        provider,
+        model,
+        crate::config::provider_default_auth(provider),
+    );
     config.web_search.mode = mode;
     config.web_search.backend = SearchBackend::Exa;
     config.web_search.exa.connection = ExaSearchConnection::Mcp;
@@ -200,7 +200,10 @@ async fn search_item_content_preserves_snippet_when_fetch_fails() {
 
 #[tokio::test]
 async fn get_search_content_lists_available_selectors_on_query_miss() {
-    let store = WebAccessStore::new();
+    // Not the default store: it is under `RHO_HOME`, which other tests in this
+    // process point at folders they then delete.
+    let web_root = tempfile::tempdir().unwrap();
+    let store = WebAccessStore::with_root(web_root.path().to_path_buf());
     let response_id = storage::new_response_id();
     store
         .store(

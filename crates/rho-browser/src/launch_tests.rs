@@ -13,20 +13,45 @@ async fn a_browser_that_never_answers_is_gone_when_the_launch_fails() {
 
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("silent-browser");
-    // Records its pid in the profile, then waits without reading the pipe.
+    // Records its pid in the profile, says so through a FIFO, then waits
+    // without reading the pipe.
     std::fs::write(
         &executable,
-        "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\necho $$ > \"$profile/pid\"\nexec sleep 30\n",
+        "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --user-data-dir=*) profile=${arg#--user-data-dir=};; esac; done\necho $$ > \"$profile/pid\"\necho > \"$profile/ready\"\nexec sleep 30\n",
     )
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     let profile = dir.path().join("profile");
     std::fs::create_dir(&profile).unwrap();
-    let mut options = LaunchOptions::new(&executable, &profile);
-    // Long enough for the script to record its pid before the limit.
-    options.handshake_timeout = Duration::from_secs(2);
+    let ready = profile.join("ready");
+    let fifo = std::ffi::CString::new(ready.to_str().unwrap()).unwrap();
+    // SAFETY: `fifo` is a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let options = LaunchOptions::new(&executable, &profile);
+    let mut launch = tokio::spawn(async move { Browser::launch(&options).await });
 
-    let error = Browser::launch(&options).await.unwrap_err();
+    // Opening the FIFO blocks until the script has recorded its pid. A launch
+    // that ends first fails the test with its result, after a write end
+    // unblocks the reader so the runtime can shut down.
+    let read_ready = {
+        let ready = ready.clone();
+        tokio::task::spawn_blocking(move || std::fs::read(ready))
+    };
+    tokio::select! {
+        read = read_ready => {
+            read.unwrap().unwrap();
+        }
+        ended = &mut launch => {
+            drop(std::fs::OpenOptions::new().write(true).open(&ready));
+            panic!(
+                "the launch ended before the browser recorded its pid: {:?}",
+                ended.map(Result::err)
+            );
+        }
+    }
+    // The handshake limit passes on the paused clock instead of waiting it out.
+    tokio::time::pause();
+    let error = launch.await.unwrap().unwrap_err();
 
     assert!(
         matches!(error, LaunchError::HandshakeTimeout { .. }),

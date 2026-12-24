@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::methods::SessionEvent;
+use crate::methods::{AgentRuntime, SessionEvent};
 
 // Covers: every change's wire form (the `kind` tag and snake_case names)
 // round-trips, which ACP's set_mode/set_config_option and the TUI's
@@ -45,6 +45,10 @@ fn every_session_change_round_trips_through_its_wire_form() {
             json!({"kind": "reasoning", "level": "xhigh"}),
         ),
         (
+            SessionChange::PersistentReasoning { enabled: true },
+            json!({"kind": "persistent_reasoning", "enabled": true}),
+        ),
+        (
             SessionChange::FastMode { enabled: true },
             json!({"kind": "fast_mode", "enabled": true}),
         ),
@@ -80,6 +84,37 @@ fn every_session_change_round_trips_through_its_wire_form() {
             SessionChange::StartedSessionModel { model: None },
             json!({"kind": "started_session_model"}),
         ),
+        (
+            SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::ClaudeCli,
+                model: Some(ModelRef {
+                    provider: "claude-code".into(),
+                    model: "opus".into(),
+                }),
+            },
+            json!({
+                "kind": "started_session_runtime",
+                "runtime": "claude-cli",
+                "model": {"provider": "claude-code", "model": "opus"},
+            }),
+        ),
+        (
+            SessionChange::StartedSessionRuntime {
+                runtime: AgentRuntime::Antigravity,
+                model: None,
+            },
+            json!({"kind": "started_session_runtime", "runtime": "antigravity"}),
+        ),
+        (
+            SessionChange::StartedSessionReasoning {
+                level: Some(ReasoningLevel::Max),
+            },
+            json!({"kind": "started_session_reasoning", "level": "max"}),
+        ),
+        (
+            SessionChange::StartedSessionReasoning { level: None },
+            json!({"kind": "started_session_reasoning"}),
+        ),
     ];
     for (change, wire) in cases {
         assert_eq!(serde_json::to_value(&change).unwrap(), wire);
@@ -109,6 +144,7 @@ fn options_changed_leaves_out_what_the_model_lacks() {
                 available: vec![ModelChoice {
                     model: gpt,
                     label: "GPT-5.5".into(),
+                    reasoning: None,
                 }],
             },
             reasoning: None,

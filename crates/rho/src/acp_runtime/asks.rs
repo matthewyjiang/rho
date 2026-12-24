@@ -7,18 +7,19 @@ use std::{collections::HashSet, future::Future, pin::Pin, sync::Mutex};
 
 use agent_client_protocol::{
     v1::schema::{
-        CreateElicitationResponse, RequestPermissionOutcome, RequestPermissionRequest,
-        RequestPermissionResponse, ToolCallId,
+        CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
+        RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, ToolCallId,
     },
-    Error, Responder,
+    Error, RequestCancellation,
 };
 use rho_tools::cancellation::RunCancellation;
 use serde_json::Value;
 
 use super::{
+    deciders::Deciders,
     elicitation::AgentForm,
     permission::{choose_option, is_allowed, Asking, PermissionDecision},
-    person::{Person, PersonAnswer, PersonAsk},
+    person::{AskedCall, Person, PersonAnswer, PersonAsk},
     policy::AcpAgentPolicy,
 };
 
@@ -26,6 +27,31 @@ use super::{
 /// what the agent showed before it holds it.
 const PLAN_SHOWN_BEFORE: &str =
     "The agent asks to leave plan mode and carry out the plan it drafted above.";
+
+/// Where the answer to one of the agent's requests goes, in v1 form: the
+/// v1 client responds with it, and the v2 client responds with its v2 form.
+pub(super) struct Reply<T> {
+    respond: Box<dyn FnOnce(T) -> Result<(), Error> + Send>,
+    /// Set once the agent no longer waits for the answer
+    /// (`$/cancel_request`), as when it aborts the tool call it asks for.
+    withdrawn: RequestCancellation,
+}
+
+impl<T> Reply<T> {
+    pub(super) fn new(
+        withdrawn: RequestCancellation,
+        respond: impl FnOnce(T) -> Result<(), Error> + Send + 'static,
+    ) -> Self {
+        Self {
+            respond: Box::new(respond),
+            withdrawn,
+        }
+    }
+
+    fn send(self, answer: T) -> Result<(), Error> {
+        (self.respond)(answer)
+    }
+}
 
 /// Who a session's asks go to while one message is dispatched.
 #[derive(Clone, Copy)]
@@ -56,12 +82,12 @@ pub(super) struct SettledAsk<'a> {
 
 enum AskReply {
     Permission {
-        responder: Responder<RequestPermissionResponse>,
+        responder: Reply<RequestPermissionResponse>,
         request: Box<RequestPermissionRequest>,
         asking: Asking,
     },
     Form {
-        responder: Responder<CreateElicitationResponse>,
+        responder: Reply<CreateElicitationResponse>,
         form: AgentForm,
     },
 }
@@ -81,14 +107,16 @@ impl<'a> Asker<'a> {
 }
 
 impl<'a> Attended<'a> {
-    /// Puts `request` to the person, as `asking` says.
+    /// Puts `request`, of the tool call `asked`, to the person, as `asking`
+    /// says.
     pub(super) fn permission(
         self,
         request: RequestPermissionRequest,
-        responder: Responder<RequestPermissionResponse>,
+        responder: Reply<RequestPermissionResponse>,
         asking: Asking,
+        asked: AskedCall,
     ) -> PendingAsk<'a> {
-        let ask = person_ask(&request, asking);
+        let ask = person_ask(&request, asking, asked);
         let reply = AskReply::Permission {
             responder,
             request: Box::new(request),
@@ -102,7 +130,7 @@ impl<'a> Attended<'a> {
         self,
         form: AgentForm,
         ask: PersonAsk,
-        responder: Responder<CreateElicitationResponse>,
+        responder: Reply<CreateElicitationResponse>,
     ) -> PendingAsk<'a> {
         self.put(ask, AskReply::Form { responder, form })
     }
@@ -113,11 +141,17 @@ impl<'a> Attended<'a> {
             cancellation,
         } = self;
         let answer = person.ask(ask);
+        let withdrawn = match &reply {
+            AskReply::Permission { responder, .. } => responder.withdrawn.clone(),
+            AskReply::Form { responder, .. } => responder.withdrawn.clone(),
+        };
         Box::pin(async move {
             let answer = tokio::select! {
                 biased;
                 // A stopped run takes no answer; the agent hears `cancelled`.
                 _ = cancellation.cancelled() => None,
+                // Dropping `answer` tells the person's side it is withdrawn.
+                () = withdrawn.cancelled() => None,
                 answer = answer => answer,
             };
             SettledAsk {
@@ -126,6 +160,59 @@ impl<'a> Attended<'a> {
                 answer,
             }
         })
+    }
+}
+
+/// The agent's permission ask `request`, decided by `deciders`: put to the
+/// person when they say to ask and one attends, else answered now, failing
+/// closed. A tool call it may not run is noted in `rejected`.
+pub(super) fn permission<'a, P: AcpAgentPolicy>(
+    request: RequestPermissionRequest,
+    reply: Reply<RequestPermissionResponse>,
+    deciders: &Deciders<'_, P>,
+    asker: Asker<'a>,
+    rejected: &mut HashSet<ToolCallId>,
+) -> Result<Option<PendingAsk<'a>>, Error> {
+    let decision = deciders.decide(&request);
+    let outcome = match (decision, asker.attended()) {
+        _ if asker.cancelled_by_us => RequestPermissionOutcome::Cancelled,
+        (PermissionDecision::AskPerson(asking), Some(attended)) => {
+            let asked = deciders.asked_call(&request);
+            return Ok(Some(attended.permission(request, reply, asking, asked)));
+        }
+        // Nobody attends to ask: it fails closed.
+        (
+            PermissionDecision::AskPerson(_)
+            | PermissionDecision::AllowOnce
+            | PermissionDecision::Reject,
+            _,
+        ) => choose_option(decision, &request.options),
+    };
+    if !is_allowed(&outcome, &request.options) {
+        rejected.insert(request.tool_call.tool_call_id.clone());
+    }
+    reply.send(RequestPermissionResponse::new(outcome))?;
+    Ok(None)
+}
+
+/// The agent's form `request`: put to the person, or declined when Rho
+/// cannot show it. Only a run a person attends advertised forms; any other
+/// is cancelled.
+pub(super) fn form<'a>(
+    request: &CreateElicitationRequest,
+    reply: Reply<CreateElicitationResponse>,
+    asker: Asker<'a>,
+) -> Result<Option<PendingAsk<'a>>, Error> {
+    let Some(attended) = asker.attended() else {
+        reply.send(CreateElicitationResponse::new(ElicitationAction::Cancel))?;
+        return Ok(None);
+    };
+    match AgentForm::of(request) {
+        Ok((form, ask)) => Ok(Some(attended.form(form, ask, reply))),
+        Err(declined) => {
+            reply.send(declined)?;
+            Ok(None)
+        }
     }
 }
 
@@ -149,14 +236,14 @@ pub(super) fn settle<P: AcpAgentPolicy>(
             request,
             asking,
         } => (responder, request, asking),
-        AskReply::Form { responder, form } => return responder.respond(form.response(answer)),
+        AskReply::Form { responder, form } => return responder.send(form.response(answer)),
     };
     let decision = match answer {
         Some(PersonAnswer::Allow) => PermissionDecision::AllowOnce,
         Some(PersonAnswer::Deny | PersonAnswer::Form(_)) => PermissionDecision::Reject,
         None => {
             rejected.insert(request.tool_call.tool_call_id.clone());
-            return responder.respond(RequestPermissionResponse::new(
+            return responder.send(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
             ));
         }
@@ -172,22 +259,20 @@ pub(super) fn settle<P: AcpAgentPolicy>(
     if !is_allowed(&outcome, &request.options) {
         rejected.insert(request.tool_call.tool_call_id.clone());
     }
-    responder.respond(RequestPermissionResponse::new(outcome))?;
+    responder.send(RequestPermissionResponse::new(outcome))?;
     if let Some(mode) = left_plan {
         person.left_plan(mode);
     }
     Ok(())
 }
 
-/// What the person is asked for `request`, as `asking` says.
-fn person_ask(request: &RequestPermissionRequest, asking: Asking) -> PersonAsk {
+/// What the person is asked for `request`, of the tool call `asked`, as
+/// `asking` says.
+fn person_ask(request: &RequestPermissionRequest, asking: Asking, asked: AskedCall) -> PersonAsk {
     let call = &request.tool_call;
     let tool_call = call.tool_call_id.to_string();
     match asking {
-        Asking::Tool => PersonAsk::Tool {
-            tool_call,
-            title: call.fields.title.clone(),
-        },
+        Asking::Tool => PersonAsk::Tool { tool_call, asked },
         Asking::PlanExit { to } => PersonAsk::PlanExit {
             tool_call,
             plan: call

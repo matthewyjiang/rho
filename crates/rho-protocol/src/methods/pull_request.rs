@@ -17,7 +17,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{PullRequestDetail, SessionId};
+use super::{PullRequestDetail, PullRequestMergeable, PullRequestReview, SessionId};
 
 /// List the pull requests of each session named, as the daemon last read
 /// them, and keep reading them every 5 minutes: the request leases each
@@ -276,7 +276,9 @@ pub struct SessionPullRequests {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<BranchPullRequest>,
     /// In the order linked, each once. The branch's own pull request is here
-    /// too when it is linked, as a watch links it: match by `id`.
+    /// too when it is linked: by the daemon, for a session in a worktree of
+    /// its own ([`PullRequestLinkOrigin::Branch`]), or by a watch: match by
+    /// `id`.
     pub linked: Vec<LinkedPullRequest>,
 }
 
@@ -346,8 +348,9 @@ pub enum BranchLookup {
     NotGit,
     /// The checkout is on no branch, at `commit` (abbreviated).
     Detached { commit: String },
-    /// The repository has no `origin` on github.com, the one host whose
-    /// branches the daemon looks up.
+    /// The repository has no `origin` on a host whose branches the daemon
+    /// looks up: github.com, and each with an entry in `[forges]` of
+    /// `config.toml`.
     NoForge,
     /// The branch is the repository's default branch, which has no pull
     /// request of its own; nothing is looked up.
@@ -417,6 +420,12 @@ pub enum PullRequestLinkOrigin {
     User,
     /// The session's agent, through its tools.
     Agent,
+    /// The daemon, for the pull request its lookup of the branch of a
+    /// worktree it added for the session found open, or merged when it
+    /// opened after the worktree was added, so that its merge
+    /// settles the session as a link's does, also once the branch is no
+    /// longer checked out.
+    Branch,
     /// An origin a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -469,16 +478,37 @@ pub struct PullRequestSummary {
     pub state: PullRequestState,
     /// Its checks, rolled up.
     pub rollup: PullRequestRollup,
-    /// The commit its head branch is at.
+    /// The commit its head branch is at, in its own repository.
     pub head_oid: String,
-    /// The forge's timestamp of its last update. When it, `head_oid`, or
-    /// `rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer
-    /// detail.
+    /// The forge's timestamp of its last update. When it, `head_oid`,
+    /// `rollup`, or a head of `repos` moved, a [`SESSION_PULL_REQUEST_SHOW`]
+    /// returns a newer detail; so it does when `mergeable` says something else than the last
+    /// detail did, other than `undetermined`.
     pub updated_at: String,
+    /// Whether it merges into its base. `undetermined` while the forge
+    /// works that out, as for a moment after a push to the base: show
+    /// nothing then. Absent once it merged or closed, when a forge adapter
+    /// does not say, and from a daemon that does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<PullRequestMergeable>,
+    /// Where its review is. Absent as `mergeable` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<PullRequestReview>,
+    /// Each repository it changes, its own among them, with its head there,
+    /// when it changes more than one. Empty when it changes one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<PullRequestRepoHead>,
+    /// With `repos`, what the person sees of every head there: one value,
+    /// not a commit, that moves when any of them does. A merge or a pinned
+    /// custom action sends it back as `seen`, beside `head_oid`, and is
+    /// refused without it. Absent without `repos`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
 }
 
 impl PullRequestSummary {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but `mergeable`, `review`,
+    /// `repos` and `seen`, which it leaves absent.
     pub fn new(
         id: PullRequestId,
         title: impl Into<String>,
@@ -496,6 +526,38 @@ impl PullRequestSummary {
             rollup,
             head_oid: head_oid.into(),
             updated_at: updated_at.into(),
+            mergeable: None,
+            review: None,
+            repos: Vec::new(),
+            seen: None,
+        }
+    }
+}
+
+/// One of the repositories a pull request changes, on the pull request's
+/// host, and its head there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct PullRequestRepoHead {
+    pub owner: String,
+    /// The repository's name.
+    pub name: String,
+    /// The commit the pull request's head branch is at there. Empty when a
+    /// forge adapter does not say.
+    pub head_oid: String,
+}
+
+impl PullRequestRepoHead {
+    /// Builds it from each of its fields.
+    pub fn new(
+        owner: impl Into<String>,
+        name: impl Into<String>,
+        head_oid: impl Into<String>,
+    ) -> Self {
+        Self {
+            owner: owner.into(),
+            name: name.into(),
+            head_oid: head_oid.into(),
         }
     }
 }
@@ -538,6 +600,13 @@ pub enum PullRequestRollup {
 #[non_exhaustive]
 pub enum PullRequestTrouble {
     /// The daemon's machine has no `gh`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): replace PullRequestTrouble::NotInstalled with a kind that names the host whose forge's program is missing.
+    ///
+    /// It names no host, since `gh` was the only forge, and a field cannot
+    /// join it in a minor.
     NotInstalled,
     /// `gh` on the daemon's machine is not signed in to `host`.
     SignedOut { host: String },
@@ -554,6 +623,9 @@ pub enum PullRequestTrouble {
     NotFound { message: String },
     /// Any other failure.
     Failed { message: String },
+    /// No forge on the daemon's machine serves `host`: it has no entry in
+    /// `[forges]` of `config.toml`, and `gh` holds no sign-in for it.
+    NoForge { host: String },
     /// A kind a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

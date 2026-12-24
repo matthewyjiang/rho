@@ -34,6 +34,10 @@ pub(in crate::app::daemon_host) enum JobState {
     /// waiting for capacity.
     Queued,
     Running,
+    /// A running turn of a session another job started, which lent its
+    /// slot, waiting for one again to make a model request (see
+    /// `sessions::budget`). Clients see it `queued`.
+    Requeued,
     /// The running turn waits for someone to answer an approval, a plan
     /// approval, or a question.
     WaitingForInput,
@@ -69,6 +73,9 @@ pub(in crate::app::daemon_host) enum JobEvent {
     /// takes it, so a run that starts after the daemon's stop recorded its
     /// job interrupted cannot revive the job.
     Admitted,
+    /// A running turn that lent its slot waits for one again, to make a
+    /// model request (see `sessions::budget`).
+    SlotWanted,
     /// The turn asked for an approval, a plan approval, or a question while
     /// none was open.
     InputOpened,
@@ -95,22 +102,24 @@ impl JobState {
         event: JobEvent,
     ) -> Result<Self, TransitionRefused> {
         use JobEvent::{
-            Admitted, ConversationMoved, InputOpened, InputSettled, TurnEnded, TurnQueued,
-            TurnStarted,
+            Admitted, ConversationMoved, InputOpened, InputSettled, SlotWanted, TurnEnded,
+            TurnQueued, TurnStarted,
         };
-        use JobState::{Ended, Idle, Queued, Running, WaitingForInput};
+        use JobState::{Ended, Idle, Queued, Requeued, Running, WaitingForInput};
         match (self, event) {
             (Idle | Ended(_), TurnStarted) => Ok(Running),
             (Idle | Ended(_), TurnQueued) => Ok(Queued),
-            (Queued, Admitted) => Ok(Running),
-            (Running, InputOpened) => Ok(WaitingForInput),
-            (WaitingForInput, InputSettled) => Ok(Running),
-            (Queued | Running | WaitingForInput, TurnEnded(end)) => Ok(Ended(end)),
+            (Queued | Requeued, Admitted) | (WaitingForInput, InputSettled) => Ok(Running),
+            (Running, SlotWanted) => Ok(Requeued),
+            // A requeued turn's background tools may still ask; settling
+            // that input leaves it running, still in line for its slot.
+            (Running | Requeued, InputOpened) => Ok(WaitingForInput),
+            (Queued | Running | Requeued | WaitingForInput, TurnEnded(end)) => Ok(Ended(end)),
             (Idle | Ended(_), ConversationMoved) => Ok(Idle),
             (
-                Idle | Queued | Running | WaitingForInput | Ended(_),
-                event @ (TurnStarted | TurnQueued | Admitted | InputOpened | InputSettled
-                | TurnEnded(_) | ConversationMoved),
+                Idle | Queued | Running | Requeued | WaitingForInput | Ended(_),
+                event @ (TurnStarted | TurnQueued | Admitted | SlotWanted | InputOpened
+                | InputSettled | TurnEnded(_) | ConversationMoved),
             ) => Err(TransitionRefused {
                 from: self.clone(),
                 event,
@@ -121,7 +130,7 @@ impl JobState {
     /// Whether a turn is under way: queued, running, or waiting for input.
     pub(in crate::app::daemon_host) fn in_progress(&self) -> bool {
         match self {
-            Self::Queued | Self::Running | Self::WaitingForInput => true,
+            Self::Queued | Self::Running | Self::Requeued | Self::WaitingForInput => true,
             Self::Idle | Self::Ended(_) => false,
         }
     }
@@ -132,6 +141,7 @@ impl JobState {
             Self::Idle => "idle",
             Self::Queued => "queued",
             Self::Running => "running",
+            Self::Requeued => "requeued",
             Self::WaitingForInput => "waiting_for_input",
             Self::Ended(TurnEnd::Completed) => "completed",
             Self::Ended(TurnEnd::Cancelled) => "cancelled",
@@ -154,6 +164,7 @@ impl std::fmt::Display for JobEvent {
             Self::TurnStarted => "turn_started",
             Self::TurnQueued => "turn_queued",
             Self::Admitted => "admitted",
+            Self::SlotWanted => "slot_wanted",
             Self::InputOpened => "input_opened",
             Self::InputSettled => "input_settled",
             Self::TurnEnded(_) => "turn_ended",

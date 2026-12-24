@@ -1,7 +1,7 @@
 //! A session's open input requests (#1660): the approvals, plan approvals,
-//! secret asks, and questions its turn waits on a person for, and the questions its
-//! subagents ask (see `child_questions`), in the daemon rather than in any
-//! client.
+//! secret asks, and questions its turn waits on a person for, the questions its
+//! subagents ask (see `child_questions`), and those it asks without waiting
+//! (see `self_questions`), in the daemon rather than in any client.
 //!
 //! Whoever asks opens and withdraws requests through its events; any client
 //! answers one with `rho/session/answer`. An agent may answer a question,
@@ -39,12 +39,21 @@ use rho_sdk::{
 use tokio::sync::mpsc;
 
 use crate::{
-    app::session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
+    app::{
+        self_questions::QuestionId,
+        session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
+    },
     permission::{PermissionMode, DENIED_BY_USER},
-    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
+    tools::{
+        plan_exit::PlanExitDecision,
+        request_secret::{SecretOutcome, SecretTarget},
+    },
 };
 
-use super::{super::jobs::JobEvent, LoadedSession};
+use super::{
+    super::jobs::{HeldBy, JobEvent, PersonWaits},
+    LoadedSession,
+};
 
 mod asks;
 
@@ -54,9 +63,10 @@ pub(super) struct Inputs {
     /// answers it with them: the session's `[questionnaire]
     /// timeout_seconds`, unless the user turned it off.
     question_timeout: Option<Duration>,
-    /// The id of the session's next request: ids are never reused while
-    /// the daemon has the session loaded.
-    next: u64,
+    /// The id of the session's next request. Ids are never reused within
+    /// the session: each load starts where the last left off, as its job
+    /// saved it ([`LoadedSession::change_inputs`]).
+    next: InputRequestId,
     open: BTreeMap<InputRequestId, Open>,
     /// What attached clients learn of the changes since the last
     /// [`Self::take_events`].
@@ -94,6 +104,9 @@ struct Open {
     /// What the turn gets if the request times out; `None` when it has no
     /// timeout or a client held it.
     timeout: Option<Timeout>,
+    /// What clients were told it asks, which an answer's fingerprint is
+    /// checked against ([`Inputs::check_fingerprint`]).
+    ask: wire::Ask,
 }
 
 /// Whose request it is, which says what ends it unanswered.
@@ -105,6 +118,21 @@ pub(super) enum Asker {
     /// A subagent, which outlives the turn that started it: only the
     /// subagent withdraws the request, and no turn waits on it.
     Subagent(wire::SubagentRef),
+    /// The session itself, asking question `0` without waiting (see
+    /// `self_questions`): only an answer ends the request, and no turn
+    /// waits on it.
+    Session(QuestionId),
+}
+
+impl Asker {
+    /// What a person who answered the request with no turn under way waits
+    /// for: a subagent takes its answer itself, and any other the next turn.
+    pub(super) fn answer_waits_for(&self) -> PersonWaits {
+        match self {
+            Self::Subagent(_) => PersonWaits::Result,
+            Self::Turn | Self::Session(_) => PersonWaits::NextTurn,
+        }
+    }
 }
 
 /// A request as the runtime knows it, with what checking an answer needs.
@@ -118,8 +146,8 @@ enum Waiting {
         id: HostInputId,
         request: HostInputRequest,
     },
-    /// An MCP server's secret: the daemon stores the answer itself, so
-    /// only that it did reaches the turn ([`Inputs::begin_secret`]).
+    /// A secret: the daemon puts the answer where its target says itself,
+    /// so only that it did reaches the turn ([`Inputs::begin_secret`]).
     Secret(AskedSecret),
 }
 
@@ -127,24 +155,18 @@ enum Waiting {
 /// being stored.
 struct AskedSecret {
     id: SecretAskId,
-    server: String,
-    name: String,
+    target: SecretTarget,
     storing: bool,
 }
 
-/// The secret a value given for a secret ask is stored as.
-pub(super) struct SecretSlot {
-    pub(super) server: String,
-    pub(super) name: String,
-}
-
 impl Inputs {
-    /// No requests open yet. Questions with fallback answers time out after
-    /// `question_timeout`, or never with `None`.
-    pub(super) fn new(question_timeout: Option<Duration>) -> Self {
+    /// No requests open yet; the first to open gets id `next`. Questions
+    /// with fallback answers time out after `question_timeout`, or never
+    /// with `None`.
+    pub(super) fn new(question_timeout: Option<Duration>, next: InputRequestId) -> Self {
         Self {
             question_timeout,
-            next: 0,
+            next,
             open: BTreeMap::new(),
             events: Vec::new(),
             answers: Vec::new(),
@@ -158,6 +180,11 @@ impl Inputs {
         self.open.get(&id).is_some_and(|open| {
             matches!(&open.waiting, Waiting::Question { request, .. } if request.is_user_only())
         })
+    }
+
+    /// The id the next request to open gets.
+    pub(super) fn next_id(&self) -> InputRequestId {
+        self.next
     }
 
     /// Whether the turn waits on a person.
@@ -223,8 +250,7 @@ impl Inputs {
             SessionEvent::SecretRequested { id, request } => (
                 Waiting::Secret(AskedSecret {
                     id: *id,
-                    server: request.server.clone(),
-                    name: request.name.clone(),
+                    target: request.target.clone(),
                     storing: false,
                 }),
                 asks::secret(request),
@@ -264,6 +290,31 @@ impl Inputs {
         self.open(asker, control, waiting, ask, tool_call, now);
     }
 
+    /// Opens `request`, the session's own question `question`, whose
+    /// answers go to `control`, at `now`. Returns the request's id.
+    pub(super) fn open_own_question(
+        &mut self,
+        question: QuestionId,
+        control: &mpsc::UnboundedSender<TurnControl>,
+        request: &HostInputRequest,
+        now: SystemTime,
+    ) -> InputRequestId {
+        let waiting = Waiting::Question {
+            id: request.id().clone(),
+            request: request.clone(),
+        };
+        let ask = asks::question(request);
+        self.open(Asker::Session(question), control, waiting, ask, None, now)
+    }
+
+    /// The session's own question that open request `id` is, if it is one.
+    pub(super) fn own_question(&self, id: InputRequestId) -> Option<&QuestionId> {
+        match &self.open.get(&id)?.asker {
+            Asker::Session(question) => Some(question),
+            Asker::Turn | Asker::Subagent(_) => None,
+        }
+    }
+
     /// Opens the turn's approval `id` for a tool call of an agent on
     /// another runtime, `tool_call`, which `ask` describes: the agent runs
     /// its own tools, so the runtime has no [`rho_sdk::ApprovalRequest`]
@@ -287,7 +338,7 @@ impl Inputs {
     }
 
     /// Opens request `waiting`, shown as `ask` on `tool_call`'s card, for
-    /// `asker`, whose answers go to `control`, at `now`.
+    /// `asker`, whose answers go to `control`, at `now`. Returns its id.
     fn open(
         &mut self,
         asker: Asker,
@@ -296,9 +347,10 @@ impl Inputs {
         ask: wire::Ask,
         tool_call: Option<wire::ToolCallId>,
         now: SystemTime,
-    ) {
-        let id = InputRequestId(self.next);
-        self.next += 1;
+    ) -> InputRequestId {
+        let id = self.next;
+        // 2^64 requests are never opened, so the ids never wrap.
+        self.next = InputRequestId(id.0 + 1);
         // Ids count up, so any request still open is older and shows first.
         let queued = !self.open.is_empty();
         // Only a question whose agent offered fallback answers times out,
@@ -327,6 +379,7 @@ impl Inputs {
         let (wire_asker, subagent) = match &asker {
             Asker::Turn => (wire::InputAsker::Turn, None),
             Asker::Subagent(subagent) => (wire::InputAsker::Subagent, Some(subagent.clone())),
+            Asker::Session(_) => (wire::InputAsker::Session, None),
         };
         self.open.insert(
             id,
@@ -335,6 +388,7 @@ impl Inputs {
                 asker,
                 waiting,
                 timeout,
+                ask: ask.clone(),
             },
         );
         self.events.push(wire::SessionEvent::InputRequested {
@@ -345,8 +399,11 @@ impl Inputs {
                 timeout: wire_timeout,
                 asker: wire_asker,
                 subagent,
+                told_starter: false,
+                held_by: None,
             }),
         });
+        id
     }
 
     /// Takes out question `id`, whose answers go to `control`, which its
@@ -451,14 +508,47 @@ impl Inputs {
         Ok(())
     }
 
+    /// Refuses an answer to request `id` that echoes `fingerprint`, the one
+    /// a push carried for it, unless the request is open and still asks
+    /// what that fingerprint names ([`crate::app::push::fingerprint`]): one
+    /// that closed is not open, and an id a lost record let a later request
+    /// take is a mismatch, which leaves that request as it is. An answer
+    /// without a fingerprint, as from a client that saw the request, is not
+    /// checked. Only the methods that take an answer call it, so nothing
+    /// opens or closes between the check and the answer.
+    fn check_fingerprint(
+        &self,
+        id: InputRequestId,
+        fingerprint: Option<&wire::AskFingerprint>,
+    ) -> Result<(), RpcError> {
+        let Some(fingerprint) = fingerprint else {
+            return Ok(());
+        };
+        let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
+        if crate::app::push::fingerprint::of(&open.ask).as_ref() == Some(fingerprint) {
+            Ok(())
+        } else {
+            Err(RpcError::new(
+                ErrorCode::FingerprintMismatch,
+                format!(
+                    "input request {id} asks something other than the notification showed, so it took nothing; show the session's open requests instead"
+                ),
+            ))
+        }
+    }
+
     /// Takes request `id` out with `answer`, for [`Self::send_answers`]
     /// to hand to the turn that waits for it. An answer the request does
-    /// not take leaves it open.
+    /// not take, or one echoing a `fingerprint` the request does not ask
+    /// ([`Self::check_fingerprint`]), leaves it open. Returns whose request
+    /// it was.
     pub(super) fn answer(
         &mut self,
         id: InputRequestId,
         answer: InputAnswer,
-    ) -> Result<(), RpcError> {
+        fingerprint: Option<&wire::AskFingerprint>,
+    ) -> Result<Asker, RpcError> {
+        self.check_fingerprint(id, fingerprint)?;
         let open = self.open.get(&id).ok_or_else(|| not_open(id))?;
         if matches!(&open.waiting, Waiting::Secret(asked) if asked.storing) {
             return Err(storing(id));
@@ -495,15 +585,21 @@ impl Inputs {
                 )))
             }
         };
-        self.hand_over(id, answer, by.resolution())
+        self.hand_over(id, answer, by.resolution()).map(drop)
     }
 
     /// Marks secret ask `id` as storing the value a person gave, which the
-    /// caller stores as the returned slot, then ends with
+    /// caller puts where the returned target says, then ends with
     /// [`Self::end_secret`]. It stays open meanwhile, refusing other
     /// answers, so it resolves only once the value is stored. Any other
-    /// request is refused and left as it was.
-    pub(super) fn begin_secret(&mut self, id: InputRequestId) -> Result<SecretSlot, RpcError> {
+    /// request, or one echoing a `fingerprint` the ask does not have
+    /// ([`Self::check_fingerprint`]), is refused and left as it was.
+    pub(super) fn begin_secret(
+        &mut self,
+        id: InputRequestId,
+        fingerprint: Option<&wire::AskFingerprint>,
+    ) -> Result<SecretTarget, RpcError> {
+        self.check_fingerprint(id, fingerprint)?;
         let open = self.open.get_mut(&id).ok_or_else(|| not_open(id))?;
         let Waiting::Secret(asked) = &mut open.waiting else {
             return Err(invalid(format!(
@@ -514,45 +610,44 @@ impl Inputs {
             return Err(storing(id));
         }
         asked.storing = true;
-        Ok(SecretSlot {
-            server: asked.server.clone(),
-            name: asked.name.clone(),
-        })
+        Ok(asked.target.clone())
     }
 
     /// Ends storing a value for secret ask `id`. A stored value answers it,
     /// and the turn learns only that it was stored; one the store refused
     /// leaves it open for another value or a decline. An ask the turn
-    /// withdrew meanwhile is gone, and nothing happens.
-    pub(super) fn end_secret(&mut self, id: InputRequestId, stored: bool) {
+    /// withdrew meanwhile is gone, and nothing happens. Returns whose ask it
+    /// answered, if it did.
+    pub(super) fn end_secret(&mut self, id: InputRequestId, stored: bool) -> Option<Asker> {
         let Some(Open {
             waiting: Waiting::Secret(asked),
             ..
         }) = self.open.get_mut(&id)
         else {
-            return;
+            return None;
         };
         if !stored {
             asked.storing = false;
-            return;
+            return None;
         }
         let answer = TurnControl::AnswerSecret {
             id: asked.id,
-            outcome: SecretOutcome::Stored,
+            outcome: SecretOutcome::Given,
         };
         // A turn that ended meanwhile finds it withdrawn instead.
-        let _ = self.hand_over(id, answer, Resolution::Answered);
+        self.hand_over(id, answer, Resolution::Answered).ok()
     }
 
     /// Takes open request `id` out, resolved as `resolution`, for
-    /// [`Self::send_answers`] to hand `answer` to whoever waits for it.
+    /// [`Self::send_answers`] to hand `answer` to whoever waits for it, and
+    /// returns whose it was.
     fn hand_over(
         &mut self,
         id: InputRequestId,
         answer: TurnControl,
         resolution: Resolution,
-    ) -> Result<(), RpcError> {
-        let Open { control, .. } = self.open.remove(&id).ok_or_else(|| not_open(id))?;
+    ) -> Result<Asker, RpcError> {
+        let Open { asker, control, .. } = self.open.remove(&id).ok_or_else(|| not_open(id))?;
         // The model turn that asked ended, so nobody waits for the request;
         // its withdrawal may still be on the way, and will find it gone.
         if control.is_closed() {
@@ -561,7 +656,7 @@ impl Inputs {
         }
         self.events.push(resolved(id, resolution));
         self.answers.push((control, answer));
-        Ok(())
+        Ok(asker)
     }
 }
 
@@ -573,20 +668,46 @@ impl LoadedSession {
     /// clients see requests open and close, and the job's state follow
     /// them, in the order they happened, and before anything the turn does
     /// with an answer. Starts the clock of a request the change brought to
-    /// the front, and the timeouts the change started.
+    /// the front, and the timeouts the change started. The next id is saved
+    /// on the session's job before clients learn of the requests a change
+    /// opened, so no later load, nor a later daemon, gives a request an id
+    /// a client knew.
     pub(super) fn change_inputs<T>(self: &Arc<Self>, change: impl FnOnce(&mut Inputs) -> T) -> T {
         // A panic mid-change leaves the requests as they were or with one
         // request moved, which the turn's end clears.
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         let was_waiting = inputs.waiting();
         let result = change(&mut inputs);
+        // Every change, so ids an earlier change that panicked gave out are
+        // saved too; the registry writes only when the mark moves.
+        self.jobs
+            .set_next_input_request(&self.job, inputs.next_id());
         inputs.start_front_clock(SystemTime::now());
-        let events = inputs.take_events();
+        let mut events = inputs.take_events();
         let mut questions = super::peer_wake::asked_questions(&events);
         // The starter could not answer a question for the user alone, so
         // it is told of none, as of no approval.
         questions.retain(|(id, _)| !inputs.is_user_only(*id));
-        self.feed.publish(events);
+        let owed = self.peer_wake.owed();
+        // Nor one it may not answer: it did not start this session, or may
+        // not act on sessions. One on another machine hears through its
+        // outbox instead (see `remote_notices`), once the job follows.
+        let told = owed
+            .as_ref()
+            .filter(|_| !questions.is_empty())
+            .and_then(|owed| Some((owed, self.jobs.may_answer(&self.job, owed.starter()).ok()?)));
+        if let Some((owed, starter_id)) = told {
+            super::peer_wake::mark_told(&mut events, &questions, starter_id);
+            let held_by = HeldBy {
+                session: owed.starter().clone(),
+                passed_by: None,
+            };
+            let requests = questions.iter().map(|(id, _)| *id);
+            self.save_holders(&inputs, requests, Some(held_by));
+        }
+        // After the question is marked held (`held_by`), so one a session may
+        // answer starts no push spell.
+        self.publish_inputs(events);
         match (was_waiting, inputs.waiting()) {
             (false, true) => self.record(JobEvent::InputOpened),
             (true, false) => self.record(JobEvent::InputSettled),
@@ -594,8 +715,14 @@ impl LoadedSession {
         }
         // Once the job follows, so a starter that looks once told finds the
         // session waiting.
-        self.peer_wake
-            .tell_questions(|| self.feed.title(), questions);
+        if let Some((owed, _)) = told {
+            let requests: Vec<_> = questions.iter().map(|(id, _)| *id).collect();
+            owed.tell_questions(self.feed.name(), questions);
+            owed.note_told(self, requests);
+        } else {
+            self.tell_remote_questions(&questions);
+        }
+        drop(owed);
         inputs.send_answers();
         for (id, after) in inputs.take_timeouts() {
             tokio::spawn(super::time_out(Arc::downgrade(self), id, after));
@@ -724,8 +851,8 @@ fn control_for(
 /// ([`Inputs::answer_question`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AgentAnswerer {
-    /// The session that started the asking one
-    /// (`rho/session/answer_question`).
+    /// A session: the one that started the asking one, or the one holding
+    /// its question (`rho/session/answer_question`).
     StartingSession,
     /// An agent outside any session, as an MCP client of `rho mcp serve`
     /// is (`rho/session/answer_question_by_agent`).

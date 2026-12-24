@@ -22,7 +22,7 @@ use crate::sessions::Follower;
 async fn an_mcp_host_answers_a_persons_sessions_question() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
-    let person = sandbox.start_daemon("tool-call").await;
+    let person = sandbox.start_titling_daemon("tool-call").await;
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     let session = sandbox.new_session(&person).await;
     let question = json!({

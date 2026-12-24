@@ -19,8 +19,6 @@ pub(in crate::tui) enum PickerAction {
     /// Read-only MCP server inventory. Distinct from `Dismiss` so background
     /// refreshes can tell this picker apart without reading its title.
     ViewMcpServers,
-    ResumeSession,
-    ManageSessions,
     SelectTreeNode,
     CopyOutput,
     SelectRewindCheckpoint,
@@ -29,7 +27,7 @@ pub(in crate::tui) enum PickerAction {
     SelectTheme,
     EditAgent,
     Workflow,
-    AttachSubagent,
+    AttachAgent,
     /// Read-only `/diff` viewer. Distinct from `Dismiss` so selection changes
     /// can load the highlighted file's patch.
     ViewDiff,
@@ -43,7 +41,7 @@ pub(in crate::tui) enum PickerFilterMode {
     Regex,
     /// Subsequence match ranked by score.
     Fuzzy,
-    /// Case-insensitive substring of the label or value; keeps row order.
+    /// Case-insensitive substring of the label or a search term; keeps row order.
     Literal,
 }
 
@@ -86,8 +84,6 @@ impl PickerAction {
             | PickerAction::InsertSkillCommand
             | PickerAction::ViewAgent
             | PickerAction::ViewMcpServers
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -95,7 +91,7 @@ impl PickerAction {
             | PickerAction::Config
             | PickerAction::EditAgent
             | PickerAction::Workflow
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::ViewDiff
             | PickerAction::Dismiss => PickerFilterMode::Regex,
         }
@@ -118,14 +114,12 @@ impl PickerAction {
             | PickerAction::LogoutProvider
             | PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectTreeNode
             | PickerAction::SelectRewindCheckpoint
             | PickerAction::ConfirmRewindCheckpoint
             | PickerAction::EditAgent
             | PickerAction::Workflow
-            | PickerAction::AttachSubagent => "select",
+            | PickerAction::AttachAgent => "select",
         }
     }
 
@@ -148,7 +142,6 @@ impl PickerAction {
                     | PickerAction::SelectRewindCheckpoint
                     | PickerAction::ConfirmRewindCheckpoint
                     | PickerAction::Workflow
-                    | PickerAction::ManageSessions
             ),
             PickerTurn::DuringTurn => matches!(self, PickerAction::Config),
         }
@@ -159,7 +152,7 @@ impl PickerAction {
             PickerAction::InsertSkillCommand
             | PickerAction::RecallPrompt
             | PickerAction::CopyOutput
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::Config
             | PickerAction::SelectModel
             | PickerAction::SelectTheme => DuringTurnSelect::Apply,
@@ -172,13 +165,11 @@ impl PickerAction {
                     "agent editing is unavailable while a model turn is running",
                 )
             }
-            PickerAction::ResumeSession
-            | PickerAction::ManageSessions
-            | PickerAction::SelectTreeNode
+            PickerAction::SelectTreeNode
             | PickerAction::SelectRewindCheckpoint
             | PickerAction::ConfirmRewindCheckpoint
             | PickerAction::Workflow => DuringTurnSelect::Unavailable(
-                "workflow and session navigation are unavailable while a model turn is running",
+                "workflows and rewinding are unavailable while a model turn is running",
             ),
             PickerAction::LoginGroup
             | PickerAction::LoginProvider
@@ -202,8 +193,6 @@ impl PickerAction {
             | PickerAction::RecallPrompt
             | PickerAction::ViewAgent
             | PickerAction::ViewMcpServers
-            | PickerAction::ResumeSession
-            | PickerAction::ManageSessions
             | PickerAction::SelectTreeNode
             | PickerAction::CopyOutput
             | PickerAction::SelectRewindCheckpoint
@@ -211,7 +200,7 @@ impl PickerAction {
             | PickerAction::Config
             | PickerAction::EditAgent
             | PickerAction::Workflow
-            | PickerAction::AttachSubagent
+            | PickerAction::AttachAgent
             | PickerAction::ViewDiff
             | PickerAction::Dismiss => None,
         }

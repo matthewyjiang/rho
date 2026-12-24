@@ -1,11 +1,11 @@
-//! The status text and `/info` spend of the keep-warm policy in
+//! The status-line counter and `/info` spend of the keep-warm policy in
 //! [`crate::cache_warm`]. The daemon session's host steps the warmer, sends
 //! each ping, and reports the counter and the spend, which this module only
-//! shows.
+//! records for the next frame.
 
 use rho_providers::model::ModelUsage;
 
-use super::{App, StatusSource};
+use super::App;
 use crate::cache_warm::WarmProgress;
 
 #[cfg(test)]
@@ -13,19 +13,6 @@ use crate::cache_warm::WarmProgress;
 mod tests;
 
 impl App {
-    /// Idle-loop step. The daemon steps its own warmer; only the status
-    /// needs a look, since another status may have cleared since its last
-    /// report. Returns whether the screen changed.
-    pub(super) fn poll_cache_warm(&mut self) -> bool {
-        self.sync_cache_warm_status()
-    }
-
-    /// Drops warming state for a new conversation.
-    pub(super) fn reset_cache_warm(&mut self) {
-        self.usage.daemon_cache_warm = None;
-        self.sync_cache_warm_status();
-    }
-
     /// Shows what the followed session's host reports of its warming: the
     /// counter, and what its pings have cost since the daemon loaded the
     /// session.
@@ -37,7 +24,6 @@ impl App {
         self.usage.daemon_cache_warm = warming;
         self.usage.extra.cache_warm = cost_usd_micros;
         self.sync_daemon_main_cost();
-        self.sync_cache_warm_status();
     }
 
     /// Derives the followed session's main cost from what its host last
@@ -57,32 +43,5 @@ impl App {
             cost_usd_micros,
             ..ModelUsage::default()
         });
-    }
-
-    /// Shows the ping counter unless another status is up. Returns whether
-    /// the status changed.
-    fn sync_cache_warm_status(&mut self) -> bool {
-        let Some(status) = self.usage.daemon_cache_warm.map(WarmProgress::status_text) else {
-            return self.clear_cache_warm_status();
-        };
-        let owned = self.status_source == StatusSource::CacheWarm;
-        if !owned && !self.status().is_empty() {
-            return false;
-        }
-        if owned && self.status() == status {
-            return false;
-        }
-        self.set_status_quiet(status);
-        self.status_source = StatusSource::CacheWarm;
-        true
-    }
-
-    /// Clears the ping counter if it is still the visible status.
-    fn clear_cache_warm_status(&mut self) -> bool {
-        if self.status_source != StatusSource::CacheWarm {
-            return false;
-        }
-        self.set_status_quiet("");
-        true
     }
 }

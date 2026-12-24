@@ -53,7 +53,7 @@ fn a_refused_hooks_reload_shows_with_its_awaited_report() {
         .map(|awaited| {
             let mut app = test_app();
             app.awaited_daemon_report = awaited;
-            app.show_hooks_not_reloaded("blocking hooks were added");
+            app.show_hooks_reload(Some("blocking hooks were added".into()));
             app.show_daemon_report(SessionReport::Hooks, Ok(hooks.clone()));
             let errors = app
                 .history
@@ -70,6 +70,24 @@ fn a_refused_hooks_reload_shows_with_its_awaited_report() {
         .collect();
 
     assert_eq!(shown, vec![(1, true), (0, false)]);
+}
+
+// Covers: opening `/hooks` again on the same broken file adds no second row;
+// another reason does, and so does the same one after a reload that worked.
+// Owner: daemon TUI report overlays.
+#[test]
+fn a_refused_hooks_reload_is_said_once_until_it_changes() {
+    let mut app = test_app();
+    let rows: Vec<_> = [Some("a"), Some("a"), Some("b"), None, Some("b")]
+        .into_iter()
+        .map(|refused| {
+            app.awaited_daemon_report = Some(SessionReport::Hooks);
+            app.show_hooks_reload(refused.map(str::to_owned));
+            app.history.entries().len()
+        })
+        .collect();
+
+    assert_eq!(rows, vec![1, 1, 2, 2, 3]);
 }
 
 // Covers: `/info`'s read of a daemon session's compaction, which the daemon

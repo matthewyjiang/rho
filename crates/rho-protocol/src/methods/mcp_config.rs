@@ -183,14 +183,20 @@ pub struct McpConfigSetParams {
     pub changes: Vec<McpServerChange>,
     /// The values of the secrets whose source is
     /// [`SecretSource::Sealed`], sealed to a recipient this daemon issued.
-    /// Its items must be exactly those secrets. Opening it, once the
+    /// Its items must be exactly those secrets, and any
+    /// [`super::SecretItem::McpStored`] of a server the changes leave put,
+    /// whose `value` lists the secret's name in `env_from_secret` or
+    /// `headers_from_secret`: the daemon stores those with the server, and
+    /// needs `sync` to. A stored secret a server lists and the bundle lacks
+    /// keeps the value this daemon holds, if any. Opening it, once the
     /// revision holds, uses the recipient up, as [`super::SYNC_COMPARE`]
     /// does, so a set refused after that needs a new recipient and export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed: Option<SealedSecrets>,
     /// Journal what the changes replace under this sync, so
     /// [`super::SYNC_REVERT`] can restore each server. Without it the
-    /// write cannot be reverted.
+    /// write cannot be reverted, so a `sealed` holding a
+    /// [`super::SecretItem::McpStored`] is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<SyncId>,
 }

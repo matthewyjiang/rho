@@ -122,6 +122,7 @@ fn server_item(server: &SessionMcpServer) -> PickerItem {
         SessionMcpStatus::Failed => ("failed", PickerBadgeTone::Warning),
         SessionMcpStatus::TimedOut => ("timeout", PickerBadgeTone::Warning),
         SessionMcpStatus::NeedsSecret => ("needs secret", PickerBadgeTone::Warning),
+        SessionMcpStatus::NeedsLogin => ("needs sign-in", PickerBadgeTone::Warning),
         _ => ("unknown", PickerBadgeTone::Warning),
     };
     PickerItem {

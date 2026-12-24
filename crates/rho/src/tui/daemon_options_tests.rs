@@ -3,7 +3,7 @@ use rho_protocol::{ModelChoice, ModelOptions, ModelRef};
 
 use rho_providers::model::favorites::CycleDirection;
 
-use super::{model_choice, next_choice, next_pinned_model};
+use super::{model_choice, next_choice, next_pinned_model, App, PermissionMode};
 
 // Covers: a bare id shared by two providers must not silently select the
 // wrong provider; fully qualified choices work without any local catalog.
@@ -25,10 +25,12 @@ fn resolve_only_unambiguous_advertised_models() {
             ModelChoice {
                 model: first.clone(),
                 label: "Private model".into(),
+                reasoning: None,
             },
             ModelChoice {
                 model: second.clone(),
                 label: "Other model".into(),
+                reasoning: None,
             },
         ],
     };
@@ -124,6 +126,7 @@ fn a_signed_out_first_launch_has_a_model_to_choose_only_from_another_auth() {
             model: "model".into(),
         },
         label: provider.into(),
+        reasoning: None,
     };
     for (signed_out, available, can_choose) in [
         (true, vec![choice("openai")], false),
@@ -154,6 +157,7 @@ fn the_model_picker_lays_offered_models_out_by_pin_and_pending_switch() {
             model: model.into(),
         },
         label: model.to_uppercase(),
+        reasoning: None,
     };
     let rows = |app: &crate::tui::App| {
         let picker = app.daemon_model_picker().expect("daemon options are shown");
@@ -265,6 +269,7 @@ fn a_current_alias_is_the_row_offered_in_its_listed_models_place() {
             .map(|model| ModelChoice {
                 label: model.model.clone(),
                 model,
+                reasoning: None,
             })
             .to_vec();
             app.show_daemon_options(options);
@@ -352,21 +357,24 @@ fn a_switch_login_asked_for_keeps_logins_status_line() {
         };
         app.daemon_option_requests.push_back(change.clone());
         match switch {
-            Switch::Login => app.daemon_login_selected = Some(model),
+            Switch::Login => app.daemon_option_requests.named_by_login(),
             Switch::Model => {}
             Switch::ModelAfterRefusedLogin => {
-                app.daemon_login_selected = Some(model);
-                app.finish_daemon_option_request();
+                app.daemon_option_requests.named_by_login();
+                app.finish_daemon_option_request(/*refused*/ true);
                 app.daemon_option_requests.push_back(change);
             }
             Switch::LoginFinishedFirst => {
-                app.daemon_login_selected = Some(model);
-                app.finish_daemon_option_request();
+                app.daemon_option_requests.named_by_login();
+                app.finish_daemon_option_request(/*refused*/ false);
             }
         }
         app.set_status(LOGIN);
 
         app.show_daemon_options(switched);
+        if !matches!(switch, Switch::LoginFinishedFirst) {
+            app.finish_daemon_option_request(/*refused*/ false);
+        }
 
         app.last_status == LOGIN
     })
@@ -375,60 +383,202 @@ fn a_switch_login_asked_for_keeps_logins_status_line() {
     assert_eq!(kept, vec![true, false, false, true]);
 }
 
-/// When a model switch's request finished, relative to the options report
-/// that follows it.
-#[derive(Clone, Copy, Debug)]
-enum Finished {
-    /// After the report showed the switch, as the event stream orders it.
-    AfterOptions,
-    /// Before any report showed it, as when a reattach's response carries
-    /// the options (#1880).
-    BeforeOptions,
-    /// Refused: the next report is on another model.
-    Refused,
-}
-
-// Covers: a pinned-model switch says where it landed whether its request
-// finished before or after the options showing it arrived, and a refused
-// one says nothing when a later report lands elsewhere (#1880).
-// Owner: tui daemon session options
+// Covers: a switch notice promises `/new` can carry the pick. Neither a
+// pending request nor a lone options event makes that promise (#1880).
+// Owner: TUI daemon option ordering; a PTY cannot order the two routes.
 #[test]
 fn a_switch_says_where_it_landed_whenever_its_request_finished() {
+    use Step::*;
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        AskAgain,
+        AskOther,
+        PermissionUpdate,
+        Applied,
+        Refused,
+        Target,
+        Other,
+    }
+
     const BEFORE: &str = "status before the switch";
-    let announced: Vec<_> = [
-        Finished::AfterOptions,
-        Finished::BeforeOptions,
-        Finished::Refused,
-    ]
-    .into_iter()
-    .map(|finished| {
+    for (steps, announce_at) in [
+        (&[Target, Applied][..], Some(1)),
+        (
+            &[
+                AskOther, AskAgain, Target, Other, Target, Applied, Applied, Applied,
+            ],
+            Some(7),
+        ),
+        (
+            &[
+                AskOther, AskAgain, Applied, Applied, Target, Other, Target, Applied,
+            ],
+            Some(7),
+        ),
+        (
+            &[AskAgain, Target, Other, Applied, Target, Applied],
+            Some(5),
+        ),
+        (
+            &[
+                AskOther, AskAgain, Applied, Applied, Target, Other, Applied, Target,
+            ],
+            Some(7),
+        ),
+        (
+            &[AskAgain, Target, Other, Target, Applied, Applied],
+            Some(5),
+        ),
+        (&[AskOther, Applied, Target, Refused], Some(3)),
+        (
+            &[AskOther, Applied, AskAgain, Target, Refused, Applied],
+            Some(5),
+        ),
+        (
+            &[AskOther, Applied, AskAgain, Target, Refused, Refused],
+            Some(5),
+        ),
+        (
+            &[AskAgain, AskOther, Target, Applied, Applied, Refused],
+            Some(5),
+        ),
+        (&[AskOther, Target, Applied, Refused], Some(3)),
+        (&[AskOther, Applied, Target, Other, Refused], None),
+        (&[AskAgain, Target, Refused, Applied], Some(3)),
+        (&[AskAgain, Applied, Refused, Target], Some(3)),
+        (&[AskAgain, Target, Applied, Applied], Some(3)),
+        (&[AskAgain, Target, Refused, Refused], None),
+        (&[Applied, Target], Some(1)),
+        (&[Applied, PermissionUpdate, Target], Some(2)),
+        (&[Refused, Other], None),
+        (&[Refused, Target], None),
+        (&[Target, Refused], None),
+        (&[Applied, Other, Target], None),
+        (&[Target, Other, Applied, Target], None),
+    ] {
         let mut app = crate::tui::tests::test_app();
         app.show_daemon_options(options_on("openai", "api-key"));
         let asked = options_on("anthropic", "anthropic-api-key");
-        app.daemon_option_requests
-            .push_back(rho_protocol::SessionChange::Model {
-                model: asked.model.current.clone(),
-                auth: None,
-                setup: false,
-            });
-        app.set_status(BEFORE);
-        match finished {
-            Finished::AfterOptions => {
-                app.show_daemon_options(asked);
-                app.finish_daemon_option_request();
+        let change = rho_protocol::SessionChange::Model {
+            model: asked.model.current.clone(),
+            auth: None,
+            setup: false,
+        };
+        app.daemon_option_requests.push_back(change.clone());
+        for (index, step) in steps.iter().enumerate() {
+            app.set_status(BEFORE);
+            match step {
+                AskAgain => app.daemon_option_requests.push_back(change.clone()),
+                AskOther => {
+                    app.daemon_option_requests
+                        .push_back(rho_protocol::SessionChange::Model {
+                            model: options_on("xai", "api-key").model.current,
+                            auth: None,
+                            setup: false,
+                        })
+                }
+                PermissionUpdate => {
+                    let mut options = options_on("openai", "api-key");
+                    options.permission_mode.current = rho_protocol::PermissionMode::Plan;
+                    app.show_daemon_options(options);
+                }
+                Applied => app.finish_daemon_option_request(/*refused*/ false),
+                Refused => app.finish_daemon_option_request(/*refused*/ true),
+                Target => app.show_daemon_options(asked.clone()),
+                Other => app.show_daemon_options(options_on("xai", "api-key")),
             }
-            Finished::BeforeOptions => {
-                app.finish_daemon_option_request();
-                app.show_daemon_options(asked);
-            }
-            Finished::Refused => {
-                app.finish_daemon_option_request();
-                app.show_daemon_options(options_on("xai", "api-key"));
-            }
+            assert_eq!(
+                app.last_status != BEFORE,
+                announce_at == Some(index),
+                "{steps:?} after step {index}"
+            );
         }
-        app.last_status != BEFORE
-    })
-    .collect();
+    }
+}
 
-    assert_eq!(announced, vec![true, true, false]);
+/// An app on Rho's own loop in `current`, with no classifier read yet, and
+/// the path of its config.
+fn app_in(current: rho_protocol::PermissionMode) -> (App, std::path::PathBuf) {
+    use rho_protocol::PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
+    let mut app = crate::tui::tests::test_app();
+    app.info.runtime.internal_agents.clear();
+    let path = app
+        .info
+        .services
+        .config_repository
+        .configured_path()
+        .unwrap();
+    let mut options = options_on("openai", "api-key");
+    options.permission_mode = rho_protocol::PermissionModeOptions {
+        current,
+        available: vec![Plan, Supervised, AllowEdits, Auto, Bypass],
+    };
+    app.daemon_options = Some(options);
+    (app, path)
+}
+
+// Covers: a config that does not parse cannot say whether Auto comes next:
+// cycling stops there with its error, and nowhere else, the picker still
+// offers the session's modes, and picking Auto shows the same error rather
+// than ask for a classifier the file may name.
+// Owner: tui daemon session options
+#[test]
+fn cycling_the_mode_never_skips_auto_for_a_config_not_read() {
+    use rho_protocol::PermissionMode::{AllowEdits, Supervised};
+    for (current, next) in [
+        (AllowEdits, Err(())),
+        (Supervised, Ok(Some(PermissionMode::AllowEdits))),
+    ] {
+        let (mut app, path) = app_in(current);
+        std::fs::write(&path, "[behav").unwrap();
+        crate::settled_file::clock::set_now(
+            std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+        );
+        assert_eq!(
+            app.next_permission_mode().map_err(|_| ()),
+            next,
+            "from {current:?}"
+        );
+        assert!(app.daemon_permission_picker().is_some());
+        app.set_daemon_permission(PermissionMode::Auto).unwrap();
+        assert!(matches!(
+            app.history.last(),
+            Some(crate::tui::Entry::Error(_))
+        ));
+        assert!(matches!(
+            app.input_ui.composer(),
+            crate::tui::ComposerMode::Input
+        ));
+    }
+}
+
+// Covers: presses while `config.toml` is being saved neither wait, so none
+// queue up to move several modes at once, nor move a mode; each says why.
+// Once the save is done, a press goes to Auto, whose classifier the file
+// names.
+// Owner: tui daemon session options
+#[test]
+fn pressing_for_the_next_mode_during_a_save_moves_none() {
+    use crate::settled_file::clock;
+    const SAVED: &str = "[internal_agents.permission-classifier]\nprovider = \"xai\"\nmodel = \"judge\"\nauth = \"xai-oauth\"\n";
+    let (mut app, path) = app_in(rho_protocol::PermissionMode::AllowEdits);
+    std::fs::write(&path, "").unwrap();
+    clock::on_pause(|_| panic!("a press waits"));
+
+    for _ in 0..2 {
+        app.history.set_entries(Vec::new());
+        app.cycle_daemon_permission().unwrap();
+        assert!(matches!(
+            app.history.last(),
+            Some(crate::tui::Entry::Error(_))
+        ));
+        assert!(app.daemon_option_requests.iter().next().is_none());
+    }
+
+    std::fs::write(&path, SAVED).unwrap();
+    clock::set_now(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
+    assert_eq!(
+        app.next_permission_mode().unwrap(),
+        Some(PermissionMode::Auto)
+    );
 }

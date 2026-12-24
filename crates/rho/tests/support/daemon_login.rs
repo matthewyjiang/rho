@@ -40,10 +40,10 @@ const AUTH: &str = "xai-oauth";
 const FIXTURE_CODE: &str = "FIXTURE-CODE";
 /// The access token the fixture's approval saves.
 const FIXTURE_TOKEN: &str = "automation-test-login-token";
-/// Where the credential store keeps the SpaceXAI tokens.
+/// Where the credential store keeps the SpaceXSI tokens.
 const TOKENS_ACCOUNT: &str = "provider:xai:tokens";
 
-/// `rho` with the login fixture on and no SpaceXAI credential in its
+/// `rho` with the login fixture on and no SpaceXSI credential in its
 /// environment, so only a saved login signs it in.
 fn rho(sandbox: &Sandbox) -> Command {
     let mut command = sandbox.rho("fixed");
@@ -177,7 +177,7 @@ async fn approve(url: &str) {
     stream.read_to_end(&mut response).await.unwrap();
 }
 
-/// The access token saved for SpaceXAI in the sandbox's file store.
+/// The access token saved for SpaceXSI in the sandbox's file store.
 fn saved_token(sandbox: &Sandbox) -> Option<String> {
     let store = FileCredentialStore::with_rho_home(sandbox.isolated.rho_home()).unwrap();
     let tokens = store.get_secret(TOKENS_ACCOUNT).unwrap()?;
@@ -328,7 +328,7 @@ async fn a_login_moves_a_session_that_named_no_auth_to_it() {
         approve(&next_prompt(&mut notifications, &login).await.url).await;
         next_finished(&mut notifications).await;
         // Earlier updates, such as the session's MCP tools loading, offer no
-        // SpaceXAI model yet.
+        // SpaceXSI model yet.
         let signed_in = loop {
             let options = next_options(&mut events, &session).await;
             if !models_gained(&attached.options, &options).0.is_empty() {
@@ -512,4 +512,76 @@ async fn rho_login_signs_in_through_a_daemon_it_starts() {
         "stderr:\n{rest}\nlog:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: Esc must cancel even before the provider returns its device code.
+// Owner: interactive TUI through the daemon and offline provider (#2498).
+#[cfg(all(unix, debug_assertions))]
+#[tokio::test]
+async fn tui_cancels_before_the_provider_prompt() {
+    use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = IsolatedHome::new().unwrap();
+    let plan = RhoLaunchPlan::matrix(
+        env!("CARGO_BIN_EXE_rho"),
+        &home,
+        PtySize {
+            rows: 32,
+            cols: 140,
+        },
+    )
+    .with_env("RHO_AUTOMATION_TEST_LOGIN", "1")
+    .with_env(
+        "RHO_AUTOMATION_TEST_LOGIN_GATE_PORT",
+        gate.local_addr().unwrap().port().to_string(),
+    )
+    .with_env("SSH_CONNECTION", "127.0.0.1 1 127.0.0.1 2");
+    let mut tui = PtyHarness::spawn_named(&plan, "provider_login_start").unwrap();
+    tui.wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    let start = async |tui: &mut PtyHarness| {
+        tui.submit_text("/login xai-oauth").unwrap();
+        tui.wait_for_text("Device code", WaitTimeout::secs(10, "flow picker"))
+            .unwrap();
+        tui.inject_key(&Key::Enter).unwrap();
+        tokio::time::timeout(DEADLINE, gate.accept())
+            .await
+            .expect("provider started")
+            .unwrap()
+            .0
+    };
+
+    // Release the first attempt and approve the prompt it delivers.
+    start(&mut tui).await.write_u8(1).await.unwrap();
+    tui.wait_for_text(FIXTURE_CODE, WaitTimeout::secs(10, "device prompt"))
+        .unwrap();
+    let screen = tui.screen().contents();
+    let url = screen
+        .split_whitespace()
+        .find(|word| word.starts_with("http://127.0.0.1:") && word.ends_with("/approve"))
+        .expect("approval URL");
+    approve(url).await;
+    tui.wait_for_text(
+        "stored credentials for xai",
+        WaitTimeout::secs(10, "login completed"),
+    )
+    .unwrap();
+
+    // Leave the gate closed. Only cancellation can end this attempt.
+    let mut pending = start(&mut tui).await;
+    tui.inject_key(&Key::Esc).unwrap();
+    tui.wait_for_text(
+        "login cancelled",
+        WaitTimeout::secs(10, "cancel before prompt"),
+    )
+    .unwrap();
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, pending.read(&mut [0]))
+            .await
+            .expect("provider dropped")
+            .unwrap(),
+        0
+    );
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
 }

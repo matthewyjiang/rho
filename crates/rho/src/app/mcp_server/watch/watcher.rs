@@ -88,6 +88,9 @@ pub(super) enum Unfollowed {
 pub(super) enum Denied {
     /// For good, as a revoked token or a removed target: drop the watch.
     Drop(String),
+    /// For good, as once the session's machine is no longer linked with
+    /// this one: tell the webhook why, then drop the watch.
+    Detach(String),
     /// For now, as with the daemon down or a remote unreachable past its
     /// retries: stall.
     Stall(String),
@@ -96,7 +99,7 @@ pub(super) enum Denied {
 impl From<Denied> for End {
     fn from(denied: Denied) -> Self {
         match denied {
-            Denied::Drop(why) => Self::Dropped(why),
+            Denied::Drop(why) | Denied::Detach(why) => Self::Dropped(why),
             Denied::Stall(why) => Self::Stalled(why),
         }
     }
@@ -107,6 +110,9 @@ impl From<Denied> for End {
 pub(super) enum Record<'a> {
     /// `reported` was delivered, the receiver answering `status`.
     Delivered { reported: &'a NewsKey, status: u16 },
+    /// The watch ended, why, and the receiver took that, answering
+    /// `status`.
+    Detached { why: &'a str, status: u16 },
     /// Delivery was given up on: why.
     Failed { error: &'a str },
 }
@@ -189,6 +195,16 @@ pub(super) fn body(server: &str, news: &WaitResult) -> Map<String, Value> {
     body
 }
 
+/// The webhook body that ends a watch of `session` the server can no
+/// longer follow: why, and the server it is from.
+fn detached_body(server: &str, session: &SessionId, why: &str) -> Map<String, Value> {
+    Map::from_iter([
+        ("session".to_owned(), Value::from(session.as_str())),
+        ("detached".to_owned(), Value::from(why)),
+        ("server".to_owned(), Value::from(server)),
+    ])
+}
+
 /// Runs `watching` until it ends.
 pub(super) async fn run<P: Ports>(
     ports: &P,
@@ -219,6 +235,18 @@ pub(super) async fn run<P: Ports>(
         connect = loop {
             let followed = match follow.next().await {
                 Ok(followed) => followed,
+                Err(Denied::Detach(why)) => {
+                    let body = detached_body(server, &watching.session, &why);
+                    let status =
+                        match deliver(ports, schedule, &watching.webhook, &watching.session, body)
+                            .await
+                        {
+                            Ok(status) => status,
+                            Err(end) => return end,
+                        };
+                    ports.record(Record::Detached { why: &why, status }).await;
+                    return End::Dropped(why);
+                }
                 Err(denied) => return denied.into(),
             };
             let news = match followed {
@@ -260,7 +288,8 @@ pub(super) async fn run<P: Ports>(
                 News::Settled(about) => (about, true),
             };
             if watching.reported.as_ref() != Some(&about) {
-                match deliver(ports, schedule, server, &watching.webhook, &news).await {
+                let body = body(server, &news);
+                match deliver(ports, schedule, &watching.webhook, &news.session, body).await {
                     Ok(status) => {
                         ports
                             .record(Record::Delivered {
@@ -280,17 +309,17 @@ pub(super) async fn run<P: Ports>(
     }
 }
 
-/// POSTs `news` to the watch's webhook until the receiver takes it, the
-/// answer says it never will, or the schedule runs out; the status it took
-/// it with, or how the watch ends.
+/// POSTs `body`, news of `session`, to the watch's webhook until the
+/// receiver takes it, the answer says it never will, or the schedule runs
+/// out; the status it took it with, or how the watch ends.
 async fn deliver<P: Ports>(
     ports: &P,
     schedule: RetrySchedule,
-    server: &str,
     webhook: &str,
-    news: &WaitResult,
+    session: &SessionId,
+    body: Map<String, Value>,
 ) -> Result<u16, End> {
-    let body = Value::Object(body(server, news));
+    let body = Value::Object(body);
     let mut gaps = schedule.gaps();
     let mut attempts: u32 = 0;
     // The gaps slept between attempts, which the attempts' own time adds to.
@@ -316,7 +345,7 @@ async fn deliver<P: Ports>(
             Verdict::Stall => break format!("webhook {webhook:?} refused delivery: {answer}"),
         }
     };
-    tracing::error!(session = %news.session, %error, "could not deliver a watched session's news");
+    tracing::error!(%session, %error, "could not deliver a watched session's news");
     ports.record(Record::Failed { error: &error }).await;
     Err(End::Stalled(error))
 }

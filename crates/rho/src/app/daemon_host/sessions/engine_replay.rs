@@ -5,16 +5,25 @@
 //! prompt and reply. Its replay is what the agent showed, from the attach
 //! journal, mapped as the live stream mapped it ([`ExternalEvents`]), so a
 //! client sees it the same whether it followed it live or observes it
-//! later, after a restart included.
+//! later, after a restart included. A daemon session a handoff moved from
+//! Rho's loop to such an agent shows what it showed before the handoff
+//! first, from its file.
 
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, ErrorCode, RpcError, SessionAttachResponse, Subscription,
+    self as wire, Cursor, DetachReason, RpcError, SessionAttachAnswer, Subscription,
 };
 use rho_sdk::SessionId;
 
-use super::{attach_response, child_feeds::turn_end, feed::Feed, store::store_blocking};
+use super::{
+    acp_turns::{self, handed_off},
+    attach_response,
+    child_feeds::turn_end,
+    feed::Feed,
+    reopen::unknown_engine,
+    store::{store_blocking, store_failed},
+};
 use crate::{
     app::{
         daemon_host::{
@@ -24,93 +33,219 @@ use crate::{
         session_events::{external_options, ExternalEvents},
     },
     run_artifacts::{AttachmentEvent, AttachmentReader},
-    session::{Session as StoredSession, SessionEngine},
+    session::{
+        tree::ProjectedMessage, HandedOff, Session as StoredSession, SessionEngine, TurnEngine,
+    },
     subagent::{self, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
-/// What runs the turns of session `id`, saved in `workspace`: `None` for
-/// Rho's own loop.
+/// What runs the turns of session `id`, saved in `workspace`, and how a
+/// handoff to an agent left it, read at once from its file.
 pub(super) async fn saved_engine(
     workspace: PathBuf,
     id: &SessionId,
-) -> Result<Option<SessionEngine>, RpcError> {
+) -> Result<TurnEngine, RpcError> {
     let id = id.clone();
     store_blocking("read the session's engine", move || {
-        StoredSession::engine_by_id(&workspace, id.as_str())
+        StoredSession::turn_engine_by_id(&workspace, id.as_str())
     })
     .await
 }
 
 /// The replay of session `id`, saved in `workspace`, which `engine` ran, as
-/// a client resuming from `after` gets it, then nothing. `run` is the job
+/// a client resuming from `after` gets it, then nothing. `handed_off` says
+/// how a handoff to that engine left it, if one did; `last_job` is the job
 /// of the run that wrote it, if the daemon still knows it.
 pub(super) async fn read(
+    sessions: &super::Sessions,
     id: &SessionId,
     workspace: &Path,
     engine: SessionEngine,
+    handed_off: Option<HandedOff>,
     after: Option<&Cursor>,
-    run: Option<&JobRecord>,
-) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-    let (artifacts, permission_mode) = match engine {
+    last_job: Option<&JobRecord>,
+) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+    let ended = last_job.and_then(|job| match &job.state {
+        JobState::Ended(end) => Some(end.clone()),
+        JobState::Idle
+        | JobState::Queued
+        | JobState::Running
+        | JobState::Requeued
+        | JobState::WaitingForInput => None,
+    });
+    let feed = match engine {
         SessionEngine::Acp {
             artifacts,
             permission_mode,
+        } => {
+            let (status, events) = store_blocking("read the run's events", move || {
+                let directory = artifacts.directory(&crate::paths::rho_dir()?);
+                let status = subagent::read_status(&directory.join(RESULT_FILE_NAME))
+                    .ok_or_else(|| no_status(&directory))?;
+                Ok((status, read_journal(&directory)?))
+            })
+            .await?;
+            replay(
+                &status,
+                &events,
+                &[],
+                workspace,
+                permission_mode,
+                /*added_dirs*/ Vec::new(),
+                ended,
+            )
         }
-        | SessionEngine::AcpSession {
+        SessionEngine::AcpSession {
             artifacts,
             permission_mode,
-        } => (artifacts, permission_mode),
+        }
+        | SessionEngine::AgentSession {
+            artifacts,
+            permission_mode,
+            ..
+        } => {
+            let (cwd, session) = (workspace.to_path_buf(), id.clone());
+            let (folder, directory, run) = store_blocking("read the session's agent", move || {
+                let directory = artifacts.directory(&crate::paths::rho_dir()?);
+                let folder = SessionFolder::read(&directory, &cwd, &session, permission_mode);
+                let run = subagent::read_status(&directory.join(RESULT_FILE_NAME))
+                    .map(|status| anyhow::Ok((status, read_journal(&directory)?)))
+                    .transpose()?;
+                Ok((folder, directory, run))
+            })
+            .await?;
+            match (run, &handed_off) {
+                // Its title is the session's, which its agent's runs leave
+                // to the session.
+                (Some((status, events)), handed_off) => {
+                    let status = RunStatus {
+                        title: folder.title.or(status.title),
+                        ..status
+                    };
+                    let earlier = handed_off
+                        .as_ref()
+                        .map_or(&[][..], |handed_off| &handed_off.earlier[..]);
+                    replay(
+                        &status,
+                        &events,
+                        earlier,
+                        workspace,
+                        folder.mode,
+                        folder.added_dirs,
+                        ended,
+                    )
+                }
+                // A session a handoff moved to an agent has no run until the
+                // agent's first turn.
+                (None, Some(handed_off)) => before_first_turn(
+                    &handed_off.earlier,
+                    folder.title,
+                    handed_off.agent.as_str(),
+                    workspace,
+                    folder.mode,
+                    folder.added_dirs,
+                ),
+                (None, None) => {
+                    return Err(store_failed(
+                        "read the session's agent",
+                        &no_status(&directory),
+                    ))
+                }
+            }
+        }
         SessionEngine::Unknown => {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("session {id} ran on an engine this daemon does not know"),
-            ));
+            return Err(unknown_engine(id));
         }
     };
-    let (status, events) = store_blocking("read the run's events", move || {
-        read_run(&artifacts.directory(&crate::paths::rho_dir()?))
-    })
-    .await?;
-    let ended = run.and_then(|job| match &job.state {
-        JobState::Ended(end) => Some(end.clone()),
-        JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => None,
-    });
-    let feed = replay(&status, &events, permission_mode, ended);
+    sessions.seed_unloaded(id, &feed).await?;
     feed.close(DetachReason::NotLoaded);
-    Ok(attach_response(workspace, feed.attach(after)))
+    Ok(attach_response(
+        workspace,
+        feed.attach(super::ResumeFrom::cursor(after)),
+    ))
 }
 
-/// The status of the run whose artifacts are in `directory`, and the events
-/// its attach journal recorded.
-fn read_run(directory: &Path) -> anyhow::Result<(RunStatus, Vec<AttachmentEvent>)> {
-    let status = subagent::read_status(&directory.join(RESULT_FILE_NAME)).ok_or_else(|| {
-        anyhow::anyhow!(
-            "the run in {} has no status that reads",
-            directory.display()
-        )
-    })?;
-    let events = AttachmentReader::new(directory.join(ATTACHMENT_FILE_NAME)).read_new()?;
-    Ok((status, events))
+/// The events the attach journal among a run's artifacts in `directory`
+/// recorded.
+fn read_journal(directory: &Path) -> anyhow::Result<Vec<AttachmentEvent>> {
+    AttachmentReader::new(directory.join(ATTACHMENT_FILE_NAME)).read_new()
+}
+
+/// Why a run whose artifacts are in `directory` does not replay.
+fn no_status(directory: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "the run in {} has no status that reads",
+        directory.display()
+    )
+}
+
+/// What a daemon session an agent runs keeps besides its run, which a
+/// client sees as it would once the session loads, read as the loaded
+/// session reads it: what does not read fails closed for the sessions it
+/// starts, and leaves the title out.
+struct SessionFolder {
+    /// The permission mode it runs in.
+    mode: wire::PermissionMode,
+    /// The directories it added beside its workspace.
+    added_dirs: Vec<PathBuf>,
+    title: Option<String>,
+}
+
+impl SessionFolder {
+    /// What the folder `directory` of session `id`, saved in `cwd`'s
+    /// workspace and created in mode `created_in`, keeps.
+    fn read(
+        directory: &Path,
+        cwd: &Path,
+        id: &SessionId,
+        created_in: wire::PermissionMode,
+    ) -> Self {
+        Self {
+            mode: acp_turns::settings::kept_permission_mode(directory).unwrap_or(created_in),
+            added_dirs: StoredSession::session_metadata_by_id(
+                cwd,
+                id.as_str(),
+                crate::added_dirs::METADATA_KEY,
+            )
+            .map(|encoded| {
+                let mut dirs = crate::added_dirs::saved_dirs(encoded.as_deref());
+                dirs.retain(|dir| dir.is_dir());
+                dirs
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read the session's added directories");
+                Vec::new()
+            }),
+            title: StoredSession::title(cwd, id.as_str()).unwrap_or_else(|error| {
+                tracing::debug!(%error, "could not read the session's title");
+                None
+            }),
+        }
+    }
 }
 
 /// The stream of a run whose `status` and recorded `events` the run left,
-/// in permission mode `mode`, as its live stream showed it, framed as one
-/// turn, which ended as `ended` says, or as its status does when the daemon
-/// no longer knows its job. A daemon session's journal holds every turn,
-/// each from its prompt, so its replay shows them all, under that one
-/// turn's id, ending as its last turn did. A run whose status never ended
-/// was cut short by a daemon that stopped.
+/// in permission mode `mode` with `added_dirs`, as its live stream showed
+/// it, framed as one turn, which ended as `ended` says, or as its status
+/// does when the daemon no longer knows its job. A daemon session's journal
+/// holds every turn, each from its prompt, so its replay shows them all,
+/// under that one turn's id, ending as its last turn did. A run whose status
+/// never ended was cut short by a daemon that stopped.
 fn replay(
     status: &RunStatus,
     events: &[AttachmentEvent],
+    earlier: &[ProjectedMessage],
+    workspace: &Path,
     mode: wire::PermissionMode,
+    added_dirs: Vec<PathBuf>,
     ended: Option<TurnEnd>,
 ) -> Feed {
-    let options = external_options(
+    let mut options = external_options(
         status.provider.as_deref().unwrap_or_default(),
         status.model.as_deref(),
         mode,
     );
+    options.added_dirs = added_dirs;
     let turn = wire::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string());
     let feed = Feed::new(
         wire::JobState::Running,
@@ -119,6 +254,7 @@ fn replay(
         options,
         status.agent_id.clone().unwrap_or_default(),
     );
+    handed_off::publish_earlier(&feed, earlier, workspace);
     publish_journal(&feed, events);
     let end = ended
         .or_else(|| run_end(status, /*stopping*/ false))
@@ -130,13 +266,69 @@ fn replay(
     feed
 }
 
+/// The stream of a session titled `title` a handoff moved to `agent`, in
+/// permission mode `mode` with `added_dirs`, before the agent's first turn:
+/// what it showed before the handoff, `earlier`, saved in `workspace`, and
+/// settled, with no turn.
+fn before_first_turn(
+    earlier: &[ProjectedMessage],
+    title: Option<String>,
+    agent: &str,
+    workspace: &Path,
+    mode: wire::PermissionMode,
+    added_dirs: Vec<PathBuf>,
+) -> Feed {
+    let mut options = external_options("", /*model*/ None, mode);
+    options.added_dirs = added_dirs;
+    let feed = Feed::new(
+        wire::JobState::Idle,
+        /*turn*/ None,
+        title,
+        options,
+        agent.to_owned(),
+    );
+    handed_off::publish_earlier(&feed, earlier, workspace);
+    feed.update_activity(|| false);
+    feed
+}
+
 /// Publishes to `feed` what a journal's `events` showed, as the live
-/// stream mapped them. A journal a dying daemon cut off leaves its calls
-/// running, which this closes.
+/// stream mapped them, but for the terminals of the processes served
+/// `process` starts ran ([`without_terminals`]). A journal a dying daemon
+/// cut off leaves its calls running, which this closes.
 pub(super) fn publish_journal(feed: &Feed, events: &[AttachmentEvent]) {
     let mut mapped = ExternalEvents::default();
-    feed.publish(events.iter().flat_map(|event| mapped.map(event)));
+    feed.publish(
+        events
+            .iter()
+            .flat_map(|event| mapped.map(event))
+            .map(without_terminals)
+            .map(unsteered),
+    );
     feed.publish(mapped.cut_short());
+}
+
+/// `event` as history: a steer's user message replays as one, carrying no
+/// steer id, which marks a steer that just applied.
+fn unsteered(mut event: wire::SessionEvent) -> wire::SessionEvent {
+    if let wire::SessionEvent::UserMessage { steer, .. } = &mut event {
+        *steer = None;
+    }
+    event
+}
+
+/// `event` without the terminals it shows. A journal is read only as the
+/// session loads, or while nothing has it loaded, and the processes its
+/// served calls started ended with the load that ran them, so none of
+/// those terminals has output to send: a Rho session's replay shows a
+/// process's terminal only while it runs (`session_events/replay.rs`).
+fn without_terminals(mut event: wire::SessionEvent) -> wire::SessionEvent {
+    if let wire::SessionEvent::ToolCall(update) = &mut event {
+        if let Some(content) = &mut update.content {
+            content.retain(|content| !matches!(content, wire::ToolContent::Terminal { .. }));
+        }
+    }
+    event
 }
 
 #[cfg(test)]

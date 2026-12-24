@@ -12,6 +12,8 @@ pub(super) const SESSION_WEB_DIR_NAME: &str = "web";
 pub(super) const SESSION_SUBAGENTS_DIR_NAME: &str = "subagents";
 /// Originals of tool results elided by compaction, inside a folder-layout session.
 pub(super) const SESSION_RECALL_DIR_NAME: &str = "recall";
+/// What the session's agent saw of each file, inside a folder-layout session.
+pub(super) const SESSION_SEEN_FILES_NAME: &str = "seen-files.jsonl";
 /// The artifacts of the agent an external runtime runs a session's turns
 /// on: its status and attach journal (see `SessionEngine::AcpSession`).
 pub(super) const SESSION_AGENT_DIR_NAME: &str = "agent";
@@ -54,6 +56,16 @@ impl SessionUnit {
         }
     }
 
+    /// Where the agent that runs the session's turns keeps its artifacts
+    /// ([`SESSION_AGENT_DIR_NAME`]); `None` for a legacy flat transcript,
+    /// which has no folder of its own to keep them in.
+    pub(super) fn agent_dir(&self) -> Option<PathBuf> {
+        match self {
+            Self::Folder { dir } => Some(dir.join(SESSION_AGENT_DIR_NAME)),
+            Self::LegacyFile { .. } => None,
+        }
+    }
+
     pub(super) fn web_dir(&self) -> PathBuf {
         match self {
             Self::Folder { dir } => dir.join(SESSION_WEB_DIR_NAME),
@@ -83,6 +95,13 @@ impl SessionUnit {
         }
     }
 
+    pub(super) fn seen_files_log(&self) -> Option<PathBuf> {
+        match self {
+            Self::Folder { dir } => Some(dir.join(SESSION_SEEN_FILES_NAME)),
+            Self::LegacyFile { .. } => None,
+        }
+    }
+
     pub(super) fn unit_name(&self) -> Option<&str> {
         match self {
             Self::Folder { dir } => dir.file_name()?.to_str(),
@@ -91,9 +110,7 @@ impl SessionUnit {
     }
 
     pub(super) fn id(&self) -> Option<String> {
-        self.unit_name()?
-            .rsplit_once('_')
-            .map(|(_, id)| id.to_string())
+        unit_id(self.unit_name()?).map(str::to_owned)
     }
 
     pub(super) fn created_at_from_name(&self) -> Option<u64> {
@@ -127,6 +144,11 @@ impl SessionUnit {
 /// Resolves a workspace entry or transcript path to the session JSONL file.
 pub(super) fn resolve_transcript_path(path: &Path) -> Option<PathBuf> {
     SessionUnit::from_path(path).map(|unit| unit.transcript_path())
+}
+
+/// A folder name or the stem of a legacy transcript, without probing disk.
+pub(super) fn unit_id(name: &str) -> Option<&str> {
+    name.rsplit_once('_').map(|(_, id)| id)
 }
 
 pub(super) fn session_id_from_path(path: &Path) -> Option<String> {

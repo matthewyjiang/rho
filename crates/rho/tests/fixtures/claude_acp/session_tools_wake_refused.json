@@ -1,0 +1,90 @@
+{
+  "modes": [
+    "default",
+    "acceptEdits",
+    "plan",
+    "auto",
+    "bypassPermissions"
+  ],
+  "steering": true,
+  "mcp_over_acp": true,
+  "setup_mcp": [
+    {
+      "serverId": "$server",
+      "requestId": "discover",
+      "method": "server/discover",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    },
+    {
+      "serverId": "$server",
+      "requestId": "list",
+      "method": "tools/list",
+      "params": {
+        "_meta": {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+        }
+      }
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "mcp",
+        "envelope": {
+          "serverId": "$server",
+          "sessionId": "$session",
+          "toolCallId": "toolu_rho_gated",
+          "requestId": "gated",
+          "method": "tools/call",
+          "params": {
+            "name": "process",
+            "arguments": {
+              "action": "start",
+              "command": "cat gate"
+            },
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-wake-started"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ],
+  "resumed_turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-claude-wake-retried"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ],
+  "refuse_resume_once": "resume-refused"
+}

@@ -3,8 +3,8 @@
 //!
 //! - An approval is the approval prompt, and its decision the matching
 //!   answer.
-//! - A plan approval is the plan-approval questionnaire, offering the
-//!   request's modes this rho knows; its feedback goes with the answer.
+//! - A plan approval is the plan-approval questionnaire under the plan,
+//!   offering the request's modes this rho knows; its feedback goes with the answer.
 //! - Questions are the questionnaire. A timeout's fallback answers show
 //!   with its countdown, but the form never submits them: the daemon does.
 //! - A secret is the masked secret prompt ([`super::secret_ask`]); its
@@ -12,7 +12,7 @@
 
 use rho_protocol::{
     self as wire, Ask, DefaultStyle, InputAnswer, InputRequest, InputTimeout, QuestionAsk,
-    SecretAsk, Selection,
+    Selection,
 };
 use rho_sdk::{
     ApprovalDecision, DefaultSelection, HostChoice, HostInputRequest, HostInputResponse,
@@ -28,11 +28,13 @@ pub(super) enum DaemonPrompt {
     Approval(ApprovalPrompt),
     PlanApproval {
         form: HostInputRequest,
+        /// The plan, as markdown.
+        plan: String,
         /// The modes it offers, in the request's order.
         modes: Vec<PermissionMode>,
     },
     Questions(HostInputRequest),
-    Secret(SecretAsk),
+    Secret(rho_protocol::SessionSecretAsk),
 }
 
 impl DaemonPrompt {
@@ -48,16 +50,21 @@ impl DaemonPrompt {
                     .iter()
                     .filter_map(|&mode| PermissionMode::try_from(mode).ok())
                     .collect();
-                let form =
-                    plan_exit::questionnaire(&modes, "Review the plan in the tool card above.")
-                        .map_err(|error| error.to_string())?;
-                Ok(Self::PlanApproval { form, modes })
+                let form = plan_exit::questionnaire(&modes).map_err(|error| error.to_string())?;
+                Ok(Self::PlanApproval {
+                    form,
+                    plan: ask.plan.clone(),
+                    modes,
+                })
             }
             Ask::Question(ask) => questions(ask, request.timeout.as_ref())
                 .map(Self::Questions)
                 .map_err(|error| error.to_string()),
-            Ask::Secret(ask) => Ok(Self::Secret(ask.clone())),
-            // `Unknown`, or an ask a newer daemon sends.
+            Ask::SessionSecret(ask) => Ok(Self::Secret(ask.clone())),
+            // `Unknown`, an ask a newer daemon sends, or an MCP server's
+            // secret ask (`Ask::Secret`), which this TUI never declares it
+            // shows: only a session an older client opened on an older
+            // daemon can hold one.
             _ => Err("this rho does not know what it asks; answer it from another client".into()),
         }
     }

@@ -46,7 +46,7 @@ impl SdkBootstrapOptions {
         Self::from_config_with_provider_transport(
             config,
             workspace_root,
-            config.resolved_provider_endpoint(&config.provider),
+            conversation_endpoint(config),
             None,
         )
     }
@@ -85,11 +85,13 @@ impl SdkBootstrapOptions {
 pub(crate) fn provider_options_from_config(
     config: &Config,
 ) -> Result<ProviderBuildOptions, ModelError> {
-    provider_options_with_transport(
-        config,
-        config.resolved_provider_endpoint(&config.provider),
-        None,
-    )
+    provider_options_with_transport(config, conversation_endpoint(config), None)
+}
+
+/// The API base of the conversation model's provider, if it has one.
+fn conversation_endpoint(config: &Config) -> Option<Url> {
+    let chosen = config.conversation_model.as_ref()?;
+    config.resolved_provider_endpoint(&chosen.provider)
 }
 
 fn provider_options_with_transport(
@@ -104,16 +106,19 @@ fn provider_options_with_transport(
         .providers
         .thread_scope()
         .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
+    let chosen = config
+        .require_conversation_model()
+        .map_err(|required| ModelError::InvalidResponse(required.to_string()))?;
     let mut provider =
-        ProviderBuildOptions::new(&config.provider, &config.model, config.reasoning)?
-            .with_auth(&config.auth)?
+        ProviderBuildOptions::new(&chosen.provider, &chosen.model, config.reasoning)?
+            .with_auth(&chosen.auth)?
             .hosted_web_search(crate::tools::web::hosted_web_search_active(config))
             .async_tools(crate::tools::async_tool_names(config))
             .hosted_image_generation(config.xai_image_generation);
     if let Some(endpoint) = endpoint {
         provider = provider.endpoint(endpoint)?;
     }
-    if let Some(compression) = config.providers.request_compression(&config.provider) {
+    if let Some(compression) = config.providers.request_compression(&chosen.provider) {
         provider = provider.request_compression(compression)?;
     }
     if let Some(request_timeout) = request_timeout {

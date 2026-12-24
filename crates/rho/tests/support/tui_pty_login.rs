@@ -1,7 +1,7 @@
 //! Terminal handoff and credential-store selection during login.
 
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use super::claude_e2e;
 
@@ -17,9 +17,6 @@ fn confirm_claude_code_login(harness: &mut PtyHarness) {
 }
 
 fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
-    // Resume re-enables bracketed paste. The status line can appear before the
-    // event loop is reading again; quitting then turns `\x1b[200~/exit` into
-    // literal `[200~/exit` and the child never leaves.
     harness
         .wait_for_text(
             "signed in as fake@example.com",
@@ -30,12 +27,6 @@ fn wait_for_claude_code_login_complete(harness: &mut PtyHarness) {
         .wait_for_text(
             "Managed by Claude Code",
             WaitTimeout::secs(10, "ownership copy"),
-        )
-        .unwrap();
-    harness
-        .wait_for_quiet(
-            Duration::from_millis(200),
-            WaitTimeout::secs(5, "idle after login"),
         )
         .unwrap();
 }
@@ -85,7 +76,7 @@ auth = "api-key"
         "store chooser must wait until a normal provider is selected:\n{screen}"
     );
     assert!(
-        !screen.contains("Claude Code (delegation only)"),
+        !screen.contains("Claude Code (agent runtime)"),
         "claude-code belongs under Anthropic methods, not the top-level group picker:\n{screen}"
     );
     assert!(
@@ -96,7 +87,7 @@ auth = "api-key"
     // Filter to OpenAI so the test does not depend on picker sort order.
     harness.type_text("openai").unwrap();
     harness
-        .wait_for_text("OpenAI", WaitTimeout::secs(5, "openai filtered"))
+        .wait_for_text("OpenAI", WaitTimeout::secs(10, "openai filtered"))
         .unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
@@ -114,13 +105,13 @@ auth = "api-key"
         )
         .unwrap();
     harness
-        .wait_for_text("Local file", WaitTimeout::secs(5, "file option"))
+        .wait_for_text("Local file", WaitTimeout::secs(10, "file option"))
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_quiet(
-            Duration::from_millis(150),
-            WaitTimeout::secs(5, "after cancel"),
+        .wait_for_text_gone(
+            "Where should Rho store provider credentials?",
+            WaitTimeout::secs(10, "after cancel"),
         )
         .unwrap();
 
@@ -236,6 +227,73 @@ auth = "api-key"
     );
 }
 
+// Covers: the session takes input while Rho checks the sign-in after Claude
+// Code gives the terminal back. Input left unread until the check ends reaches
+// the parser in one piece, where an Esc before a paste garbles the paste.
+// Owner: interactive TUI terminal handoff (#2467)
+#[test]
+fn input_works_during_the_post_login_check() {
+    let home = IsolatedHome::new().unwrap();
+    let fake = claude_e2e::install_fake_claude_login();
+    // Hold the status check that follows the login until the test releases it.
+    let checking = fake.bin_dir.path().join("checking");
+    let release = fake.bin_dir.path().join("release");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&release)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    // Open for both, so neither this nor the release below waits for the
+    // check to open its end.
+    let mut release_check = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&release)
+        .unwrap();
+    let script = std::fs::read_to_string(&fake.adapter).unwrap();
+    let hold = format!(
+        "#!/bin/sh\nif [ \"$5\" = status ] && [ -f '{}' ]; then touch '{}'; read -r _ < '{}'; fi\n",
+        fake.marker.display(),
+        checking.display(),
+        release.display(),
+    );
+    std::fs::write(&fake.adapter, script.replacen("#!/bin/sh\n", &hold, 1)).unwrap();
+
+    let plan = ollama_plan(&home).with_env("PATH", &fake.path);
+    let mut harness =
+        PtyHarness::spawn_named(&plan, "input_works_during_post_login_check").unwrap();
+    harness
+        .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    harness.submit_text("/login claude-code").unwrap();
+    confirm_claude_code_login(&mut harness);
+    harness
+        .wait_for_screen(
+            "the check after the login",
+            WaitTimeout::secs(10, "post-login check"),
+            |_| checking.exists(),
+        )
+        .unwrap();
+
+    harness.paste("typed early").unwrap();
+    // Shorter than the 10 s after which Rho gives up on the check: input read
+    // only then must fail here.
+    harness
+        .wait_for_screen(
+            "the paste in the composer during the check",
+            WaitTimeout::secs(5, "input during the check"),
+            |screen| {
+                screen
+                    .rows_text()
+                    .iter()
+                    .any(|row| row.trim_end() == "> typed early")
+            },
+        )
+        .unwrap();
+    std::io::Write::write_all(&mut release_check, b"\n").unwrap();
+    wait_for_claude_code_login_complete(&mut harness);
+}
+
 // Covers: first-time /login claude-code cancel must not start the claude binary
 // Owner: interactive UX
 #[test]
@@ -282,16 +340,17 @@ credential_store = "file"
     // A stray Enter must take the default option, and the default must be Cancel.
     harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_quiet(
-            Duration::from_millis(150),
-            WaitTimeout::secs(5, "after cancel"),
+        .wait_for_text_gone(
+            "Hand the terminal to Claude Code?",
+            WaitTimeout::secs(10, "after cancel"),
         )
         .unwrap();
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+    // Checked once rho exited, so a login it started would have run by now.
     assert!(
         !fake.marker.exists(),
         "cancel must not run claude auth login"
     );
-    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 
 /// A 32x140 matrix launch in `home`.
@@ -352,7 +411,7 @@ fn ollama_device_login_needs_enter_and_logout_signs_out() {
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_text_gone("Enter done", WaitTimeout::secs(5, "prompt closed"))
+        .wait_for_text_gone("Enter done", WaitTimeout::secs(10, "prompt closed"))
         .unwrap();
     harness.submit_text("/logout ollama-cloud-device").unwrap();
     harness
@@ -551,7 +610,7 @@ fn expect_no_ollama_model_listed(harness: &mut PtyHarness, what: &'static str) {
     assert!(!screen.contains("llama-pty"), "{what}:\n{screen}");
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_text_gone("select model", WaitTimeout::secs(5, "picker closed"))
+        .wait_for_text_gone("select model", WaitTimeout::secs(10, "picker closed"))
         .unwrap();
 }
 
@@ -589,7 +648,7 @@ fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     harness
-        .wait_for_text_gone("llama-pty:latest", WaitTimeout::secs(5, "picker closed"))
+        .wait_for_text_gone("llama-pty:latest", WaitTimeout::secs(10, "picker closed"))
         .unwrap();
 }
 

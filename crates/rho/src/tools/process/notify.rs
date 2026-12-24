@@ -113,14 +113,8 @@ pub(crate) fn notification_prompt(notifications: &[ProcessNotification]) -> Stri
     format!("{NOTIFICATION_HEADER}{body}{NOTIFICATION_FOOTER}")
 }
 
-pub(crate) fn excerpt_output(chunks: &[super::Chunk], budget: usize) -> String {
-    let mut text = String::new();
-    for chunk in chunks {
-        text.push_str(&chunk.text);
-        if text.len() > budget {
-            break;
-        }
-    }
+/// The first `budget` bytes of `text`, cut at a character boundary.
+pub(crate) fn excerpt_output(mut text: String, budget: usize) -> String {
     if text.len() <= budget {
         return text;
     }

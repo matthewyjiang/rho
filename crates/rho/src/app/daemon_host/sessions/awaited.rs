@@ -15,10 +15,14 @@ use std::future::Future;
 
 use rho_protocol as wire;
 
-use super::background::Sources;
+use super::{super::jobs::WorkLeft, background::Sources};
 use crate::{
     app::{
-        peer_sessions::PeerInbox, pull_requests::PullRequestInbox, session_runtime::BackgroundWait,
+        boundary_sources::{any_arrived, BoundarySource},
+        peer_sessions::PeerInbox,
+        pull_requests::PullRequestInbox,
+        self_questions::AnswerInbox,
+        session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
     },
     tools::{
@@ -56,6 +60,9 @@ pub(super) struct AwaitedWork {
     /// Notices of turns the session started in other sessions, which are
     /// results; such a turn still under way is running work.
     peers: Option<PeerInbox>,
+    /// Answers to the questions the session asked without waiting, which
+    /// are results; an open question is running work.
+    answers: Option<AnswerInbox>,
 }
 
 impl AwaitedWork {
@@ -73,13 +80,14 @@ impl AwaitedWork {
             surfaces,
             pull_requests,
             peers,
+            answers,
         } = sources;
-        let (subagents, surfaces, pull_requests, peers) = match wait {
+        let (subagents, surfaces, pull_requests, peers, answers) = match wait {
             BackgroundWait::HoldPrompt => return None,
             // The host runs the session's children as its own threads and
             // reports them itself, and its client draws no surfaces.
-            BackgroundWait::HostWakes => (None, None, None, None),
-            BackgroundWait::HostTurns => (subagents, surfaces, pull_requests, peers),
+            BackgroundWait::HostWakes => (None, None, None, None, None),
+            BackgroundWait::HostTurns => (subagents, surfaces, pull_requests, peers, answers),
         };
         Some(Self {
             session_id,
@@ -89,6 +97,7 @@ impl AwaitedWork {
             surfaces,
             pull_requests,
             peers,
+            answers,
         })
     }
 
@@ -98,22 +107,33 @@ impl AwaitedWork {
     /// [`Self::has_result`].
     pub(super) fn next_result(&self) -> impl Future<Output = ()> {
         // Subscribed here, not at the first poll.
-        let process_exit = self.processes.as_ref().map(ProcessManager::notified_owned);
-        let workflow_finish = self.workflows.notified_owned();
-        let subagent = self.subagents.as_ref().map(SubagentManager::parent_wake);
-        let surface_action = self.surfaces.as_ref().map(SurfaceHost::acted_owned);
-        let peer = self.peers.as_ref().map(PeerInbox::arrived_owned);
-        let news = self.outside_news();
-        async move {
-            tokio::select! {
-                () = or_pending(process_exit) => {}
-                () = workflow_finish => {}
-                () = or_pending(subagent) => {}
-                () = or_pending(surface_action) => {}
-                () = or_pending(peer) => {}
-                () = news => {}
-            }
-        }
+        let sources = [
+            self.subagents
+                .clone()
+                .map(|manager| BoundarySource::Subagents {
+                    manager: Box::new(manager),
+                    session: self.session_id.clone(),
+                }),
+            Some(BoundarySource::Workflows {
+                tracker: self.workflows.clone(),
+                session: self.session_id.clone(),
+            }),
+            self.processes.clone().map(BoundarySource::Processes),
+            self.surfaces.clone().map(BoundarySource::Surfaces),
+            self.pull_requests.clone().map(BoundarySource::PullRequests),
+            self.peers.clone().map(BoundarySource::Peers),
+            self.answers.clone().map(BoundarySource::Answers),
+        ];
+        any_arrived(sources.iter().flatten().map(BoundarySource::arrived))
+    }
+
+    /// Whether the session watches a pull request, whose news may wake it
+    /// though nothing else would: a quiet watch keeps it neither active nor
+    /// loaded.
+    pub(super) fn watches_pull_requests(&self) -> bool {
+        self.pull_requests
+            .as_ref()
+            .is_some_and(PullRequestInbox::watches)
     }
 
     /// Resolves once pull request news may have arrived, which, unlike every
@@ -144,12 +164,19 @@ impl AwaitedWork {
                 subagents.has_active_or_pending_notification(&self.session_id)
             })
             || self.peers.as_ref().is_some_and(PeerInbox::expecting)
+            || self.answers.as_ref().is_some_and(AnswerInbox::expecting)
             || self.has_result()
     }
 
     /// Whether work that may still give a result runs: the complement, among
     /// the work not yet delivered, of [`Self::has_result`].
     pub(super) fn running(&self) -> bool {
+        self.own_running() || self.peers.as_ref().is_some_and(PeerInbox::expecting)
+    }
+
+    /// [`Self::running`], but for the turns it started in other sessions:
+    /// the work of the session's own.
+    fn own_running(&self) -> bool {
         self.processes
             .as_ref()
             .is_some_and(ProcessManager::has_live_task)
@@ -158,7 +185,7 @@ impl AwaitedWork {
                 .subagents
                 .as_ref()
                 .is_some_and(|subagents| subagents.has_running(&self.session_id))
-            || self.peers.as_ref().is_some_and(PeerInbox::expecting)
+            || self.answers.as_ref().is_some_and(AnswerInbox::expecting)
     }
 
     /// Whether the session waits on `item` of its background work, as its
@@ -194,6 +221,52 @@ impl AwaitedWork {
 
     /// Whether a finished result is waiting for the model.
     pub(super) fn has_result(&self) -> bool {
+        self.work_finished() || self.has_news() || self.has_word()
+    }
+
+    /// Who starts the turn that takes what waits now: another agent when
+    /// only what other sessions told this one does, else Rho. A person's
+    /// answer given between turns makes the turn theirs whatever this says
+    /// (see `jobs/registry_prompted.rs`).
+    pub(super) fn wakes_as(&self) -> wire::PromptedBy {
+        if self.has_word() && !self.work_finished() && !self.has_news() {
+            wire::PromptedBy::Agent
+        } else {
+            wire::PromptedBy::Rho
+        }
+    }
+
+    /// What is left of the session's own work: not the turns it started in
+    /// other sessions, nor the pull requests it watches.
+    pub(super) fn left(&self) -> WorkLeft {
+        // Live first, as in `outstanding`.
+        if self.own_running() {
+            WorkLeft::Running
+        } else if self.work_finished()
+            || self.answers.as_ref().is_some_and(AnswerInbox::has_answers)
+        {
+            WorkLeft::Untaken
+        } else {
+            WorkLeft::Nothing
+        }
+    }
+
+    /// Whether another session's word waits: a notice of a turn started
+    /// there, or an answer to a question of this one's.
+    fn has_word(&self) -> bool {
+        self.peers.as_ref().is_some_and(PeerInbox::has_notices)
+            || self.answers.as_ref().is_some_and(AnswerInbox::has_answers)
+    }
+
+    fn has_news(&self) -> bool {
+        self.pull_requests
+            .as_ref()
+            .is_some_and(PullRequestInbox::has_news)
+    }
+
+    /// Whether a result of the session's own processes, workflow runs,
+    /// subagents or surfaces waits.
+    fn work_finished(&self) -> bool {
         self.processes
             .as_ref()
             .is_some_and(ProcessManager::has_task_result)
@@ -206,11 +279,6 @@ impl AwaitedWork {
                         .any(|notice| notice.delivery.requires_parent_action())
             })
             || self.surfaces.as_ref().is_some_and(SurfaceHost::has_action)
-            || self
-                .pull_requests
-                .as_ref()
-                .is_some_and(PullRequestInbox::has_news)
-            || self.peers.as_ref().is_some_and(PeerInbox::has_notices)
     }
 
     /// Resolves once a result is waiting.

@@ -1,6 +1,8 @@
-//! A watch's follow of a session on a remote: the remote's `wait`, called
-//! again and again from the cursor it returns, which reports each new
-//! reason the session is done, as a follow of this server's daemon does.
+//! A watch's follow of a session on a remote, or on a machine linked with
+//! this one: the remote's `wait`, or the daemon's `wait` of the linked
+//! machine's session ([`MeshWaits`]), called again and again from the
+//! cursor it returns, which reports each new reason the session is done,
+//! as a follow of this server's daemon does.
 //!
 //! Each `wait` reads the remote as it is configured then, so a `rho mcp
 //! remote add` that rotated its secret or moved it applies to the watches
@@ -17,19 +19,30 @@
 //! its follow or the turn was quiet throughout, has nothing to resume from.
 //! Both are asked again only after [`IDLE_POLL`]. Everything outside the loop is a
 //! [`RemoteWaits`] method, so tests run it against a scripted remote.
+//!
+//! A linked machine that is asleep or unreachable is asked again for as
+//! long as it stays so, at gaps that grow to the schedule's longest: it
+//! comes back. The watch shows why it waits meanwhile, which `rho mcp
+//! webhook list` prints. One that is no longer linked ends the watch, and
+//! the webhook is told why ([`Denied::Detach`]).
 
 use std::{future::Future, time::Duration};
 
-use rho_protocol::SessionId;
+use rho_protocol::{ClientEnvironment, ControlFailureKind, SessionId};
 
-use super::{delivery::RetrySchedule, watcher::Denied};
+use super::{book::Key, delivery::RetrySchedule, lock, watcher::Denied, Watches};
 use crate::{
     app::{
         mcp_server::{
-            remotes::{self, Asked, Lasts, RemoteError, RemoteSet},
+            control::ActError,
+            lasts::Lasts,
+            remotes::{self, Asked, RemoteError, RemoteSet},
             token_store,
+            tokens::TokenSet,
         },
-        session_control::{NewsKey, WaitResult, MAX_WAIT_SECS},
+        session_control::{
+            wait_arguments, Action, Limits, NewsKey, OutsideCaller, WaitResult, MAX_WAIT_SECS,
+        },
     },
     caller_context::CallerContext,
 };
@@ -58,13 +71,32 @@ pub(super) const REACH_RETRY: RetrySchedule = RetrySchedule {
     horizon: Duration::from_secs(60 * 60),
 };
 
+/// How long one `wait` of a linked machine's session waits.
+//
+// Under the router's `PEER_TIMEOUT` (10 s), which a caller's own `wait` or
+// `read` of the session waits for its turn to observe it over the link,
+// where one observer of a session reads at a time: a watch's `wait` lets
+// go of it first, so a caller is never told the session is busy for a
+// watch's sake. Each costs one request over the link while the session
+// does not settle, and the cursor it returns resumes the next.
+const MESH_WAIT_SECS: u64 = 5;
+
 /// Why one `wait` on the remote failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WaitFailed {
     /// Asking again may work: why.
     Again(String),
+    /// Its machine cannot be reached now, as while it sleeps: why. Asked
+    /// again for as long as it stays so.
+    Away(String),
+    /// Another call reads the session over its link now: asked again after
+    /// [`IDLE_POLL`].
+    Busy,
     /// It never will, for this session: why.
     Ended(String),
+    /// Its machine is out of reach for good, as once no longer linked:
+    /// why, which the webhook is told.
+    Detached(String),
 }
 
 impl From<RemoteError> for WaitFailed {
@@ -100,6 +132,10 @@ pub(super) trait RemoteWaits: Send + Sync {
     ) -> impl Future<Output = Result<WaitResult, WaitFailed>> + Send;
 
     fn sleep(&self, gap: Duration) -> impl Future<Output = ()> + Send;
+
+    /// Keeps why the follow waits for the session's machine, `None` once
+    /// it answers again, returning once kept.
+    fn waiting(&self, why: Option<&str>) -> impl Future<Output = ()> + Send;
 }
 
 /// A follow of one session on a remote.
@@ -110,6 +146,8 @@ pub(super) struct RemoteFollow<W> {
     cursor: Option<String>,
     /// The news last reported, while the session stays done with it.
     reported: Option<NewsKey>,
+    /// Why its machine is out of reach, while it is.
+    away: Option<String>,
 }
 
 impl<W: RemoteWaits> RemoteFollow<W> {
@@ -119,6 +157,7 @@ impl<W: RemoteWaits> RemoteFollow<W> {
             schedule,
             cursor: None,
             reported: None,
+            away: None,
         }
     }
 
@@ -127,6 +166,7 @@ impl<W: RemoteWaits> RemoteFollow<W> {
     pub(super) async fn next(&mut self) -> Result<WaitResult, Denied> {
         let mut gaps = self.schedule.gaps();
         let mut attempts: u32 = 0;
+        let mut away_gap = self.schedule.first_gap;
         loop {
             attempts += 1;
             let news = match self.waits.wait(self.cursor.as_deref()).await {
@@ -138,10 +178,28 @@ impl<W: RemoteWaits> RemoteFollow<W> {
                     }
                     None => return Err(Denied::Stall(format!("{why}, after {attempts} attempts"))),
                 },
+                Err(WaitFailed::Away(why)) => {
+                    if self.away.as_ref() != Some(&why) {
+                        self.waits.waiting(Some(&why)).await;
+                        self.away = Some(why);
+                    }
+                    self.waits.sleep(away_gap).await;
+                    away_gap = (away_gap * 2).min(self.schedule.max_gap);
+                    continue;
+                }
+                Err(WaitFailed::Busy) => {
+                    self.waits.sleep(IDLE_POLL).await;
+                    continue;
+                }
                 Err(WaitFailed::Ended(why)) => return Err(Denied::Drop(why)),
+                Err(WaitFailed::Detached(why)) => return Err(Denied::Detach(why)),
             };
+            if self.away.take().is_some() {
+                self.waits.waiting(None).await;
+            }
             gaps = self.schedule.gaps();
             attempts = 0;
+            away_gap = self.schedule.first_gap;
             let moved = news.cursor.is_some() && news.cursor != self.cursor;
             if moved {
                 self.cursor.clone_from(&news.cursor);
@@ -192,6 +250,91 @@ impl RemoteWaits for ServerWaits {
 
     async fn sleep(&self, gap: Duration) {
         tokio::time::sleep(gap).await;
+    }
+
+    /// A remote that cannot be reached is retried on its schedule, and
+    /// shows nothing meanwhile.
+    async fn waiting(&self, _why: Option<&str>) {}
+}
+
+/// The server's [`RemoteWaits`] of a session of a machine linked with this
+/// one: this machine's daemon's `wait` of it, as the watch's token, which
+/// holds every `wait` to the token's reach on that machine and that
+/// machine's grant to this one. It never starts a daemon a person stopped.
+pub(super) struct MeshWaits {
+    pub(super) watches: std::sync::Arc<Watches>,
+    pub(super) key: Key,
+    pub(super) generation: u64,
+}
+
+impl RemoteWaits for MeshWaits {
+    async fn wait(&self, cursor: Option<&str>) -> Result<WaitResult, WaitFailed> {
+        let (token, session) = &self.key;
+        let tokens = token_store::load_fresh::<TokenSet>()
+            .await
+            .map_err(|error| WaitFailed::Again(format!("{error:#}")))?;
+        let Some(record) = tokens.tokens.iter().find(|record| &record.name == token) else {
+            return Err(WaitFailed::Ended(format!("token {token:?} was revoked")));
+        };
+        let caller = OutsideCaller::new(
+            record.grant(),
+            &CallerContext::ROOT,
+            ClientEnvironment::default(),
+            Limits::NONE,
+        );
+        let arguments = wait_arguments(session, MESH_WAIT_SECS, cursor);
+        let waited = self
+            .watches
+            .control
+            .running_only()
+            .call(&caller, Action::Wait, arguments)
+            .await
+            .map_err(mesh_failed)?;
+        // Another version's answer, perhaps: the next one may parse.
+        serde_json::from_value(waited).map_err(|error| {
+            WaitFailed::Again(format!(
+                "the daemon's `wait` answered something else: {error}"
+            ))
+        })
+    }
+
+    async fn sleep(&self, gap: Duration) {
+        tokio::time::sleep(gap).await;
+    }
+
+    async fn waiting(&self, why: Option<&str>) {
+        let snapshot = {
+            let mut state = lock(&self.watches.state);
+            if !state.book.apply_waiting(&self.key, self.generation, why) {
+                return;
+            }
+            state.book.snapshot()
+        };
+        self.watches.save(snapshot).await;
+    }
+}
+
+/// What a failed `wait` of a linked machine's session means to its follow.
+fn mesh_failed(error: ActError) -> WaitFailed {
+    let ActError::Failed { kind, message } = error else {
+        // This machine's daemon is down, or predates the server: it comes
+        // back, or restarts.
+        return WaitFailed::Again(error.to_string());
+    };
+    match kind {
+        ControlFailureKind::MachineUnavailable => WaitFailed::Away(message),
+        ControlFailureKind::Busy => WaitFailed::Busy,
+        ControlFailureKind::MachineRefused => WaitFailed::Detached(message),
+        ControlFailureKind::Refused | ControlFailureKind::UnknownSession => {
+            WaitFailed::Ended(message)
+        }
+        ControlFailureKind::Invalid
+        | ControlFailureKind::NotSteerable
+        | ControlFailureKind::PeerConversationLimit
+        | ControlFailureKind::Daemon
+        | ControlFailureKind::Unknown => WaitFailed::Again(message),
+        // A kind of a later rho-protocol, which this build never reads.
+        _ => WaitFailed::Again(message),
     }
 }
 

@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{
+    agent_rail::{AgentRailTarget, ChildTarget},
     copy_interaction::{selection_position, selection_position_clamped, CopyHit},
     frame_context::FrameContext,
     picker::PickerMouseEvent,
@@ -35,7 +36,7 @@ impl App {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SessionRailPointer {
-    Subagent(super::subagent_panel::SubagentPointerTarget),
+    Agent(AgentRailTarget),
     Process(super::process_panel::ProcessPeekTarget),
     Workflow(String),
 }
@@ -43,7 +44,7 @@ enum SessionRailPointer {
 impl SessionRailPointer {
     fn pointer_id(&self) -> &str {
         match self {
-            Self::Subagent(target) => target.pointer_id(),
+            Self::Agent(target) => target.pointer_id(),
             Self::Process(target) => target.process_id.as_str(),
             Self::Workflow(run_id) => run_id,
         }
@@ -102,6 +103,7 @@ impl App {
             ComposerMode::Picker(picker) => !picker.is_overlay(),
             ComposerMode::Input
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -110,7 +112,20 @@ impl App {
         // One layout snapshot serves both the choice hit test and the screen
         // handler it may fall through to.
         let ctx = self.frame_context(screen);
-        if composer_owns_choices && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
+        // A press on the message goes to it from the request above it.
+        if kind == MouseEventKind::Down(MouseButton::Left)
+            && self.input_ui.message_below_request()
+            && ctx.layout.composer.contains(Position { x: column, y: row })
+        {
+            self.go_to_message();
+        }
+        if self.scroll_request_plan(kind, &ctx, Position { x: column, y: row }) {
+            return Ok(());
+        }
+        let request_beside_message =
+            ctx.request.is_some() && matches!(self.input_ui.composer(), ComposerMode::Input);
+        if (composer_owns_choices || request_beside_message)
+            && self.handle_choice_composer_mouse(kind, &ctx, column, row, now)
         {
             return Ok(());
         }
@@ -231,7 +246,7 @@ impl App {
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 let rail_target = self.session_rail_pointer(
-                    layout.subagents,
+                    layout.agents,
                     layout.processes,
                     layout.workflows,
                     column,
@@ -389,8 +404,8 @@ impl App {
                     return Ok(());
                 }
                 let pressed_rail_id = self
-                    .subagent_panel
-                    .pressed_run_id()
+                    .agent_rail
+                    .pressed_row_id()
                     .or_else(|| self.process_panel.pressed_process_id())
                     .or_else(|| self.workflow_panel.pressed_run_id())
                     .map(str::to_owned);
@@ -399,13 +414,13 @@ impl App {
                 self.history.set_scrollbar_drag(None);
                 self.update_history_scrollbar_hover(layout.history_scrollbar, column, row);
                 let released_rail = self.session_rail_pointer(
-                    layout.subagents,
+                    layout.agents,
                     layout.processes,
                     layout.workflows,
                     column,
                     row,
                 );
-                self.subagent_panel.set_pressed(None);
+                self.agent_rail.set_pressed(None);
                 self.process_panel.set_pressed(None);
                 self.workflow_panel.set_pressed(None);
                 self.set_rail_hover(released_rail.as_ref());
@@ -429,15 +444,15 @@ impl App {
                     self.input_ui.clear_selection();
                     self.history.clear_text_selection();
                     match target {
-                        SessionRailPointer::Subagent(
-                            super::subagent_panel::SubagentPointerTarget::Run(target),
-                        ) => {
-                            self.activate_subagent_row(&target);
+                        SessionRailPointer::Agent(AgentRailTarget::Child(child)) => {
+                            // Following a session switches sessions, which
+                            // only the event loop can do.
+                            self.input_ui.request_pointer_action(
+                                super::app_state::PointerAction::AttachChild(child),
+                            );
                         }
-                        SessionRailPointer::Subagent(
-                            super::subagent_panel::SubagentPointerTarget::OpenAttachPicker,
-                        ) => {
-                            let _ = self.execute_attach_command();
+                        SessionRailPointer::Agent(AgentRailTarget::OpenAttachPicker(filter)) => {
+                            self.open_attach_picker_on(filter)
                         }
                         SessionRailPointer::Process(target) => {
                             self.activate_process_row(&target);
@@ -533,7 +548,7 @@ impl App {
                 self.input_ui
                     .set_hovered_composer_copy(composer_copy.is_some());
                 let rail_hover = self.session_rail_pointer(
-                    layout.subagents,
+                    layout.agents,
                     layout.processes,
                     layout.workflows,
                     column,
@@ -560,17 +575,28 @@ impl App {
 
     fn session_rail_pointer(
         &self,
-        subagents: Rect,
+        agents: Rect,
         processes: Rect,
         workflows: Rect,
         column: u16,
         row: u16,
     ) -> Option<SessionRailPointer> {
-        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
-            return None;
+        let agent = || self.agent_rail.attach_target_at(agents, column, row);
+        match self.input_ui.composer() {
+            ComposerMode::Input => {}
+            // The session asks again on return, so its request does not hold
+            // the person here.
+            ComposerMode::Questionnaire(_) | ComposerMode::Approval(_) => {
+                return agent()
+                    .filter(|target| {
+                        matches!(target, AgentRailTarget::Child(ChildTarget::Session(_)))
+                    })
+                    .map(SessionRailPointer::Agent);
+            }
+            _ => return None,
         }
-        if let Some(target) = self.subagent_panel.attach_target_at(subagents, column, row) {
-            return Some(SessionRailPointer::Subagent(target));
+        if let Some(target) = agent() {
+            return Some(SessionRailPointer::Agent(target));
         }
         self.process_panel
             .peek_target_at(processes, column, row)
@@ -584,13 +610,13 @@ impl App {
     }
 
     pub(super) fn clear_rail_pointer_state(&mut self) {
-        self.subagent_panel.clear_pointer_state();
+        self.agent_rail.clear_pointer_state();
         self.process_panel.clear_pointer_state();
         self.workflow_panel.clear_pointer_state();
     }
 
     fn clear_rail_pressed(&mut self) {
-        self.subagent_panel.clear_pressed();
+        self.agent_rail.clear_pressed();
         self.process_panel.clear_pressed();
         self.workflow_panel.clear_pressed();
     }
@@ -598,20 +624,20 @@ impl App {
     fn set_rail_hover(&mut self, target: Option<&SessionRailPointer>) {
         self.workflow_panel.set_hovered(match target {
             Some(SessionRailPointer::Workflow(run_id)) => Some(run_id),
-            Some(SessionRailPointer::Subagent(_) | SessionRailPointer::Process(_)) | None => None,
+            Some(SessionRailPointer::Agent(_) | SessionRailPointer::Process(_)) | None => None,
         });
         match target {
-            Some(SessionRailPointer::Subagent(target)) => {
-                self.subagent_panel.set_hovered(Some(target.pointer_id()));
+            Some(SessionRailPointer::Agent(target)) => {
+                self.agent_rail.set_hovered(Some(target.pointer_id()));
                 self.process_panel.set_hovered(None);
             }
             Some(SessionRailPointer::Process(target)) => {
                 self.process_panel
                     .set_hovered(Some(target.process_id.as_str()));
-                self.subagent_panel.set_hovered(None);
+                self.agent_rail.set_hovered(None);
             }
             Some(SessionRailPointer::Workflow(_)) | None => {
-                self.subagent_panel.set_hovered(None);
+                self.agent_rail.set_hovered(None);
                 self.process_panel.set_hovered(None);
             }
         }
@@ -620,20 +646,20 @@ impl App {
     fn set_rail_pressed(&mut self, target: Option<&SessionRailPointer>) {
         self.workflow_panel.set_pressed(match target {
             Some(SessionRailPointer::Workflow(run_id)) => Some(run_id),
-            Some(SessionRailPointer::Subagent(_) | SessionRailPointer::Process(_)) | None => None,
+            Some(SessionRailPointer::Agent(_) | SessionRailPointer::Process(_)) | None => None,
         });
         match target {
-            Some(SessionRailPointer::Subagent(target)) => {
-                self.subagent_panel.set_pressed(Some(target.pointer_id()));
+            Some(SessionRailPointer::Agent(target)) => {
+                self.agent_rail.set_pressed(Some(target.pointer_id()));
                 self.process_panel.set_pressed(None);
             }
             Some(SessionRailPointer::Process(target)) => {
                 self.process_panel
                     .set_pressed(Some(target.process_id.as_str()));
-                self.subagent_panel.set_pressed(None);
+                self.agent_rail.set_pressed(None);
             }
             Some(SessionRailPointer::Workflow(_)) | None => {
-                self.subagent_panel.set_pressed(None);
+                self.agent_rail.set_pressed(None);
                 self.process_panel.set_pressed(None);
             }
         }
@@ -766,8 +792,7 @@ impl App {
         area: Rect,
         ctx: &mut FrameContext,
     ) -> Option<(Rect, usize, CopyHit)> {
-        if let Some(step) = self.setup_step() {
-            let origin = super::setup_screen::setup_composer_origin(area, step);
+        if let Some(origin) = self.setup_layout(area).map(|layout| layout.body) {
             let hit = self
                 .composer_frame(origin.width as usize, origin.height as usize)
                 .copy_hit?;

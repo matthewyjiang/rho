@@ -39,6 +39,8 @@ pub(crate) struct ClassificationInput {
     pub(crate) usage_recording: ProviderRequestUsageRecording,
     /// The credentials of the session whose requests are classified.
     pub(crate) credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// The variables that hold the secrets the session's commands have now.
+    pub(crate) secret_names: Vec<crate::session_secrets::EnvName>,
 }
 
 /// Approval handler that classifies Auto-mode capability requests.
@@ -58,6 +60,8 @@ pub(crate) struct ClassifierApprovalHandler {
     usage_recording: ProviderRequestUsageRecording,
     /// The session's credentials, which the classifier's models sign in with.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// The session's secrets, whose names each classification reads.
+    secrets: crate::session_environment::SecretsView,
     classifier: ClassifyFn,
     inner: Option<Arc<dyn ApprovalHandler>>,
     session_writes: Option<SessionWriteLog>,
@@ -106,6 +110,7 @@ impl ClassifierApprovalHandler {
         workspace_path: PathBuf,
         usage_recording: ProviderRequestUsageRecording,
         credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+        secrets: crate::session_environment::SecretsView,
         inner: Option<Arc<dyn ApprovalHandler>>,
         session_writes: Option<SessionWriteLog>,
     ) -> Self {
@@ -114,6 +119,7 @@ impl ClassifierApprovalHandler {
             workspace_path,
             usage_recording,
             credentials,
+            secrets,
             classifier: default_classifier(),
             inner,
             session_writes,
@@ -122,12 +128,14 @@ impl ClassifierApprovalHandler {
         }
     }
 
-    /// Shared Auto classifier over an optional human escalator.
+    /// Shared Auto classifier over an optional human escalator. `secrets`
+    /// are the session's, whose names it tells the classifier.
     pub(crate) fn shared(
         config: Config,
         workspace_path: PathBuf,
         usage_recording: ProviderRequestUsageRecording,
         credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+        secrets: crate::session_environment::SecretsView,
         human: Option<Arc<dyn ApprovalHandler>>,
         session_writes: Option<SessionWriteLog>,
     ) -> Arc<Self> {
@@ -136,6 +144,7 @@ impl ClassifierApprovalHandler {
             workspace_path,
             usage_recording,
             credentials,
+            secrets,
             human,
             session_writes,
         ))
@@ -151,12 +160,19 @@ impl ClassifierApprovalHandler {
             workspace_path: PathBuf::from("/workspace"),
             usage_recording: ProviderRequestUsageRecording::default(),
             credentials: Arc::new(crate::credential_store::AppCredentialStore),
+            secrets: Default::default(),
             classifier,
             inner,
             session_writes: None,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_secrets(mut self, secrets: crate::session_environment::SecretsView) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     #[cfg(test)]
@@ -173,21 +189,27 @@ impl ClassifierApprovalHandler {
     /// log; distinct runs should use [`Self::isolate_for_run`] so they record
     /// into the log their workspace policy consults.
     pub(crate) fn isolate(self: &Arc<Self>) -> Arc<Self> {
-        self.clone_with_reset_streak(self.session_writes.clone())
+        self.clone_with_reset_streak(self.session_writes.clone(), self.secrets.clone())
     }
 
-    /// Isolates a template onto a distinct run's write log.
+    /// Isolates a template onto a distinct run's write log and secrets.
     ///
     /// The deny streak still resets. Classifier allows and human escalations
     /// record into `session_writes` instead of the template's log, which is
-    /// often absent or owned by a different session.
-    pub(crate) fn isolate_for_run(self: &Arc<Self>, session_writes: SessionWriteLog) -> Arc<Self> {
-        self.clone_with_reset_streak(Some(session_writes))
+    /// often absent or owned by a different session, and classifications
+    /// name the run's `secrets`, not the template's.
+    pub(crate) fn isolate_for_run(
+        self: &Arc<Self>,
+        session_writes: SessionWriteLog,
+        secrets: crate::session_environment::SecretsView,
+    ) -> Arc<Self> {
+        self.clone_with_reset_streak(Some(session_writes), secrets)
     }
 
     fn clone_with_reset_streak(
         self: &Arc<Self>,
         session_writes: Option<SessionWriteLog>,
+        secrets: crate::session_environment::SecretsView,
     ) -> Arc<Self> {
         let config = self
             .config
@@ -199,6 +221,7 @@ impl ClassifierApprovalHandler {
             workspace_path: self.workspace_path.clone(),
             usage_recording: self.usage_recording.clone(),
             credentials: Arc::clone(&self.credentials),
+            secrets,
             classifier: Arc::clone(&self.classifier),
             inner: self.inner.clone(),
             session_writes,
@@ -219,6 +242,7 @@ impl ClassifierApprovalHandler {
             workspace_path: self.workspace_path.clone(),
             usage_recording: self.usage_recording.clone(),
             credentials: Arc::clone(&self.credentials),
+            secret_names: self.secrets.names(),
         }
     }
 
@@ -343,6 +367,7 @@ fn default_classifier() -> ClassifyFn {
                     session_id: context.session_id(),
                     workspace_path: &input.workspace_path,
                     usage_recording: input.usage_recording,
+                    secret_names: &input.secret_names,
                 },
             )
             .await

@@ -1,4 +1,6 @@
-# Web search
+---
+title: Web search
+---
 
 Parent: [Configuration](/configuration). Tool behavior: [Web access](/tools-workspace/web-access).
 

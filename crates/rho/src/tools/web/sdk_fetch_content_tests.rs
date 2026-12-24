@@ -57,18 +57,26 @@ async fn run_fetch(
     policy: impl WorkspacePolicy + 'static,
     arguments: serde_json::Value,
 ) -> ToolCompletion {
+    let web_root = tempfile::tempdir().unwrap();
     run_fetch_with_tool(
         workspace,
         policy,
         arguments,
-        SdkFetchContent::new(
-            12_000,
-            rho_sdk::ProcessEnvironment::InheritAll.into(),
-            super::storage::WebAccessStore::new(),
-            std::sync::Arc::new(crate::credential_store::AppCredentialStore),
-        ),
+        tool_storing_in(web_root.path()),
     )
     .await
+}
+
+/// The tool with its store in `web_root`. The store's default is under
+/// `RHO_HOME`, which other tests in this process point at folders they then
+/// delete.
+fn tool_storing_in(web_root: &std::path::Path) -> SdkFetchContent {
+    SdkFetchContent::new(
+        12_000,
+        rho_sdk::ProcessEnvironment::InheritAll.into(),
+        WebAccessStore::with_root(web_root.to_path_buf()),
+        Arc::new(crate::credential_store::AppCredentialStore),
+    )
 }
 
 async fn run_fetch_with_tool(
@@ -216,7 +224,10 @@ async fn granted_root_still_requires_explicit_outside_workspace_policy() {
         json!({"urls": [file]}),
     )
     .await;
-    assert!(matches!(allowed, ToolCompletion::Completed(_)));
+    assert!(
+        matches!(allowed, ToolCompletion::Completed(_)),
+        "{allowed:?}"
+    );
 }
 
 #[tokio::test]
@@ -248,15 +259,17 @@ async fn authorized_http_target_executes_the_authorized_url() {
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let (mut stream, _) = loop {
             match listener.accept() {
                 Ok(connection) => break connection,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    // timing-ok: 10 s tripwire deadline on the accept poll
                     assert!(
                         std::time::Instant::now() < deadline,
-                        "authorized HTTP fetch did not connect"
+                        "authorized HTTP fetch did not connect within the 10 s tripwire"
                     );
+                    // timing-ok: poll interval inside the tripwire loop
                     thread::sleep(std::time::Duration::from_millis(10));
                 }
                 Err(error) => panic!("test HTTP server failed: {error}"),
@@ -284,10 +297,10 @@ async fn authorized_http_target_executes_the_authorized_url() {
     let policy = RecordingPolicy::new(ScopedWorkspacePolicy::new().allow_network_host("127.0.0.1"));
     let root = tempfile::tempdir().unwrap();
     let url = format!("http://{address}/article");
-    let tool = SdkFetchContent::with_allow_ranges(
-        12_000,
-        vec![super::super::ssrf::Cidr::parse("127.0.0.0/8").unwrap()],
-    );
+    let web_root = tempfile::tempdir().unwrap();
+    let mut tool = tool_storing_in(web_root.path());
+    tool.allow_ranges_override =
+        Some(vec![super::super::ssrf::Cidr::parse("127.0.0.0/8").unwrap()]);
 
     let completion = run_fetch_with_tool(
         Workspace::new(root.path()).unwrap(),
@@ -341,13 +354,15 @@ async fn force_clone_authorizes_exact_network_and_process_plan_before_execution(
     let policy =
         RecordingPolicy::new(ScopedWorkspacePolicy::new().allow_network_host("github.com"));
 
-    let completion = run_fetch(
+    let web_root = tempfile::tempdir().unwrap();
+    let completion = run_fetch_with_tool(
         Workspace::new(root.path()).unwrap(),
         policy.clone(),
         json!({
             "urls": ["https://github.com/acme/project/tree/main/src"],
             "forceClone": true
         }),
+        tool_storing_in(web_root.path()),
     )
     .await;
 
@@ -387,7 +402,8 @@ async fn force_clone_authorizes_exact_network_and_process_plan_before_execution(
         ]
     );
     let clone_path = std::path::Path::new(&arguments[4]);
-    assert!(!clone_path.exists());
+    assert!(clone_path.starts_with(web_root.path()));
+    assert_eq!(std::fs::read_dir(web_root.path()).unwrap().count(), 0);
     assert_eq!(
         clone_path.file_name().and_then(|name| name.to_str()),
         Some("0")

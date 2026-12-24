@@ -43,8 +43,8 @@ pub struct AuthListResponse {
 /// One auth profile a client can sign in to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AuthSummary {
-    /// The profile's id, which the auth methods take, such as
-    /// `openai-codex`.
+    /// The profile's id, which the auth methods take, such as `codex`
+    /// (provider `openai-codex`).
     pub auth: String,
     /// The provider it signs in to, such as `openai`.
     pub provider: String,
@@ -64,6 +64,12 @@ pub enum AuthKind {
     /// With the provider's interactive login, which the daemon runs and
     /// relays to the client, through [`crate::methods::AUTH_LOGIN`].
     Login,
+    /// With nothing: the profile takes no credential, as a local Ollama
+    /// server's `none` or a custom provider without a key. Only
+    /// [`crate::methods::PROVIDER_LIST`] sends it; [`AUTH_LIST`] leaves such
+    /// profiles out.
+    #[serde(rename = "none")]
+    Keyless,
     /// A kind a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

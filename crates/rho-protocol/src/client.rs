@@ -10,29 +10,25 @@ use std::{
     },
 };
 
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, oneshot},
 };
 
+use crate::compression_switch::Switch;
+use crate::methods::*;
 use crate::{
-    jsonrpc,
-    methods::{
-        AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
-        AuthLoginPromptParams, BrowserFrameNotification, BrowserFrameParams,
-        ConfigChangedNotification, ConfigChangedParams, DaemonStoppingNotification,
-        DaemonStoppingParams, HelloAnswered, JobChangedNotification, JobChangedParams, Method,
-        ModelChangedNotification, ModelList, Notification, SessionDetachedNotification,
-        SessionDetachedParams, SessionEventEnvelope, SessionEventParams, AUTH_LOGIN_FINISHED,
-        AUTH_LOGIN_PROMPT, BROWSER_FRAME, CONFIG_CHANGED, DAEMON_STOPPING, JOB_CHANGED,
-        MODEL_CHANGED, SESSION_DETACHED, SESSION_EVENT,
-    },
-    BuildId, ClientHello, DaemonFeature, ErrorCode, FrameError, HelloAnswer, HelloParams,
-    HelloResponse, Message, MessageReader, MessageWriter, ParseError, Request, RequestId, Response,
-    RpcError, VersionMismatch, PROTOCOL_VERSION,
+    jsonrpc, BuildId, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError,
+    Request, RequestId, Response, RpcError, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
 };
+
+pub use crate::client_refused::RefusedClient;
+
+#[cfg(not(target_family = "wasm"))]
+#[path = "client_upload.rs"]
+pub(crate) mod upload;
 
 /// A handshaken connection to the daemon.
 ///
@@ -48,6 +44,10 @@ pub struct Client {
     next_id: AtomicI64,
     /// What the daemon's hello answer named it does.
     features: BTreeSet<DaemonFeature>,
+    /// The daemon's machine, as the hello's answer carried it.
+    host_info: Option<HostInfo>,
+    /// Which daemon answered the hello, as its answer named it.
+    identity: Option<DaemonIdentity>,
 }
 
 /// The daemon's notifications on one connection, in the order it sent them.
@@ -65,16 +65,19 @@ pub struct Notifications {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DaemonNotification {
-    /// A session event, without its time and notification. Yielded unless
+    /// A session event, without its time, notification, entry and the
+    /// origin of a user message. Yielded unless
     /// the [`Notifications`] opted into [`Self::SessionEventEnvelope`].
     SessionEvent(SessionEventParams),
-    /// A session event with its time and the typed notification of a card
-    /// ([`SessionEventEnvelope`]), yielded in place of [`Self::SessionEvent`]
-    /// once [`Notifications::with_session_event_envelopes`] opts in.
+    /// A session event with its time, the typed notification of a card,
+    /// its saved entry and who wrote a user message the person did not
+    /// ([`SessionEventEnvelope`]), yielded in place of
+    /// [`Self::SessionEvent`] once
+    /// [`Notifications::with_session_event_envelopes`] opts in.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): yield the event's time and notification in DaemonNotification::SessionEvent, and remove DaemonNotification::SessionEventEnvelope and Notifications::with_session_event_envelopes.
+    /// NEXT_MAJOR(rho-protocol): yield the event's time, notification and after_entry in DaemonNotification::SessionEvent, and remove DaemonNotification::SessionEventEnvelope and Notifications::with_session_event_envelopes.
     ///
     /// [`Self::SessionEvent`] holds [`SessionEventParams`], which has only
     /// public fields, so it cannot carry them in a minor.
@@ -96,6 +99,13 @@ pub enum DaemonNotification {
     /// `rho/browser/frame`: a frame of a browser watch this connection
     /// started ([`crate::methods::BROWSER_WATCH`]); ack it once drawn.
     BrowserFrame(BrowserFrameParams),
+    /// `rho/browser/cursor`: the cursor over a browser watch this
+    /// connection started changed, while a person drives.
+    BrowserCursor(BrowserCursorParams),
+    /// `rho/shared/changed`: this machine's shared setup changed, for a
+    /// connection that read it ([`crate::methods::SHARED_GET`]); read it
+    /// again.
+    SharedChanged(SharedChangedParams),
     /// A notification a newer daemon sends that this crate does not know.
     Unknown {
         method: String,
@@ -169,8 +179,74 @@ impl ClientError {
     }
 }
 
+/// How a hello ended.
+enum Hello {
+    Accepted(Client, Notifications, HelloResponse),
+    /// The daemon refused this client's version, on a connection that may
+    /// still serve something ([`VersionRefusal::connection`]).
+    Refused(Client, VersionRefusal),
+    Failed(ClientError),
+}
+
+/// What [`Client::handshake_or_refused`] connected to.
+#[non_exhaustive]
+pub enum Handshaken {
+    /// The daemon accepted the hello, as [`Client::handshake`] returns it.
+    Accepted(Client, Notifications, HelloResponse),
+    /// The daemon refused this client's version, but its connection still
+    /// serves updating or restarting it, as the refusal's
+    /// [`VersionRefusal::connection`] says.
+    Refused(RefusedClient, VersionRefusal),
+}
+
 /// A message for the connection's writer, and where to report its write.
 type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
+
+/// How a client asks a daemon to serve its connection, beyond what its
+/// [`ClientHello`] says of it. The default asks nothing more.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add compression and host_info to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
+///
+/// [`ClientHello`] has only public fields and is not `#[non_exhaustive]`,
+/// so a field is a major change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HandshakeOptions {
+    /// The codecs this client reads the daemon's messages in, preferred
+    /// first ([`HelloQuery::compression`]).
+    pub compression: Vec<Compression>,
+    /// Asks for the daemon's machine in the hello's answer
+    /// ([`HelloQuery::host_info`]), which [`Client::host_info`] then holds.
+    pub host_info: bool,
+}
+
+impl HandshakeOptions {
+    /// Asks the daemon to compress what it sends, for a slow link such as
+    /// a remote daemon's; on a local socket it costs CPU and saves nothing.
+    /// Asks nothing when [`crate::COMPRESSION_ENV`] is `off`. A browser
+    /// cannot set that variable, so there only [`Self::default`] asks
+    /// nothing. A client over a message-framed transport must then pass
+    /// the daemon's binary frames on ([`crate::FrameSender::send_binary`]).
+    pub fn compressed() -> Self {
+        let compression = match Switch::from_env() {
+            Switch::On => vec![Compression::Zstd],
+            Switch::Off => Vec::new(),
+        };
+        Self {
+            compression,
+            host_info: false,
+        }
+    }
+
+    /// These options, also asking for the daemon's machine in the hello's
+    /// answer ([`Self::host_info`]).
+    pub fn with_host_info(mut self) -> Self {
+        self.host_info = true;
+        self
+    }
+}
 
 impl Client {
     /// Sends `rho/hello` as `hello` and returns the connection once the
@@ -195,9 +271,63 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let (handshake, io) = Self::handshake_with_io(stream, hello);
+        Self::handshake_with_options(stream, hello, HandshakeOptions::default()).await
+    }
+
+    /// [`Client::handshake`], asking the daemon for what `options` name. A
+    /// daemon that compresses what it sends, as `options` may ask, is read
+    /// decompressed; one that answers with a codec `options` did not offer
+    /// closes the connection with [`ClientError::InvalidMessage`].
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, because the connection's reader and writer
+    /// run in a spawned task.
+    pub async fn handshake_with_options<S>(
+        stream: S,
+        hello: ClientHello,
+        options: HandshakeOptions,
+    ) -> Result<(Self, Notifications, HelloResponse), ClientError>
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        let (handshake, io) = Self::handshake_with_io_options(stream, hello, options);
         tokio::spawn(io);
         handshake.await
+    }
+
+    /// [`Client::handshake`], keeping a connection the daemon refused for
+    /// this client's version when it still serves updating or restarting
+    /// the daemon ([`crate::RefusedConnection`]): a daemon older than this
+    /// client answers so a person's frontend declaring
+    /// [`ClientCapability::Answer`]. Any other refusal is the error
+    /// [`Client::handshake`] gives.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, as [`Client::handshake`].
+    pub async fn handshake_or_refused<S>(
+        stream: S,
+        hello: ClientHello,
+    ) -> Result<Handshaken, ClientError>
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        let (this, receiver, io) = Self::open(stream, Vec::new());
+        tokio::spawn(io);
+        match this
+            .hello(hello, HandshakeOptions::default(), receiver)
+            .await
+        {
+            Hello::Accepted(client, notifications, response) => {
+                Ok(Handshaken::Accepted(client, notifications, response))
+            }
+            Hello::Refused(client, refusal) if refusal.connection.is_some() => {
+                Ok(Handshaken::Refused(RefusedClient::new(client), refusal))
+            }
+            Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal.mismatch)),
+            Hello::Failed(error) => Err(error),
+        }
     }
 
     /// [`Client::handshake`] for any executor, such as a browser's, which
@@ -217,13 +347,62 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + 'static,
     {
+        Self::handshake_with_io_options(stream, hello, HandshakeOptions::default())
+    }
+
+    /// [`Client::handshake_with_io`], asking the daemon for what `options`
+    /// name, as [`Client::handshake_with_options`] does.
+    pub fn handshake_with_io_options<S>(
+        stream: S,
+        hello: ClientHello,
+        options: HandshakeOptions,
+    ) -> (
+        impl Future<Output = Result<(Self, Notifications, HelloResponse), ClientError>>,
+        impl Future<Output = ()>,
+    )
+    where
+        S: AsyncRead + AsyncWrite + 'static,
+    {
+        let (this, receiver, io) = Self::open(stream, options.compression.clone());
+        let handshake = async move {
+            match this.hello(hello, options, receiver).await {
+                Hello::Accepted(client, notifications, response) => {
+                    Ok((client, notifications, response))
+                }
+                Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal.mismatch)),
+                Hello::Failed(error) => Err(error),
+            }
+        };
+        (handshake, io)
+    }
+
+    /// A client on `stream`, before its hello, the receiver of its
+    /// notifications, and its I/O, which must run for it to send and read,
+    /// reading the daemon's messages in whichever codec of `offer` its
+    /// hello answer names.
+    fn open<S>(
+        stream: S,
+        offer: Vec<Compression>,
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<DaemonNotification>,
+        impl Future<Output = ()>,
+    )
+    where
+        S: AsyncRead + AsyncWrite + 'static,
+    {
         let (reader, writer) = tokio::io::split(stream);
         let shared = Arc::new(Shared {
             pending: Mutex::new(Pending::Open(HashMap::new())),
         });
         let (writes, write_queue) = mpsc::unbounded_channel();
         let (notify, receiver) = mpsc::unbounded_channel();
-        let reads = read_messages(MessageReader::new(reader), Arc::clone(&shared), notify);
+        let reads = read_messages(
+            MessageReader::new(reader),
+            Arc::clone(&shared),
+            notify,
+            offer,
+        );
         let io = async move {
             tokio::join!(
                 reads,
@@ -235,17 +414,20 @@ impl Client {
             writes,
             next_id: AtomicI64::new(1),
             features: BTreeSet::new(),
+            host_info: None,
+            identity: None,
         };
-        (this.finish_handshake(hello, receiver), io)
+        (this, receiver, io)
     }
 
-    /// Sends `rho/hello` on this connection, whose I/O already runs, and
-    /// checks the daemon's answer.
-    async fn finish_handshake(
+    /// Sends `rho/hello` on this connection, whose I/O already runs, asking
+    /// for what `options` name, and checks the daemon's answer.
+    async fn hello(
         mut self,
         hello: ClientHello,
+        options: HandshakeOptions,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
-    ) -> Result<(Self, Notifications, HelloResponse), ClientError> {
+    ) -> Hello {
         let ClientHello {
             client,
             role,
@@ -258,59 +440,127 @@ impl Client {
             capabilities,
             build: Some(BuildId::of_this_crate()),
         };
-        let hello = match self.request::<HelloAnswered>(&params).await {
-            Ok(HelloAnswer { response, features }) => {
+        let HandshakeOptions {
+            compression,
+            host_info,
+        } = options;
+        let mut query = HelloQuery::new(params).with_compression(compression);
+        if host_info {
+            query = query.with_host_info();
+        }
+        let hello = match self.request::<HelloQueried>(&query).await {
+            // The reader switched to the codec it names, if any.
+            Ok(HelloAnswer {
+                response,
+                features,
+                compression: _,
+                host_info,
+                identity,
+            }) => {
                 self.features = features;
+                self.host_info = host_info;
+                self.identity = identity;
                 response
             }
             Err(ClientError::Rpc { method, error })
                 if error.error_code() == Some(ErrorCode::VersionMismatch) =>
             {
-                let mismatch = error
+                let refusal = error
                     .data
                     .clone()
-                    .and_then(|data| serde_json::from_value::<VersionMismatch>(data).ok());
-                return Err(match mismatch {
-                    Some(mismatch) => ClientError::VersionMismatch(mismatch),
-                    None => ClientError::Rpc { method, error },
-                });
+                    .and_then(|data| serde_json::from_value::<VersionRefusal>(data).ok());
+                return match refusal {
+                    Some(refusal) => Hello::Refused(self, refusal),
+                    None => Hello::Failed(ClientError::Rpc { method, error }),
+                };
             }
             Err(ClientError::DecodeResult { method: _, source }) => {
-                return Err(ClientError::UnreadableHello(source))
+                return Hello::Failed(ClientError::UnreadableHello(source))
             }
-            Err(error) => return Err(error),
+            Err(error) => return Hello::Failed(error),
         };
         if let Some(mismatch) = VersionMismatch::between(hello.protocol, PROTOCOL_VERSION) {
-            return Err(ClientError::VersionMismatch(mismatch));
+            return Hello::Failed(ClientError::VersionMismatch(mismatch));
         }
         let notifications = Notifications {
             receiver,
             envelopes: false,
         };
-        Ok((self, notifications, hello))
+        Hello::Accepted(self, notifications, hello)
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of
-    /// an earlier protocol minor may not: none from a daemon that predates
+    /// an earlier release may not: none from a daemon that predates
     /// [`HelloAnswer::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add features to HelloResponse and remove HelloAnswer, HelloAnswered and Client::daemon_features.
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
     pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
         &self.features
+    }
+
+    /// The daemon's machine, as [`crate::methods::HOST_INFO`] answers it,
+    /// when the handshake asked for it ([`HandshakeOptions::host_info`]) and
+    /// the daemon's answer carried it; otherwise ask
+    /// [`crate::methods::HOST_INFO`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
+    pub fn host_info(&self) -> Option<&HostInfo> {
+        self.host_info.as_ref()
+    }
+
+    /// Which daemon the client reached, as its hello answer named it
+    /// ([`HelloAnswer::identity`]): none from a daemon that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
+    pub fn daemon_identity(&self) -> Option<&DaemonIdentity> {
+        self.identity.as_ref()
     }
 
     /// Sends one request and waits for its response. Requests may overlap;
     /// the daemon runs them concurrently, so send one that depends on
     /// another only after that one's response arrives.
+    ///
+    /// The first poll of the returned future queues the request for writing
+    /// before it waits on anything, so requests go out in the order their
+    /// futures were first polled. The answers may come back in any order.
+    /// A future dropped before its first poll sends nothing; one dropped
+    /// after it still sends its request, whole. A caller that needs its
+    /// requests to go out in order polls each once as it makes it, then
+    /// awaits the answers however it likes: [`crate::BROWSER_INPUT`] relies
+    /// on this, since the daemon runs a connection's input in the order it
+    /// arrived.
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {
+        let result = self.request_observed::<M>(params, None).await?;
+        serde_json::from_value(result).map_err(|source| ClientError::DecodeResult {
+            method: M::NAME,
+            source,
+        })
+    }
+
+    async fn request_observed<M: Method>(
+        &self,
+        params: &M::Params,
+        observe: Option<ObserveResult>,
+    ) -> Result<Value, ClientError> {
         let method = M::NAME;
         let params = serde_json::to_value(params)
             .map_err(|source| ClientError::EncodeParams { method, source })?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (reply, response) = oneshot::channel();
-        self.shared.register(id, Waiter { method, reply })?;
+        self.shared.register(
+            id,
+            Waiter {
+                method,
+                reply: Some(reply),
+                observe,
+            },
+        )?;
         let request = Message::Request(Request {
             id: RequestId::Number(id),
             method: method.to_owned(),
@@ -335,18 +585,17 @@ impl Client {
                 return Err(ClientError::Closed);
             }
         }
-        let result = response.await.unwrap_or(Err(ClientError::Closed))?;
-        serde_json::from_value(result)
-            .map_err(|source| ClientError::DecodeResult { method, source })
+        response.await.unwrap_or(Err(ClientError::Closed))
     }
 }
 
 impl Notifications {
     /// These notifications, yielding each `rho/session/event` as
     /// [`DaemonNotification::SessionEventEnvelope`], with when the event
-    /// happened and the typed notification of a card, instead of
+    /// happened, the typed notification of a card, its saved entry and the
+    /// origin of a user message, instead of
     /// [`DaemonNotification::SessionEvent`]. The wire is the same either
-    /// way: the daemon always sends both beside the event.
+    /// way: the daemon always sends them beside the event.
     pub fn with_session_event_envelopes(mut self) -> Self {
         self.envelopes = true;
         self
@@ -378,23 +627,31 @@ enum Pending {
     Closed(Option<ParseError>),
 }
 
+// Observe a success even if the caller left before the response arrived.
+type ObserveResult = Box<dyn FnOnce(&Value) + Send + Sync>;
+
 /// One request awaiting its response.
 struct Waiter {
+    observe: Option<ObserveResult>,
     method: &'static str,
-    reply: oneshot::Sender<Result<Value, ClientError>>,
+    reply: Option<oneshot::Sender<Result<Value, ClientError>>>,
 }
 
 impl Waiter {
     fn answer(self, outcome: Result<Value, RpcError>) {
         let method = self.method;
-        // The caller may have stopped waiting; then nobody needs it.
-        let _ = self
-            .reply
-            .send(outcome.map_err(|error| ClientError::Rpc { method, error }));
+        if let (Some(observe), Ok(value)) = (self.observe, &outcome) {
+            observe(value);
+        }
+        if let Some(reply) = self.reply {
+            let _ = reply.send(outcome.map_err(|error| ClientError::Rpc { method, error }));
+        }
     }
 
     fn fail(self, reason: &Option<ParseError>) {
-        let _ = self.reply.send(Err(closed_error(reason)));
+        if let Some(reply) = self.reply {
+            let _ = reply.send(Err(closed_error(reason)));
+        }
     }
 }
 
@@ -436,12 +693,21 @@ impl Shared {
     /// Fails every pending request with `error`: the daemon could not read
     /// a line, and cannot say whose.
     fn fail_all(&self, error: &RpcError) {
-        let waiters = match &mut *self.lock() {
-            Pending::Open(waiters) => std::mem::take(waiters),
-            Pending::Closed(_) => HashMap::new(),
-        };
-        for waiter in waiters.into_values() {
-            waiter.answer(Err(error.clone()));
+        let mut replies = Vec::new();
+        if let Pending::Open(waiters) = &mut *self.lock() {
+            waiters.retain(|_, waiter| {
+                if let Some(reply) = waiter.reply.take() {
+                    replies.push((waiter.method, reply));
+                }
+                // The stream stays open; a late correlated answer may need cleanup.
+                waiter.observe.is_some()
+            });
+        }
+        for (method, reply) in replies {
+            let _ = reply.send(Err(ClientError::Rpc {
+                method,
+                error: error.clone(),
+            }));
         }
     }
 
@@ -489,15 +755,25 @@ async fn read_messages<R: AsyncRead + Unpin>(
     mut reader: MessageReader<R>,
     shared: Arc<Shared>,
     notify: mpsc::UnboundedSender<DaemonNotification>,
+    offer: Vec<Compression>,
 ) {
     let closing = CloseOnDrop(shared);
     let shared = &closing.0;
+    // The first line answers the hello, which names how what follows is
+    // compressed.
+    let mut hello = Some(offer);
     let reason = loop {
         let line = match reader.read_line().await {
             Ok(Some(line)) => line,
             Ok(None) | Err(_) => break None,
         };
-        match Message::parse(&line) {
+        let message = Message::parse(&line);
+        if let Some(offer) = hello.take() {
+            if let Err(error) = follow_compression(&mut reader, &message, &offer) {
+                break Some(error);
+            }
+        }
+        match message {
             Ok(Message::Response(Response {
                 id: Some(RequestId::Number(id)),
                 outcome,
@@ -520,6 +796,34 @@ async fn read_messages<R: AsyncRead + Unpin>(
         }
     };
     shared.close(reason);
+}
+
+/// Reads what follows `answer`, the hello's, decompressed when it names a
+/// codec: one of `offer`, or the connection cannot be read past it.
+fn follow_compression<R: AsyncRead + Unpin>(
+    reader: &mut MessageReader<R>,
+    answer: &Result<Message, ParseError>,
+    offer: &[Compression],
+) -> Result<(), ParseError> {
+    let Ok(Message::Response(Response {
+        outcome: Ok(result),
+        ..
+    })) = answer
+    else {
+        return Ok(());
+    };
+    let Some(codec) = result.get("compression") else {
+        return Ok(());
+    };
+    let unreadable = |reason| ParseError::Invalid { id: None, reason };
+    match Compression::deserialize(codec) {
+        Ok(Compression::Zstd) if offer.contains(&Compression::Zstd) => reader
+            .decompress()
+            .map_err(|_| unreadable("this client could not start its zstd decoder")),
+        _ => Err(unreadable(
+            "the daemon compresses with a codec this client did not offer",
+        )),
+    }
 }
 
 /// Decodes a notification this crate knows; a known one with params that
@@ -548,6 +852,10 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else if method == BROWSER_FRAME {
         decode_params::<BrowserFrameNotification>(params).map(DaemonNotification::BrowserFrame)
+    } else if method == BROWSER_CURSOR {
+        decode_params::<BrowserCursorNotification>(params).map(DaemonNotification::BrowserCursor)
+    } else if method == SHARED_CHANGED {
+        decode_params::<SharedChangedNotification>(params).map(DaemonNotification::SharedChanged)
     } else {
         Ok(DaemonNotification::Unknown { method })
     }

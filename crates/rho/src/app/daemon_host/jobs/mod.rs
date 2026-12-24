@@ -19,17 +19,26 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::sessions::KeyDigest;
-use crate::{caller_context::CallerContext, workflow::RunId};
+use super::sessions::{KeyDigest, SavedOpening};
+use crate::{
+    app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
+    caller_context::CallerContext,
+    workflow::RunId,
+};
 
 mod registry;
 mod retention;
 mod state;
 mod store;
 
+pub(super) use registry::PeerHops;
 pub(super) use registry::{
-    AnswerRefused, JobRegistry, Moved, RegisterError, SessionJob, StartTurnError,
+    AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
+    RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
+    TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
+pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
+pub(super) use registry::{KeptReport, UntoldReport};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
 
@@ -102,6 +111,8 @@ pub(super) enum JobSubject {
     /// prunes and restores, is the record's own; the daemon cleans up a
     /// run's as one no session owns. Stored as `run_worktree`: the subject
     /// is flattened into the record, whose `worktree` key would take it.
+    /// `started_by` says whether Rho started the run or the agent runtime
+    /// of its parent's session did; a record that lacks it is Rho's.
     Subagent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<rho_sdk::SessionId>,
@@ -113,6 +124,8 @@ pub(super) enum JobSubject {
             skip_serializing_if = "Option::is_none"
         )]
         worktree: Option<rho_protocol::SessionWorktree>,
+        #[serde(default, skip_serializing_if = "RunStarter::is_rho")]
+        started_by: RunStarter,
     },
     /// One drive of workflow run `workflow_run`, started by the session job
     /// that is its parent. The run's agent nodes are its subagent jobs.
@@ -142,8 +155,8 @@ pub(super) enum Admission {
     #[default]
     Immediate,
     /// Once they have a slot in the daemon-wide agent budget, which
-    /// subagent runs share, as the turns of a session another session
-    /// started do (#1714).
+    /// subagent runs share, as the turns of a session another session or a
+    /// linked machine started do (#1714).
     SharedBudget,
 }
 
@@ -159,19 +172,34 @@ pub(super) struct JobRecord {
     /// The job that started this one, such as a subagent run's parent; `None`
     /// for a job a client started.
     pub(super) parent: Option<JobId>,
+    /// The session of a linked machine that started a session job's
+    /// session through session control, built with
+    /// [`ThisMachine::addressed`](crate::app::mesh::identity::ThisMachine::addressed);
+    /// `parent` is then `None`. `None` for every other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) parent_address: Option<Addressed>,
+    /// The linked machine that started a session job's session through
+    /// session control with no session of its own, as an outside agent's
+    /// call there did; `parent` and `parent_address` are then `None`.
+    /// `None` for every other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) started_by_machine: Option<rho_protocol::MachineStarter>,
     /// What a session job's turn under way, or its last, may do through
-    /// session control, as the request that started it said (#1780), held
-    /// to `grant_limit`; before the first turn, what the session opened
+    /// session control (#1780): the session's own depth and the scope the
+    /// request that started the turn asked for, held to `grant_limit` (see
+    /// [`Self::held`]); before the first turn, what the session opened
     /// with. The session's `RHO_SESSION_*` variables are written from it.
     /// Other jobs keep [`CallerContext::ROOT`].
     #[serde(default = "root_grant", skip_serializing_if = "CallerContext::is_root")]
     pub(super) grant: CallerContext,
-    /// The most `grant` may ever be, for a session that opened under a
-    /// limit, as one an agent starts through session control does (#1796):
-    /// the grant it opened with, which is no more than a session its
+    /// The grant a session that opened under a limit, as one an agent
+    /// starts through session control does, opened with (#1796): its depth,
+    /// where the session sits among the sessions that started it, and the
+    /// most scope `grant` may ever have, no more than a session its
     /// parent's turn starts may have. Set once, when the session opens.
     /// `None` for a session that opened without a limit, as a person's
-    /// does, which each prompt grants anew, and for other jobs.
+    /// does, which sits at depth 0 and each prompt scopes anew, and for
+    /// other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) grant_limit: Option<CallerContext>,
     /// How a session job's turns get under way; subagent and workflow jobs
@@ -201,24 +229,121 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
-    /// The commit `worktree` had checked out when the daemon's cleanup
-    /// removed it, which a reopen or read adds it back at. `None` while it
-    /// is on disk, and for one a person removed: the daemon never adds that
-    /// back.
+    /// The commit `worktree` had checked out when the daemon removed it, by
+    /// its cleanup or as a person asked it to, which a reopen or read adds
+    /// it back at. `None` while it is on disk, and for one a person removed
+    /// without the daemon: the daemon never adds that back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree_removed_at: Option<String>,
+    /// Shared Git directory for restoring a child after its creating workspace goes away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) worktree_git_dir: Option<PathBuf>,
+    /// The branch the removed `worktree` had checked out, which it is added
+    /// back on. `None` for its own branch, `worktree.branch`, and while it
+    /// is on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) worktree_branch: Option<String>,
     /// Whether the daemon's restart in place interrupted this session job's
-    /// last turn, one that [`TurnRecord::continues_after_restart`], which
+    /// last turn, one that began and [`TurnRecord::continues_after_restart`], which
     /// the restarted daemon then continues (see
     /// `sessions/restart_resume.rs`). Only that interruption sets it; the
     /// job's next transition clears it, and so does every daemon start,
     /// which takes it (see [`JobRegistry::take_restart_interrupted`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) resume_after_restart: bool,
+    /// The agent the job runs as now, and what runs it: a subagent run's as
+    /// it started, a session job's as its session last opened or an
+    /// `/agent:` rebind moved it. `None` for a workflow's drive, and in a
+    /// record an earlier daemon wrote until its session reopens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) agent: Option<JobAgent>,
+    /// What the job shows as: a subagent run's title, once its status
+    /// names it, and until then, from the moment the run queues, its
+    /// task's placeholder (`title::placeholder`), which stays if the run
+    /// is never titled; and a session job's session title, as it last
+    /// opened, was titled or renamed, and until it is titled, from the
+    /// moment its first prompt queues, that prompt's placeholder, which
+    /// stays if it never is. `None` until a session's first prompt, for a
+    /// run or session whose prompt has no placeholder, for a workflow's
+    /// drive, and in a record an earlier daemon wrote: for good for a
+    /// subagent run's, and until it reopens titled or is renamed for a
+    /// session job's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    /// What a session that reports to its starter owes it between turns,
+    /// kept here so a starter that loads later, after a daemon restart
+    /// too, hears of it (see `sessions/peer_wake.rs`). `None` while it owes
+    /// nothing, and for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) word: Option<OwedWord>,
+    /// The reports a session job's session made to its starter that no turn
+    /// of the starter took yet, oldest first (see `registry_reports.rs`).
+    /// Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) reports: Vec<KeptReport>,
+    /// The session a session job's session reports to (see
+    /// `app::starter_report`), as it last opened, kept so a later daemon
+    /// knows whom to tell that it restarted (see
+    /// `sessions/restart_notice.rs`). `None` for other sessions and jobs,
+    /// and in a record an earlier daemon wrote until its session reopens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reports_to: Option<Addressed>,
+    /// The questions a session that reports to its starter asked without
+    /// waiting whose answers no turn took yet, oldest first (see
+    /// `sessions/self_questions.rs`). Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) questions: Vec<SavedQuestion>,
+    /// The id a session job's session gives its next input request (see
+    /// `sessions/inputs.rs`): one past the last it gave, on any load, so a
+    /// reload never gives a request an id an earlier one had. Written
+    /// before clients learn of a request; a write that fails is logged, as
+    /// every record write is, and holds in memory only. 0 before the
+    /// first, for other jobs, and in a record an earlier daemon wrote,
+    /// whose ids it cannot know.
+    #[serde(
+        default = "first_input_request",
+        skip_serializing_if = "is_first_input_request"
+    )]
+    pub(super) next_input_request: rho_protocol::InputRequestId,
+    /// When a session job's last turn ended and a person last saw its
+    /// session since (`rho/session/seen`), which say whether it is Done;
+    /// empty for other jobs, and in a record an earlier daemon wrote until
+    /// its next turn ends. See `registry_seen.rs`.
+    #[serde(default, skip_serializing_if = "is_unseen")]
+    pub(super) seen: rho_protocol::SessionSeen,
+    /// What a person still waits for from a session job's turns to come;
+    /// see `registry_prompted.rs`. [`PersonWaits::No`] for other jobs.
+    #[serde(default, skip_serializing_if = "PersonWaits::is_no")]
+    pub(super) person_waits: PersonWaits,
+    /// How many hops a session job's session sent each peer it converses
+    /// with since a person last prompted either of them (see
+    /// `sessions/peer_hops.rs`), kept so a restart does not start the
+    /// count over. Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) peer_hops: Vec<PeerHops>,
+    /// What a session job's session last opened with that holds no secret,
+    /// and the mode it was last in, from which the daemon reopens it with no
+    /// client (see `sessions/unattended.rs`). `None` for other jobs, in a
+    /// record an earlier daemon wrote until its session reopens, and for one
+    /// this daemon cannot read, which costs the session nothing else.
+    #[serde(
+        default,
+        deserialize_with = "SavedOpening::if_readable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) opening: Option<SavedOpening>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
     pub(super) keeping: Keeping,
+}
+
+/// An agent a job runs as, by id, and what runs its turns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct JobAgent {
+    pub(super) id: String,
+    /// Read leniently: a runtime a later daemon recorded reads as unknown.
+    pub(super) engine: rho_protocol::AgentRuntime,
 }
 
 /// Where a job's record lives.
@@ -242,7 +367,8 @@ pub(super) struct TurnRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) key_digest: Option<KeyDigest>,
     /// Whether the turn began, as its prompt's request was answered (see
-    /// `sessions::turn::PromptStart`). A turn that did not begin ran
+    /// `sessions::turn::PromptStart`), or, for a turn that continues one a
+    /// restart interrupted, as it started. A turn that did not begin ran
     /// nothing, so a prompt sent again with its key starts a turn.
     #[serde(default)]
     pub(super) began: bool,
@@ -250,15 +376,61 @@ pub(super) struct TurnRecord {
     /// the daemon knew then, which a prompt sent again answers with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) message: Option<rho_protocol::MessageId>,
-    /// Whether a restart in place that interrupts the turn has the
-    /// restarted daemon continue it (see `sessions/restart_resume.rs`):
-    /// only a turn with no time limit, of a session whose client takes the
-    /// turns the daemon starts (`idle_wake: turn`). The turn that continues
+    /// Whether a restart in place that interrupts the turn, once it
+    /// `began`, has the restarted daemon continue it (see
+    /// `sessions/restart_resume.rs`): only a turn with no time limit, of a
+    /// session whose client takes the turns the daemon starts
+    /// (`idle_wake: turn`). The turn that continues
     /// it is one the daemon starts, with no limit, so it must not run a
     /// turn its client would not have, nor outlive the limit of a turn
     /// that had one, such as `rho run --detach --timeout`'s.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) continues_after_restart: bool,
+    /// The session whose `sessions` call started the turn, at any depth,
+    /// or the interrupted turn this one continues, while the turn owes it
+    /// the notice of its end (see `sessions/peer_wake.rs`). Cleared once a
+    /// turn of the starter took that notice ([`JobRegistry::delivered`]).
+    /// The notice lives in the daemon's memory until then, so a turn whose
+    /// notice was not delivered, as one the daemon's end interrupted, tells
+    /// a starter that loads later, in this daemon or a later one (see
+    /// [`JobRegistry::untold_ends`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) starter: Option<Addressed>,
+    /// What the turn's answer reported to the session that started its
+    /// session, in a record a rho before 3.32 wrote, so a starter told of
+    /// the end since reads it as the report it was. Never set now: reports
+    /// are kept apart from the turns that made them
+    /// ([`JobRecord::reports`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report: Option<crate::app::starter_report::ReportKind>,
+    /// The session whose `sessions` call started the turn, when its session
+    /// reports to another one, `starter` above, while the turn owes it the
+    /// notice of its end too, as `starter` is owed (see
+    /// `sessions/peer_wake.rs`). Cleared once a turn of it took that
+    /// notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) prompter: Option<Addressed>,
+    /// The steers sent to the turn under an idempotency key, each written
+    /// before its steer was answered, so a later load, in this daemon or a
+    /// later one, answers a steer sent again with the key as the first was
+    /// answered (see `sessions/steer_keys.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) steer_keys: Vec<SentSteer>,
+    /// Who is behind the turn, a person included, where `prompter` names the
+    /// session that prompted it; see `registry_prompted.rs`. `None` in a
+    /// record an earlier daemon wrote. Read leniently: a kind a later
+    /// daemon recorded reads as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) prompted_by: Option<rho_protocol::PromptedBy>,
+}
+
+/// A steer sent to a turn under an idempotency key, as its record keeps
+/// it: the key's digest, never the key, and the id the steer was answered
+/// with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::app::daemon_host) struct SentSteer {
+    pub(in crate::app::daemon_host) digest: KeyDigest,
+    pub(in crate::app::daemon_host) steer: rho_protocol::SteerId,
 }
 
 impl TurnRecord {
@@ -271,11 +443,57 @@ impl TurnRecord {
             began: false,
             message: None,
             continues_after_restart: false,
+            starter: None,
+            report: None,
+            prompter: None,
+            steer_keys: Vec::new(),
+            prompted_by: None,
         }
     }
 }
 
+/// A session's worktree as the daemon removed it, for adding it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RemovedWorktree {
+    /// The commit it had checked out.
+    pub(super) commit: String,
+    /// The branch to add it back on: the one it had checked out, or its own
+    /// when it had none.
+    pub(super) branch: Option<String>,
+    /// The Git directory its repository's worktrees share, which a record of
+    /// an older daemon lacks.
+    pub(super) git_dir: Option<PathBuf>,
+}
+
 impl JobRecord {
+    /// Its worktree as the daemon removed it, `None` while it is on disk.
+    pub(super) fn removed_worktree(&self) -> Option<RemovedWorktree> {
+        let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
+        Some(RemovedWorktree {
+            commit: self.worktree_removed_at.clone()?,
+            branch: self.worktree_branch.as_ref().or(own).cloned(),
+            git_dir: self.worktree_git_dir.clone(),
+        })
+    }
+
+    /// Records that the daemon removed its worktree, or, with `None`, that
+    /// it is on disk again.
+    pub(super) fn set_removed_worktree(&mut self, removed: Option<RemovedWorktree>) {
+        let own = self.worktree.as_ref().map(|worktree| &worktree.branch);
+        (
+            self.worktree_removed_at,
+            self.worktree_branch,
+            self.worktree_git_dir,
+        ) = match removed {
+            Some(removed) => (
+                Some(removed.commit),
+                removed.branch.filter(|branch| Some(branch) != own),
+                removed.git_dir,
+            ),
+            None => (None, None, None),
+        };
+    }
+
     /// A new job `id` for the turns of `session` in `workspace`, before its
     /// first turn.
     pub(super) fn new_session(id: JobId, workspace: PathBuf, session: rho_sdk::SessionId) -> Self {
@@ -303,6 +521,31 @@ impl JobRecord {
                 session,
                 run: Some(run),
                 worktree,
+                started_by: RunStarter::Rho,
+            },
+            JobState::Queued,
+            workspace,
+            Some(parent),
+        )
+    }
+
+    /// A new job for run `run` of a child that the agent runtime of job
+    /// `parent`'s session started on its own in `workspace`, recorded under
+    /// `session`. It takes no capacity of its own (its parent's turn holds
+    /// it), so it is queued only until its run's first status.
+    pub(super) fn new_runtime_child(
+        parent: JobId,
+        workspace: PathBuf,
+        session: Option<rho_sdk::SessionId>,
+        run: String,
+    ) -> Self {
+        Self::new(
+            JobId::generate(),
+            JobSubject::Subagent {
+                session,
+                run: Some(run),
+                worktree: None,
+                started_by: RunStarter::Runtime,
             },
             JobState::Queued,
             workspace,
@@ -323,14 +566,24 @@ impl JobRecord {
         )
     }
 
-    /// The grant a request that asks for `asked` gets on this job: `asked`
-    /// held to the job's limit, if it has one. Every grant the record takes
-    /// after it opens goes through here.
+    /// The grant a request that asks for `asked` gets on this job: the
+    /// session's own depth, whatever depth `asked` names, with the scope
+    /// both `asked` and the job's limit allow. Every grant the record takes
+    /// after it opens goes through here, so a prompt or a reopen narrows
+    /// what a session's turn may do but never moves it deeper or shallower:
+    /// a prompt from a session deeper in the tree, as from one the session
+    /// started, leaves the sessions its turn starts at their own depth.
     pub(super) fn held(&self, asked: CallerContext) -> CallerContext {
-        match &self.grant_limit {
-            Some(limit) => asked.within(limit),
-            None => asked,
-        }
+        self.grant_limit
+            .as_ref()
+            .unwrap_or(&CallerContext::ROOT)
+            .narrowed_to(&asked.scope)
+    }
+
+    /// Where the job sorts among others: by creation, then id. The latest
+    /// job of a session's turns is the one that sorts last.
+    pub(super) fn order(&self) -> (u64, &JobId) {
+        (self.created_at, &self.id)
     }
 
     fn new(
@@ -347,6 +600,8 @@ impl JobRecord {
             state,
             workspace,
             parent,
+            parent_address: None,
+            started_by_machine: None,
             grant: CallerContext::ROOT,
             grant_limit: None,
             admission: Admission::Immediate,
@@ -356,7 +611,20 @@ impl JobRecord {
             turn: None,
             worktree: None,
             worktree_removed_at: None,
+            worktree_git_dir: None,
+            worktree_branch: None,
             resume_after_restart: false,
+            agent: None,
+            title: None,
+            word: None,
+            reports: Vec::new(),
+            reports_to: None,
+            questions: Vec::new(),
+            next_input_request: first_input_request(),
+            seen: rho_protocol::SessionSeen::default(),
+            person_waits: PersonWaits::No,
+            peer_hops: Vec::new(),
+            opening: None,
             keeping: Keeping::Stored,
         }
     }
@@ -365,6 +633,15 @@ impl JobRecord {
 /// The grant of a record that names none.
 fn root_grant() -> CallerContext {
     CallerContext::ROOT
+}
+
+/// The id a session's first input request gets.
+fn first_input_request() -> rho_protocol::InputRequestId {
+    rho_protocol::InputRequestId(0)
+}
+
+fn is_first_input_request(id: &rho_protocol::InputRequestId) -> bool {
+    *id == first_input_request()
 }
 
 impl Admission {
@@ -378,4 +655,19 @@ pub(super) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since_epoch| since_epoch.as_secs())
+}
+
+/// The current Unix time in milliseconds; 0 on a clock set before 1970.
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since_epoch| {
+            u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// Whether a record keeps no seen state, as every job's but a session's
+/// whose turn ended, which its file leaves out.
+fn is_unseen(seen: &rho_protocol::SessionSeen) -> bool {
+    *seen == rho_protocol::SessionSeen::default()
 }

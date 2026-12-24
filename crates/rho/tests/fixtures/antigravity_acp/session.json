@@ -1,4 +1,5 @@
 {
+  "image_prompts": true,
   "modes": [
     "default",
     "accept-edits",

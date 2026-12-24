@@ -9,7 +9,9 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
         Config::default(),
         PathBuf::new(),
         PathBuf::new(),
-        crate::app::agent_concurrency::AgentConcurrency::from_config(1),
+        crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+            std::num::NonZeroUsize::MIN,
+        )),
         SubagentHostInputBridge::new(),
         crate::app::subagent_messaging::SubagentNoticeBridge::new(),
     );
@@ -23,9 +25,11 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
     );
 
     let config = cloned.config.read().expect("delegated config lock");
-    assert_eq!(config.provider, "openai-codex");
-    assert_eq!(config.model, "gpt-5.6-luna");
-    assert_eq!(config.auth, "codex");
+    let chosen = config.expect_conversation_model();
+    assert_eq!(
+        (&*chosen.provider, &*chosen.model, &*chosen.auth),
+        ("openai-codex", "gpt-5.6-luna", "codex")
+    );
     assert_eq!(config.reasoning, rho_sdk::ReasoningLevel::Low);
     drop(config);
 
@@ -48,14 +52,14 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
 
     let executor = AgentExecutor::new(
         Config {
-            provider: "openai-codex".into(),
-            model: "gpt-parent-before".into(),
             permission_mode: crate::permission::PermissionMode::Plan,
-            ..Config::default()
+            ..Config::with_model("openai-codex", "gpt-parent-before", "codex")
         },
         PathBuf::new(),
         PathBuf::new(),
-        crate::app::agent_concurrency::AgentConcurrency::from_config(1),
+        crate::app::agent_concurrency::AgentConcurrency::from_config(Some(
+            std::num::NonZeroUsize::MIN,
+        )),
         SubagentHostInputBridge::new(),
         crate::app::subagent_messaging::SubagentNoticeBridge::new(),
     );
@@ -65,11 +69,14 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         description: "claude".into(),
         prompt: PromptPolicy::Replace("plan".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into()]),
             inherit_claude_config: false,
             model: Some("opus".into()),
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     });
 
     // Bind before the parent model changes.
@@ -100,8 +107,14 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         .read()
         .expect("delegated config lock")
         .clone();
-    assert_eq!(host_after.provider, "moonshot-kimi");
-    assert_eq!(host_after.model, "kimi-parent-after");
+    assert_eq!(
+        host_after.expect_conversation_model().provider,
+        "moonshot-kimi"
+    );
+    assert_eq!(
+        host_after.expect_conversation_model().model,
+        "kimi-parent-after"
+    );
 
     // Already-bound Claude runtime keeps definition model/tools; parent snapshot
     // is irrelevant once BoundRuntime::ClaudeCli is produced.
@@ -118,7 +131,10 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             assert!(!*inherit_claude_config);
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -144,10 +160,16 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             // Permission mode is the only host field Claude bind snapshots.
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
-    assert_ne!(host_after.model, "opus");
-    assert_ne!(host_after.provider, "claude-code");
+    assert_ne!(host_after.expect_conversation_model().model, "opus");
+    assert_ne!(
+        host_after.expect_conversation_model().provider,
+        "claude-code"
+    );
 }

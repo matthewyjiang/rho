@@ -10,6 +10,8 @@
 # and its upgrade installs nothing over it, as mise gives each version a
 # directory of its own.
 # `systemctl` and `launchctl` append their arguments to $RHO_TEST_TOOL_LOG.
+# Nothing is loaded in launchd here, so `launchctl print` fails as it does for
+# an agent that is not loaded, such as one `bootout` tore down.
 set -eu
 tool=${0##*/}
 case "$tool" in
@@ -35,6 +37,9 @@ SCRIPT
             *) exit 1 ;;
         esac
         ;;
-    systemctl | launchctl) printf '%s %s\n' "$tool" "$*" >> "$RHO_TEST_TOOL_LOG" ;;
+    systemctl | launchctl)
+        printf '%s %s\n' "$tool" "$*" >> "$RHO_TEST_TOOL_LOG"
+        if [ "$tool $1" = "launchctl print" ]; then exit 113; fi
+        ;;
     *) exit 1 ;;
 esac

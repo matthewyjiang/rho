@@ -22,6 +22,22 @@ pub(super) fn prompt_content(turn: &TurnPrompt, media: &[ChatMedia]) -> Vec<Cont
     content
 }
 
+/// What a daemon steer of `text` with `media` carries: its text, then
+/// each document's text, as one text, and its images as attachments, the
+/// only blocks besides text a steer attaches that the composer makes.
+pub(super) fn steer_parts(text: String, media: &[ChatMedia]) -> (String, Vec<ContentBlock>) {
+    let mut texts = Vec::with_capacity(1 + media.len());
+    texts.extend((!text.is_empty()).then_some(text));
+    let mut attachments = Vec::new();
+    for media in media {
+        match media {
+            ChatMedia::TextDocument(document) => texts.push(document.clone().model_text()),
+            ChatMedia::Image(_) => attachments.push(media.clone().wire_block()),
+        }
+    }
+    (texts.join("\n\n"), attachments)
+}
+
 /// `turn`'s model text, led by the daemon's `/$<name>` when the turn loads
 /// a skill first, as `/skill:<name>`, `/init`, and the agent creator do: a
 /// typed `/skill:<name>` becomes it, and a generated prompt follows it.

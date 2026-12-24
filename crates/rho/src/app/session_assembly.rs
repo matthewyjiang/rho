@@ -24,12 +24,15 @@ use rho_sdk::{
 
 use super::{
     agent_binding::BoundAgent,
+    next_system_prompt::NextSystemPrompt,
     policy::AppPolicy,
     runtime_builder::{
         build_runtime_with_max_steps, configured_context_window, RuntimeBuildOptions,
     },
     sdk_config::SdkBootstrapOptions,
-    tools_prompt::{assemble_tools_and_prompt, ToolsAndPrompt, ToolsAndPromptOptions},
+    tools_prompt::{
+        assemble_tools_and_prompt, ModelSettles, ToolsAndPrompt, ToolsAndPromptOptions,
+    },
 };
 use crate::{
     config::Config, diagnostics::RuntimeDiagnostics, permission::SessionWriteLog,
@@ -39,6 +42,7 @@ use crate::{
 /// Everything a caller must supply to assemble a session, including the three
 /// policy hooks that differ between callers.
 pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
+    pub model_settles: ModelSettles,
     pub config: &'a Config,
     pub config_path: PathBuf,
     pub cwd: &'a Path,
@@ -53,7 +57,7 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// The session's way to the daemon's browser.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
     pub mcp_elicitation: crate::tools::mcp::McpElicitationSupport,
-    pub(crate) mcp_secret_asks: crate::tools::mcp::McpSecretAsks,
+    pub(crate) session_secret_asks: crate::tools::request_secret::SessionSecretAsks,
     pub tool_source_attach: super::tools_prompt::ToolSourceAttach,
     pub tool_source_load: super::tools_prompt::ToolSourceLoad,
     /// Whether the session starts its workspace's hooks.
@@ -78,6 +82,9 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// Whether `process start` offers `keep_warm`: only under a host that
     /// runs a cache warmer.
     pub process_keep_warm: crate::tools::process::KeepWarmOffer,
+    /// What each model request waits on before it is sent; `None` sends
+    /// them at once.
+    pub model_requests: Option<Arc<dyn rho_sdk::ModelRequestGate>>,
     /// Adds caller-owned tools after shared assembly.
     pub extend_tools: ExtendTools,
     /// Host instructions retained across model-specific behavioral replacement.
@@ -136,6 +143,8 @@ pub(super) struct ApprovalInputs {
     pub session_writes: SessionWriteLog,
     /// The session's credentials, which Auto's classifier signs in with.
     pub credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// The session's secrets, whose names Auto's classifier reads.
+    pub secrets: crate::session_environment::SecretsView,
 }
 
 /// Approval wiring for one session: the handler the runtime enforces and, for
@@ -155,6 +164,8 @@ pub(super) struct BuiltSession {
     pub approval_receiver: Option<ApprovalRequestReceiver>,
     pub prompt_template: Option<crate::prompt::ModelPromptTemplate>,
     pub prompt: super::active_prompt::ActivePrompt,
+    /// Shared with every compactor the session builds.
+    pub next_prompt: NextSystemPrompt,
     pub diagnostics: RuntimeDiagnostics,
     /// The tool sources still loading, when the session defers them.
     pub tool_sources: Option<super::tools_prompt::PendingToolSources>,
@@ -225,7 +236,7 @@ where
         pull_requests,
         browser,
         mcp_elicitation,
-        mcp_secret_asks,
+        session_secret_asks,
         tool_source_attach,
         tool_source_load,
         hook_start,
@@ -242,11 +253,13 @@ where
         environment,
         subagent_pool,
         process_keep_warm,
+        model_requests,
         extend_tools,
         system_prompt_suffix,
         host_prompt,
         approval,
         session_options,
+        model_settles,
     } = options;
     // A host logged in through its endpoint (Ollama) and not logged in is
     // missing its credential like a provider without a key.
@@ -262,6 +275,7 @@ where
     // from_config already scopes custom-provider resolution. Do not hold a
     // thread-local overlay across the catalog await: Tokio may resume on
     // another worker and Drop would pop the wrong stack.
+    let chosen = login_config.require_conversation_model()?;
     let sdk_options = SdkBootstrapOptions::from_config(&login_config, cwd)?;
     let credentials = ApplicationCredentialSource::new(environment.credentials());
     let built = match missing_login {
@@ -274,18 +288,22 @@ where
             // Scoped again for the build alone, which is synchronous: the
             // credential lookup resolves the provider by name, and a custom
             // one need not be in the process-wide set.
-            login_config
-                .providers
-                .thread_scope()
-                .map_err(|error| ModelError::InvalidResponse(error.to_string()))
-                .and_then(|_scope| match model_owner {
-                    ModelOwner::Host => {
-                        build_automation_provider(sdk_options.provider, &credentials)
-                    }
+            let providers = login_config.providers.clone();
+            let options = sdk_options.provider;
+            crate::credential_store::read_off_workers(move || {
+                let _scope = providers
+                    .thread_scope()
+                    .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
+                match model_owner {
+                    ModelOwner::Host => build_automation_provider(options, &credentials),
                     ModelOwner::InternalAgent => {
-                        build_sdk_provider_with_source(sdk_options.provider, &credentials)
+                        build_sdk_provider_with_source(options, &credentials)
                     }
-                })
+                }
+            })
+            .await
+            .map_err(ModelError::from)
+            .flatten()
         }
     };
     let (provider, provider_credentials) = match (built, sign_in) {
@@ -293,7 +311,7 @@ where
         (Err(error), SignIn::Required) => return Err(error.into()),
         (Err(error), SignIn::Optional) => (
             Arc::new(UnavailableProvider::standing_in_for(
-                ModelIdentity::new(&login_config.provider, "unavailable", &login_config.model),
+                ModelIdentity::new(&chosen.provider, "unavailable", &chosen.model),
                 error,
             )) as Arc<dyn ModelProvider>,
             ProviderCredentials::Missing,
@@ -308,6 +326,7 @@ where
         prompt_template,
         pending_tool_sources,
     } = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        model_settles,
         config,
         config_path,
         cwd,
@@ -319,7 +338,7 @@ where
         pull_requests,
         browser,
         mcp_elicitation,
-        mcp_secret_asks,
+        session_secret_asks,
         tool_source_attach,
         mcp_authorization,
         await_catalog_names: false,
@@ -368,6 +387,7 @@ where
         usage_recording: usage_recording.clone(),
         session_writes: session_writes.clone(),
         credentials: environment.credentials(),
+        secrets: environment.secrets_view(),
     })?;
     let search_path = environment.current().path();
     let hooks = match hook_start {
@@ -385,6 +405,7 @@ where
             return Err(error);
         }
     };
+    let next_prompt = NextSystemPrompt::default();
     let startup_result: anyhow::Result<_> = async {
         let runtime = build_runtime_with_max_steps(
             RuntimeBuildOptions {
@@ -400,6 +421,7 @@ where
                 system_prompt: prompt.system.clone(),
                 reasoning: sdk_options.runtime.reasoning,
                 service_tier: sdk_options.runtime.service_tier,
+                provider_max_retries: config.provider_max_retries,
                 compaction,
                 context_window,
                 usage_purpose,
@@ -409,6 +431,8 @@ where
                 hooks: hooks.as_ref(),
                 diagnostics: diagnostics.clone(),
                 recall: tool_set.recall_store(),
+                next_prompt: next_prompt.clone(),
+                model_requests,
             },
             max_steps,
         )?;
@@ -438,7 +462,6 @@ where
     tool_set.bind_session_search(session.id().as_str());
     let snapshot = session.snapshot();
     tool_set.todo_state().restore(&snapshot);
-    tool_set.code_mode().restore(&snapshot);
     if let Some(advisor) = tool_set.advisor() {
         advisor.bind_session(session.clone());
     }
@@ -455,6 +478,7 @@ where
             approval_receiver,
             prompt_template,
             prompt,
+            next_prompt,
             diagnostics: diagnostics.clone(),
             tool_sources,
             provider_credentials,

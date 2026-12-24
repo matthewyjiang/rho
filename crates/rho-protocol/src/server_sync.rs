@@ -4,15 +4,11 @@
 
 use serde_json::Value;
 
+use crate::methods::*;
 use crate::{
-    methods::{
-        SyncCompare, SyncCompareParams, SyncDiscard, SyncDiscardParams, SyncExport,
-        SyncExportParams, SyncImportKeys, SyncImportKeysParams, SyncRecipient, SyncRecipientParams,
-        SyncRevert, SyncRevertParams, SyncStatus, SyncStatusParams, SYNC_COMPARE, SYNC_DISCARD,
-        SYNC_EXPORT, SYNC_IMPORT_KEYS, SYNC_RECIPIENT, SYNC_REVERT, SYNC_STATUS,
-    },
     server::Service,
-    server_codec::{decode_params, encode_result},
+    server_calls::{answer, Answer},
+    server_codec::decode_params,
     ErrorCode, RpcError,
 };
 
@@ -49,30 +45,20 @@ impl SyncCall {
         }
     }
 
-    /// Runs the call, returning its answer.
-    pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
+    /// The [`Answer`] to the call.
+    pub(crate) fn run<Svc: Service>(self, service: &Svc) -> Answer<'_> {
         match self {
             Self::Recipient(params) => {
-                encode_result::<SyncRecipient>(&service.sync_recipient(params).await?)
+                answer::<SyncRecipient, _>(|| service.sync_recipient(params))
             }
-            Self::Export(params) => {
-                encode_result::<SyncExport>(&service.sync_export(params).await?)
-            }
-            Self::Compare(params) => {
-                encode_result::<SyncCompare>(&service.sync_compare(params).await?)
-            }
+            Self::Export(params) => answer::<SyncExport, _>(|| service.sync_export(params)),
+            Self::Compare(params) => answer::<SyncCompare, _>(|| service.sync_compare(params)),
             Self::ImportKeys(params) => {
-                encode_result::<SyncImportKeys>(&service.sync_import_keys(params).await?)
+                answer::<SyncImportKeys, _>(|| service.sync_import_keys(params))
             }
-            Self::Status(params) => {
-                encode_result::<SyncStatus>(&service.sync_status(params).await?)
-            }
-            Self::Revert(params) => {
-                encode_result::<SyncRevert>(&service.sync_revert(params).await?)
-            }
-            Self::Discard(params) => {
-                encode_result::<SyncDiscard>(&service.sync_discard(params).await?)
-            }
+            Self::Status(params) => answer::<SyncStatus, _>(|| service.sync_status(params)),
+            Self::Revert(params) => answer::<SyncRevert, _>(|| service.sync_revert(params)),
+            Self::Discard(params) => answer::<SyncDiscard, _>(|| service.sync_discard(params)),
         }
     }
 }

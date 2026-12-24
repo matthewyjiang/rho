@@ -26,14 +26,26 @@ use crate::{
     claude_runtime::auth::ClaudeProbeSnapshot,
     clipboard::ClipboardDoctorReport,
     config::{InternalAgentModelConfig, ModelKind},
+    devin_runtime::auth::{DevinProbeError, DevinStatus},
     herdr::HerdrReporter,
+    kiro_runtime::auth::{KiroStatus, SignIn},
+    kiro_runtime::executable::KiroExecutableError,
     plugins::{PluginLoadReport, PluginLoadSummary},
+    prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::{McpLoadMode, McpSessionSummary},
 };
 
 pub(super) const CLAUDE_AUTH_LABEL: &str = "Claude Code authentication";
 pub(super) const CLAUDE_BINARY_LABEL: &str = "Claude Code binary";
 pub(super) const ANTIGRAVITY_LABEL: &str = "agy";
+/// The `/doctor` row's name for Devin, marked while it is a preview.
+pub(super) fn devin_label() -> String {
+    crate::agent::AgentRuntime::Devin.label().into_owned()
+}
+/// The `/doctor` row's name for Kiro, marked while it is a preview.
+pub(super) fn kiro_label() -> String {
+    crate::agent::AgentRuntime::Kiro.label().into_owned()
+}
 pub(super) const RTK_LABEL: &str = "rtk";
 
 /// One row per signed-in auth mode, plus the active mode so a missing key
@@ -182,6 +194,48 @@ pub(super) fn antigravity_check(
     }
 }
 
+/// Informational when not installed or signed out; warns when an installed
+/// Devin CLI's state cannot be read.
+pub(super) fn devin_check(status: &Result<DevinStatus, DevinProbeError>) -> DoctorCheck {
+    let id = DoctorCheckId::Devin;
+    match status {
+        Err(DevinProbeError::Missing(_)) => {
+            DoctorCheck::new(id, devin_label(), DoctorStatus::Info, "not installed")
+        }
+        Err(error) => DoctorCheck::new(id, devin_label(), DoctorStatus::Warn, "unavailable")
+            .with_hint(error.to_string()),
+        Ok(status) if status.signed_in => {
+            DoctorCheck::new(id, devin_label(), DoctorStatus::Ok, status.description())
+        }
+        Ok(status) => DoctorCheck::new(
+            id,
+            devin_label(),
+            DoctorStatus::Info,
+            "not signed in (run /login devin)",
+        )
+        .with_hint(format!("devin {}", status.version)),
+    }
+}
+
+/// Informational when not installed, signed out, or when `kiro-cli whoami`
+/// said neither: only Kiro's own refusal stops a run.
+pub(super) fn kiro_check(status: &Result<KiroStatus, KiroExecutableError>) -> DoctorCheck {
+    let id = DoctorCheckId::Kiro;
+    let status = match status {
+        Err(KiroExecutableError::BinaryMissing { .. }) => {
+            return DoctorCheck::new(id, kiro_label(), DoctorStatus::Info, "not installed")
+        }
+        Ok(status) => status,
+    };
+    match status.sign_in {
+        SignIn::In => DoctorCheck::new(id, kiro_label(), DoctorStatus::Ok, status.description()),
+        SignIn::Out | SignIn::Unknown => {
+            DoctorCheck::new(id, kiro_label(), DoctorStatus::Info, status.description())
+                .with_hint(status.program())
+        }
+    }
+}
+
 pub(super) fn endpoint_label(provider: &str) -> String {
     let display_name = provider::provider_descriptor(provider)
         .map(|descriptor| descriptor.display_name)
@@ -267,6 +321,18 @@ pub(super) fn selected_model_check(
     }
 }
 
+/// The selected-model row of a machine nobody chose a conversation model
+/// for, which no session that would run on it opens on.
+pub(crate) fn model_not_set_up_check() -> DoctorCheck {
+    DoctorCheck::new(
+        DoctorCheckId::SelectedModel,
+        "Selected model",
+        DoctorStatus::Fail,
+        "not set up",
+    )
+    .with_hint("run `rho` and choose one, or set `[model] provider` and `model` in config.toml")
+}
+
 /// Warns when the permission screen's entry asks a model as the wrong kind,
 /// judged by the decision models its provider listed at the last refresh, and
 /// fails on an allow threshold out of range, which fails every screen. A
@@ -319,6 +385,53 @@ pub(super) fn path_check(
         (DoctorStatus::Fail, "not writable")
     };
     DoctorCheck::new(id, label, status, summary).with_hint(path.display().to_string())
+}
+
+/// Lists every model prompt file that is not used, and why. Only one for the
+/// selected model, or an unreadable folder, stops the sessions that would
+/// run on it.
+pub(super) fn model_prompts_check(
+    catalog: anyhow::Result<ModelPromptCatalog>,
+    selected: &NamedModel,
+) -> DoctorCheck {
+    let row = |status, summary: String| {
+        DoctorCheck::new(
+            DoctorCheckId::ModelPrompts,
+            "Model prompts",
+            status,
+            summary,
+        )
+    };
+    let catalog = match catalog {
+        Ok(catalog) => catalog,
+        Err(error) => {
+            return row(DoctorStatus::Fail, "unreadable".into()).with_hint(format!("{error:#}"));
+        }
+    };
+    let problems = catalog.problems();
+    if problems.is_empty() {
+        return match catalog.files.len() {
+            0 => row(DoctorStatus::Info, "none".into()),
+            files => row(
+                DoctorStatus::Ok,
+                format!("{files} file{}", plural_suffix(files)),
+            ),
+        };
+    }
+    let stops_selected = problems
+        .iter()
+        .any(|problem| problem.names() == Some(selected));
+    let status = if stops_selected {
+        DoctorStatus::Fail
+    } else {
+        DoctorStatus::Warn
+    };
+    let hints: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    row(
+        status,
+        format!("{} problem{}", hints.len(), plural_suffix(hints.len())),
+    )
+    .with_hint(hints.join("; "))
 }
 
 pub(super) fn clipboard_checks(clipboard: &ClipboardDoctorReport) -> Vec<DoctorCheck> {

@@ -24,11 +24,11 @@ use {
     crate::logging::{self, LogSink},
     anyhow::Context,
     rho_protocol::{
-        methods, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer, JobListParams,
-        JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams, StopParams,
-        VersionMismatch,
+        methods, AwayReason, ClientError, DaemonFeature, DaemonStatus, DaemonStatusAnswer,
+        JobListParams, JobSummary, PendingUpgrade, ReplaceParams, RestartParams, StatusParams,
+        StopParams, VersionMismatch,
     },
-    std::{ffi::OsString, sync::Arc, time::Duration},
+    std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration},
 };
 
 pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Result<()> {
@@ -51,7 +51,85 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
+        DaemonCommand::Bridge { command } => daemon_http::cli::bridge(&command, cli).await,
+        DaemonCommand::CliProxyApi { command } => {
+            use crate::{cli::ProxyMonitorCommand, usage_limits::cliproxyapi};
+            anyhow::ensure!(
+                cli.config.is_none(),
+                "monitoring uses the daemon's config, not --config"
+            );
+            match command {
+                ProxyMonitorCommand::Setup => {
+                    eprintln!("This daemon's /limits will query all current and future eligible accounts.\nTrust the v8 service and its plugins. It can contact Claude and Codex for usage.\nIf a CLIProxyAPI inference profile is configured, use its management service: paired frontends that can use its models can read and refresh this quota. Without a profile, monitoring stays local.\nThis monitor stays on that service even if you change inference providers.");
+                    use super::secret_input::read_for;
+                    let snapshot = cliproxyapi::Snapshot::inspect().await?;
+                    anyhow::ensure!(snapshot.state() == rho_protocol::MonitorState::Off, "monitoring is already configured; use rho daemon cliproxyapi forget before replacing it");
+                    if let Some(base) = &snapshot.base {
+                        eprintln!("Inference profile: {base}");
+                    }
+                    let root = read_for(
+                        "management URL ending in /management.html or /v8/management",
+                        "preview",
+                    )
+                    .await?;
+                    let setup = cliproxyapi::Setup::prepare(snapshot, &root)?;
+                    eprintln!(
+                        "Test management access at {} (read only, no save)",
+                        setup.destination()
+                    );
+                    let key = read_for("dedicated management key", "test").await?;
+                    let ready = setup
+                        .validate(key)
+                        .await?
+                        .map_err(|failure| anyhow::anyhow!("{}", monitor_failure(failure)))?;
+                    eprintln!(
+                        "Quota monitoring: {} eligible, {} skipped",
+                        ready.eligible, ready.skipped
+                    );
+                    anyhow::ensure!(
+                        read_for("enable to turn on monitoring", "confirm").await? == "enable",
+                        "cancelled"
+                    );
+                    if ready.enable().await?.cleanup_pending {
+                        eprintln!("credential cleanup pending; check the daemon credential store");
+                    }
+                    println!("enabled CLIProxyAPI monitoring for this daemon");
+                }
+                ProxyMonitorCommand::Forget => {
+                    cliproxyapi::forget()?;
+                    println!("CLIProxyAPI monitoring is off for this daemon");
+                }
+            }
+            Ok(())
+        }
+        DaemonCommand::Push { command } => crate::app::push::cli::push(&command).await,
     }
+}
+
+fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
+    use rho_protocol::MonitorFailure::*;
+    match failure {
+        TooLarge {
+            budget,
+            limit,
+            observed,
+        } => return format!("{budget}: {observed} B > {limit} B"),
+        TimedOut { seconds } => return format!("management test exceeded {seconds} s"),
+        Certificate => {
+            "certificate verification failed; check the hostname, validity, chain \
+             and daemon trust store"
+        }
+        Connection => {
+            "connection failed; check the address, port and network from the daemon machine"
+        }
+        Denied => "access denied; check the management key and access rules",
+        Unsupported => "no eligible accounts; check the management URL and v8 quota support",
+        Redirect => "redirect refused; use the final management address",
+        RateLimited => "rate limited; retry later",
+        Incomplete => "incomplete account list; check the management service",
+        _ => "management check failed; check the service",
+    }
+    .into()
 }
 
 /// Why [`connect`] reached no daemon: the socket path is over the
@@ -63,37 +141,50 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
 #[error("could not reach the rho daemon: {reason}; see https://matthewyjiang.github.io/rho/daemon")]
 pub(crate) struct Unreachable {
     reason: String,
-    /// What the daemon said when it refused the handshake over its
-    /// protocol version.
-    mismatch: Option<VersionMismatch>,
+    /// The handshake's failure, when a daemon was there but it failed.
+    handshake: Option<Box<ClientError>>,
 }
 
 impl Unreachable {
     fn new(reason: String) -> Self {
         Self {
             reason,
-            mismatch: None,
+            handshake: None,
         }
     }
 
-    fn of_connect(error: &daemon::ConnectError) -> Self {
+    fn of_connect(error: daemon::ConnectError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
     }
 
-    pub(super) fn of_spawn(error: &daemon::SpawnError) -> Self {
+    pub(super) fn of_spawn(error: daemon::SpawnError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
+    }
+
+    /// What failed, without how to look into it.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
     }
 
     /// What the daemon said when it refused the handshake over its
     /// protocol version, if that is why it was not reached.
     pub(super) fn mismatch(&self) -> Option<VersionMismatch> {
-        self.mismatch
+        match self.handshake()? {
+            ClientError::VersionMismatch(mismatch) => Some(*mismatch),
+            _ => None,
+        }
+    }
+
+    /// How the handshake with the daemon failed, if that is why it was not
+    /// reached.
+    pub(crate) fn handshake(&self) -> Option<&ClientError> {
+        self.handshake.as_deref()
     }
 }
 
@@ -116,10 +207,11 @@ pub(super) async fn connect() -> Result<daemon::Connection, Unreachable> {
 }
 
 /// Opens a raw stream to this rho home's daemon without performing `rho/hello`,
-/// starting the daemon first if none is running. Used by `rho daemon serve`
-/// so remote WebSocket clients complete the handshake end-to-end with the
-/// daemon.
-pub(super) async fn connect_raw_or_start() -> anyhow::Result<daemon::RawStream> {
+/// starting the daemon from the rho at `executable` first if none is
+/// running. Used by `rho daemon serve` so remote WebSocket clients complete
+/// the handshake end-to-end with the daemon. A bridge that runs from a copy
+/// passes the installed rho, so the daemon runs from a copy of its own.
+pub(super) async fn connect_raw_or_start(executable: PathBuf) -> anyhow::Result<daemon::RawStream> {
     let paths = DaemonPaths::of_this_process()?;
     match daemon::connect_raw(&paths).await {
         Ok(stream) => return Ok(stream),
@@ -128,7 +220,7 @@ pub(super) async fn connect_raw_or_start() -> anyhow::Result<daemon::RawStream> 
     }
     // Ensure the daemon is running via the standard serialized spawn path,
     // then open a fresh unhandshaken stream for the remote client.
-    drop(connect().await?);
+    drop(connect_starting(&paths, executable, ConnectAs::Command).await?);
     Ok(daemon::connect_raw(&paths).await?)
 }
 
@@ -143,21 +235,25 @@ pub(super) async fn connect_with(
     if reach == Reach::Running {
         return daemon::connect(&paths, connect_as.hello())
             .await
-            .map_err(|error| Unreachable::of_connect(&error));
+            .map_err(Unreachable::of_connect);
     }
     let executable = std::env::current_exe()
         .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
-    // Scoop will not update an app while a process runs from its directory,
-    // so the daemon of a Scoop install runs from a copy outside it.
-    let run_from = if crate::installation::scoop_install_scope(&executable).is_some() {
-        daemon::RunFrom::Copy
-    } else {
-        daemon::RunFrom::Installed
-    };
+    connect_starting(&paths, executable, connect_as).await
+}
+
+/// Connects to the daemon at `paths`, declaring what `connect_as` does,
+/// starting one from the rho at `executable` when none runs.
+async fn connect_starting(
+    paths: &DaemonPaths,
+    executable: PathBuf,
+    connect_as: ConnectAs,
+) -> Result<daemon::Connection, Unreachable> {
+    let run_from = daemon::RunFrom::of(&executable);
     let spawner = daemon::ProcessSpawner::new(executable, run_from);
-    daemon::connect_or_spawn(&paths, connect_as.hello(), &CheckedSpawner(spawner))
+    daemon::connect_or_spawn(paths, connect_as.hello(), &CheckedSpawner(spawner))
         .await
-        .map_err(|error| Unreachable::of_spawn(&error))
+        .map_err(Unreachable::of_spawn)
 }
 
 /// Connects to this rho home's daemon once it answers again after a
@@ -174,7 +270,7 @@ pub(super) async fn connect_restarted(
     )
     .await
     {
-        Ok(connected) => connected.map_err(|error| Unreachable::of_connect(&error)),
+        Ok(connected) => connected.map_err(Unreachable::of_connect),
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
@@ -260,6 +356,7 @@ async fn run_foreground(
         LogSink::File(file)
     };
     logging::install(&filter, sink);
+    daemon::raise_open_file_limit();
     // Every rho process refuses a store it does not know rather than pick
     // one, so the daemon does before serving anyone. An auto-spawned
     // daemon's stderr goes nowhere, so the log says why it stopped.
@@ -310,19 +407,27 @@ async fn run_foreground(
     // Listen before the socket exists so an early request to stop still
     // shuts down cleanly.
     let mut stops = StopRequests::listen(paths)?;
-    // Everything the host needs is open before the socket is published, so
-    // a client never reaches a daemon that cannot serve it.
-    open_credential_store();
+    // Everything the host cannot do without is open before the socket is
+    // published, so a client never reaches a daemon that cannot serve it.
     let jobs = JobRecords::open(&lock, &paths.state_dir, startup).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
             paths.state_dir.display()
         )
     })?;
+    let identity = crate::app::mesh::identity::load_or_create(
+        &paths.state_dir,
+        crate::app::daemon_http::device_pair::host_name,
+    )?;
     let bound = match inherited {
         None => daemon::bind(paths, lock)?,
         Some(socket) => daemon::rebind(paths, lock, socket)?,
     };
+    // Reads the config, which can wait for seconds while someone saves it.
+    // So the daemon listens first: the client that started it gives up on
+    // one that does not listen in time, but waits for the answer of one that
+    // does, and no one is answered before this and the host's own read.
+    open_credential_store();
     if !journald {
         eprintln!(
             "rho daemon running (pid {}); logs: {}",
@@ -339,7 +444,17 @@ async fn run_foreground(
         bound.started_at(),
         shutdown.clone(),
         store_environment,
+        crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
     ));
+    // Connections made meanwhile wait: serving starts after.
+    host.recover_worktree_deletes().await;
+    // Not awaited: a credential store that waits, as a keychain asking to
+    // trust a new binary does, must not hold the daemon's start. Until it
+    // reads, hellos don't name push.
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.load_push().await }
+    });
     let unloads = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.unload_idle_sessions(unload_idle_after).await })
@@ -352,11 +467,18 @@ async fn run_foreground(
     });
     let pull_request_polls = {
         let host = Arc::clone(&host);
-        tokio::spawn(async move { host.poll_pull_requests().await })
+        // The same grace: both leave a client time to come back.
+        tokio::spawn(async move { host.poll_pull_requests(unload_idle_after).await })
     };
     let worktree_prunes = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.prune_worktrees_daily().await })
+    };
+    let links = host.links().clone();
+    crate::app::mesh::power::watch(links.clone());
+    let kept_up = {
+        let links = links.clone();
+        tokio::spawn(async move { links.keep_up().await })
     };
     let upgrades = executable.clone().map(|executable| {
         let host = Arc::clone(&host);
@@ -378,13 +500,42 @@ async fn run_foreground(
             on_signal.begin_stop();
         }
     });
+    // A test sandbox's daemon stops with the test, however the test ended.
+    #[cfg(debug_assertions)]
+    daemon::test_owner::stop_when_gone({
+        let host = Arc::clone(&host);
+        move || host.begin_stop()
+    });
     // `stop_requested` is when the stop was asked for, whether by `rho
-    // daemon stop`, `rho daemon restart`, an upgrade, or a signal: the turns'
-    // drain budget runs from then, not from when the requests in flight
-    // finished.
+    // daemon stop` or a signal: the turns' drain budget runs from then, and
+    // only a restart's from when the requests in flight finished.
     let (served, stop_requested) = tokio::join!(
         async {
-            let served = bound.serve(Arc::clone(&host), shutdown.clone()).await;
+            let reverse = {
+                let links = links.clone();
+                Arc::new(move |peer, stream| links.accept_reverse(peer, stream))
+            };
+            let goodbye = links.clone();
+            let served = bound
+                .serve(
+                    Arc::clone(&host),
+                    shutdown.clone(),
+                    reverse,
+                    // While the connections a link runs on are still open,
+                    // so linked machines show this one stopped once they
+                    // end. A restart is back within seconds, and dials
+                    // them again; a replaced daemon's successor is a
+                    // client's to start, so it may be a while.
+                    |ending| async move {
+                        match ending {
+                            Ending::Stop | Ending::Replace => {
+                                goodbye.say_away(AwayReason::Stopping).await;
+                            }
+                            Ending::Restart => {}
+                        }
+                    },
+                )
+                .await;
             // Serving ends only once the stop was asked for; asking here
             // keeps the join from hanging if that ever changes.
             if !shutdown.is_requested() {
@@ -402,6 +553,8 @@ async fn run_foreground(
     // Also waits for a session the idle unload is tearing down.
     let drained = host.stop_sessions(stop_requested).await;
     unloads.abort();
+    links.stop();
+    kept_up.abort();
     pull_request_polls.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {
@@ -524,6 +677,10 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         started_at: _,
     } = &answer.status;
     let uptime = humantime::format_duration(Duration::from_secs(*uptime_secs));
+    let machine = match &answer.identity {
+        None => String::new(),
+        Some(identity) => format!("\n  machine      {} ({})", identity.name, identity.id),
+    };
     // Other than this command's connection.
     let clients = match answer.clients {
         None => String::new(),
@@ -558,7 +715,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         })
         .collect();
     format!(
-        "rho daemon is running\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
+        "rho daemon is running{machine}\n  pid          {pid}\n  version      {version}\n  protocol     {protocol}\n  uptime       {uptime}\n  jobs         {jobs}{clients}{upgrade}\n  socket       {}\n  credentials  {store} store, chosen {chosen}{reach}{worktrees}\n",
         socket.display()
     )
 }
@@ -629,7 +786,10 @@ async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<
 /// one when none runs. So is a restarted daemon older than this `rho`, or
 /// of another build: its executable is not the one this `rho` was
 /// installed as, as when an installer switched a symlink to a new version's
-/// directory, or a rebuilt `rho` sits at another path.
+/// directory, or a rebuilt `rho` sits at another path. So is a daemon
+/// outside the user's GUI login, as one started from an ssh login on macOS,
+/// when one started now would run in it: a restart in place keeps the
+/// daemon's login session.
 async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
     let daemon::Connection {
         client,
@@ -648,13 +808,16 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         Err(daemon::ConnectError::Handshake(
             ClientError::VersionMismatch(_) | ClientError::UnreadableHello(_),
         )) => {
-            stop(paths, AfterStop::Replacement).await?;
-            let started = connect().await?;
+            let started = replace(paths).await?;
             println!("rho daemon started (pid {})", started.hello.daemon.pid);
             return Ok(());
         }
         Err(error) => return Err(error.into()),
     };
+    if moves_into_gui(paths, hello.daemon.pid) {
+        drop((client, notifications));
+        return move_into_gui(paths).await;
+    }
     client
         .request::<methods::Restart>(&RestartParams {})
         .await?;
@@ -678,13 +841,17 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
                 hello.skew.map(|_| format!("another build ({})", daemon.build))
             };
             if let Some(still) = still {
-                stop(paths, AfterStop::Replacement).await?;
-                let started = connect().await?;
+                let started = replace(paths).await?;
                 println!(
                     "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",
                     started.hello.daemon.pid, started.hello.daemon.version,
                 );
                 return Ok(());
+            }
+            // A daemon from before it recorded its login session records it
+            // only now.
+            if moves_into_gui(paths, daemon.pid) {
+                return move_into_gui(paths).await;
             }
             println!(
                 "rho daemon restarted (pid {}, version {})",
@@ -701,6 +868,40 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
             paths.log_file.display()
         ),
     }
+}
+
+/// Whether the daemon running as `pid` is outside the user's GUI login
+/// while one started now would run in it, as its record says.
+fn moves_into_gui(paths: &DaemonPaths, pid: u32) -> bool {
+    daemon::lock_holder(paths)
+        .record()
+        .is_some_and(|record| record.pid == pid && daemon::restart_moves_into_gui(&record))
+}
+
+/// Replaces the daemon running outside the user's GUI login with one in
+/// it, and says where the new one landed: launchd may refuse, or another
+/// client start it first.
+async fn move_into_gui(paths: &DaemonPaths) -> anyhow::Result<()> {
+    let pid = replace(paths).await?.hello.daemon.pid;
+    let session = daemon::lock_holder(paths)
+        .record()
+        .filter(|record| record.pid == pid)
+        .and_then(|record| record.session);
+    if session == Some(daemon::LoginSession::Gui) {
+        println!("rho daemon restarted in your GUI login (pid {pid})");
+        return Ok(());
+    }
+    anyhow::bail!(
+        "rho daemon restarted (pid {pid}) but is still outside your GUI login, so it cannot use the login keychain; see {}",
+        paths.log_file.display()
+    )
+}
+
+/// Stops the running daemon as one being replaced and starts this rho's
+/// in its place.
+async fn replace(paths: &DaemonPaths) -> anyhow::Result<daemon::Connection> {
+    stop(paths, AfterStop::Replacement).await?;
+    Ok(connect().await?)
 }
 
 #[cfg(test)]

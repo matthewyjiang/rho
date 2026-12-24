@@ -303,6 +303,11 @@ pub enum ProviderCancellationMode {
     Cooperative,
 }
 
+mod persistent_reasoning;
+pub use persistent_reasoning::{
+    PersistentReasoningDeadline, PersistentReasoningTurn, PERSISTENT_REASONING_LIMIT,
+};
+
 /// Optional settings for one provider request.
 ///
 /// The private fields keep this stable request boundary open to additive settings.
@@ -311,6 +316,7 @@ pub enum ProviderCancellationMode {
 pub struct ModelRequestOptions {
     service_tier: Option<ServiceTier>,
     max_output_tokens: Option<std::num::NonZeroU32>,
+    persistent_reasoning: Option<PersistentReasoningDeadline>,
 }
 
 impl ModelRequestOptions {
@@ -340,6 +346,21 @@ impl ModelRequestOptions {
     pub fn max_output_tokens(&self) -> Option<std::num::NonZeroU32> {
         self.max_output_tokens
     }
+
+    /// Opt in for one request, starting the deadline only once. For a turn
+    /// spanning multiple calls, use [`ProviderTurnContext::with_persistent_reasoning`]
+    /// with a shared [`PersistentReasoningTurn`] instead so earlier provider
+    /// deadlines apply across calls. Check provider support before enabling.
+    pub fn with_persistent_reasoning(mut self) -> Self {
+        self.persistent_reasoning
+            .get_or_insert_with(PersistentReasoningDeadline::start);
+        self
+    }
+
+    /// Initial deadline snapshot, absent for ordinary effort-based requests.
+    pub fn persistent_reasoning(&self) -> Option<PersistentReasoningDeadline> {
+        self.persistent_reasoning
+    }
 }
 
 /// Per-turn inputs for [`ModelProvider::send_turn_stream`] besides the request snapshot.
@@ -354,6 +375,11 @@ pub struct ProviderTurnContext {
     pub events: ProviderEventSender,
     /// Additive per-request settings such as the service tier and output cap.
     pub options: ModelRequestOptions,
+    /// Live deadline port for multi-request turns. Set via [`Self::with_persistent_reasoning`].
+    ///
+    /// # Next major
+    /// NEXT_MAJOR(rho-sdk): move the live turn into ModelRequestOptions when it can stop being Copy.
+    pub persistent_reasoning: Option<PersistentReasoningTurn>,
     /// Mid-turn steering port, when the host offers steering for this turn.
     ///
     /// Dropping it releases every outstanding and future steering request, so
@@ -368,12 +394,27 @@ impl ProviderTurnContext {
             events,
             options: ModelRequestOptions::default(),
             steering: None,
+            persistent_reasoning: None,
         }
+    }
+
+    /// Shares the original deadline (including provider adjustments) across
+    /// every attempt, step and continuation of a user turn.
+    pub fn with_persistent_reasoning(mut self, turn: PersistentReasoningTurn) -> Self {
+        self.persistent_reasoning = Some(turn);
+        self.options.persistent_reasoning = self
+            .persistent_reasoning
+            .as_ref()
+            .map(PersistentReasoningTurn::deadline);
+        self
     }
 
     /// Sets the per-request options.
     pub fn with_options(mut self, options: ModelRequestOptions) -> Self {
         self.options = options;
+        if let Some(turn) = &self.persistent_reasoning {
+            self.options.persistent_reasoning = Some(turn.deadline());
+        }
         self
     }
 

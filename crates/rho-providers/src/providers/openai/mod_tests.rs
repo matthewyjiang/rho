@@ -244,7 +244,8 @@ async fn codex_responses_body_includes_prompt_cache_key_when_present() {
             prompt_cache_key: Some("rho:session-1"),
         },
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert_eq!(body["prompt_cache_key"], "rho:session-1");
     assert!(body.get("previous_response_id").is_none());

@@ -13,16 +13,17 @@ use rho_protocol::{
     methods::{ConfigGet, ConfigRegister, ConfigSet, SessionAttach, SessionConfigure},
     Applies, Client, ClientError, ClientName, ConfigChangedParams, ConfigError, ConfigGetParams,
     ConfigGetResponse, ConfigLayer, ConfigNamespace, ConfigRegisterParams, ConfigRevision,
-    ConfigSetParams, ConfigWriter, DaemonNotification, ErrorCode, ModelSelection, Notifications,
-    PermissionMode, RpcError, SessionAttachParams, SessionChange, SessionConfigureParams,
-    SessionEvent, SessionId, SessionSetup, SettingChange, SettingEntry, SettingKey, SettingKind,
-    SettingSpec, SettingValue, TurnError, TurnErrorKind, TurnOutcome, ValueSource,
+    ConfigSetParams, ConfigWriter, DaemonNotification, ErrorCode, ModelRef, ModelSelection,
+    Notifications, PermissionMode, RpcError, SessionAttachParams, SessionChange,
+    SessionConfigureParams, SessionEvent, SessionId, SessionSetup, SettingChange, SettingEntry,
+    SettingKey, SettingKind, SettingSpec, SettingValue, SetupModel, TurnError, TurnErrorKind,
+    TurnOutcome, ValueSource,
 };
 use serde_json::Value;
 
 use super::{
     scripted_host::{Reply, ScriptedHost},
-    sessions::{Sandbox, DEADLINE},
+    sessions::{Sandbox, DEADLINE, UNLOAD_SOON},
 };
 
 async fn get(client: &Client, namespace: ConfigNamespace) -> ConfigGetResponse {
@@ -273,7 +274,7 @@ async fn a_provider_added_later_reaches_each_internal_agent_of_a_loaded_session(
     std::fs::write(
         &sandbox.isolated.config_path,
         format!(
-            "{config}\n[behavior]\nadvisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
+            "{config}advisor_mode = true\n\n{}\n{}\n{}\n{}\n{}",
             agent("advisor", "advisor"),
             agent("permission-classifier", "classifier"),
             agent("compaction", "compaction"),
@@ -673,7 +674,7 @@ async fn a_broken_config_fails_the_new_session_not_the_daemon() {
             Err(RpcError::new(
                 ErrorCode::SessionOpenFailed,
                 format!(
-                    "could not open session: invalid config file {}:\n`behavior.edit_tool`: must be one of auto, str_replace, apply_patch; got \"sed\"",
+                    "could not open session: invalid config file {}:\n`behavior.edit_tool`: must be one of auto, str_replace, apply_patch (line 12, column 13)",
                     sandbox.shown_config_path().display()
                 ),
             )),
@@ -691,9 +692,7 @@ async fn a_broken_config_fails_the_new_session_not_the_daemon() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_config_still_reopens_an_unloaded_session() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     // Saved, so the unload has a file to reopen.
     sandbox.prompt(&client, &session).await.unwrap();
@@ -710,6 +709,79 @@ async fn a_broken_config_still_reopens_an_unloaded_session() {
     assert_eq!(
         (new, reopened),
         (Err(ErrorCode::SessionOpenFailed as i64), Ok(())),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: nothing sets a conversation model up for a machine. While none
+// is, `rho/config/get` reads it unset and a new session fails with
+// ModelRequired, while one whose setup names its model opens on it and
+// keeps it, so it reopens after an unload; once a client sets the model
+// up, a new session opens on it.
+// Owner: daemon session open (conversation model).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn until_a_model_is_set_up_only_a_session_that_names_one_opens() {
+    let sandbox = Sandbox::new();
+    std::fs::write(
+        &sandbox.isolated.config_path,
+        "[web_search]\nmode = \"off\"\n",
+    )
+    .unwrap();
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let state = get(&client, ConfigNamespace::Agent).await;
+    let try_new = async || {
+        sandbox
+            .try_new_session(&client, sandbox.client_environment())
+            .await
+            .map(drop)
+            .map_err(|error| error.code)
+    };
+    let unset = try_new().await;
+    // A model the catalog lists, as a setup screen offers; the fixture
+    // provider answers for it.
+    let fixture = ModelRef {
+        provider: "xai".into(),
+        model: "grok-4.7".into(),
+    };
+    let named = sandbox
+        .new_session_with_setup(
+            &client,
+            SessionSetup {
+                model: Some(SetupModel::new(fixture.clone()).with_auth("xai-oauth")),
+                ..SessionSetup::default()
+            },
+        )
+        .await;
+    // Saved, so the unload has a file to reopen.
+    sandbox.prompt(&client, &named).await.unwrap();
+    sandbox.wait_unloaded(&named, /*times*/ 1).await;
+    let reopened = sandbox.prompt(&client, &named).await;
+    let chosen = SettingValue::Model(ModelSelection::Rho {
+        provider: fixture.provider,
+        model: fixture.model,
+    });
+    set(
+        &client,
+        ConfigNamespace::Agent,
+        &state.revision,
+        vec![change("model", chosen)],
+    )
+    .await
+    .unwrap();
+    let set_up = try_new().await;
+
+    assert_eq!(
+        (value(&state, "model"), unset, reopened, set_up),
+        (
+            SettingEntry {
+                value: None,
+                source: ValueSource::Default,
+            },
+            Err(ErrorCode::ModelRequired as i64),
+            Ok(()),
+            Ok(()),
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -770,11 +842,11 @@ async fn a_stale_or_refused_change_writes_nothing() {
         [
             Err(RpcError::new(
                 ErrorCode::ConfigConflict,
-                "the settings changed since that revision; read them again",
+                "the settings changed meanwhile; try again",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
-                "`display.zen_mode`: no such setting\n`compaction.compact_threshold_percent`: must be at most 100; got 101",
+                "`display.zen_mode`: no such setting\n`compaction.compact_threshold_percent`: must be at most 100",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -844,7 +916,7 @@ async fn a_writers_quick_changes_do_not_conflict_with_each_other() {
                 Ok(()),
                 Err(RpcError::new(
                     ErrorCode::ConfigConflict,
-                    "the settings changed since that revision; read them again",
+                    "the settings changed meanwhile; try again",
                 )),
                 Ok(()),
                 Ok(()),
@@ -887,7 +959,7 @@ async fn a_hand_edit_is_served_and_a_broken_one_keeps_the_last_good_values() {
             global(SettingValue::Integer(4096)),
             vec![ConfigError {
                 key: Some(SettingKey::new("output.max_output_bytes")),
-                message: "must be at least 1; got 0".into(),
+                message: "must be at least 1 (line 13, column 20)".into(),
             }]
         )
     );
@@ -898,7 +970,7 @@ async fn a_hand_edit_is_served_and_a_broken_one_keeps_the_last_good_values() {
         Err(RpcError::new(
             ErrorCode::SessionOpenFailed,
             format!(
-                "could not open session: invalid config file {}:\n`output.max_output_bytes`: must be at least 1; got 0",
+                "could not open session: invalid config file {}:\n`output.max_output_bytes`: must be at least 1 (line 13, column 20)",
                 sandbox.shown_config_path().display()
             ),
         ))

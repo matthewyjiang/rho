@@ -4,10 +4,11 @@
 //! reaches it without opening it again.
 
 use rho_protocol::{
-    RpcError, SessionMcpReloadAnswer, SessionMcpReloadOutcome, SessionMcpReloadParams,
+    RpcError, SessionCapability, SessionMcpReloadAnswer, SessionMcpReloadOutcome,
+    SessionMcpReloadParams, SessionMcpStatus,
 };
 
-use super::{engine::agent_runs_it, inspect::not_loaded, Sessions};
+use super::{inspect::not_loaded, Sessions};
 
 impl Sessions {
     /// Reloads the session's MCP servers from the config as it is now. A
@@ -18,14 +19,15 @@ impl Sessions {
         &self,
         params: SessionMcpReloadParams,
     ) -> Result<SessionMcpReloadAnswer, RpcError> {
-        let session = self.between_turns(&params.session).await?;
+        let session = self
+            .between_turns(&params.session, SessionCapability::McpReload)
+            .await?;
         let global = self.settings.config_to_open().await;
         let mut runtime = session.engine.lock().await;
         let runtime = runtime
             .as_mut()
             .ok_or_else(not_loaded)?
-            .as_rho_mut()
-            .ok_or_else(|| agent_runs_it("MCP servers"))?;
+            .rho_for_mut(SessionCapability::McpReload)?;
         let outcome = match global {
             Err(error) => SessionMcpReloadOutcome::Refused {
                 reason: error.to_string(),
@@ -50,5 +52,47 @@ impl Sessions {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .snapshot();
         Ok(SessionMcpReloadAnswer::new(outcome, inventory))
+    }
+
+    /// MCP server `identity` was just signed in: every loaded session that
+    /// found it needing a sign-in reloads its servers, which starts it with
+    /// the new tokens, and this returns once they have, so the sign-in ends
+    /// with the server running where it was waited for. One in a turn is
+    /// left as it is, as a reload would be refused; it picks the server up
+    /// on its next reload.
+    pub(in crate::app::daemon_host) async fn mcp_signed_in(&self, identity: &str) {
+        let waiting: Vec<_> = self
+            .loaded()
+            .values()
+            .filter(|session| {
+                session
+                    .mcp
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .snapshot()
+                    .servers
+                    .iter()
+                    .any(|server| {
+                        server.server.identity == identity
+                            && server.server.status == SessionMcpStatus::NeedsLogin
+                    })
+            })
+            .map(|session| session.id.clone())
+            .collect();
+        let reloads = waiting.into_iter().map(|session| async move {
+            let params =
+                SessionMcpReloadParams::new(rho_protocol::SessionId::new(session.as_str()));
+            let refused = match self.reload_mcp(params).await {
+                Ok(response) => match response.outcome {
+                    SessionMcpReloadOutcome::Refused { reason } => Some(reason),
+                    _ => None,
+                },
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(reason) = refused {
+                tracing::info!(%session, %reason, "could not reload MCP servers after a sign-in");
+            }
+        });
+        futures_util::future::join_all(reloads).await;
     }
 }

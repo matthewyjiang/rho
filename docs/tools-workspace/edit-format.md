@@ -1,4 +1,6 @@
-# Edit formats
+---
+title: Edit formats
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 
@@ -54,6 +56,28 @@ toward the theme's green/red when RGB is available. Unhighlighted tokens sit on
 that wash, or use the add/remove color if there is no wash. Signs stay
 theme-colored, syntax roles keep their colors, and diff headers use the accent
 color.
+
+## Files that changed
+
+`write` refuses to replace a file whose contents changed since the agent last
+saw them. Nothing is written, and the error tells the agent to read the file
+again.
+
+- Contents count, not times: a file that was touched, or changed and changed
+  back, is not refused.
+- Reading any part of a file counts as reading all of it as it was then. So
+  does writing it.
+- An edit shows the agent only the text it matched. If the file held a change
+  the agent had not read, it still has to read the file before a `write`.
+- The agent's own shell commands count as changes too, such as a formatter or
+  `git checkout`.
+- A file the agent never read or wrote is replaced without a check, and a
+  deleted file is made again.
+
+Each session and each subagent remembers what it saw for itself. The memory is
+kept in the session's folder, so it lasts when the session is closed and
+resumed; a fork starts with a copy. A session that is not saved, or that uses
+a legacy flat transcript, forgets it when it closes.
 
 ## Removed `hashline` format
 

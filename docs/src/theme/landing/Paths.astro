@@ -1,0 +1,75 @@
+---
+// Guide index: a row per reader path, linking into the docs.
+import { siteHref } from '../config'
+
+interface Props {
+  items: { title: string; detail: string; href: string }[]
+}
+---
+
+<ul class="paths">
+  {
+    Astro.props.items.map((p) => (
+      <li>
+        <a class="paths__row" href={siteHref(p.href)}>
+          <span class="paths__title">{p.title}</span>
+          <span class="paths__detail">{p.detail}</span>
+          <svg class="paths__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4 12.5 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        </a>
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  .paths {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+  }
+  .paths li {
+    border-bottom: 1px solid var(--line);
+  }
+  .paths__row {
+    display: grid;
+    grid-template-columns: minmax(10rem, 15rem) 1fr auto;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 1.05rem 0.25rem;
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .paths__title {
+    font-weight: 600;
+  }
+  .paths__detail {
+    color: var(--fg-2);
+    font-size: 0.92rem;
+  }
+  .paths__arrow {
+    width: 1rem;
+    height: 1rem;
+    color: var(--fg-3);
+    transition:
+      transform 0.2s ease,
+      color 0.2s ease;
+  }
+  .paths__row:hover .paths__arrow {
+    transform: translateX(3px);
+    color: var(--accent-text);
+  }
+  @media (max-width: 40rem) {
+    .paths__row {
+      grid-template-columns: 1fr auto;
+      gap: 0.2rem 1rem;
+    }
+    .paths__detail {
+      grid-row: 2;
+    }
+    .paths__arrow {
+      grid-row: 1 / span 2;
+      grid-column: 2;
+    }
+  }
+</style>

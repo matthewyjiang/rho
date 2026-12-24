@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{SubagentManager, SubagentTaskIdentity};
+use crate::session::tree::SubagentLink;
 
 // Covers: terminal status includes unconsumed findings and marks those exact
 // queued notices consumed; later notices and explicit acknowledgements survive.
@@ -130,12 +131,76 @@ fn a_call_names_its_run_only_when_it_started_one() {
         ("run-c", "session", "call-2"),
         ("run-d", "other", "call-4"),
     ] {
-        manager.insert_completed_for_test(run, session, None);
+        manager.insert_completed_status_for_test(
+            run,
+            session,
+            crate::subagent::RunStatus {
+                state: crate::subagent::RunState::Ok,
+                title: Some(format!("Title of {run}")),
+                ..Default::default()
+            },
+        );
         manager.record_starter(run, call);
     }
 
     assert_eq!(
         ["call-1", "call-2", "call-3", "call-4"].map(|call| manager.run_started_by(call)),
-        [Some(("run-a".to_owned(), None)), None, None, None]
+        [
+            Some(SubagentLink {
+                run: "run-a".into(),
+                session: None,
+                title: Some("Title of run-a".into()),
+            }),
+            None,
+            None,
+            None
+        ]
+    );
+}
+
+// Covers: an `agent` call links its run as the run showed when the call
+// finished, so a title the run takes later does not change what the call,
+// or the save of its result, shows.
+// Owner: delegated manager's call-to-run record.
+#[test]
+fn a_call_keeps_the_title_its_run_showed_when_it_finished() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = SubagentManager::new(
+        crate::config::Config::default(),
+        root.path().join("config.toml"),
+        root.path().to_path_buf(),
+        crate::app::subagent_pool::SubagentPool::Own,
+    );
+    manager.bind_parent_session(
+        "session",
+        /*storage*/ None,
+        crate::session::SessionPersistence::Saved,
+    );
+    let running = |title: &str| crate::subagent::RunStatus {
+        state: crate::subagent::RunState::Running,
+        title: Some(title.into()),
+        ..Default::default()
+    };
+    let (status, status_rx) = tokio::sync::watch::channel(running("Fix the parser"));
+    let (_completion, completion_rx) = tokio::sync::watch::channel(false);
+    manager.insert_handle_for_test(
+        "run",
+        "session",
+        crate::app::agent_executor::AgentRunHandle::controlled_for_test(
+            status_rx,
+            completion_rx,
+            rho_tools::cancellation::RunCancellation::new(),
+        ),
+    );
+    manager.record_starter("run", "call");
+    status.send(running("Parser fixed")).unwrap();
+
+    assert_eq!(
+        manager.run_started_by("call"),
+        Some(SubagentLink {
+            run: "run".into(),
+            session: None,
+            title: Some("Fix the parser".into()),
+        })
     );
 }

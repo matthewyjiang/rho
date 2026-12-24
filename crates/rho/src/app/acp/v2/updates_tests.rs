@@ -1,9 +1,9 @@
 use agent_client_protocol::v1::schema as v1;
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionId, SubagentRef};
+use rho_protocol::{SessionCall, SessionId, SessionRef, SubagentRef};
 use serde_json::{json, Value};
 
-use super::{linked_children, notification};
+use super::{linked_children, notification, Linked};
 use crate::app::acp::markers;
 
 fn v2_json(update: v1::SessionUpdate) -> Option<Value> {
@@ -313,14 +313,24 @@ fn marked_diffs_become_delete_and_move_changes() {
     }
 }
 
-// Covers: the children an update links are read from Rho's marker before
-// v2 conversion drops what it holds, with the child's own session when it
+// Covers: the children an update links are read from Rho's markers before
+// v2 conversion drops what they hold, with the child's own session when it
 // keeps one, so the port can announce each and relay one with a session
-// that its parent's background list never showed running; content that
+// that its parent's background list never showed running; a session a
+// `sessions` call started or only named is linked as such; content that
 // links nothing names no child.
 // Owner: ACP v2 child session links
 #[test]
 fn links_name_their_child_and_its_session() {
+    let session_call = |id: &str, call: SessionCall| {
+        let session = SessionRef::new(SessionId::new("peer-1")).called(call);
+        v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(
+            id.to_owned(),
+            v1::ToolCallUpdateFields::new().content(vec![v1::ToolCallContent::Content(
+                v1::Content::new(v1::ContentBlock::from("")).meta(markers::session(&session)),
+            )]),
+        ))
+    };
     let link = |child: &SubagentRef| {
         v1::ToolCallContent::Content(
             v1::Content::new(v1::ContentBlock::from("")).meta(markers::subagent(child)),
@@ -334,7 +344,7 @@ fn links_name_their_child_and_its_session() {
             v1::SessionUpdate::ToolCall(
                 v1::ToolCall::new("call-1", "worker").content(vec![link(&with_session)]),
             ),
-            vec![with_session.clone()],
+            vec![Linked::Subagent(with_session.clone())],
         ),
         (
             "an update links a child on another runtime by its run",
@@ -345,7 +355,17 @@ fn links_name_their_child_and_its_session() {
                     link(&without),
                 ]),
             )),
-            vec![without],
+            vec![Linked::Subagent(without)],
+        ),
+        (
+            "a sessions call links the session it started",
+            session_call("call-4", SessionCall::Started),
+            vec![Linked::Started(SessionId::new("peer-1"))],
+        ),
+        (
+            "a sessions call names a session it did not start",
+            session_call("call-5", SessionCall::Named),
+            vec![Linked::Named(SessionId::new("peer-1"))],
         ),
         (
             "an update that leaves the content as it was links nothing",

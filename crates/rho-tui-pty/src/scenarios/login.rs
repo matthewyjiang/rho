@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
@@ -19,13 +17,13 @@ fn assert_claude_code_absent_from_login_groups(harness: &mut PtyHarness) -> Resu
     let lower = screen.to_ascii_lowercase();
     if lower.contains("claude code")
         || lower.contains("claude-code")
-        || lower.contains("delegation only")
+        || lower.contains("(agent runtime)")
     {
         anyhow::bail!(
             "claude code belongs under Anthropic methods, not top-level login groups:\n{screen}"
         );
     }
-    // Clear the filter before the SpaceXAI step.
+    // Clear the filter before the SpaceXSI step.
     for _ in 0.."claude".len() {
         harness.inject_key(&Key::Backspace)?;
     }
@@ -49,7 +47,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     Step::AssertText("Anthropic"),
     Step::AssertText("Moonshot AI"),
     Step::Custom(assert_claude_code_absent_from_login_groups),
-    // Antigravity is a delegated runtime nested under Google, not a top-level
+    // Antigravity is an agent runtime nested under Google, not a top-level
     // row; searching for it still lands on the owning group.
     Step::TypeIntoField("antigravity"),
     Step::Key(Key::Enter),
@@ -57,15 +55,15 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         text: "Select Google login method",
         timeout: SETTLE,
     },
-    Step::AssertText("Antigravity (delegation only)"),
+    Step::AssertText("Antigravity (agent runtime)"),
     Step::Key(Key::Esc),
     Step::WaitText {
         text: "Select provider to login",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Select provider to login",
         timeout: SETTLE,
     },
     Step::Phase("open_openai_methods"),
@@ -91,8 +89,8 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     Step::AssertText("Esc cancel"),
     Step::Phase("close_group_picker"),
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Select provider to login",
         timeout: SETTLE,
     },
     Step::Phase("open_anthropic_methods"),
@@ -108,7 +106,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::AssertText("API Key"),
-    Step::AssertText("Claude Code (delegation only)"),
+    Step::AssertText("Claude Code (agent runtime)"),
     // Claude Code carries the detail pane; select it so ownership copy is visible.
     Step::Key(Key::Down),
     Step::WaitText {
@@ -180,12 +178,12 @@ pub(super) const LOGIN_CUSTOM_PROVIDER_STEPS: &[Step] = &[
         text: "enter API key (optional)",
         timeout: SETTLE,
     },
-    Step::AssertText("saved custom provider vllm"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "vllm is ready",
         timeout: STARTUP,
     },
+    Step::AssertText("saved custom provider vllm"),
     Step::ExitCommand,
 ];
 
@@ -206,12 +204,12 @@ const LOGIN_OAUTH_FLOW_CHOICE_STEPS: &[Step] = &[
     Step::TypeIntoField("dev"),
     Step::Key(Key::Tab),
     Step::WaitText {
-        text: "> device",
+        text: "> Device code",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(150),
+    Step::WaitTextGone {
+        text: "Select Codex login flow",
         timeout: SETTLE,
     },
     Step::Phase("open_nested_codex"),
@@ -282,11 +280,11 @@ pub(super) const LOGIN_OLLAMA_STEPS: &[Step] = &[
         text: "enter API key (optional)",
         timeout: SETTLE,
     },
-    Step::AssertText("saved Ollama endpoint http://127.0.0.1:11434/v1"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "ollama is ready",
         timeout: STARTUP,
     },
+    Step::AssertText("saved Ollama endpoint http://127.0.0.1:11434/v1"),
     Step::ExitCommand,
 ];

@@ -13,6 +13,7 @@ use crate::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
                 open::OpenWith,
+                reopen::FirstTurn,
                 test_sessions::{load, Load},
                 LoadedSession, Sessions,
             },
@@ -186,7 +187,10 @@ async fn a_kept_opening_goes_once_nothing_needs_it() {
                     grant: watching.sessions.jobs.grant_of(&session.job).unwrap(),
                 };
                 let id = session_to_wire(session.id.clone());
-                let refused = watching.sessions.session(&id, &with).await;
+                let refused = watching
+                    .sessions
+                    .session(&id, &with, FirstTurn::Daemon)
+                    .await;
                 assert!(refused.is_err(), "a stopping daemon reopens nothing");
             }
             Case::Deleted => watching.sessions.pull_requests.forget(watching.id()),

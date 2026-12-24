@@ -24,17 +24,29 @@ use crate::{
     },
 };
 
-/// Tools their owner keeps out of model context, whatever their names.
-struct HiddenBundle(Vec<Arc<dyn rho_sdk::tool::Tool>>);
+/// Tools whose owner chose how they reach model context, whatever their
+/// names.
+struct OwnedBundle(ContextExposure, Vec<Arc<dyn rho_sdk::tool::Tool>>);
 
-impl ToolBundle for HiddenBundle {
+impl ToolBundle for OwnedBundle {
     fn tools(&self) -> &[Arc<dyn rho_sdk::tool::Tool>] {
-        &self.0
+        &self.1
     }
 
     fn context_exposure(&self) -> ContextExposure {
-        ContextExposure::Hidden
+        self.0
     }
+}
+
+fn scripted(name: &str) -> Arc<dyn rho_sdk::tool::Tool> {
+    Arc::new(ScriptedTool::new(
+        ToolSpec {
+            name: name.into(),
+            description: "documentation".into(),
+            input_schema: json!({"type": "object"}),
+        },
+        ScriptedToolOutcome::Success(ToolOutput::text("docs")),
+    ))
 }
 
 fn runtime_for(
@@ -57,6 +69,7 @@ fn runtime_for(
             system_prompt: SystemPrompt::None,
             reasoning: rho_sdk::ReasoningLevel::Off,
             service_tier: None,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction: CompactionConfig::from(config),
             context_window: None,
             usage_purpose: "agent",
@@ -66,6 +79,8 @@ fn runtime_for(
             hooks: None,
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
             recall: None,
+            next_prompt: Default::default(),
+            model_requests: None,
         },
         /*max_steps*/ None,
     )
@@ -86,7 +101,8 @@ fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> ScriptedTurn
 
 // Covers: modes and descriptions are resolved for every request of ONE live
 // runtime; changing mode must neither rebuild it nor leak unsearched schemas of
-// a bundle its owner hid from context, whatever the tool's name.
+// a bundle its owner hid from context, and keeps one its owner keeps in
+// every mode, whatever the tools' names.
 // Owner: app runtime builder + SDK visibility snapshot.
 #[tokio::test]
 async fn codemode_mode_selects_each_live_provider_request() {
@@ -97,14 +113,11 @@ async fn codemode_mode_selects_each_live_provider_request() {
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
     );
-    tools.add_bundle(HiddenBundle(vec![Arc::new(ScriptedTool::new(
-        ToolSpec {
-            name: "openapi__docs__lookup".into(),
-            description: "documentation".into(),
-            input_schema: json!({"type": "object"}),
-        },
-        ScriptedToolOutcome::Success(ToolOutput::text("docs")),
-    ))]));
+    tools.add_bundle(OwnedBundle(
+        ContextExposure::Hidden,
+        vec![scripted("openapi__docs__lookup")],
+    ));
+    tools.add_bundle(OwnedBundle(ContextExposure::Kept, vec![scripted("ui")]));
     let provider = ScriptedProvider::new(
         ModelIdentity::new("test", "test", "test"),
         [text_turn(), text_turn(), text_turn()],
@@ -122,11 +135,12 @@ async fn codemode_mode_selects_each_live_provider_request() {
         "read_file",
         "write",
         "openapi__docs__lookup",
+        "ui",
     ];
     let cases = [
-        (On, [true, true, true, true, false]),
-        (Only, [true, true, false, false, false]),
-        (On, [true, true, true, true, false]),
+        (On, [true, true, true, true, false, true]),
+        (Only, [true, true, false, false, false, true]),
+        (On, [true, true, true, true, false, true]),
     ];
     for (index, (mode, expected)) in cases.into_iter().enumerate() {
         tools.code_mode().set_mode(mode);
@@ -144,14 +158,12 @@ async fn codemode_mode_selects_each_live_provider_request() {
                 .find(|tool| tool.spec().name == "read_file")
                 .unwrap()
                 .spec();
-            let described = tools.tool_visibility().describe(&original).unwrap();
             assert_eq!(
                 declared
                     .iter()
                     .find(|spec| spec.name == "read_file")
-                    .unwrap()
-                    .description,
-                described
+                    .unwrap(),
+                &original
             );
         }
         let original = tools
@@ -216,11 +228,13 @@ async fn only_mode_routes_natives_through_codemode() {
     );
 }
 
-// Covers: top-level search loads only returned MCP hits for direct calls on
-// the next request, while script discovery and execution leave them deferred.
+// Covers: hidden tools stay script-only: top-level search returns a hit's
+// full schema but never declares it, so every request carries the same tools
+// list (the provider's prompt cache starts there), a direct call fails before
+// and after the search, and a script calls the tool.
 // Owner: app discovery + provider advertisement + SDK dispatch.
 #[tokio::test]
-async fn tool_search_loads_mcp_hits_for_direct_calls() {
+async fn tool_search_returns_schemas_without_declaring_hits() {
     use crate::tools::mcp::exported_name::namespaced_tool_name;
 
     for mode in [CodemodeMode::On, CodemodeMode::Only] {
@@ -232,58 +246,38 @@ async fn tool_search_loads_mcp_hits_for_direct_calls() {
         );
         tools.code_mode().set_mode(mode);
         let found = namespaced_tool_name("t3-code", "unwatch_pull_request");
-        let deferred = namespaced_tool_name("t3-code", "watch_pull_request");
         let parameters = json!({
             "type": "object",
             "properties": {"threadId": {"type": "string"}},
             "required": ["threadId"],
             "additionalProperties": false,
         });
-        tools.add_bundle(HiddenBundle(
-            [&found, &deferred]
-                .into_iter()
-                .map(|name| {
-                    Arc::new(ScriptedTool::new(
-                        ToolSpec {
-                            name: name.clone(),
-                            description: "fixture t3-code MCP tool".into(),
-                            input_schema: parameters.clone(),
-                        },
-                        ScriptedToolOutcome::Success(ToolOutput::text("called")),
-                    )) as Arc<dyn rho_sdk::tool::Tool>
-                })
-                .collect(),
+        tools.add_bundle(OwnedBundle(
+            ContextExposure::Hidden,
+            vec![Arc::new(ScriptedTool::new(
+                ToolSpec {
+                    name: found.clone(),
+                    description: "fixture t3-code MCP tool".into(),
+                    input_schema: parameters.clone(),
+                },
+                ScriptedToolOutcome::Success(ToolOutput::text("called")),
+            ))],
         ));
         let provider = ScriptedProvider::new(
             ModelIdentity::new("test", "test", "test"),
             [
-                tool_call(
-                    "nested",
-                    CODEMODE_TOOL_NAME,
-                    json!({"script": r#"list_tools()
-hit = search_tools("unwatch_pull_request")[0]
-describe_tool(hit["name"])
-result = call_tool(hit["name"], {"threadId": "thread"})"#}),
-                ),
                 tool_call("before_search", &found, json!({"threadId": "thread"})),
                 tool_call(
                     "search",
                     TOOL_SEARCH_NAME,
-                    // Both tools match t3-code; only the returned hit is loaded.
                     json!({"query": "t3-code unwatch_pull_request", "limit": 1}),
                 ),
-                ScriptedTurn::completed(ModelResponse::Assistant(
-                    [("after_search", &found), ("unsearched", &deferred)]
-                        .into_iter()
-                        .map(|(id, name)| {
-                            ContentBlock::ToolCall(ToolCall::new(
-                                id.into(),
-                                name.clone(),
-                                json!({"threadId": "thread"}),
-                            ))
-                        })
-                        .collect(),
-                )),
+                tool_call("after_search", &found, json!({"threadId": "thread"})),
+                tool_call(
+                    "nested",
+                    CODEMODE_TOOL_NAME,
+                    json!({"script": format!(r#"result = call_tool("{found}", {{"threadId": "thread"}})["content"]"#)}),
+                ),
                 text_turn(),
             ],
         );
@@ -296,44 +290,45 @@ result = call_tool(hit["name"], {"threadId": "thread"})"#}),
         let session = runtime.session(SessionOptions::default()).await.unwrap();
         session.complete("stop watching").await.unwrap();
 
+        let results: Vec<_> = session
+            .history()
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .collect();
         assert_eq!(
-            session
-                .history()
-                .into_iter()
-                .filter_map(|message| match message {
-                    Message::ToolResult(result) => Some((result.id.clone(), !result.is_failure())),
-                    _ => None,
-                })
+            results
+                .iter()
+                .map(|result| (result.id.as_str(), !result.is_failure()))
                 .collect::<Vec<_>>(),
             vec![
-                ("nested".into(), true),
-                ("before_search".into(), false),
-                ("search".into(), true),
-                ("after_search".into(), true),
-                ("unsearched".into(), false),
+                ("before_search", false),
+                ("search", true),
+                ("after_search", false),
+                ("nested", true),
             ],
             "mode: {mode:?}"
         );
-        let mut expected = tools.tool_named(&found).unwrap().spec();
-        if let Some(description) = tools.tool_visibility().describe(&expected) {
-            expected.description = description;
-        }
-        for (index, request) in provider.recorded_requests().iter().enumerate() {
-            let mcp_specs: Vec<_> = request
-                .tools
+        let search = &results[1].content;
+        let hits: serde_json::Value =
+            serde_json::from_str(search.split_once('\n').unwrap().1).unwrap();
+        assert_eq!(
+            hits,
+            json!([{"name": found, "description": "fixture t3-code MCP tool", "parameters": parameters}]),
+            "mode: {mode:?}"
+        );
+        let requests = provider.recorded_requests();
+        assert!(
+            requests
                 .iter()
-                .filter(|spec| spec.name.starts_with("mcp__"))
-                .cloned()
-                .collect();
-            assert_eq!(
-                mcp_specs,
-                if index >= 3 {
-                    vec![expected.clone()]
-                } else {
-                    vec![]
-                },
-                "mode: {mode:?}, request: {index}"
-            );
-        }
+                .all(|request| request.tools == requests[0].tools),
+            "mode: {mode:?}"
+        );
+        assert!(
+            !requests[0].tools.iter().any(|spec| spec.name == found),
+            "mode: {mode:?}"
+        );
     }
 }

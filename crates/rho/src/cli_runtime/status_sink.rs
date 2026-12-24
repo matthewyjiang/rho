@@ -16,6 +16,7 @@ use crate::{
     subagent::RunStatus,
 };
 
+use super::prompt::CliPrompt;
 use super::stream_effect::{RateLimitInfo, StreamEffect, TerminalResult};
 use super::stream_format::apply_status_patch;
 
@@ -56,6 +57,18 @@ pub(crate) trait RunObserver: Send {
     /// event the run streams.
     fn recorded(&mut self, event: &AttachmentEvent);
 
+    /// Called as the run sends the agent a follow-up turn, with the reply
+    /// of the turn that just ended, which [`Self::ended`] will not give: it
+    /// gives the last turn's alone. Must not block. A host that keeps only
+    /// the run's answer ignores it.
+    fn replied(&mut self, _reply: &str) {}
+
+    /// Called once, as the run sends the agent its prompt, right before it
+    /// goes out: from here the agent may act on it, and a run cut short
+    /// after this may have. Must not block; may write a file. A host that
+    /// does not care whether the prompt went out ignores it.
+    fn prompting(&mut self) {}
+
     /// Called once, right after [`Self::recorded`] heard how the run ended,
     /// with the reply the run gives its parent, if it gave one. May write a
     /// file, as the run's journal is written on the same task.
@@ -67,43 +80,52 @@ pub(crate) struct StatusSink {
     inner: RunArtifactSink,
     rate_limits: Option<Box<dyn RateLimitRecorder>>,
     observer: Option<Box<dyn RunObserver>>,
+    /// What the journal recorded for the run's prompt as the sink opened,
+    /// which an observer hears first.
+    opening: Option<AttachmentEvent>,
+    agent_wants_sign_in: bool,
 }
 
 impl StatusSink {
     pub(crate) fn new(
         path: PathBuf,
         identity: &RunArtifactIdentity,
-        prompt: &str,
+        prompt: &CliPrompt,
         status_tx: Option<watch::Sender<RunStatus>>,
         rate_limits: Option<Box<dyn RateLimitRecorder>>,
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
-        let mut inner = RunArtifactSink::open(path, identity, prompt, status_tx)?;
+        let opening = prompt.to_attachment_event();
+        let mut inner =
+            RunArtifactSink::open_with_prompt(path, identity, opening.clone(), status_tx)?;
         inner.status.last_activity = Some(label.starting_activity.into());
         inner.publish();
         Ok(Self {
             inner,
             rate_limits,
             observer: None,
+            opening: Some(opening),
+            agent_wants_sign_in: false,
         })
     }
 
     /// Resume after the executor already wrote the Starting boundary, with
-    /// the title and journal start `overrides` set.
+    /// the title, journal start and record of the prompt `overrides` set.
     pub(crate) fn continue_from(
         path: PathBuf,
         mut status: RunStatus,
-        prompt: &str,
+        prompt: &CliPrompt,
         status_tx: Option<watch::Sender<RunStatus>>,
         overrides: &super::CliSessionOverrides,
         rate_limits: Option<Box<dyn RateLimitRecorder>>,
         label: RuntimeLabel,
     ) -> anyhow::Result<Self> {
         status.last_activity = Some(label.starting_activity.into());
+        let opening = overrides.prompt_record.event(prompt.to_attachment_event());
         let mut inner = RunArtifactSink::continue_from(
             path,
             status,
-            prompt,
+            opening.clone(),
             status_tx,
             overrides.live_title.clone(),
             overrides.journal,
@@ -113,13 +135,17 @@ impl StatusSink {
             inner,
             rate_limits,
             observer: None,
+            opening,
+            agent_wants_sign_in: false,
         })
     }
 
     /// Lets `observer` hear what the run records from here on, starting
-    /// with `prompt`, which the sink recorded when it opened.
-    pub(crate) fn observed_by(&mut self, mut observer: Box<dyn RunObserver>, prompt: &str) {
-        observer.recorded(&AttachmentEvent::Prompt(prompt.to_owned()));
+    /// with what the sink recorded for the prompt when it opened.
+    pub(crate) fn observed_by(&mut self, mut observer: Box<dyn RunObserver>) {
+        if let Some(opening) = &self.opening {
+            observer.recorded(opening);
+        }
         self.observer = Some(observer);
     }
 
@@ -145,8 +171,28 @@ impl StatusSink {
         }
     }
 
+    /// Tells the observer, if any, the reply of the turn that just ended,
+    /// as the run sends a follow-up turn ([`RunObserver::replied`]): none
+    /// for a turn that gave no text.
+    pub(crate) fn turn_replied(&mut self, reply: &str) {
+        if let (Some(observer), false) = (self.observer.as_mut(), reply.is_empty()) {
+            observer.replied(reply);
+        }
+    }
+
+    /// Names the session the run works for, which its next status carries.
+    pub(crate) fn works_for(&mut self, parent_session_id: Option<String>) {
+        self.inner.status.parent_session_id = parent_session_id;
+    }
+
+    /// Marks the run running as it sends the agent its prompt (the ACP
+    /// driver calls this right before the prompt goes out), and tells the
+    /// observer, if any ([`RunObserver::prompting`]).
     pub(crate) fn mark_running(&mut self) {
         self.inner.mark_running("running");
+        if let Some(observer) = self.observer.as_mut() {
+            observer.prompting();
+        }
     }
 
     pub(crate) fn apply_effect(&mut self, effect: StreamEffect) {
@@ -176,6 +222,33 @@ impl StatusSink {
                 }
             }
         }
+    }
+
+    /// Records that the agent could not resume the session the run
+    /// continues, which the run's failure then carries.
+    pub(crate) fn conversation_not_restored(&mut self) {
+        self.inner.status.failure = Some(crate::subagent::RunFailure::ConversationNotRestored);
+    }
+
+    /// Notes that the agent refused the run for want of a sign-in, which the
+    /// run's end looks at ([`Self::agent_wants_sign_in`]).
+    pub(crate) fn note_agent_wants_sign_in(&mut self) {
+        self.agent_wants_sign_in = true;
+    }
+
+    pub(crate) fn agent_wants_sign_in(&self) -> bool {
+        self.agent_wants_sign_in
+    }
+
+    /// Records that the run failed because nobody is signed in to its agent,
+    /// which the run's failure then carries.
+    pub(crate) fn sign_in_required(&mut self) {
+        self.inner.status.failure = Some(crate::subagent::RunFailure::SignInRequired);
+    }
+
+    /// What the run's failure carries so far.
+    pub(crate) fn failure(&self) -> Option<crate::subagent::RunFailure> {
+        self.inner.status.failure
     }
 
     pub(crate) async fn fail(&mut self, error: impl Into<String>) {

@@ -1,4 +1,6 @@
-# Providers
+---
+title: Providers
+---
 
 This index lists every first-party provider Rho ships. Shared concepts such as credential stores, model selection, first-run setup, and environment overrides live in [authentication and models](/authentication-and-models). Each provider page covers login, logout, auth modes, and model notes for that backend.
 
@@ -9,7 +11,7 @@ This index lists every first-party provider Rho ships. Shared concepts such as c
 | `anthropic` | `anthropic-api-key` | [Anthropic](/providers/anthropic) |
 | `google` | `google-api-key` | [Google Gemini](/providers/google-gemini) |
 | `github-copilot` | `github-copilot` | [GitHub Copilot](/providers/github-copilot) |
-| `xai` | `xai-api-key`, `xai-oauth` | [SpaceXAI](/providers/xai) |
+| `xai` | `xai-api-key`, `xai-oauth` | [SpaceXSI](/providers/xai) |
 | `poolside` | `poolside-api-key` | [Poolside](/providers/poolside) |
 | `openrouter` | `openrouter-api-key`, `openrouter-oauth` | [OpenRouter](/providers/openrouter) |
 | `ollama` | `none`, optional `ollama-api-key` | [Ollama](/providers/ollama) |
@@ -17,7 +19,7 @@ This index lists every first-party provider Rho ships. Shared concepts such as c
 | `moonshot` | `moonshot-api-key` | [Moonshot and Kimi Code](/providers/moonshot-kimi) |
 | `kimi-code` | `kimi-oauth` | [Moonshot and Kimi Code](/providers/moonshot-kimi) |
 | `qwen-token-plan` | `qwen-token-plan-api-key` | [Qwen Token Plan](/providers/qwen-token-plan) |
-| `meta` | `meta-api-key`, `meta-muse` | [Meta Model API](/providers/meta) |
+| `meta` | `meta-api-key`, `meta-muse` | [Meta](/providers/meta) |
 | `minimax` | `minimax-api-key` | [MiniMax](/providers/minimax) |
 | `mistral` | `mistral-api-key` | [Mistral AI](/providers/mistral) |
 | `opencode-go` | `opencode-go-api-key` | [OpenCode Go](/providers/opencode-go) |

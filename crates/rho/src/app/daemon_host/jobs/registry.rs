@@ -1,8 +1,9 @@
 //! Every job the daemon knows, in memory and in the store.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex, MutexGuard, PoisonError,
@@ -12,10 +13,11 @@ use std::{
 use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
-    unix_now, Admission, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
-    TurnEnd, TurnRecord,
+    unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
+    Keeping, RemovedWorktree, SentSteer, TurnEnd, TurnRecord,
 };
 use crate::{
+    app::mesh::addressed::Addressed,
     caller_context::{Access, CallerContext},
     daemon::Ending,
 };
@@ -28,9 +30,13 @@ use crate::{
 /// even when two changes race.
 //
 // Holding a std lock across the fsync blocks one runtime worker and any
-// `job/list` or `status` caller for the write. Measured on ext4 (NVMe): a
-// record-sized write, fsync, rename and directory fsync took 0.64 ms median
-// and 1.9 ms max over 300 runs, so this stays until a profile says otherwise.
+// `job/list` or `status` caller for the write, and, for a move a session's
+// or subagent run's feed tells, which records under that feed's lock (see
+// `Feed::publish_change`), that feed's attaches and pushes. Measured on
+// ext4 (NVMe): a record-sized write, fsync, rename and directory fsync took
+// 0.64 ms median and 1.9 ms max over 300 runs, so this stays until a
+// profile says otherwise. The lock is a leaf: nothing under it takes
+// another lock or runs a caller's code, so callers may hold theirs.
 pub(in crate::app::daemon_host) struct JobRegistry {
     store: JobStore,
     jobs: Mutex<BTreeMap<JobId, JobRecord>>,
@@ -90,8 +96,9 @@ pub(in crate::app::daemon_host) enum StartTurnError {
 /// ([`JobRegistry::may_answer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app::daemon_host) enum AnswerRefused {
-    /// The answering session did not start the asking one: the asking job
-    /// has no parent, its parent is gone, or it writes another session.
+    /// The answering session did not start the asking one: it is another
+    /// machine's, the asking job has no parent, its parent is gone, or it
+    /// writes another session.
     NotStarter,
     /// The answering session started the asking one, but the grant it runs
     /// under may only watch sessions.
@@ -142,6 +149,7 @@ impl JobRecord {
             JobState::Idle => None,
             JobState::Queued
             | JobState::Running
+            | JobState::Requeued
             | JobState::WaitingForInput
             | JobState::Ended(_) => self.turn.as_ref().map(|turn| turn.id.clone()),
         };
@@ -260,8 +268,8 @@ impl JobRegistry {
         );
     }
 
-    /// Resolves after the next change to any job: one added, moved, or
-    /// forgotten. Enable it before reading the jobs it should follow, so a
+    /// Resolves after the next change to any job: one added, moved,
+    /// titled, or forgotten. Enable it before reading the jobs it should follow, so a
     /// change in between is not missed.
     pub(in crate::app::daemon_host) fn changed(&self) -> tokio::sync::futures::Notified<'_> {
         self.changed.notified()
@@ -335,8 +343,7 @@ impl JobRegistry {
             if record.state.in_progress() {
                 return SessionJob::Busy(record.id.clone());
             }
-            let later = last
-                .is_none_or(|last| (last.created_at, &last.id) < (record.created_at, &record.id));
+            let later = last.is_none_or(|last| last.order() < record.order());
             if turns && later {
                 last = Some(record);
             }
@@ -344,6 +351,35 @@ impl JobRegistry {
         last.map_or(SessionJob::New, |record| {
             SessionJob::Last(Box::new(record.clone()))
         })
+    }
+
+    /// The root of the git worktree the daemon added for each of
+    /// `sessions` (#1673), in order, with when it was added (the job's
+    /// creation, in unix seconds), as a job of its turns records it; `None`
+    /// for a session in a workspace of its own choosing. One pass over the
+    /// jobs, however many sessions are asked.
+    pub(in crate::app::daemon_host) fn session_worktrees(
+        &self,
+        sessions: &[rho_sdk::SessionId],
+    ) -> Vec<Option<(PathBuf, u64)>> {
+        let jobs = self.lock();
+        let mut worktrees: HashMap<&rho_sdk::SessionId, (&Path, u64)> = HashMap::new();
+        for record in jobs.values() {
+            let (JobSubject::Session { session }, Some(worktree)) =
+                (&record.subject, &record.worktree)
+            else {
+                continue;
+            };
+            worktrees.insert(session, (&worktree.path, record.created_at));
+        }
+        sessions
+            .iter()
+            .map(|session| {
+                worktrees
+                    .get(session)
+                    .map(|(path, added_at)| (path.to_path_buf(), *added_at))
+            })
+            .collect()
     }
 
     /// The latest job that wrote `session`, of any kind: a subagent run's
@@ -382,21 +418,71 @@ impl JobRegistry {
         }
     }
 
-    /// Records that the daemon's cleanup removed job `id`'s worktree with
-    /// `commit` checked out, or, with `None`, that it is on disk again.
+    /// Records that job `id` runs as `agent` now: the session it writes
+    /// opened, or an `/agent:` rebind moved it to another agent. Not a
+    /// transition: `updated_at` keeps when the job was last used.
+    pub(in crate::app::daemon_host) fn set_agent(&self, id: &JobId, agent: JobAgent) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.agent.as_ref() != Some(&agent) {
+            record.agent = Some(agent);
+            persist(&self.store, record);
+        }
+    }
+
+    /// Records that job `id` shows as `title` now. Not a transition:
+    /// `updated_at` keeps when the job was last used.
+    pub(in crate::app::daemon_host) fn set_title(&self, id: &JobId, title: &str) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.title.as_deref() != Some(title) {
+            record.title = Some(title.to_owned());
+            persist(&self.store, record);
+            // The job list shows it, even with nothing else live.
+            self.changed.notify_waiters();
+        }
+    }
+
+    /// Records that job `id`'s session gives its next input request the id
+    /// `next` ([`JobRecord::next_input_request`]), unless the record is
+    /// already past it: the mark only goes up. Writes only when it moves.
     /// Not a transition: `updated_at` keeps when the job was last used.
-    pub(in crate::app::daemon_host) fn set_worktree_removed_at(
+    pub(in crate::app::daemon_host) fn set_next_input_request(
         &self,
         id: &JobId,
-        commit: Option<String>,
+        next: rho_protocol::InputRequestId,
     ) {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {
             return;
         };
-        if record.worktree_removed_at != commit {
-            record.worktree_removed_at = commit;
+        if next > record.next_input_request {
+            record.next_input_request = next;
             persist(&self.store, record);
+        }
+    }
+
+    /// Records that the daemon removed job `id`'s worktree as `removed`
+    /// says, or, with `None`, that it is on disk again. An error says that
+    /// the record, right in memory, could not be saved for a later daemon.
+    /// Not a transition: `updated_at` keeps when the job was last used.
+    pub(in crate::app::daemon_host) fn set_worktree_removed(
+        &self,
+        id: &JobId,
+        removed: Option<RemovedWorktree>,
+    ) -> io::Result<()> {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return Ok(());
+        };
+        record.set_removed_worktree(removed);
+        match record.keeping {
+            Keeping::Stored => self.store.write(record),
+            Keeping::MemoryOnly => Ok(()),
         }
     }
 
@@ -415,28 +501,70 @@ impl JobRegistry {
     }
 
     /// Refuses session `by`'s answer to a question of the session whose
-    /// turns job `asking` runs, unless the job that started `asking` writes
-    /// `by`, as a session job or a subagent run does, and the grant that
-    /// job runs under ([`Self::runs_under`]) may act on sessions. Only
-    /// the grant's access counts, not the workspaces it reaches: starting
-    /// the asking session already took reaching its workspace.
-    pub(in crate::app::daemon_host) fn may_answer(
+    /// turns job `asking` runs, unless `by` is one of this daemon's
+    /// sessions, the job that started `asking` writes it, as a session job
+    /// or a subagent run does, and the grant that job runs under
+    /// ([`Self::runs_under`]) may act on sessions. Only the grant's access
+    /// counts, not the workspaces it reaches: starting the asking session
+    /// already took reaching its workspace. Gives `by`'s id when it may.
+    pub(in crate::app::daemon_host) fn may_answer<'by>(
         &self,
         asking: &JobId,
-        by: &rho_sdk::SessionId,
-    ) -> Result<(), AnswerRefused> {
+        by: &'by Addressed,
+    ) -> Result<&'by rho_sdk::SessionId, AnswerRefused> {
+        let by = match by {
+            Addressed::Here(by) => by,
+            Addressed::There(_) => return Err(AnswerRefused::NotStarter),
+        };
         let jobs = self.lock();
-        let starter = jobs
-            .get(asking)
-            .and_then(|record| record.parent.as_ref())
-            .and_then(|parent| jobs.get(parent))
+        let starter = starter_job(&jobs, asking)
             .filter(|parent| parent.subject.session() == Some(by))
             .ok_or(AnswerRefused::NotStarter)?;
-        match runs_under(&jobs, &starter.id).map(|(_, grant)| grant.scope.access) {
-            Some(Access::Write) => Ok(()),
-            Some(Access::Read) => Err(AnswerRefused::ReadOnly),
-            None => Err(AnswerRefused::NoGrant),
+        acts_on_sessions(&jobs, &starter.id).map(|()| by)
+    }
+
+    /// Refuses a linked machine's session `by`'s answer to a question of the
+    /// session whose turns job `asking` runs, unless `by` started that
+    /// session ([`JobRecord::parent_address`]): a linked machine answers
+    /// only the questions of the sessions its own sessions started here.
+    pub(in crate::app::daemon_host) fn may_answer_from(
+        &self,
+        asking: &JobId,
+        by: &Addressed,
+    ) -> Result<(), AnswerRefused> {
+        let jobs = self.lock();
+        match jobs.get(asking) {
+            Some(record) if record.parent_address.as_ref() == Some(by) => Ok(()),
+            Some(_) | None => Err(AnswerRefused::NotStarter),
         }
+    }
+
+    /// Whether linked machine `machine` started the session job `id` runs:
+    /// a session of it, or the machine itself, as an outside agent's call
+    /// there does.
+    pub(in crate::app::daemon_host) fn started_from(
+        &self,
+        id: &JobId,
+        machine: &rho_protocol::DaemonId,
+    ) -> bool {
+        self.lock().get(id).is_some_and(|record| {
+            matches!(&record.parent_address, Some(Addressed::There(address)) if address.machine == *machine)
+                || record
+                    .started_by_machine
+                    .as_ref()
+                    .is_some_and(|starter| starter.machine == *machine)
+        })
+    }
+
+    /// Refuses unless the grant job `job` runs under ([`Self::runs_under`])
+    /// may act on sessions, as a session holding a question passed up to
+    /// it takes to answer it or to be passed it (see
+    /// `sessions/held_questions.rs`).
+    pub(in crate::app::daemon_host) fn may_act_on_sessions(
+        &self,
+        job: &JobId,
+    ) -> Result<(), AnswerRefused> {
+        acts_on_sessions(&self.lock(), job)
     }
 
     /// The latest subagent run, a workflow node's included, that wrote
@@ -467,7 +595,8 @@ impl JobRegistry {
 
     /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
     /// unless a turn is already under way. The job's record keeps the grant
-    /// from then on, held to the job's limit (#1796). Returns the state the
+    /// from then on, held to the job's own depth and limit (#1796, see
+    /// [`JobRecord::held`]). Returns the state the
     /// turn starts in, `queued` for a session another job started, whose
     /// turns wait for capacity in the daemon-wide budget (#1714), `running`
     /// otherwise, and the grant the turn got. Checked and
@@ -495,6 +624,13 @@ impl JobRegistry {
         // The outcome kept was the last turn's.
         record.outcome = None;
         record.turn = Some(turn);
+        prompted::turn_started(record);
+        // A session that owes its starter word is at work on it again: a
+        // stop it was about to be told of no longer holds (see
+        // `stop_unreported`, which this lock orders against).
+        if let Some(owed) = &mut record.word {
+            owed.word = Word::Working;
+        }
         record.grant = record.held(grant);
         let grant = record.grant.clone();
         Ok((self.wrote(record, was_in_progress), grant))
@@ -521,6 +657,20 @@ impl JobRegistry {
         }
     }
 
+    /// Records that job `id`'s turn under way took `steer` under its
+    /// idempotency key, and writes the record before the steer is answered,
+    /// so a later load knows the key. Does nothing for a job with no turn.
+    pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if let Some(turn) = record.turn.as_mut() {
+            turn.steer_keys.push(steer);
+            persist(&self.store, record);
+        }
+    }
+
     /// Applies `event` to job `id`, rewrites its record, and returns where
     /// it left the job.
     pub(in crate::app::daemon_host) fn record(
@@ -535,6 +685,24 @@ impl JobRegistry {
         Ok(self.wrote(record, was_in_progress))
     }
 
+    /// [`Self::record`], only while job `id` is `from`; `None`, and nothing
+    /// recorded, when it is in another state.
+    pub(in crate::app::daemon_host) fn record_from(
+        &self,
+        id: &JobId,
+        from: &JobState,
+        event: JobEvent,
+    ) -> Result<Option<Moved>, TransitionError> {
+        let mut jobs = self.lock();
+        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
+        if record.state != *from {
+            return Ok(None);
+        }
+        let was_in_progress = record.state.in_progress();
+        self.transition(record, event)?;
+        Ok(Some(self.wrote(record, was_in_progress)))
+    }
+
     /// Writes `record`, just moved from a state that `was_in_progress` or
     /// not, under the `jobs` lock, and returns where it is now.
     fn wrote(&self, record: &JobRecord, was_in_progress: bool) -> Moved {
@@ -547,17 +715,28 @@ impl JobRegistry {
     }
 
     /// Records that job `id`'s turn ended as `end`, which its clients were
-    /// told as `outcome`, if they were, and returns where it left the job.
+    /// told as `outcome`, if they were, and what it still owes its starter
+    /// (see `sessions/peer_wake.rs`), and settles who was behind it by the
+    /// work it `left` (see `registry_prompted.rs`). Returns where it left
+    /// the job.
     pub(in crate::app::daemon_host) fn end_turn(
         &self,
         id: &JobId,
         end: TurnEnd,
         outcome: Option<rho_protocol::TurnOutcome>,
+        starter: StarterNotice,
+        word: WordChange,
+        left: WorkLeft,
     ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
         self.transition(record, JobEvent::TurnEnded(end))?;
+        prompted::turn_ended(record, left);
         record.outcome = outcome;
+        if let Some(turn) = record.turn.as_mut() {
+            starter.record(turn);
+        }
+        word.apply(record);
         persist(&self.store, record);
         self.changed.notify_waiters();
         Ok(record.moved())
@@ -569,16 +748,17 @@ impl JobRegistry {
     /// tells its clients an answer the conversation lacks nor that the turn
     /// ended. The job keeps the turn's record, which a prompt sent again
     /// with its key still finds.
+    /// Returns where it left the job.
     pub(in crate::app::daemon_host) fn conversation_moved(
         &self,
         id: &JobId,
-    ) -> Result<(), TransitionError> {
+    ) -> Result<Moved, TransitionError> {
         let mut jobs = self.lock();
         let record = jobs.get_mut(id).ok_or(UnknownJob)?;
         self.transition(record, JobEvent::ConversationMoved)?;
         persist(&self.store, record);
         self.changed.notify_waiters();
-        Ok(())
+        Ok(record.moved())
     }
 
     /// Forgets job `id` and deletes its record. A record that cannot be
@@ -635,8 +815,8 @@ impl JobRegistry {
     /// Records how the daemon's stop, about to begin, ends. Once it is a
     /// restart in place, each session turn interrupted from then on, by the
     /// stop or as it closes the registry, is marked for the restarted daemon
-    /// to continue (see `sessions/restart_resume.rs`) if its record says it
-    /// [`TurnRecord::continues_after_restart`]; subagent and workflow
+    /// to continue (see `sessions/restart_resume.rs`) if it began and its
+    /// record says it [`TurnRecord::continues_after_restart`]; subagent and workflow
     /// jobs are not, since the turn that started them, or the workflow's
     /// own recovery, decides what becomes of them. A stop asked for after a
     /// restart marks no more; the marks a restart already made are cleared
@@ -688,17 +868,19 @@ impl JobRegistry {
 
     /// Moves `record` on by `event`, as [`apply`] does, under the `jobs`
     /// lock, and sets its restart mark, `resume_after_restart`: set when the
-    /// daemon's restart in place interrupts a session turn that
+    /// daemon's restart in place interrupts a session turn that began and
     /// [`TurnRecord::continues_after_restart`] (see [`Self::stopping_for`]),
     /// cleared by every other transition. Every transition goes through
-    /// here, so no mark outlives the interruption that set it.
+    /// here, so no mark outlives the interruption that set it. A turn that
+    /// had not begun saved nothing to continue, not even its prompt; a
+    /// client whose prompt the stop refused sends it again instead.
     fn transition(&self, record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefused> {
         let marks = matches!(event, JobEvent::TurnEnded(TurnEnd::Interrupted))
             && matches!(record.subject, JobSubject::Session { .. })
             && record
                 .turn
                 .as_ref()
-                .is_some_and(|turn| turn.continues_after_restart)
+                .is_some_and(|turn| turn.began && turn.continues_after_restart)
             && self.restarting.load(Ordering::Relaxed);
         apply(record, event)?;
         record.resume_after_restart = marks;
@@ -713,13 +895,15 @@ impl JobRegistry {
 }
 
 /// Moves `record` on by `event`. An ended turn forgets the last one's
-/// outcome; [`JobRegistry::end_turn`] then records its own.
+/// outcome; [`JobRegistry::end_turn`] then records its own. A session's
+/// turn that starts or ends moves when it last ended ([`seen::turn_moved`]).
 fn apply(record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefused> {
     let drops_outcome = matches!(event, JobEvent::TurnEnded(_) | JobEvent::ConversationMoved);
-    record.state = record.state.after(event)?;
+    record.state = record.state.after(event.clone())?;
     if drops_outcome {
         record.outcome = None;
     }
+    seen::turn_moved(record, &event, super::unix_now_ms());
     record.updated_at = unix_now();
     Ok(())
 }
@@ -734,6 +918,22 @@ fn persist(store: &JobStore, record: &JobRecord) {
     if let Err(error) = store.write(record) {
         tracing::error!(job = %record.id, state = %record.state, %error, "could not write job record");
     }
+}
+
+/// Refuses unless the grant job `job` runs under, in `jobs`, may act on
+/// sessions. Only the grant's access counts, not the workspaces it reaches.
+fn acts_on_sessions(jobs: &BTreeMap<JobId, JobRecord>, job: &JobId) -> Result<(), AnswerRefused> {
+    match runs_under(jobs, job).map(|(_, grant)| grant.scope.access) {
+        Some(Access::Write) => Ok(()),
+        Some(Access::Read) => Err(AnswerRefused::ReadOnly),
+        None => Err(AnswerRefused::NoGrant),
+    }
+}
+
+/// The job that started job `id`, in `jobs`: the one that writes the
+/// session that started `id`'s, as a session job or a subagent run does.
+fn starter_job<'a>(jobs: &'a BTreeMap<JobId, JobRecord>, id: &JobId) -> Option<&'a JobRecord> {
+    jobs.get(jobs.get(id)?.parent.as_ref()?)
 }
 
 /// The session and the grant of the session job that job `id` runs under,
@@ -752,6 +952,36 @@ fn runs_under<'a>(
         }
     }
 }
+
+#[path = "registry_questions.rs"]
+mod questions;
+pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
+
+#[path = "registry_hops.rs"]
+mod hops;
+pub(in crate::app::daemon_host) use hops::PeerHops;
+
+#[path = "registry_opening.rs"]
+mod opening;
+
+#[path = "registry_prompted.rs"]
+mod prompted;
+pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};
+
+#[path = "registry_reports.rs"]
+mod reports;
+pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
+
+#[path = "registry_seen.rs"]
+mod seen;
+pub(in crate::app::daemon_host) use seen::JobListing;
+
+#[path = "registry_starter.rs"]
+mod starter;
+pub(in crate::app::daemon_host) use starter::{
+    Delivered, OwedAs, OwedWord, Owing, Reporter, StarterNotice, StoppedWord, UntoldEnd, Word,
+    WordChange,
+};
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

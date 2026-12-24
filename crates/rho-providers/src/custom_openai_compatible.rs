@@ -20,6 +20,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
+#[path = "cliproxyapi.rs"]
+mod cliproxyapi;
+pub(crate) use cliproxyapi::BoundEndpoint;
+pub use cliproxyapi::{CliProxyApi, CliProxyApiKey};
+
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 use super::{
@@ -34,6 +39,11 @@ const CUSTOM_NONE_AUTH: AuthMode = AuthMode {
     login_label: "No authentication required",
     auth_kind: ProviderAuthKind::None,
 };
+
+/// Auth profile id for a named custom host's credential command.
+pub fn custom_provider_command_auth_id(name: &str) -> String {
+    format!("{name}-command")
+}
 
 /// Auth profile id for a named custom host's optional API key.
 pub fn custom_provider_api_key_auth_id(name: &str) -> String {
@@ -58,9 +68,9 @@ pub(super) fn is_provider_api_key_env_var(name: &str) -> bool {
 /// The host does not have to be interned yet. CLI `--auth` uses this because
 /// [`crate::auth_profiles`] is the static built-in list.
 pub fn is_custom_provider_api_key_auth(value: &str) -> bool {
-    value
-        .strip_suffix("-api-key")
-        .is_some_and(|name| validate_custom_provider_name(name).is_ok())
+    value.strip_suffix("-api-key").is_some_and(|name| {
+        validate_custom_provider_name(name).is_ok() || CliProxyApi::is_endpoint_key(name)
+    })
 }
 
 fn leak_str(value: String) -> &'static str {
@@ -79,6 +89,19 @@ pub struct CustomProviderSpec<'a> {
     pub catalog: Option<&'a str>,
     pub catalog_lookup: CatalogLookupMode,
     pub api: OpenAiCompatibleApi,
+    pub auth: CustomHostAuth,
+}
+
+/// How a custom host is signed in to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CustomHostAuth {
+    /// Keyless, or a key stored with `/login` (`none` and `{name}-api-key`).
+    #[default]
+    Optional,
+    /// A credential command in the user's config, its only auth mode
+    /// (`{name}-command`). The application registers the command with
+    /// [`crate::auth::credential_command::register_credential_command`].
+    Command,
 }
 
 impl<'a> CustomProviderSpec<'a> {
@@ -88,6 +111,7 @@ impl<'a> CustomProviderSpec<'a> {
             catalog: catalog.map(str::trim).filter(|slug| !slug.is_empty()),
             catalog_lookup: CatalogLookupMode::Slug,
             api: OpenAiCompatibleApi::ChatCompletions,
+            auth: CustomHostAuth::Optional,
         }
     }
 
@@ -98,6 +122,11 @@ impl<'a> CustomProviderSpec<'a> {
 
     pub fn with_api(mut self, api: OpenAiCompatibleApi) -> Self {
         self.api = api;
+        self
+    }
+
+    pub fn with_auth(mut self, auth: CustomHostAuth) -> Self {
+        self.auth = auth;
         self
     }
 
@@ -167,12 +196,20 @@ where
     I::Item: Into<CustomProviderSpec<'a>>,
 {
     let interned = intern_custom_openai_compatible_providers(specs)?;
+    publish(&interned);
+    Ok(())
+}
+
+fn publish(interned: &[String]) {
     let mut registry = lock_write();
-    registry.active = interned
+    let active: Vec<_> = interned
         .iter()
         .filter_map(|name| registry.interned.get(name.as_str()).copied())
         .collect();
-    Ok(())
+    if registry.active != active {
+        registry.active = active;
+        crate::model::forget_model_display_names();
+    }
 }
 
 /// Interns hosts without changing the process-wide active set.
@@ -196,7 +233,7 @@ where
     let mut registry = lock_write();
     let mut interned = Vec::with_capacity(specs.len());
     for spec in specs {
-        intern(spec, &mut registry);
+        intern(spec, spec.name, None, &mut registry);
         interned.push(spec.name.to_string());
     }
     Ok(interned.into())
@@ -231,6 +268,11 @@ where
 }
 
 /// Serializes tests that mutate the process-wide custom provider set.
+///
+/// Loading, editing or running a config with custom hosts interns them, so
+/// a test whose config has any takes this lock too: a host interned again
+/// under the same name with other options replaces the descriptor a locked
+/// test reads.
 #[doc(hidden)]
 pub fn custom_provider_registry_test_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -245,6 +287,9 @@ pub fn reset_custom_openai_compatible_providers_for_tests() {
     let names = {
         let mut registry = lock_write();
         registry.active.clear();
+        registry
+            .interned
+            .retain(|_, descriptor| descriptor.bound_endpoint.is_none());
         registry.interned.keys().cloned().collect::<Vec<_>>()
     };
     if names.is_empty() {
@@ -259,9 +304,10 @@ pub fn reset_custom_openai_compatible_providers_for_tests() {
 
 pub fn custom_openai_compatible_providers() -> Vec<&'static ProviderDescriptor> {
     if let Some(names) = scoped_names() {
+        let registry = lock_read();
         return names
             .iter()
-            .filter_map(|name| interned_custom_provider(name))
+            .filter_map(|name| registry.interned.get(name).copied())
             .collect();
     }
     lock_read().active.clone()
@@ -269,10 +315,11 @@ pub fn custom_openai_compatible_providers() -> Vec<&'static ProviderDescriptor> 
 
 pub fn custom_openai_compatible_provider(name: &str) -> Option<&'static ProviderDescriptor> {
     if let Some(names) = scoped_names() {
-        if !names.iter().any(|visible| visible == name) {
-            return None;
-        }
-        return interned_custom_provider(name);
+        let registry = lock_read();
+        return names
+            .iter()
+            .filter_map(|key| registry.interned.get(key).copied())
+            .find(|descriptor| descriptor.name == name);
     }
     lock_read()
         .active
@@ -282,7 +329,9 @@ pub fn custom_openai_compatible_provider(name: &str) -> Option<&'static Provider
 }
 
 pub fn interned_custom_provider(name: &str) -> Option<&'static ProviderDescriptor> {
-    lock_read().interned.get(name).copied()
+    custom_openai_compatible_provider(name)
+        .filter(|visible| visible.bound_endpoint.is_some())
+        .or_else(|| lock_read().interned.get(name).copied())
 }
 
 pub(crate) fn interned_custom_providers() -> Vec<&'static ProviderDescriptor> {
@@ -290,16 +339,45 @@ pub(crate) fn interned_custom_providers() -> Vec<&'static ProviderDescriptor> {
 }
 
 pub(crate) fn interned_custom_provider_for_auth(auth: &str) -> Option<&'static ProviderDescriptor> {
-    lock_read().interned.values().copied().find(|descriptor| {
+    let matches = |descriptor: &&ProviderDescriptor| {
         descriptor
             .auth_modes()
             .any(|mode| mode.id == auth && !matches!(mode.auth_kind, ProviderAuthKind::None))
+    };
+    let active = custom_openai_compatible_providers();
+    active.iter().copied().find(matches).or_else(|| {
+        lock_read()
+            .interned
+            .values()
+            .copied()
+            .filter(|d| {
+                d.bound_endpoint.is_none() && !active.iter().any(|visible| visible.name == d.name)
+            })
+            .find(matches)
     })
 }
 
+fn custom_host_auth(descriptor: &ProviderDescriptor) -> CustomHostAuth {
+    if descriptor
+        .auth_modes()
+        .any(|mode| matches!(mode.auth_kind, ProviderAuthKind::Command { .. }))
+    {
+        CustomHostAuth::Command
+    } else {
+        CustomHostAuth::Optional
+    }
+}
+
+/// Names no custom provider takes: `all`, which selects every provider,
+/// and the providers rho's agent runtimes name their models under (Claude
+/// Code's, Antigravity's, Devin's and Kiro's), so a model's provider says
+/// which runtime runs it.
+const RESERVED_CUSTOM_PROVIDER_NAMES: [&str; 5] =
+    ["all", "claude-code", "antigravity", "devin", "kiro"];
+
 pub fn validate_custom_provider_name(name: &str) -> anyhow::Result<()> {
-    if name == "all" {
-        anyhow::bail!("custom provider name 'all' is reserved");
+    if RESERVED_CUSTOM_PROVIDER_NAMES.contains(&name) {
+        anyhow::bail!("custom provider name '{name}' is reserved");
     }
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
@@ -325,16 +403,19 @@ pub fn validate_custom_provider_name(name: &str) -> anyhow::Result<()> {
 /// repoints any of those must not keep serving the previously leaked descriptor.
 fn intern(
     spec: CustomProviderSpec<'_>,
+    key: &str,
+    bound_endpoint: Option<BoundEndpoint>,
     registry: &mut CustomRegistry,
 ) -> &'static ProviderDescriptor {
     let name = spec.name;
     let metadata_upstream = spec.metadata_upstream();
     let catalog_lookup = spec.catalog_lookup;
     let api = spec.api;
-    if let Some(existing) = registry.interned.get(name).copied().filter(|existing| {
+    if let Some(existing) = registry.interned.get(key).copied().filter(|existing| {
         existing.metadata_upstream == metadata_upstream
             && existing.catalog_lookup() == catalog_lookup
             && existing.openai_compatible_api() == api
+            && custom_host_auth(existing) == spec.auth
     }) {
         return existing;
     }
@@ -344,26 +425,45 @@ fn intern(
     } else {
         leak_str(metadata_upstream.to_string())
     };
-    let auth_id = leak_str(custom_provider_api_key_auth_id(name));
-    let account = leak_str(format!("provider:{name}:api-key"));
-    let env_var = leak_str(custom_provider_api_key_env_var(name));
+    let auth_id = leak_str(custom_provider_api_key_auth_id(
+        bound_endpoint.map_or(name, |endpoint| endpoint.cache_key),
+    ));
+    let (account, env_var) = match bound_endpoint {
+        Some(endpoint) => endpoint.credentials(),
+        None => (
+            leak_str(format!("provider:{name}:api-key")),
+            leak_str(custom_provider_api_key_env_var(name)),
+        ),
+    };
     let entry_label = leak_str(format!("{name} API key"));
     let missing_message = leak_str(format!(
         "missing {name} API key; run /login {name} in the TUI or set {env_var} as a CI/dev override"
     ));
-    let auth_modes: &'static [AuthMode] = Box::leak(Box::new([
-        CUSTOM_NONE_AUTH,
-        AuthMode {
-            id: auth_id,
-            login_label: entry_label,
-            auth_kind: ProviderAuthKind::ApiKey {
-                env_var,
-                account,
-                entry_label,
-                missing_message,
+    let auth_modes: &'static [AuthMode] = match spec.auth {
+        CustomHostAuth::Optional => Box::leak(Box::new([
+            CUSTOM_NONE_AUTH,
+            AuthMode {
+                id: auth_id,
+                login_label: entry_label,
+                auth_kind: ProviderAuthKind::ApiKey {
+                    env_var,
+                    account,
+                    entry_label,
+                    missing_message,
+                },
             },
-        },
-    ]));
+        ])),
+        CustomHostAuth::Command => Box::leak(Box::new([AuthMode {
+            id: leak_str(custom_provider_command_auth_id(name)),
+            login_label: leak_str(format!("{name} credential command")),
+            auth_kind: ProviderAuthKind::Command {
+                provider: leaked_name,
+                missing_message: leak_str(format!(
+                    "the credential command for {name} is not set up; check providers.custom.{name}.auth in config.toml"
+                )),
+            },
+        }])),
+    };
     let descriptor = Box::leak(Box::new(ProviderDescriptor {
         id: ProviderId::OpenAiCompatible,
         runtime: ProviderRuntime::OpenAiCompatible {
@@ -372,7 +472,12 @@ fn intern(
             catalog_construction: CatalogConstruction::Runtime,
         },
         name: leaked_name,
-        display_name: leaked_name,
+        display_name: if bound_endpoint.is_some() {
+            "CLIProxyAPI"
+        } else {
+            leaked_name
+        },
+        bound_endpoint,
         auth_modes,
         model_source: ProviderModelSource::CachedProviderModels,
         model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
@@ -387,7 +492,7 @@ fn intern(
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
     }));
-    registry.interned.insert(name.to_string(), descriptor);
+    registry.interned.insert(key.to_owned(), descriptor);
     descriptor
 }
 

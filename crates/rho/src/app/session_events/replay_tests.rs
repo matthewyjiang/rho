@@ -2,9 +2,9 @@ use std::{path::Path, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, MessageId, PlanEntry,
-    PlanStatus, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent, ToolKind,
-    ToolStatus,
+    CardTone, CompactionCounts, CompactionId, CompactionStatus, ContentBlock, MessageId,
+    MessageOrigin, PlanEntry, PlanStatus, RhoNotice, SessionEvent as WireEvent, SubagentRef,
+    ToolCallId, ToolCallUpdate, ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
     model::{self, AbortedAssistant, AssistantMessage, Message, ToolResult},
@@ -13,7 +13,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{SavedTranscript, SavedTurn, TurnEvents};
+use super::{Boundary, SavedTranscript, SavedTurn, TurnEvents};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
@@ -23,14 +23,14 @@ use crate::{
                 canonical_messages, closed, finished, opened, origin, rendered, shell_call, text,
                 updated, without_display, Placement,
             },
-            CallIds, FeedEvent, LiveEvents,
+            CallIds, FeedEvent, LiveEvents, RESUME_NOTE,
         },
         session_runtime::{InsertedMessage, SessionEvent, SessionTools, TurnKeys},
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    display_transcript::{DisplayRow, DisplayTranscript},
-    session::tree::{ProjectedMessage, TurnEnd},
+    display_transcript::{DisplayRow, DisplayTranscript, INSTRUCTIONS_UPDATED},
+    session::tree::{DisplayMarks, ProjectedMessage, SubagentLink, TurnEnd},
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
         todo::{TodoItem, TodoList, TodoStatus},
@@ -43,11 +43,14 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
         .iter()
         .enumerate()
         .map(|(row, message)| ProjectedMessage {
+            message_origin: None,
+            output: None,
             origin: Some(origin(row)),
             message: message.clone(),
             saved_at: None,
             key: None,
             turn_end: None,
+            subagent: None,
         })
         .collect()
 }
@@ -182,10 +185,86 @@ fn a_saved_conversation_replays_messages_calls_and_cards() {
     );
 }
 
+// Covers: a transcript's boundaries fall after each saved row, but not a
+// row whose call open waits for its result row, which goes out later, and
+// the turn's last row's falls at the turn's end; a resume starts at its
+// entry's boundary, and a row with none resumes nothing. A boundary placed
+// before a row's events all went out would make a resumed client skip them.
+// Owner: session event replay
+#[test]
+fn a_transcript_marks_where_its_replay_passes_each_saved_row() {
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    for _ in 0..2 {
+        transcript.push(SavedTurn::capture(
+            &saved_rows(&saved_conversation()),
+            Path::new("/work"),
+            SessionTools::of_tool_set_for_tests(&tool_set),
+            &mut CallIds::default(),
+        ));
+    }
+    let boundary = |index, row: usize| Boundary {
+        index,
+        entry: rho_protocol::EntryId::new(format!("node/{row}")),
+    };
+
+    // Each turn sends the user message, the agent's text, the call once
+    // its result came, the card, and the agent's answer. Both turns save
+    // the same rows, so the same entries; only their boundaries move.
+    let turn = [
+        boundary(1, 0),
+        boundary(3, 2),
+        boundary(4, 3),
+        boundary(5, 4),
+    ];
+    let expected: Vec<_> = turn
+        .iter()
+        .cloned()
+        .chain(turn.iter().map(|b| Boundary {
+            index: b.index + 5,
+            entry: b.entry.clone(),
+        }))
+        .collect();
+    assert_eq!(transcript.boundaries(), expected);
+    assert_eq!(transcript.final_entry(), Some(expected[7].entry.clone()));
+    let all: Vec<_> = transcript.events().map(|event| event.event).collect();
+    let from_second_turn_card: Vec<_> =
+        transcript.events_from(8).map(|event| event.event).collect();
+    assert_eq!(from_second_turn_card, all[8..]);
+    assert_eq!(
+        transcript.start_of(&boundary(0, 1).entry),
+        None,
+        "the row whose call waited"
+    );
+
+    // A load that finds no result for the call adds an interrupted one,
+    // which no row saved: the call's row ends where that settles it.
+    let mut rows = saved_rows(&saved_conversation());
+    rows[2].origin = None;
+    rows[2].message = Message::ToolResult(ToolResult::interrupted("call-1").into());
+    let mut reloaded = SavedTranscript::default();
+    reloaded.push(SavedTurn::capture(
+        &rows,
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    assert_eq!(
+        reloaded.boundaries(),
+        [
+            boundary(1, 0),
+            boundary(3, 1),
+            boundary(4, 3),
+            boundary(5, 4)
+        ]
+    );
+}
+
 // Covers: a compaction replays where its row sits as the completed
 // compaction event a live one ends with, carrying its counts, under an id
 // from its row that stays the same on every load, rather than as agent text
-// a markdown client runs together into one line.
+// a markdown client runs together into one line; the line that it updated
+// the session's instructions replays as the notice it was live, not a card.
 // Owner: session event replay
 #[test]
 fn a_saved_compaction_replays_as_a_completed_compaction() {
@@ -200,6 +279,7 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
         replay_messages(&[
             Message::user_text("long talk"),
             DisplayTranscript(vec![DisplayRow::Compaction(counts)]).display_message(),
+            DisplayTranscript(vec![DisplayRow::InstructionsUpdated]).display_message(),
             Message::user_text("after"),
         ]),
         vec![
@@ -208,7 +288,10 @@ fn a_saved_compaction_replays_as_a_completed_compaction() {
                 id: CompactionId::new("saved-compaction-node-1"),
                 status: CompactionStatus::Completed { counts },
             },
-            user(saved_id(2, 0), "after"),
+            WireEvent::Notice {
+                text: INSTRUCTIONS_UPDATED.into(),
+            },
+            user(saved_id(3, 0), "after"),
         ]
     );
 }
@@ -227,7 +310,7 @@ fn live_and_replayed_turns_agree() {
         SessionTools::of_tool_set_for_tests(&tool_set),
         /*configured_window*/ None,
     );
-    live.prompt(&UserInput::text("list files"));
+    live.prompt(&UserInput::text("list files"), /*origin*/ None);
     let step = || {
         SessionEvent::Run(RunEvent::StepStarted {
             step: 0,
@@ -493,18 +576,26 @@ fn a_message_keeps_its_live_id_when_replayed() {
     ] {
         let mut live =
             LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
-        live.prompt(&UserInput::text("list files"));
+        live.prompt(&UserInput::text("list files"), /*origin*/ None);
         let mut events: Vec<_> = first_step(call_arguments)
             .iter()
             .flat_map(|event| live.map(event))
             .map(|event| event.event)
             .collect();
         if recorded_first {
-            live.steered(steer.clone(), &UserInput::text("use tabs"));
+            live.steered(
+                steer.clone(),
+                &UserInput::text("use tabs"),
+                /*origin*/ None,
+            );
             events.extend(live.map(&applied).into_iter().map(|event| event.event));
         } else {
             events.extend(live.map(&applied).into_iter().map(|event| event.event));
-            live.steered(steer.clone(), &UserInput::text("use tabs"));
+            live.steered(
+                steer.clone(),
+                &UserInput::text("use tabs"),
+                /*origin*/ None,
+            );
         }
         events.extend(
             next_step
@@ -719,11 +810,14 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
     .into_iter()
     .enumerate()
     .map(|(row, (saved_at, message))| ProjectedMessage {
+        message_origin: None,
+        output: None,
         origin: Some(origin(row)),
         message,
         saved_at: Some(saved_at),
         key: None,
         turn_end: None,
+        subagent: None,
     })
     .collect();
     let mut transcript = SavedTranscript::default();
@@ -870,6 +964,56 @@ fn replayed_calls_take_their_kind_from_the_session_tools() {
     );
 }
 
+// Covers: a sessions call's title names its action and target without the
+// card header's tense verb: a new session by its quoted first prompt and
+// the agent it runs as, though its card's header leads with the agent.
+// Owner: session event titles, through the registered sessions tool.
+#[test]
+fn sessions_calls_are_titled_by_action_and_target() {
+    let config = Config::default();
+    let tool_set = AppToolSet::new(
+        &config,
+        RuntimeDiagnostics::new(&config),
+        ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Sessions].into())),
+    );
+    let call = |id: &str, arguments| {
+        model::ContentBlock::ToolCall(model::ToolCall::new(
+            id.into(),
+            "sessions".into(),
+            arguments,
+        ))
+    };
+    let messages = [Message::assistant(AssistantMessage::from_content(vec![
+        call(
+            "a",
+            json!({"action": "new", "workspace": "/w", "prompt": "Fix it\nthen test"}),
+        ),
+        call(
+            "b",
+            json!({"action": "new", "workspace": "/w", "prompt": "Port it", "agent": "worker"}),
+        ),
+        call(
+            "c",
+            json!({"action": "wait", "session": "1a2b3c4d-0000-4000-8000-000000000000"}),
+        ),
+    ]))];
+    let titles: Vec<_> = replay_with(&tool_set, &messages)
+        .into_iter()
+        .filter_map(|event| match event {
+            WireEvent::ToolCall(update) => update.title,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "new \"Fix it\"",
+            "new \"Port it\" (worker)",
+            "wait 1a2b3c4d"
+        ]
+    );
+}
+
 // Covers: a process call's title says what it runs, as a shell call's does:
 // a start is titled by its bare command, which Zed shows as an execute
 // card's command, and a poll or stop names the process it acts on. Replay
@@ -972,7 +1116,7 @@ fn live_calls_continue_the_numbering_of_the_saved_transcript() {
     ];
     let mut live = LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
     live.replay(&saved_rows(&saved), Path::new("/work"), tools());
-    live.prompt(&UserInput::text("again"));
+    live.prompt(&UserInput::text("again"), /*origin*/ None);
     let call_id = rho_sdk::ToolCallId::from_string("reused").unwrap();
     let live_calls: Vec<_> = [
         SessionEvent::Run(RunEvent::ToolProposed {
@@ -1054,4 +1198,194 @@ fn a_transcript_saved_turn_by_turn_replays_as_one_and_the_same_each_time() {
             .collect::<Vec<_>>()
     );
     assert_eq!(rendered.len(), transcript.len());
+}
+
+// Covers: an `agent` call's replay links the subagent its save wrote with
+// its result, titled as live showed it, read back from the session file by
+// a replay whose session knows no subagents, as after a daemon restart.
+// Owner: session event replay of saved calls
+#[test]
+fn an_agent_call_replays_the_subagent_saved_with_it() {
+    let root = tempfile::tempdir().unwrap();
+    let session = crate::session::Session::create_in_root(root.path(), root.path()).unwrap();
+    let rows = [
+        Message::user_text("delegate"),
+        Message::Assistant(
+            vec![model::ContentBlock::ToolCall(model::ToolCall::new(
+                "call-1".into(),
+                "agent".into(),
+                json!({"prompt": "Fix the parser"}),
+            ))]
+            .into(),
+        ),
+        Message::ToolResult(ToolResult::succeeded("call-1", "started run-1").into()),
+    ];
+    let snapshot = rho_sdk::SessionSnapshot::new(
+        rho_sdk::SessionId::from_string(session.id().to_owned()).unwrap(),
+        rho_sdk::Revision::from_u64(1),
+        rows.to_vec(),
+        model::ModelIdentity::new("provider", "api", "model"),
+        rho_sdk::CompactionState::default(),
+    );
+    let marks = DisplayMarks {
+        subagents: vec![(
+            2,
+            SubagentLink {
+                run: "run-1".into(),
+                session: Some("child-1".into()),
+                title: Some("Fix the parser".into()),
+            },
+        )],
+        ..DisplayMarks::default()
+    };
+    session
+        .save_settled_turn(&snapshot, &rows, marks, TurnEnd::Completed)
+        .unwrap();
+
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    transcript.push(SavedTurn::capture(
+        &session.active_display_history().unwrap(),
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    let content = transcript
+        .events()
+        .filter_map(|event| match event.event {
+            WireEvent::ToolCall(update) => update.content,
+            _ => None,
+        })
+        .last();
+    assert_eq!(
+        content,
+        Some(vec![
+            text("started run-1"),
+            ToolContent::Subagent(
+                SubagentRef::new("run-1", Some(rho_protocol::SessionId::new("child-1")))
+                    .titled("Fix the parser")
+            ),
+        ])
+    );
+}
+
+// Covers: a replay of a whole session at once, as after a daemon restart,
+// links each `agent` call to the subagent saved with its own result, though
+// a provider reused the call's id: for a call a cancel cut off before its
+// result, for another `agent` call, and for a later call of another tool,
+// which links none.
+// Owner: session event replay of saved calls
+#[test]
+fn a_saved_subagent_survives_calls_reusing_its_id() {
+    let call = |name: &str| {
+        vec![model::ContentBlock::ToolCall(model::ToolCall::new(
+            "x".into(),
+            name.into(),
+            json!({}),
+        ))]
+    };
+    let link = |run: &str, title: &str| SubagentLink {
+        run: run.into(),
+        session: None,
+        title: Some(title.into()),
+    };
+    let mut rows = saved_rows(&[
+        Message::user_text("look"),
+        Message::AbortedAssistant(Arc::new(AbortedAssistant {
+            content: call("read_file"),
+            ..Default::default()
+        })),
+        Message::user_text("delegate"),
+        Message::Assistant(call("agent").into()),
+        Message::ToolResult(ToolResult::succeeded("x", "started run-1").into()),
+        Message::Assistant(call("agent").into()),
+        Message::ToolResult(ToolResult::succeeded("x", "started run-2").into()),
+        Message::assistant_text("delegated"),
+        Message::user_text("read it"),
+        Message::Assistant(call("read_file").into()),
+        Message::ToolResult(ToolResult::succeeded("x", "file").into()),
+    ]);
+    rows[4].subagent = Some(link("run-1", "Fix the parser"));
+    rows[6].subagent = Some(link("run-2", "Test the parser"));
+
+    let tool_set = AppToolSet::disabled();
+    let mut transcript = SavedTranscript::default();
+    transcript.push(SavedTurn::capture(
+        &rows,
+        Path::new("/work"),
+        SessionTools::of_tool_set_for_tests(&tool_set),
+        &mut CallIds::default(),
+    ));
+    let contents: Vec<_> = transcript
+        .events()
+        .filter_map(|event| match event.event {
+            WireEvent::ToolCall(update) => update.content,
+            _ => None,
+        })
+        .collect();
+    let subagent =
+        |run: &str, title: &str| ToolContent::Subagent(SubagentRef::new(run, None).titled(title));
+    assert_eq!(
+        contents,
+        vec![
+            vec![text("started run-1"), subagent("run-1", "Fix the parser")],
+            vec![text("started run-2"), subagent("run-2", "Test the parser")],
+            vec![text("file")],
+        ]
+    );
+}
+
+// Covers: a replayed user row is marked with the origin saved with it, and,
+// saved before origins were, a background input as rho's notification and
+// the exact restart note as rho's restart; any other row, a hand-labelled
+// one too, stays the person's.
+// Owner: session event replay
+#[test]
+fn replayed_user_rows_carry_who_wrote_them() {
+    let sender = MessageOrigin::session(
+        rho_protocol::SessionId::new("loader"),
+        Some("loader".into()),
+    );
+    let rho = MessageOrigin::rho;
+    let background = Message::BoundaryInput(Arc::from([model::ContentBlock::Text(
+        "[session notification] done".into(),
+    )]));
+    let cases = [
+        (
+            Message::user_text("ship it"),
+            Some(sender.clone()),
+            Some(sender),
+        ),
+        (
+            Message::user_text(RESUME_NOTE),
+            None,
+            Some(rho(RhoNotice::Restart)),
+        ),
+        (background, None, Some(rho(RhoNotice::Notification))),
+        (
+            Message::user_text("[ARCTIC worker 1f64ce0c] PR 1 is ready"),
+            None,
+            None,
+        ),
+        (
+            Message::user_text(format!("{RESUME_NOTE} Also lint.")),
+            None,
+            None,
+        ),
+    ];
+    for (message, saved, expected) in cases {
+        let rows = vec![ProjectedMessage {
+            message_origin: saved,
+            ..saved_rows(std::slice::from_ref(&message)).remove(0)
+        }];
+        let mut transcript = SavedTranscript::default();
+        transcript.push(SavedTurn::capture(
+            &rows,
+            Path::new("/work"),
+            SessionTools::of_tool_set_for_tests(&AppToolSet::disabled()),
+            &mut CallIds::default(),
+        ));
+        let origins: Vec<_> = transcript.events().map(|event| event.origin).collect();
+        assert_eq!(origins, vec![expected], "{message:?}");
+    }
 }

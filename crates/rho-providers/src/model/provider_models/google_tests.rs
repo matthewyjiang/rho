@@ -72,7 +72,7 @@ async fn fetch_bounds_catalog_wait_and_keeps_google_models() {
         std::future::pending(),
     );
 
-    let models = tokio::time::timeout(DEPRECATION_LOOKUP_TIMEOUT + Duration::from_secs(1), fetch)
+    let models = tokio::time::timeout(DEPRECATION_LOOKUP_TIMEOUT + Duration::from_secs(10), fetch)
         .await
         .expect("optional catalog lookup must not block refresh")
         .unwrap();

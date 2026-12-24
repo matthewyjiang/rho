@@ -1,4 +1,6 @@
-# SDK providers
+---
+title: SDK providers
+---
 
 ## Current provider surface
 
@@ -23,7 +25,7 @@ A provider implementation must:
 
 `send_turn` is the non-streaming primitive. `send_turn_stream` is the streaming method; it receives the request snapshot and a `ProviderTurnContext` carrying the bounded event sender (`events`), per-request `ModelRequestOptions` (`options`), and an optional mid-turn steering port (`steering`). Its default implementation ignores options, drops the steering port (which releases every steering request to the turn boundary), and invokes `send_turn` while observing cancellation. Providers that support any option or mid-turn steering override it. `native_compact` takes the same `ModelRequestOptions`, so native compaction sees the session service tier. Streaming providers send semantic `ModelEvent` values through the supplied bounded sender and still return a complete normalized response. The final response, not accumulated deltas, is the authoritative completed turn.
 
-A provider whose turn ended at its output-token limit, or that refused or filtered the output, sends `ModelEvent::Stopped(ModelStopReason::MaxTokens)` or `ModelEvent::Stopped(ModelStopReason::Refusal)` before returning the response. A turn without one finished normally. The runtime consumes the event, so it never reaches history or `RunEvent::ProviderContextUpdated`, and reports the final turn's reason as the run's `StopReason`.
+A provider whose turn ended at its output-token limit, or that refused or filtered the output, sends `ModelEvent::Stopped(ModelStopReason::MaxTokens)` or `ModelEvent::Stopped(ModelStopReason::Refusal)` before returning the response. A turn without one finished normally. The runtime consumes the event, so it never reaches history or `RunEvent::ProviderContextUpdated`, and reports the final turn's reason as the run's `StopReason`. A refused turn ends the run: its tool calls don't run, the runtime never retries it, and waiting background results don't continue that run. Only a steer that arrived meanwhile does. Without any text, the run fails with a permanent `ProviderError`.
 
 A provider that accepted a tool call as async sends `ModelEvent::ToolCallAccepted { id, execution: ToolExecutionMode::Async }`. The runtime sets `ToolCall::execution` on the stored call; adapters that replay the flag read it from history for calls their own model accepted.
 
@@ -44,6 +46,10 @@ The Rho CLI has separate application-level authentication behavior documented in
 The provider receives the run's shared cancellation token. The runtime also races the provider future against cancellation, so it stops polling the future when cancelled. Providers that create child tasks, network streams, or subprocesses remain responsible for propagating cancellation and cleaning up those resources when their future is dropped.
 
 Provider events are forwarded in arrival order into the run event stream. Usage events are accumulated across steps. Raw reasoning is emitted as ephemeral `ReasoningDelta` events but is not copied into completed assistant history or snapshots. Provider-produced reasoning summaries may be persisted.
+
+## Admitting model requests
+
+`RhoBuilder::model_request_gate_shared(gate)` installs a host-owned `ModelRequestGate`. The runtime awaits `admit(&SessionId)` before every attempt of a provider request or of an automatic compaction, retries included, and holds the `ModelRequestPermit` it returns until that attempt ends; the permit is dropped before any wait to retry. While a request or compaction waits, the run still takes steering and serves its background jobs, and a cancel ends the wait with the run cancelled. Hosts use it to bound how many requests run at once across runtimes. A gate must resolve once capacity frees, never on the request it admits, and a dropped wait must give back anything it took. Without a gate, requests go at once.
 
 ## Provider-native replay and handoff
 

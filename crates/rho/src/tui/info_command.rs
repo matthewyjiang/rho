@@ -1,6 +1,7 @@
-use std::{path::PathBuf, time::Duration};
+use std::{borrow::Cow, path::PathBuf, time::Duration};
 
 use ratatui::text::Line;
+use rho_protocol::SessionCapability;
 use rho_providers::model::{ContextUsage, ContextUsageSource, ModelMetadata, ModelUsage};
 
 use super::{
@@ -18,15 +19,38 @@ use super::{
 use crate::agent::AgentRuntime;
 use crate::app::compaction_report::CompactionReport;
 use crate::claude_runtime::auth;
+use crate::commands::SessionEngine;
 use crate::presentation::number::grouped as format_number;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BillingInfo {
     Metered,
     Subscription,
+    /// Another runtime's agent runs the session, on the person's own plan
+    /// with its vendor.
+    RuntimeSubscription(AgentRuntime),
+    /// Kiro's: it reports no dollars, so any in its session were spent
+    /// elsewhere, as by a subagent on a metered API.
+    KiroCredits,
 }
 
 impl BillingInfo {
+    /// Who bills a session `engine` runs, on `provider` signed in with
+    /// `auth`.
+    fn of_session(engine: &SessionEngine, provider: &str, auth: &str) -> Self {
+        match AgentRuntime::try_from(engine.runtime) {
+            Ok(AgentRuntime::Rho) => Self::from_provider_auth(provider, auth),
+            Ok(AgentRuntime::Kiro) => Self::KiroCredits,
+            Ok(
+                runtime @ (AgentRuntime::ClaudeCli
+                | AgentRuntime::Antigravity
+                | AgentRuntime::Devin),
+            ) => Self::RuntimeSubscription(runtime),
+            // A runtime this rho does not know by name.
+            Err(_) => Self::Subscription,
+        }
+    }
+
     fn from_provider_auth(provider: &str, auth: &str) -> Self {
         if provider == "openai-codex"
             || auth == "codex"
@@ -39,10 +63,14 @@ impl BillingInfo {
         }
     }
 
-    fn description(self) -> &'static str {
+    fn description(self) -> Cow<'static, str> {
         match self {
-            Self::Metered => "metered API",
-            Self::Subscription => "subscription",
+            Self::Metered => "metered API".into(),
+            Self::Subscription => "subscription".into(),
+            Self::RuntimeSubscription(runtime) => {
+                format!("{} subscription", runtime.display_name()).into()
+            }
+            Self::KiroCredits => "Kiro credits".into(),
         }
     }
 }
@@ -52,7 +80,8 @@ pub(super) struct RuntimeInfo {
     version: String,
     provider: String,
     model: String,
-    reasoning: String,
+    /// Absent when the runtime sets it itself, so rho cannot say it.
+    reasoning: Option<String>,
     permission_mode: String,
     advisor: String,
     billing: BillingInfo,
@@ -81,7 +110,7 @@ pub(super) struct RuntimeInfo {
     /// Session tree is read off the open path so a large file cannot delay the overlay.
     tree_loading: bool,
     /// Probed auth summaries for runtimes outside provider credentials
-    /// (Claude, Antigravity).
+    /// (Claude, Antigravity, Devin, Kiro).
     external_runtimes: Vec<String>,
     /// Non-main spend for this conversation.
     extra: super::types::ExtraCosts,
@@ -163,10 +192,15 @@ impl App {
                 Some(name) => format!("{name} ({})", identity.model),
                 None => identity.model.to_string(),
             },
-            reasoning: identity.reasoning.to_string(),
+            reasoning: self
+                .session_engine
+                .unavailable(SessionCapability::ModelSettings)
+                .is_none()
+                .then(|| identity.reasoning.to_string()),
             permission_mode: self.info.runtime.permission_mode.as_str().into(),
             advisor: self.advisor_status().detail(),
-            billing: BillingInfo::from_provider_auth(
+            billing: BillingInfo::of_session(
+                &self.session_engine,
                 &self.info.runtime.provider,
                 &self.info.runtime.auth,
             ),
@@ -211,19 +245,23 @@ impl App {
     }
 }
 
-/// Placeholder rows painted before the Claude and Antigravity
-/// probes return.
+/// Placeholder rows painted before the Claude, Antigravity, Devin and
+/// Kiro probes return.
 pub(super) fn checking_external_runtimes() -> Vec<String> {
     vec![
         "claude code: checking…".into(),
         format!("{}: checking…", AgentRuntime::Antigravity.as_str()),
+        format!("{}: checking…", AgentRuntime::Devin.label()),
+        format!("{}: checking…", AgentRuntime::Kiro.label()),
     ]
 }
 
 pub(super) async fn load_external_runtimes() -> Vec<String> {
-    let (claude, antigravity) = tokio::join!(
+    let (claude, antigravity, devin, kiro) = tokio::join!(
         auth::probe_snapshot(),
         crate::antigravity_runtime::auth::query(),
+        crate::devin_runtime::auth::query(),
+        crate::kiro_runtime::auth::query(),
     );
     vec![
         claude.auth_description(),
@@ -235,6 +273,23 @@ pub(super) async fn load_external_runtimes() -> Vec<String> {
             ),
             Err(error) => error.to_string(),
         },
+        match devin {
+            Ok(status) => format!("{}: {}", AgentRuntime::Devin.label(), status.description()),
+            Err(error) => {
+                let detail = error.to_string();
+                // The error names `devin` itself; the row says it is a preview.
+                let detail = detail.strip_prefix("devin: ").unwrap_or(&detail);
+                format!("{}: {detail}", AgentRuntime::Devin.label())
+            }
+        },
+        match kiro {
+            Ok(status) => format!("{}: {}", AgentRuntime::Kiro.label(), status.description()),
+            Err(error) => {
+                let detail = error.to_string();
+                let detail = detail.strip_prefix("kiro: ").unwrap_or(&detail);
+                format!("{}: {detail}", AgentRuntime::Kiro.label())
+            }
+        },
     ]
 }
 
@@ -245,10 +300,12 @@ pub(super) fn runtime_info_lines(info: &RuntimeInfo, width: usize) -> Vec<Line<'
     block.push_section("Model");
     block.push_field("Provider", &info.provider);
     block.push_field("Model", &info.model);
-    block.push_field("Reasoning", &info.reasoning);
+    if let Some(reasoning) = &info.reasoning {
+        block.push_field("Reasoning", reasoning);
+    }
     block.push_field("Permissions", &info.permission_mode);
     block.push_field("Advisor", &info.advisor);
-    block.push_field("Billing", info.billing.description());
+    block.push_field("Billing", &info.billing.description());
 
     block.push_section("External runtimes");
     for line in &info.external_runtimes {
@@ -451,10 +508,9 @@ fn cost_field_rows(
 }
 
 fn cost_equivalent_suffix(billing: BillingInfo) -> &'static str {
-    if billing == BillingInfo::Subscription {
-        " API equivalent"
-    } else {
-        ""
+    match billing {
+        BillingInfo::Metered | BillingInfo::KiroCredits => "",
+        BillingInfo::Subscription | BillingInfo::RuntimeSubscription(_) => " API equivalent",
     }
 }
 

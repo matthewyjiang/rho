@@ -2,8 +2,6 @@
 //! applies between prompts, which later turns use. Also the one error every
 //! setting change returns, these and the permission mode and model switches.
 
-use std::sync::Arc;
-
 use rho_providers::{
     model::{
         models_dev::cached_reasoning_capabilities, ReasoningRequestSource, ReasoningResolution,
@@ -12,12 +10,8 @@ use rho_providers::{
 };
 use rho_sdk::{model::ServiceTier, ReasoningLevel};
 
-use super::{model_context_window, model_scoped_config, SessionRuntime};
-use crate::{
-    app::runtime_builder::{refresh_session_compaction, CompactionSetup},
-    compaction::CompactionConfig,
-    config::Config,
-};
+use super::{model_scoped_config, CurrentModel, SessionRuntime};
+use crate::{app::runtime_builder::refresh_session_compaction, config::Config};
 
 /// Why a setting change (permission mode, model, reasoning level, or fast
 /// mode) did not apply. The session keeps its old setting either way.
@@ -59,6 +53,30 @@ impl SessionRuntime {
         self.built.session.service_tier() == Some(ServiceTier::Priority)
     }
 
+    /// Applies `wanted` at the nearest level the current model takes, and
+    /// says whether it took one: a model whose reasoning is not
+    /// configurable stays as it is. It reads the capabilities
+    /// [`Self::set_reasoning_level`] checks against, so the level it picks
+    /// is never refused.
+    pub(crate) fn set_reasoning_level_nearest(
+        &mut self,
+        wanted: ReasoningLevel,
+        process_config: &Config,
+    ) -> Result<bool, SettingChangeError> {
+        let CurrentModel {
+            provider, model, ..
+        } = self.current_model();
+        let resolved = cached_reasoning_capabilities(&provider, &model)
+            .resolve(wanted, ReasoningRequestSource::PersistedOrDefault)
+            .effective();
+        match resolved {
+            Some(level) => self
+                .set_reasoning_level(level, process_config)
+                .map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     /// Applies `requested` to later turns when the current model supports
     /// it, never normalizing it to another level, and rebuilds the
     /// compactor to match.
@@ -71,26 +89,12 @@ impl SessionRuntime {
         if requested == current {
             return Ok(());
         }
-        let config = model_scoped_config(&self.current_model(), process_config);
-        let level = supported_level(&config, requested)?;
+        let model = self.current_model();
+        let config = model_scoped_config(&model, process_config);
+        let level = supported_level(&model, requested)?;
         let session = &self.built.session;
         session.set_reasoning_level(level)?;
-        let refreshed = refresh_session_compaction(
-            session,
-            CompactionSetup {
-                provider: Arc::clone(&self.built.provider),
-                tool_specs: self.built.tools.specs(),
-                reasoning: level,
-                compaction: CompactionConfig::from(&config),
-                context_window: model_context_window(&config.provider, &config.model),
-                usage_recording: self.built.runtime.usage_recording(),
-                diagnostics: self.built.diagnostics.clone(),
-                recall: self.built.tools.recall_store(),
-                todo: Some(self.built.tools.todo_state()),
-                code_mode: Some(self.built.tools.code_mode().clone()),
-                credentials: self.built.tools.credentials(),
-            },
-        );
+        let refreshed = refresh_session_compaction(session, self.compaction_setup(&config, level));
         if let Err(error) = refreshed {
             // Restore the previous level so a failed compaction rebuild does
             // not leave the session on a level its compactor does not match.
@@ -103,6 +107,7 @@ impl SessionRuntime {
             .host
             .cache_warming
             .reasoning_changed(&self.built.provider.identity());
+        self.publish_running_on();
         Ok(())
     }
 
@@ -114,7 +119,7 @@ impl SessionRuntime {
         let current = self.current_model();
         if enabled && !supports_fast_mode(&current.provider, &current.model, &current.auth) {
             let message = if current.provider == "xai" && current.model == GROK_4_7 {
-                "fast mode for xai/grok-4.7 requires SpaceXAI OAuth".to_string()
+                "fast mode for xai/grok-4.7 requires SpaceXSI OAuth".to_string()
             } else {
                 format!(
                     "fast mode is not available for {}/{}",
@@ -133,17 +138,19 @@ impl SessionRuntime {
     }
 }
 
-/// `requested` if `config`'s model supports it as an explicit choice.
+/// `requested` if `model` supports it as an explicit choice.
 fn supported_level(
-    config: &Config,
+    model: &CurrentModel,
     requested: ReasoningLevel,
 ) -> Result<ReasoningLevel, SettingChangeError> {
-    let capabilities = cached_reasoning_capabilities(&config.provider, &config.model);
+    let CurrentModel {
+        provider, model, ..
+    } = model;
+    let capabilities = cached_reasoning_capabilities(provider, model);
     match capabilities.resolve(requested, ReasoningRequestSource::Explicit) {
         ReasoningResolution::Exact(level) | ReasoningResolution::Unknown(level) => Ok(level),
         ReasoningResolution::NotConfigurable => Err(SettingChangeError::Unsupported(format!(
-            "provider '{}' model '{}' does not expose configurable reasoning",
-            config.provider, config.model
+            "provider '{provider}' model '{model}' does not expose configurable reasoning"
         ))),
         ReasoningResolution::UnsupportedExplicit(requested) => {
             let supported = capabilities
@@ -157,8 +164,7 @@ fn supported_level(
                 })
                 .unwrap_or_else(|| "none".to_string());
             Err(SettingChangeError::Unsupported(format!(
-                "provider '{}' model '{}' does not support reasoning level '{}'; supported levels: {}",
-                config.provider, config.model, requested, supported
+                "provider '{provider}' model '{model}' does not support reasoning level '{requested}'; supported levels: {supported}"
             )))
         }
         ReasoningResolution::Normalized { .. } => Err(SettingChangeError::Apply(anyhow::anyhow!(

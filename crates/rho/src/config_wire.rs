@@ -10,34 +10,41 @@
 use std::collections::BTreeMap;
 
 use rho_protocol::{
-    ConfigCategory, ConfigRevision, ConfigSchema, ModelRuntime, ModelSelection, SettingChange,
-    SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
+    ConfigCategory, ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelRuntime, ModelSelection,
+    SettingChange, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
 };
+use rho_providers::reasoning::ReasoningLevel;
 use toml_edit::Value;
 
 use super::{
-    document::{shown, ConfigDocument},
+    document::ConfigDocument,
     entries, load,
-    registry::AGENT_SETTINGS,
-    setting::{save_settings, AnySetting, ConfigError},
+    registry::{internal_agent_model, set_internal_agent_model, AGENT_SETTINGS},
+    setting::{save_settings, AnySetting, ConfigError, ModelSetting},
     ChangeError, Config, ConfigWarning,
 };
 
 /// The agent's settings pages, in display order. Every registry row names
 /// one of these ids.
-const CATEGORIES: [(&str, &str); 6] = [
+const CATEGORIES: [(&str, &str); 7] = [
     ("models", "Models"),
     ("agent", "Agent"),
     ("context", "Context"),
     ("tools", "Tools"),
     ("git", "Git"),
+    ("notifications", "Notifications"),
     ("providers", "Providers"),
 ];
 
 /// Every agent setting, with the pages they sit on and the tables only a
 /// hand edit changes.
-pub(crate) fn agent_schema() -> ConfigSchema {
-    ConfigSchema {
+pub(crate) fn agent_schema() -> ConfigSchemaAnswer {
+    let unlimited = AGENT_SETTINGS
+        .iter()
+        .filter(|setting| setting.takes_unlimited())
+        .map(|setting| SettingKey::new(setting.key()))
+        .collect();
+    let schema = ConfigSchema {
         categories: CATEGORIES
             .iter()
             .map(|(id, label)| ConfigCategory {
@@ -50,7 +57,8 @@ pub(crate) fn agent_schema() -> ConfigSchema {
             .map(|setting| setting.spec())
             .collect(),
         file_only: load::file_only_tables(),
-    }
+    };
+    ConfigSchemaAnswer::new(schema, unlimited)
 }
 
 /// The agent settings `config` holds, each marked as set by `doc` or
@@ -133,7 +141,10 @@ pub(crate) fn apply_agent_changes(
             SettingChange::Set { value, .. } => Some(value),
             SettingChange::Reset { .. } => None,
         };
-        if let Err(message) = setting.change(&mut after, value) {
+        if let Err(message) = setting
+            .change(&mut after, value)
+            .and_then(|()| holds_set_model(setting.key(), value, &after))
+        {
             errors.push(ConfigError::at(setting.key(), message));
         }
     }
@@ -168,6 +179,66 @@ pub(crate) fn apply_agent_changes(
     let resolved = load::resolve(&edited).map_err(ChangeError::Refused)?;
     *doc = edited;
     Ok(resolved)
+}
+
+/// Applies the typed `edit` to the config `doc` loads as, then writes back
+/// only what it changed, keeping the rest of the file: [`Config::edit`]
+/// for a caller that holds the document, such as the daemon's settings
+/// store. Returns the edit's value and the config `doc` now loads as;
+/// `doc` is left as it was when the file or the edited config does not
+/// load.
+pub(crate) fn apply_config_edit<T>(
+    doc: &mut ConfigDocument,
+    edit: impl FnOnce(&mut Config) -> T,
+) -> Result<(T, (Config, Vec<ConfigWarning>)), ChangeError> {
+    let (before, _) = load::resolve(doc).map_err(ChangeError::FileInvalid)?;
+    let mut after = before.clone();
+    let value = edit(&mut after);
+    let mut edited = doc.clone();
+    load::save_diff(&before, &after, &mut edited)
+        .map_err(|error| ChangeError::Refused(vec![ConfigError::unkeyed(format!("{error:#}"))]))?;
+    let resolved = load::resolve(&edited).map_err(ChangeError::Refused)?;
+    *doc = edited;
+    Ok((value, resolved))
+}
+
+/// Agent `id`'s `[internal_agents]` model, as `rho/config/get` reads a
+/// model setting: an `@alias` model keeps its alias.
+pub(crate) fn internal_agent_selection(config: &Config, id: &str) -> Option<ModelSelection> {
+    internal_agent_model(config, id).map(|model| model.selection())
+}
+
+/// Replaces agent `id`'s `[internal_agents]` entry with `selection` and
+/// `reasoning`, fitted to the levels the model takes, or removes it for no
+/// `selection`. Set as `rho/config/set` sets the advisor's model, a Rho
+/// model keeps the entry's auth while the provider stays.
+pub(crate) fn set_internal_agent_override(
+    config: &mut Config,
+    id: &str,
+    selection: Option<&ModelSelection>,
+    reasoning: Option<ReasoningLevel>,
+) {
+    let current = internal_agent_model(config, id);
+    let model =
+        selection.map(|selection| ModelSetting::from_selection(selection, current.as_ref()));
+    set_internal_agent_model(config, id, model);
+    if let Some(entry) = config.internal_agents.get_mut(id) {
+        entry.reasoning = crate::agent::fit_internal_agent_reasoning(entry, reasoning);
+    }
+}
+
+/// Refuses a conversation model `value` set on `after` that loading would
+/// unset: one may leave its provider for an `@alias` to name, which only
+/// loading resolves.
+fn holds_set_model(key: &str, value: Option<&SettingValue>, after: &Config) -> Result<(), String> {
+    if key != rho_protocol::methods::CONVERSATION_MODEL || value.is_none() {
+        return Ok(());
+    }
+    let mut resolved = after.clone();
+    match resolved.resolve_model_alias() {
+        Ok(()) if resolved.conversation_model.is_some() => Ok(()),
+        _ => Err("cannot hold that value; set the setting it belongs to first".into()),
+    }
 }
 
 /// `doc`, or a copy without the values it fails to load on when `changed`
@@ -214,7 +285,11 @@ pub(crate) fn spec_values(
                 },
                 Ok(None) => default_entry(spec),
                 Err(message) => {
-                    errors.push(ConfigError::at(spec.key.as_str(), message));
+                    let path = spec.key.as_str().split('.').collect::<Vec<_>>();
+                    errors.push(ConfigError::at(
+                        spec.key.as_str(),
+                        doc.placed(&path, message),
+                    ));
                     default_entry(spec)
                 }
             };
@@ -328,11 +403,8 @@ fn plain(value: &Value) -> Result<SettingValue, String> {
         Value::String(text) => Ok(SettingValue::Text(text.value().clone())),
         Value::Integer(number) => u64::try_from(*number.value())
             .map(SettingValue::Integer)
-            .map_err(|_| format!("must not be negative; got {}", shown(value))),
-        _ => Err(format!(
-            "must be true, false, a number, or a string; got {}",
-            shown(value)
-        )),
+            .map_err(|_| "must not be negative".to_owned()),
+        _ => Err("must be true, false, a number, or a string".to_owned()),
     }
 }
 
@@ -343,13 +415,13 @@ fn check(kind: &SettingKind, value: &SettingValue) -> Result<SettingValue, Strin
         }
         (SettingKind::Integer { min, max, .. }, SettingValue::Integer(number)) => {
             if number < min {
-                return Err(format!("must be at least {min}; got {number}"));
+                return Err(format!("must be at least {min}"));
             }
             if let Some(max) = max.filter(|max| number > max) {
-                return Err(format!("must be at most {max}; got {number}"));
+                return Err(format!("must be at most {max}"));
             }
             if i64::try_from(*number).is_err() {
-                return Err(format!("must be at most {}; got {number}", i64::MAX));
+                return Err(format!("must be at most {}", i64::MAX));
             }
         }
         (SettingKind::Choice { choices }, SettingValue::Text(text)) => {
@@ -359,7 +431,7 @@ fn check(kind: &SettingKind, value: &SettingValue) -> Result<SettingValue, Strin
                     .map(|choice| choice.value.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(format!("must be one of {expected}; got \"{text}\""));
+                return Err(format!("must be one of {expected}"));
             }
         }
         (SettingKind::Model { runtimes }, SettingValue::Model(selection)) => {

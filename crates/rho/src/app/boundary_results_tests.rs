@@ -7,10 +7,10 @@ use rho_protocol::display::{
 
 use super::BoundaryResults;
 use crate::{
-    app::{peer_sessions::PeerBatch, pull_requests::NewsBatch, subagent_manager::SubagentSnapshot},
+    app::{boundary_sources::Reserved, subagent_manager::SubagentSnapshot},
     display_transcript::DisplayRow,
     subagent::{RunState, RunStatus},
-    tools::agent::SubagentNotification,
+    tools::agent::{SubagentManager, SubagentNotification},
 };
 
 /// A subagent run `id` that ended in `state`.
@@ -70,14 +70,16 @@ fn a_subagent_results_card_is_as_urgent_as_its_ending() {
         .iter()
         .map(|(id, state, ..)| ended(id, *state))
         .collect();
+    let root = tempfile::tempdir().unwrap();
+    let manager = SubagentManager::new(
+        crate::config::Config::default(),
+        root.path().join("config.toml"),
+        root.path().to_path_buf(),
+        crate::app::subagent_pool::SubagentPool::Own,
+    );
     let (_, transcript) = BoundaryResults {
         notices: &[],
-        subagents: &subagents,
-        workflows: &[],
-        processes: &[],
-        surface_actions: &[],
-        pull_requests: &NewsBatch::default(),
-        peer_sessions: &PeerBatch::default(),
+        reserved: &[Reserved::Subagents(Box::new(manager), subagents)],
     }
     .render(/*manager*/ None)
     .finish()

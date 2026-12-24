@@ -1,0 +1,264 @@
+//! An MCP server's OAuth sign-in (`rho/mcp/login`) through the real binary
+//! and its socket, against a loopback server that is its own authorization
+//! server, shaped as hosted MCP servers publish theirs: a 401 naming its
+//! protected resource metadata, dynamic client registration, PKCE S256, a
+//! public client, and the redirect's `iss`.
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    methods::{AuthLoginCancel, McpLogin, McpLoginComplete, McpProbe, SessionMcp},
+    AuthLoginCancelParams, AuthLoginFinishedParams, ClientEnvironment, DaemonNotification,
+    ErrorCode, LoginId, LoginOutcome, LoginPrompt, McpLoginCompleteParams, McpLoginParams,
+    McpProbeOutcome, McpProbeParams, McpProbeServer, Notifications, SessionMcpParams,
+    SessionMcpStatus,
+};
+use rho_tui_pty::fake_oauth_mcp::FakeOAuthMcp;
+
+use super::{
+    mcp_reload::{bash_true, run},
+    sessions::{Sandbox, DEADLINE},
+};
+
+/// `fake`'s server table, without an `oauth` table: discovered from its 401.
+fn table(fake: &FakeOAuthMcp) -> String {
+    format!(
+        "[mcp.servers.upsy]\ntransport = \"streamable_http\"\nurl = {:?}\n",
+        fake.url()
+    )
+}
+
+/// The fake, its files beside `sandbox`'s workspace.
+fn start_fake(sandbox: &Sandbox) -> FakeOAuthMcp {
+    FakeOAuthMcp::start(sandbox.workspace.parent().unwrap()).unwrap()
+}
+
+async fn next_login(notifications: &mut Notifications) -> DaemonNotification {
+    loop {
+        let notification = tokio::time::timeout(DEADLINE, notifications.recv())
+            .await
+            .expect("the daemon relays the login")
+            .expect("the connection stays open");
+        if matches!(
+            notification,
+            DaemonNotification::LoginPrompt(_) | DaemonNotification::LoginFinished(_)
+        ) {
+            return notification;
+        }
+    }
+}
+
+async fn next_prompt(notifications: &mut Notifications, login: &LoginId) -> LoginPrompt {
+    match next_login(notifications).await {
+        DaemonNotification::LoginPrompt(params) if &params.login == login => params.prompt,
+        other => panic!("expected login {login}'s prompt, got {other:?}"),
+    }
+}
+
+async fn next_finished(notifications: &mut Notifications) -> AuthLoginFinishedParams {
+    match next_login(notifications).await {
+        DaemonNotification::LoginFinished(params) => params,
+        other => panic!("expected a login's end, got {other:?}"),
+    }
+}
+
+/// Opens `url` as a browser would, approving at once, and returns where
+/// the authorization server sent it back to, without going there.
+async fn approve(url: &str) -> String {
+    rho_providers::ensure_rustls_ring_provider();
+    let browser = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let response = browser.get(url).send().await.unwrap();
+    response.headers()["location"].to_str().unwrap().to_owned()
+}
+
+/// The saved server's probe outcome.
+async fn probed(client: &rho_protocol::Client) -> McpProbeOutcome {
+    let params = McpProbeParams::new(
+        McpProbeServer::Saved {
+            identity: "upsy".to_owned(),
+        },
+        ClientEnvironment::default(),
+    );
+    match client.request::<McpProbe>(&params).await.unwrap().outcome {
+        McpProbeOutcome::Connected { tools, .. } => McpProbeOutcome::Connected {
+            server_name: None,
+            server_version: None,
+            tools,
+            elapsed_ms: 0,
+        },
+        McpProbeOutcome::NeedsLogin { .. } => McpProbeOutcome::NeedsLogin {
+            error: String::new(),
+        },
+        outcome => outcome,
+    }
+}
+
+// Covers: a URL server with no `oauth` table whose 401 points at OAuth
+// metadata needs a sign-in in a session and a probe, which neither starts;
+// a client on another machine than the daemon signs it in through its own
+// loopback listener: the daemon refuses a redirect with another state,
+// exchanges the right one, asks only for the scopes the 401 named (none),
+// and the waiting session starts the server with the new tokens before
+// the login ends.
+// Owner: daemon MCP sign-in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_signs_a_discovered_server_in_through_its_own_listener() {
+    const REDIRECT: &str = "http://127.0.0.1:47999/oauth/callback";
+    let sandbox = Sandbox::new();
+    let fake = start_fake(&sandbox);
+    sandbox.set_config("bypass", &table(&fake));
+    sandbox.start_daemon("tool-call").await;
+    let (client, mut notifications) = sandbox.connect_following().await;
+    let session = sandbox.new_session(&client).await;
+    run(&sandbox, &client, &session, bash_true()).await;
+    let status = async || {
+        let inventory = client
+            .request::<SessionMcp>(&SessionMcpParams {
+                session: session.clone(),
+            })
+            .await
+            .unwrap();
+        inventory
+            .servers
+            .iter()
+            .map(|server| (server.status, server.tool_count))
+            .collect::<Vec<_>>()
+    };
+    let before = (status().await, probed(&client).await);
+    let registered_before = fake.recorded("register").unwrap().len();
+
+    let login = client
+        .request::<McpLogin>(
+            &McpLoginParams::new("upsy", ClientEnvironment::default()).with_redirect_uri(REDIRECT),
+        )
+        .await
+        .unwrap()
+        .login;
+    let prompt = next_prompt(&mut notifications, &login).await;
+    let back = approve(&prompt.url).await;
+    let forged = back.replace("state=", "state=forged");
+    let refused = client
+        .request::<McpLoginComplete>(&McpLoginCompleteParams::new(login.clone(), forged))
+        .await
+        .map_err(|error| error.error_code());
+    client
+        .request::<McpLoginComplete>(&McpLoginCompleteParams::new(login, back.clone()))
+        .await
+        .unwrap();
+    let finished = next_finished(&mut notifications).await.outcome;
+    // The login ends once the session waiting on the server started it.
+    let after = status().await;
+    let authorized = fake.recorded("authorize").unwrap();
+
+    assert_eq!(
+        (
+            before,
+            registered_before,
+            refused,
+            back.starts_with(REDIRECT),
+            finished,
+            after,
+            probed(&client).await,
+            authorized.len(),
+            authorized[0].get("scope"),
+        ),
+        (
+            (
+                vec![(SessionMcpStatus::NeedsLogin, 0)],
+                McpProbeOutcome::NeedsLogin {
+                    error: String::new()
+                },
+            ),
+            0,
+            Err(Some(ErrorCode::InvalidParams)),
+            true,
+            LoginOutcome::Succeeded,
+            vec![(SessionMcpStatus::Connected, 1)],
+            McpProbeOutcome::Connected {
+                server_name: None,
+                server_version: None,
+                tools: vec!["remember".to_owned()],
+                elapsed_ms: 0,
+            },
+            1,
+            None,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a client on the daemon's machine, as the TUI is, signs a server
+// in through the daemon's own loopback listener: the browser's redirect to
+// it finishes the login, and nothing needs handing over. One sign-in per
+// server runs at a time, `rho/auth/login_cancel` ends one, and a server
+// whose config sends its own `Authorization` header is refused before
+// anything is fetched.
+// Owner: daemon MCP sign-in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_signs_a_server_in_through_the_daemons_listener() {
+    let sandbox = Sandbox::new();
+    let fake = start_fake(&sandbox);
+    sandbox.set_config(
+        "bypass",
+        &format!(
+            "{}\n[mcp.servers.own]\ntransport = \"streamable_http\"\nurl = {:?}\nheaders_from_env = {{ Authorization = \"OWN_TOKEN\" }}\n",
+            table(&fake),
+            fake.url()
+        ),
+    );
+    sandbox.start_daemon("tool-call").await;
+    let (client, mut notifications) = sandbox.connect_following().await;
+    let start = async |identity: &str| {
+        client
+            .request::<McpLogin>(&McpLoginParams::new(identity, ClientEnvironment::default()))
+            .await
+            .map(|response| response.login)
+            .map_err(|error| error.error_code())
+    };
+
+    let refused = start("own").await.err();
+    let cancelled = start("upsy").await.unwrap();
+    next_prompt(&mut notifications, &cancelled).await;
+    let busy = start("upsy").await.err();
+    client
+        .request::<AuthLoginCancel>(&AuthLoginCancelParams {
+            login: cancelled.clone(),
+        })
+        .await
+        .unwrap();
+    let cancel_ended = next_finished(&mut notifications).await;
+    let login = start("upsy").await.unwrap();
+    let prompt = next_prompt(&mut notifications, &login).await;
+    let back = approve(&prompt.url).await;
+    let landed = reqwest::get(&back).await.unwrap().status();
+    let finished = next_finished(&mut notifications).await;
+
+    assert_eq!(
+        (
+            refused,
+            busy,
+            (cancel_ended.login, cancel_ended.outcome),
+            landed.is_success(),
+            (finished.login, finished.outcome),
+            probed(&client).await,
+        ),
+        (
+            Some(Some(ErrorCode::InvalidParams)),
+            Some(Some(ErrorCode::LoginBusy)),
+            (cancelled, LoginOutcome::Cancelled),
+            true,
+            (login, LoginOutcome::Succeeded),
+            McpProbeOutcome::Connected {
+                server_name: None,
+                server_version: None,
+                tools: vec!["remember".to_owned()],
+                elapsed_ms: 0,
+            },
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

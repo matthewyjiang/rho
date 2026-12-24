@@ -11,7 +11,8 @@ use crate::{
     },
     host_files::{HostTextFiles, TextRoute},
     image_format::{supported_image_mime_type, MAX_IMAGE_FILE_BYTES},
-    text_view::{read_text_window, select_window, TextWindow},
+    seen_files::{FileVersion, SeenFiles},
+    text_view::{read_text_window, select_window, TextWindow, CHUNK_SIZE},
     tool::*,
 };
 
@@ -57,6 +58,7 @@ impl Tool for ReadFile {
                 args.limit,
                 ctx.max_output_bytes,
                 /*host_files*/ None,
+                &SeenFiles::default(),
             )
             .await?;
             Ok(ToolResult::succeeded(id, output.content))
@@ -140,6 +142,10 @@ impl ReadFileContent {
 /// Reads a file for the model. Kind and size come from local disk. A UTF-8
 /// text file the host serves shows the host's text, which includes unsaved
 /// edits; the host returns it whole, so its view is windowed in memory.
+///
+/// `seen` records the file, whole even when only a part is shown. It also
+/// records one the read can't show because of its kind or size: the agent now
+/// knows that, and could learn no more from another read.
 pub(super) async fn read_file_content(
     path: &Path,
     display_path: &str,
@@ -147,6 +153,7 @@ pub(super) async fn read_file_content(
     limit: Option<usize>,
     max_output_bytes: usize,
     host_files: Option<&Arc<dyn HostTextFiles>>,
+    seen: &SeenFiles,
 ) -> Result<ReadFileContent, ToolError> {
     let route = TextRoute::for_path(host_files, path);
     let mut file = tokio::fs::File::open(path).await?;
@@ -160,9 +167,9 @@ pub(super) async fn read_file_content(
     // below, and then windows the host's text.
     let ranged = offset.is_some() || limit.is_some();
     if ranged && !route.is_host() {
-        check_document_size(path, source_len)?;
-        if source_len > crate::text_view::CHUNK_SIZE as u64 {
-            let window = read_text_window(path, source_len, offset, limit).await?;
+        check_document_size(path, display_path, source_len, &route, seen).await?;
+        if source_len > CHUNK_SIZE as u64 {
+            let window = read_text_window(path, source_len, offset, limit, seen).await?;
             return Ok(ReadFileContent::text(
                 display_path,
                 window,
@@ -182,12 +189,14 @@ pub(super) async fn read_file_content(
             )));
         }
         let text = String::from_utf8(bytes).map_err(|error| {
+            seen.saw(path, FileVersion::of(error.as_bytes()));
             ToolError::Message(format!(
                 "could not read '{}' as UTF-8 text: {error}",
                 path.display()
             ))
         })?;
         let window = select_window(&text, offset, limit).map_err(ToolError::Message)?;
+        seen.saw(path, FileVersion::of(text.as_bytes()));
         return Ok(ReadFileContent::text(
             display_path,
             window,
@@ -199,18 +208,18 @@ pub(super) async fn read_file_content(
     let header_len = file.read(&mut header).await?;
     if let Some(mime_type) = supported_image_mime_type(&header[..header_len]).filter(|_| !ranged) {
         return read_image_content(
+            path,
             file,
             display_path,
-            source_len,
             mime_type,
-            header,
-            header_len,
+            &header[..header_len],
             max_output_bytes,
+            seen,
         )
         .await;
     }
 
-    check_document_size(path, source_len)?;
+    check_document_size(path, display_path, source_len, &route, seen).await?;
     let mut bytes = Vec::with_capacity(source_len as usize);
     bytes.extend_from_slice(&header[..header_len]);
     (&mut file)
@@ -221,6 +230,7 @@ pub(super) async fn read_file_content(
     // or host). Rich documents keep the extractor path.
     if ranged || !is_rich_document_path(path, &bytes) {
         let disk_text = String::from_utf8(bytes).map_err(|error| {
+            seen.saw(path, FileVersion::of(error.as_bytes()));
             ToolError::Message(format!(
                 "file '{}' is not valid UTF-8 text: {error}",
                 path.display()
@@ -231,6 +241,7 @@ pub(super) async fn read_file_content(
             TextRoute::Host(_) => route.read(path, display_path).await?,
         };
         let window = select_window(&text, offset, limit).map_err(ToolError::Message)?;
+        seen.saw(path, FileVersion::of(text.as_bytes()));
         return Ok(ReadFileContent::text(
             display_path,
             window,
@@ -242,6 +253,7 @@ pub(super) async fn read_file_content(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    seen.saw(path, FileVersion::of(&bytes));
     let document = extract_document_from_bytes_async(name, bytes)
         .await
         .map_err(|error| ToolError::Message(error.to_string()))?;
@@ -252,8 +264,45 @@ pub(super) async fn read_file_content(
     ))
 }
 
-fn check_document_size(path: &Path, source_len: u64) -> Result<(), ToolError> {
+/// Records a file too large to show. Nothing else reads it whole, so it is
+/// read only if there is a record to bring up to date: without one, `write`
+/// checks nothing. The host's text counts if it holds the file, as `write`
+/// compares it; no buffer is expected to hold a file that is not UTF-8.
+async fn saw_too_large(
+    path: &Path,
+    display_path: &str,
+    route: &TextRoute,
+    seen: &SeenFiles,
+) -> Result<(), ToolError> {
+    if seen.version(path).is_none() {
+        return Ok(());
+    }
+    if let Some(text) = route.read_if_held(path, display_path).await? {
+        seen.saw(path, FileVersion::of(text.as_bytes()));
+        return Ok(());
+    }
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut version = FileVersion::EMPTY;
+    let mut chunk = vec![0_u8; CHUNK_SIZE];
+    loop {
+        match file.read(&mut chunk).await? {
+            0 => break,
+            read => version.push(&chunk[..read]),
+        }
+    }
+    seen.saw(path, version);
+    Ok(())
+}
+
+async fn check_document_size(
+    path: &Path,
+    display_path: &str,
+    source_len: u64,
+    route: &TextRoute,
+    seen: &SeenFiles,
+) -> Result<(), ToolError> {
     if source_len > MAX_DOCUMENT_INPUT_BYTES as u64 {
+        saw_too_large(path, display_path, route, seen).await?;
         return Err(ToolError::Message(format!(
             "document '{}' is {source_len} bytes; the input limit is {MAX_DOCUMENT_INPUT_BYTES} bytes",
             path.display()
@@ -263,16 +312,18 @@ fn check_document_size(path: &Path, source_len: u64) -> Result<(), ToolError> {
 }
 
 async fn read_image_content(
+    path: &Path,
     mut file: tokio::fs::File,
     display_path: &str,
-    source_len: u64,
     mime_type: &'static str,
-    header: [u8; 12],
-    header_len: usize,
+    header: &[u8],
     max_output_bytes: usize,
+    seen: &SeenFiles,
 ) -> Result<ReadFileContent, ToolError> {
+    let source_len = file.metadata().await?.len();
     let content = format!("{mime_type} image ({source_len} bytes)");
     if source_len > MAX_IMAGE_FILE_BYTES {
+        saw_too_large(path, display_path, &TextRoute::Disk, seen).await?;
         return Ok(ReadFileContent::without_window(
             content,
             max_output_bytes,
@@ -283,12 +334,13 @@ async fn read_image_content(
     }
 
     let mut bytes = Vec::with_capacity(source_len as usize);
-    bytes.extend_from_slice(&header[..header_len]);
+    bytes.extend_from_slice(header);
     (&mut file)
-        .take(MAX_IMAGE_FILE_BYTES + 1 - header_len as u64)
+        .take(MAX_IMAGE_FILE_BYTES + 1 - header.len() as u64)
         .read_to_end(&mut bytes)
         .await?;
     if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
+        saw_too_large(path, display_path, &TextRoute::Disk, seen).await?;
         return Ok(ReadFileContent::without_window(
             content,
             max_output_bytes,
@@ -297,6 +349,7 @@ async fn read_image_content(
             )),
         ));
     }
+    seen.saw(path, FileVersion::of(&bytes));
     let content = format!("{mime_type} image ({} bytes)", bytes.len());
     let display_path = display_path.to_string();
     match tokio::task::spawn_blocking(move || thumbnail_png(bytes)).await {

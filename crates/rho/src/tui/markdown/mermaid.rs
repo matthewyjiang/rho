@@ -1,8 +1,7 @@
-use std::panic::AssertUnwindSafe;
-
 use ratatui::text::{Line, Span};
 
 use super::super::{
+    handled_panic,
     render::{display_width, truncate_to_display_width},
     theme::Theme,
 };
@@ -160,12 +159,8 @@ fn mermaid_art(
 }
 
 fn render_mermaid(source: &str, inner_width: usize, extent: SourceExtent) -> MermaidRender {
-    match std::panic::catch_unwind(AssertUnwindSafe(|| {
-        render_inner(source, inner_width, extent)
-    })) {
-        Ok(result) => result,
-        Err(_) => MermaidRender::Fallback(MermaidFallback::Panic),
-    }
+    handled_panic::catch(|| render_inner(source, inner_width, extent))
+        .unwrap_or(MermaidRender::Fallback(MermaidFallback::Panic))
 }
 
 fn render_inner(source: &str, inner_width: usize, extent: SourceExtent) -> MermaidRender {

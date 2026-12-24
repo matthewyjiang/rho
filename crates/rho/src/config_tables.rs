@@ -1,5 +1,5 @@
 //! The tables `rho/config/table/*` edits entry by entry: provider profiles,
-//! model aliases, and favorite models. This module says where each table
+//! model aliases, favorite models, and forges. This module says where each table
 //! keeps its entries in `config.toml` and how a put is checked: the entry is
 //! decoded with the serde type the loader reads it with, then the whole file
 //! is loaded ([`entries::load_edited`]) before anything is saved.
@@ -17,7 +17,7 @@ use super::{
     document::decode_table,
     entries::{self, ChangeError},
     provider_config::PartialEndpointConfig,
-    Config, ConfigDocument, ConfigError, ConfigWarning,
+    Config, ConfigDocument, ConfigError, ConfigWarning, ForgeConfig, ForgeHost,
 };
 use crate::model_aliases::ModelAliases;
 
@@ -31,12 +31,15 @@ pub(crate) enum EditableTable {
     ModelAliases,
     /// `model.favorite_models`, each reference in list order, with no value.
     FavoriteModels,
+    /// `[forges]`, each entry by its host.
+    Forges,
 }
 
 const PROVIDERS: &str = "providers";
 const OLLAMA: &str = "ollama";
 const CUSTOM_PROVIDERS: [&str; 2] = [PROVIDERS, "custom"];
 const ALIASES: [&str; 2] = ["model", "aliases"];
+const FORGES: [&str; 1] = ["forges"];
 const FAVORITES: [&str; 2] = ["model", "favorite_models"];
 
 impl EditableTable {
@@ -47,6 +50,7 @@ impl EditableTable {
             ConfigTable::Providers => Some(Self::Providers),
             ConfigTable::ModelAliases => Some(Self::ModelAliases),
             ConfigTable::FavoriteModels => Some(Self::FavoriteModels),
+            ConfigTable::Forges => Some(Self::Forges),
             _ => None,
         }
     }
@@ -56,7 +60,9 @@ impl EditableTable {
     fn label(self, key: &str) -> String {
         match self {
             Self::FavoriteModels => format!("{}[{}]", FAVORITES.join("."), Json::from(key)),
-            Self::Providers | Self::ModelAliases => entries::dotted_key(&self.entry_path(key)),
+            Self::Providers | Self::ModelAliases | Self::Forges => {
+                entries::dotted_key(&self.entry_path(key))
+            }
         }
     }
 
@@ -67,13 +73,14 @@ impl EditableTable {
             Self::Providers if key == OLLAMA => vec![PROVIDERS, OLLAMA],
             Self::Providers => entries::entry_path(&CUSTOM_PROVIDERS, key),
             Self::ModelAliases => entries::entry_path(&ALIASES, key),
+            Self::Forges => entries::entry_path(&FORGES, key),
             Self::FavoriteModels => FAVORITES.to_vec(),
         }
     }
 }
 
 /// The entries of `table` that `doc` holds, and their revision: provider
-/// profiles and aliases by key, favorites in list order as the loader reads
+/// profiles, aliases and forges by key, favorites in list order as the loader reads
 /// them.
 pub(crate) fn read_table(
     doc: &ConfigDocument,
@@ -108,6 +115,7 @@ fn table_entries(doc: &ConfigDocument, table: EditableTable) -> Vec<TableEntry> 
             keyed(providers)
         }
         EditableTable::ModelAliases => keyed(entries::keyed_entries(doc, &ALIASES)),
+        EditableTable::Forges => keyed(entries::keyed_entries(doc, &FORGES)),
         EditableTable::FavoriteModels => favorite_model_values(&favorites(doc))
             .into_iter()
             .map(|key| TableEntry::new(key, Json::Null))
@@ -179,7 +187,17 @@ fn apply(
             );
             Ok(())
         }
-        (EditableTable::Providers | EditableTable::ModelAliases, TableChange::Remove { key }) => {
+        (EditableTable::Forges, TableChange::Put { key, value }) => {
+            let item = entries::to_item(value)?;
+            let host = ForgeHost::try_from(key.to_owned())?;
+            decode_table::<ForgeConfig>(&item)?.may_serve(&host)?;
+            doc.set_item_at(&table.entry_path(key), Some(item));
+            Ok(())
+        }
+        (
+            EditableTable::Providers | EditableTable::ModelAliases | EditableTable::Forges,
+            TableChange::Remove { key },
+        ) => {
             let path = table.entry_path(key);
             doc.get_at(&path).ok_or_else(no_such_entry)?;
             doc.remove_at(&path);

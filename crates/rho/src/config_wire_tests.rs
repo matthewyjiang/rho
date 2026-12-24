@@ -43,6 +43,14 @@ fn agent_changes_write_by_setting_or_name_what_they_refuse() {
             Ok(before.replace("= 4 #", "= 8 #")),
         ),
         (
+            "no cap is written out",
+            vec![set(
+                "behavior.agent_concurrency",
+                SettingValue::Text(SettingValue::UNLIMITED.into()),
+            )],
+            Ok(before.replace("= 4 #", "= \"unlimited\" #")),
+        ),
+        (
             "a reset removes the key",
             vec![reset("behavior.rtk")],
             Ok(before.replace("rtk = true\n", "")),
@@ -75,15 +83,15 @@ fn agent_changes_write_by_setting_or_name_what_they_refuse() {
         (
             "every refused change is named",
             vec![
-                set("behavior.agent_concurrency", SettingValue::Integer(65)),
+                set("behavior.agent_concurrency", SettingValue::Integer(513)),
                 set("behavior.permission_mode", SettingValue::Text("yolo".into())),
                 set("behavior.rtk", SettingValue::Integer(1)),
                 set("display.zen_mode", SettingValue::Bool(true)),
             ],
             Err(vec![
                 "`display.zen_mode`: no such setting",
-                "`behavior.agent_concurrency`: must be at most 64; got 65",
-                "`behavior.permission_mode`: must be one of bypass, auto, allow_edits, plan, supervised; got \"yolo\"",
+                "`behavior.agent_concurrency`: must be at most 512",
+                "`behavior.permission_mode`: must be one of bypass, auto, allow_edits, plan, supervised",
                 "`behavior.rtk`: takes true or false",
             ]),
         ),
@@ -127,11 +135,64 @@ fn a_model_write_keeps_only_a_chosen_auth() {
         let (config, _) = resolve(&ConfigDocument::parse(&written).unwrap()).unwrap();
 
         assert_eq!(
-            (written, (config.provider.as_str(), config.auth.as_str())),
+            (
+                written,
+                (
+                    config.expect_conversation_model().provider.as_str(),
+                    config.expect_conversation_model().auth.as_str()
+                )
+            ),
             (expected, loaded),
             "{provider} -> {picked}"
         );
     }
+}
+
+// Covers: nothing chooses the conversation model: a file without a
+// `[model]` table, or with one naming only its provider, reads it unset
+// as the default, without failing to load; a set chooses it, and a reset
+// removes only the model's leaves, unsetting it again while the reasoning
+// level and aliases its table also holds stay.
+// Owner: config wire codec (conversation model).
+#[test]
+fn the_conversation_model_is_unset_until_chosen_and_after_a_reset() {
+    let read = |text: &str| {
+        let doc = ConfigDocument::parse(text).unwrap();
+        let (config, _) = resolve(&doc).unwrap();
+        let entry = &agent_values(&doc, &config)[&SettingKey::new("model")];
+        (entry.value.clone(), entry.source)
+    };
+    let unset = (None, ValueSource::Default);
+    let rest = "reasoning = \"high\"\n\n[model.aliases]\nfast = \"gpt-5.5-mini\"\n";
+    let chosen = applied(
+        &format!("[model]\n{rest}"),
+        &[set("model", rho_model("anthropic", "claude-opus-4-8"))],
+    )
+    .unwrap();
+    let reset_again = applied(&chosen, &[reset("model")]).unwrap();
+    assert_eq!(
+        [
+            read(""),
+            read("[model]\nprovider = \"anthropic\"\nreasoning = \"high\"\n"),
+            // An alias whose target names no provider chooses no model.
+            read(&format!("[model]\nmodel = \"@fast\"\n{rest}")),
+            read("[model]\nmodel = \"@best\"\n\n[model.aliases]\nbest = \"anthropic/claude-opus-4-8\"\n"),
+            read(&chosen),
+            read(&reset_again),
+        ],
+        [
+            unset.clone(),
+            unset.clone(),
+            unset.clone(),
+            (Some(rho_model("anthropic", "@best")), ValueSource::Global),
+            (
+                Some(rho_model("anthropic", "claude-opus-4-8")),
+                ValueSource::Global
+            ),
+            unset,
+        ]
+    );
+    assert_eq!(reset_again, format!("[model]\n{rest}"));
 }
 
 /// The file after the changes, or each error that refused them.
@@ -173,13 +234,15 @@ fn rho_model(provider: &str, model: &str) -> SettingValue {
 // fails on, and refused as the file's fault otherwise. Resetting an
 // internal agent's model removes its whole entry, so no leftover key keeps
 // it overridden. A value above what the file can store, the credential
-// store, or auto permissions with no classifier model, is refused.
+// store, auto permissions with no classifier model, or a conversation
+// model whose `@alias` sets up no model, is refused.
 // Owner: config wire changes.
 #[test]
 fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
     let aliases = "\n[model.aliases]\nfast = \"openai/gpt-5.5\"\n";
     let judge = "[internal_agents.compaction]\nreasoning = \"high\"\n";
     let broken = "[output]\nmax_output_bytes = 0\n";
+    let aliases_without_provider = "[model.aliases]\nmini = \"gpt-5.5-mini\"\n";
     /// A case's name, file, changes, and what `applied` returns.
     type Case = (&'static str, String, Vec<SettingChange>, Written);
     let cases: Vec<Case> = vec![
@@ -188,6 +251,18 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
             format!("[model]\nprovider = \"openai\"\nmodel = \"@fast\"\nauth = \"api-key\"\n{aliases}"),
             vec![set("model", rho_model("openai", "gpt-5.5"))],
             Ok(format!("[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n{aliases}")),
+        ),
+        (
+            "a model whose alias names no provider is refused",
+            aliases_without_provider.to_owned(),
+            vec![set("model", rho_model("", "@mini"))],
+            Err(vec!["`model`: cannot hold that value; set the setting it belongs to first"]),
+        ),
+        (
+            "a model on an undefined alias is refused",
+            String::new(),
+            vec![set("model", rho_model("", "@missing"))],
+            Err(vec!["`model`: cannot hold that value; set the setting it belongs to first"]),
         ),
         (
             "another internal agent's entry stays as written",
@@ -217,13 +292,13 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
             "a change elsewhere leaves the file to a hand edit",
             broken.to_owned(),
             vec![set("behavior.rtk", SettingValue::Bool(false))],
-            Err(vec!["file: `output.max_output_bytes`: must be at least 1; got 0"]),
+            Err(vec!["file: `output.max_output_bytes`: must be at least 1 (line 2, column 20)"]),
         ),
         (
             "a value the file cannot store is refused",
             String::new(),
             vec![set("output.max_output_bytes", SettingValue::Integer(u64::MAX))],
-            Err(vec!["`output.max_output_bytes`: must be at most 9223372036854775807; got 18446744073709551615"]),
+            Err(vec!["`output.max_output_bytes`: must be at most 9223372036854775807"]),
         ),
         (
             "auto needs a classifier model",
@@ -260,7 +335,7 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
 #[test]
 fn agent_values_say_which_values_the_file_sets() {
     let doc = ConfigDocument::parse(
-        "[behavior]\nrtk = false\n\n[internal_agents.permission-classifier]\nruntime = \"claude-cli\"\nmodel = \"haiku\"\n",
+        "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\nrtk = false\n\n[internal_agents.permission-classifier]\nruntime = \"claude-cli\"\nmodel = \"haiku\"\n",
     )
     .unwrap();
     let (config, _) = resolve(&doc).unwrap();

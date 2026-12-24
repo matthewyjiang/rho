@@ -44,6 +44,14 @@ impl fmt::Display for JobId {
 }
 
 /// What a job runs. Protocol minors may add kinds.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.
+///
+/// A subagent run became a session of its own in 3.10, but clients key off
+/// [`JobKind::Subagent`], so a minor keeps it. Read what a job is to its
+/// parent from [`JobSummary::child`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -124,6 +132,36 @@ impl JobState {
     }
 }
 
+/// Who is behind a session's turn, as [`JobSummary::prompted_by`] says: who
+/// waits on what it answers. Protocol minors may add kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PromptedBy {
+    /// A person, through a client of theirs on any device
+    /// ([`super::ClientRole::Frontend`]): they prompted the turn, steered
+    /// it, answered a request of it or acted on a surface it shows, whoever
+    /// started it, or did so between turns and this one takes it. Also a
+    /// turn that leaves nothing running of the work a person was waiting
+    /// on: the one that gives them the result.
+    Person,
+    /// Another agent alone: a session, of this machine or a linked one,
+    /// that prompted the turn, or whose turn's end, question or answer woke
+    /// this session; or an agent outside any session, as an MCP client of
+    /// `rho mcp serve` is. Also a turn woken to hear that a question the
+    /// session asked timed out.
+    Agent,
+    /// Rho, which started the turn for what happened outside the session's
+    /// turns: a process, subagent or workflow run of the session's own that
+    /// finished, or news of a pull request it watches.
+    Rho,
+    /// A kind a newer daemon sends that this crate does not know: read it
+    /// as a daemon that does not say.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
+
 /// One job, as [`JOB_LIST`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobSummary {
@@ -135,19 +173,37 @@ pub struct JobSummary {
     /// The job that started this one; `None` for a job a client started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<JobId>,
+    /// The session of another machine that started this one's session, for
+    /// a [`JobKind::Session`] job a linked machine started through session
+    /// control ([`super::SessionNewQuery::started_by`]); `parent` is then
+    /// `None`. Absent for every other job.
+    ///
+    /// NEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_address: Option<super::SessionAddress>,
+    /// The linked machine that started this one's session with no session
+    /// of its own, for a [`JobKind::Session`] job an outside agent there
+    /// started through session control
+    /// ([`super::SessionNewQuery::started_by_machine`]); `parent` and
+    /// `parent_address` are then `None`. Absent for every other job.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name a job's starter with one field that is a job, a session address or a machine, and remove started_by_machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by_machine: Option<super::MachineStarter>,
     /// What the turn under way, or the last one, of a
     /// [`JobKind::Session`] job may do through session control: what the
-    /// request that started the turn asked for, held to `grant_limit`;
-    /// before the first turn, what the session opened with. Absent for a
+    /// request that started the turn asked for, held to `grant_limit`, at
+    /// the session's own depth; before the first turn, what the session
+    /// opened with. Absent for a
     /// turn without limits, as a person's own are, and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<super::SessionGrant>,
     /// The most `grant` may be, for a session that opened under a limit, as
     /// one an agent starts through session control does: the grant it
     /// opened with. The daemon holds every later grant to it, whoever
-    /// prompts the session: no shallower `depth`, no wider `access` or
-    /// `workspaces`. Absent for a session that opened without a limit, as
-    /// a person's own does.
+    /// prompts the session: its `depth`, whatever the prompt names, and no
+    /// wider `access` or `workspaces`. Absent for a session that opened
+    /// without a limit, as a person's own does, which runs at depth 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_limit: Option<super::SessionGrant>,
     /// The Rho session the job writes. A subagent run on another runtime
@@ -159,7 +215,8 @@ pub struct JobSummary {
     pub session: Option<SessionId>,
     /// The id of the subagent run a [`JobKind::Subagent`] job follows. For
     /// a run a session started, it names the run's artifact directory
-    /// under the daemon's rho home.
+    /// under the daemon's rho home. Goes at the next major with
+    /// [`JobKind::Subagent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
     /// The workflow run a [`JobKind::Workflow`] job drives.
@@ -205,6 +262,126 @@ pub struct JobSummary {
     /// removes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree_stale: bool,
+    /// What the job is to the job that started it ([`Self::parent`]):
+    /// absent for a job a client started, and for a workflow run's drive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child: Option<ChildInfo>,
+    /// When a [`JobKind::Session`] job's last turn ended and a person last
+    /// saw its session since, which say whether it is Done
+    /// ([`super::SessionSeen::ended_unseen`]); empty for other jobs, and
+    /// from a daemon that does not name
+    /// [`super::DaemonFeature::SessionSeen`].
+    #[serde(flatten)]
+    pub seen: super::SessionSeen,
+    /// Who is behind the turn under way, or the last one, of a
+    /// [`JobKind::Session`] job. It may become [`PromptedBy::Person`] while
+    /// the turn runs and as it ends, so read it with the end. The turn that
+    /// continues one a restart interrupted keeps that one's. Absent before
+    /// the first turn, for a turn an earlier daemon ran, for other jobs,
+    /// and from a daemon that does not name
+    /// [`super::DaemonFeature::PromptedBy`], which says nothing of who
+    /// prompted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompted_by: Option<PromptedBy>,
+}
+
+/// What a job is to the job that started it, as [`JobSummary::child`]
+/// says: one description for every child, whatever its [`JobKind`], with
+/// what a row for it shows without opening it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ChildInfo {
+    pub role: ChildRole,
+    /// The agent the child runs as, by id, as
+    /// [`super::SessionNewParams::agent`] takes it: a subagent's as its run
+    /// started, a started session's as it last opened or an `/agent:`
+    /// rebind moved it. Absent when the daemon does not know it, as for a
+    /// job an earlier daemon recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// What runs the child's turns, known whenever [`Self::agent`] is: rho's
+    /// own loop, or an agent of another runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<super::AgentRuntime>,
+    /// What the child shows as. A subagent's or workflow node's is its
+    /// task, as its run is titled; from the moment it queues until then,
+    /// the first line of its task that has text, as plain text, which
+    /// stays if the run is never titled. A started session's is its title,
+    /// as it was last titled or renamed through the daemon; from its first
+    /// prompt until then, the first line of that prompt the same way,
+    /// which stays if it is never titled. Plain text means Markdown left
+    /// out (heading markers, emphasis, code backticks, link syntax), on
+    /// one line, cut at a word to 80 characters with an ellipsis. Kept
+    /// once the child ends, unloads or the daemon restarts, unlike
+    /// [`JobLive::title`]. Absent until a started session's first prompt,
+    /// and for a child whose task or prompt has no text. A child an
+    /// earlier daemon recorded has none: a started session's until it
+    /// reopens or the daemon renames it, a subagent's for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+impl ChildInfo {
+    /// A child of `role` whose agent and title are not known.
+    pub fn new(role: ChildRole) -> Self {
+        Self {
+            role,
+            agent: None,
+            engine: None,
+            title: None,
+        }
+    }
+
+    /// The child, shown as `title`.
+    pub fn titled(self, title: impl Into<String>) -> Self {
+        Self {
+            title: Some(title.into()),
+            ..self
+        }
+    }
+
+    /// The child, running as `agent` on `engine`: the two are known
+    /// together.
+    pub fn running_as(self, agent: impl Into<String>, engine: super::AgentRuntime) -> Self {
+        Self {
+            agent: Some(agent.into()),
+            engine: Some(engine),
+            ..self
+        }
+    }
+}
+
+/// How a child job came to be, which says how it lives. Protocol minors may
+/// add roles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ChildRole {
+    /// A subagent the `agent` tool of its parent, a session or another
+    /// subagent, started: its result returns into the turn that started it,
+    /// nobody attends it, and its session is owned, deleted with the
+    /// parent's ([`super::SESSION_OWNED`] lists it).
+    Delegated,
+    /// A session its parent session started with session control, the
+    /// `sessions` tool: kept and listed on its own, it can be prompted
+    /// again, and its parent is told when a turn it started ends.
+    Started,
+    /// An agent node of the workflow run its parent drives. Its session
+    /// belongs to the workflow run, so no session owns it and
+    /// [`super::SESSION_OWNED`] never lists it.
+    WorkflowNode,
+    /// A child its parent's agent runtime started on its own, as Claude Code
+    /// starts a subagent with its Task tool in a session that runs on Claude
+    /// Code. Rho did not start it and its conversation is the runtime's, so
+    /// it cannot be prompted, forked or resumed, a client only follows it,
+    /// and [`super::SESSION_OWNED`] never lists it.
+    Runtime,
+    /// A role a newer daemon sends that this crate does not know. Reading
+    /// it leniently keeps the rest of the job list usable; daemons never
+    /// send it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 impl JobSummary {
@@ -223,6 +400,17 @@ impl JobSummary {
     /// [`FinishedJobs::Omit`] leaves finished jobs out.
     pub fn finished(&self) -> bool {
         self.state.ended() && !self.result_pending
+    }
+
+    /// Whether the job waits on a person: an open request of
+    /// [`JobLive::inputs`] is theirs ([`InputRequest::for_person`]), or the
+    /// job waits for input and lists no request, as from a daemon that
+    /// predates the list. A question the daemon gave a session
+    /// ([`InputRequest::held_by`]) is not.
+    pub fn waits_on_person(&self) -> bool {
+        let inputs = self.live.as_ref().map_or(&[][..], |live| &live.inputs);
+        inputs.iter().any(InputRequest::for_person)
+            || (self.state == JobState::WaitingForInput && inputs.is_empty())
     }
 }
 

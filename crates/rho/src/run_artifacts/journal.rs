@@ -17,6 +17,18 @@ use super::previews::{PreviewReader, ToolPreviews};
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub(crate) enum AttachmentEvent {
     Prompt(String),
+    /// A prompt carrying images or multiple content blocks, in order. Plain
+    /// text prompts stay [`Self::Prompt`]. Absent from old journals; old
+    /// readers render unknown variants as a skipped-event notice.
+    PromptContent(Vec<rho_protocol::ContentBlock>),
+    /// A person's steer of a daemon session's turn the agent took: its
+    /// `content`, under the id `steer` its steer request answered with.
+    /// Absent from old journals; old readers render unknown variants as a
+    /// skipped-event notice.
+    Steered {
+        steer: rho_protocol::SteerId,
+        content: Vec<rho_protocol::ContentBlock>,
+    },
     Message(Box<rho_protocol::display::NotificationCard>),
     AssistantTextDelta(String),
     ReasoningDelta(String),
@@ -44,7 +56,22 @@ pub(crate) enum AttachmentEvent {
         #[serde(flatten)]
         presentation: rho_protocol::display::Presentation,
     },
+    /// What call `key` shows besides its card, such as the A2UI surface a
+    /// served `ui` call shows: replaces what the call showed so before, and
+    /// stays through the call's later cards. Recorded after the card event
+    /// it goes with. Absent from old journals; old readers render unknown
+    /// variants as a skipped-event notice.
+    ToolContent {
+        key: String,
+        content: Vec<rho_protocol::ToolContent>,
+    },
     Notice(String),
+    /// The agent's plan, replacing any earlier one: an agent on another
+    /// runtime reports its whole plan each time it changes. Journals
+    /// written before this variant hold the plan as a running tool card
+    /// keyed `acp-plan`, which still replays as that card. Old readers
+    /// render this variant as a skipped-event notice.
+    Plan(Vec<rho_protocol::PlanEntry>),
     ContextUsage(ContextUsage),
     Usage(ModelUsage),
     /// Completed model call that streamed generated output. The writer resolves
@@ -92,6 +119,55 @@ pub(crate) enum JournalStart {
     /// of a finished subagent, or a later turn of a session an external
     /// agent runs, does, so its attach view shows every turn.
     Continue,
+}
+
+/// What a run's attach journal records for the run's prompt, which a live
+/// observer hears first and a replay shows as the journal has it, so both
+/// agree.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum PromptRecord {
+    /// The prompt itself ([`AttachmentEvent::Prompt`]), which clients show
+    /// as a user message: someone's words.
+    #[default]
+    Shown,
+    /// This in its place, as the prompt was written, where the agent is sent
+    /// more than that, as who wrote it.
+    ShownAs(AttachmentEvent),
+    /// Not the prompt, which is its host's own and nobody's message, as a
+    /// turn a daemon starts on its own sends: the notice that stands for it
+    /// ([`AttachmentEvent::Notice`]), if any, else nothing.
+    Hidden { notice: Option<String> },
+}
+
+impl PromptRecord {
+    /// The event the journal records for `shown`, if any.
+    pub(crate) fn event(&self, shown: AttachmentEvent) -> Option<AttachmentEvent> {
+        match self {
+            Self::Shown => Some(shown),
+            Self::ShownAs(written) => Some(written.clone()),
+            Self::Hidden { notice } => notice.clone().map(AttachmentEvent::Notice),
+        }
+    }
+}
+
+/// Plain-text summary of a multimodal prompt's content blocks, for views and
+/// helpers that show a prompt as a single string.
+pub(crate) fn prompt_summary(content: &[rho_protocol::ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            rho_protocol::ContentBlock::Text { text } if !text.is_empty() => Some(text.clone()),
+            rho_protocol::ContentBlock::Image { mime_type, .. } => {
+                Some(format!("[image: {mime_type}]"))
+            }
+            rho_protocol::ContentBlock::Resource { uri, .. }
+            | rho_protocol::ContentBlock::ResourceLink { uri, .. } => Some(uri.clone()),
+            rho_protocol::ContentBlock::Text { .. }
+            | rho_protocol::ContentBlock::Context { .. }
+            | _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl AttachmentWriter {
@@ -149,10 +225,14 @@ impl AttachmentWriter {
             | AttachmentEvent::Cancelled
             | AttachmentEvent::Failed(_) => self.flush_previews()?,
             AttachmentEvent::Prompt(_)
+            | AttachmentEvent::PromptContent(_)
+            | AttachmentEvent::Steered { .. }
             | AttachmentEvent::Message(_)
             | AttachmentEvent::AssistantTextDelta(_)
             | AttachmentEvent::ReasoningDelta(_)
+            | AttachmentEvent::ToolContent { .. }
             | AttachmentEvent::Notice(_)
+            | AttachmentEvent::Plan(_)
             | AttachmentEvent::ContextUsage(_)
             | AttachmentEvent::Usage(_)
             | AttachmentEvent::ModelCallCompleted { .. }
@@ -230,6 +310,7 @@ pub(crate) fn read_prompt(run_directory: &Path) -> Option<String> {
     std::io::BufReader::new(file).read_line(&mut first).ok()?;
     match serde_json::from_str(&first).ok()? {
         AttachmentEvent::Prompt(prompt) => Some(prompt),
+        AttachmentEvent::PromptContent(content) => Some(prompt_summary(&content)),
         _ => None,
     }
 }

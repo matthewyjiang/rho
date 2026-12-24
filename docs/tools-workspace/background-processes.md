@@ -1,4 +1,6 @@
-# Background processes
+---
+title: Background processes
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 
@@ -7,15 +9,15 @@ Rho instance. Start it, poll retained output with a cursor, and stop it when
 done. Use this for long-running servers, watchers, and other work that should
 outlive a single foreground `bash` or `powershell` call.
 
-Rho owns these processes only while that instance is alive. Shutdown cleans
-them up. Records do not survive a restart. The interactive TUI shows live
-jobs in the activity rail as command, freshness (`running`, or `quiet …`
+The [daemon](/daemon) owns these processes, so they run on after you quit the
+terminal UI. Its shutdown cleans them up, and records do not survive a restart. The interactive TUI shows live
+processes in the activity rail as command, freshness (`running`, or `quiet …`
 after 60s of silence), and elapsed time. It does not show the short process
 id. A finished job keeps its exit verdict until its result reaches the
-transcript, then leaves in the same repaint as the result card. Click a live
-or finished row to open a read-only peek of captured stdout
-and stderr; it does not stop the job. That host view is not a `process`
-tool `list` action.
+transcript, then leaves in the same repaint as the result card. Click a row
+to read its captured stdout and stderr, or press `Alt+J` to list, read, and
+stop them from the keyboard. See
+[Background work](/interactive-tui/activity#background-work).
 
 ```mermaid
 flowchart TD

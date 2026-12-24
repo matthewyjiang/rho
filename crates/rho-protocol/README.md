@@ -1,12 +1,15 @@
 # rho-protocol
 
 The versioned JSON-RPC protocol between the [Rho](https://github.com/matthewyjiang/rho)
-daemon and its frontends: the Rho TUI, rho-ui, the `rho acp` adapter, and MCP.
+daemon and its frontends: the Rho TUI, Rho UI, the `rho acp` adapter, and MCP.
 
 - Newline-delimited JSON-RPC 2.0 over any `AsyncRead`/`AsyncWrite` stream.
-- Every connection starts with `rho/hello`. The protocol is unstable while
-  its major is 0: peers are compatible only when their protocol versions are
-  equal. From major 1 on, they are when their majors match. A mismatch
+- Within a protocol major, 0 included, each rho release from 3.32.0 on only
+  adds to the protocol of the one before, and CI checks it.
+- Every connection starts with `rho/hello`. While the protocol's major is 0,
+  peers are compatible only when their protocol versions are equal, so the
+  version stays put and an addition does not raise it. From major 1 on, they
+  are when their majors match. A mismatch
   returns a typed error that says whether to restart the daemon or update the
   client, and what a daemon restart would cost: how much work in progress it
   interrupts and how many other clients it disconnects.
@@ -40,13 +43,18 @@ daemon and its frontends: the Rho TUI, rho-ui, the `rho acp` adapter, and MCP.
 - Builds for `wasm32-unknown-unknown` without `LocalDaemon` or
   `DaemonEndpoint`, for a frontend in
   a browser: `Client::handshake_with_io` returns the connection's I/O as a
-  future for the caller's executor instead of spawning it on Tokio.
+  future for the caller's executor instead of spawning it on Tokio. That
+  build decodes the daemon's zstd stream with zstd's C library, so it needs
+  a clang with the wasm32 target and `llvm-ar` (on macOS, Homebrew `llvm`,
+  named by `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`).
 - The [`methods`](https://docs.rs/rho-protocol/latest/rho_protocol/methods/)
   module lists every method and notification with its params and result. A
   session's turns run in the daemon and outlive the client that started them.
 - `schema/protocol.json` is the protocol as JSON Schema, for clients in other
   languages: every method, notification, and error code. CI keeps it current
   and compatible with the last release's.
+- `forge_adapter` holds the JSON format a source control forge adapter
+  speaks to rho, and `schema/forge-adapter.json` is its JSON Schema.
 - No dependency on `rho-sdk`, so an SDK major never breaks a frontend build.
 
 ```rust

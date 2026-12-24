@@ -22,6 +22,7 @@ use super::{
 use crate::{
     cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS,
     display_transcript::{DisplayRow, NotificationRow},
+    presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY},
     run_artifacts::AttachmentEvent,
 };
 
@@ -71,6 +72,16 @@ impl ExternalEvents {
                 content: vec![ContentBlock::Text { text: text.clone() }],
                 steer: None,
             }],
+            AttachmentEvent::PromptContent(content) => vec![WireEvent::UserMessage {
+                message: fresh_message_id(),
+                content: content.clone(),
+                steer: None,
+            }],
+            AttachmentEvent::Steered { steer, content } => vec![WireEvent::UserMessage {
+                message: fresh_message_id(),
+                content: content.clone(),
+                steer: Some(steer.clone()),
+            }],
             AttachmentEvent::Message(message) => {
                 let row = DisplayRow::Notification(Box::new(NotificationRow {
                     card: (**message).clone(),
@@ -117,7 +128,28 @@ impl ExternalEvents {
                     ..status_update(id, status)
                 })]
             }
+            // Absent fields are unchanged: the call keeps its card and
+            // status, and shows `content` until a later update replaces it.
+            AttachmentEvent::ToolContent { key, content } => {
+                vec![WireEvent::tool_call(ToolCallUpdate {
+                    content: Some(content.clone()),
+                    ..status_update(ToolCallId::new(key), /*status*/ None)
+                })]
+            }
             AttachmentEvent::Notice(text) => vec![WireEvent::Notice { text: text.clone() }],
+            // The session's plan, and the card that shows it among the
+            // run's calls, as a Rho session's todo shows both.
+            AttachmentEvent::Plan(entries) => {
+                let card = AttachmentEvent::ToolStarted {
+                    key: Some(EXTERNAL_PLAN_KEY.to_owned()),
+                    card: plan_card(entries),
+                };
+                let mut events = vec![WireEvent::Plan {
+                    entries: entries.clone(),
+                }];
+                events.extend(self.wire_events(&card));
+                events
+            }
             AttachmentEvent::ContextUsage(usage) => usage
                 .tokens
                 .map(|used_tokens| WireEvent::Usage {
@@ -204,6 +236,7 @@ pub(crate) fn external_options(
             available: vec![ModelChoice {
                 model: current.clone(),
                 label: model,
+                reasoning: None,
             }],
             current,
             // The runtime signs in itself; its sign-in is its provider's.

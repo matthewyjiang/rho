@@ -3,15 +3,14 @@ use rho_sdk::{SessionId, SessionSnapshot};
 
 use super::append_cursor::AppendCursor;
 use super::display_rows::StoredDisplayRow;
-use super::persistence::{
-    insert_interrupted_tool_placeholders, timestamp, PersistedSessionState, SessionEntry,
-};
+use super::loaded_history::insert_interrupted_tool_placeholders;
+use super::persistence::{timestamp, PersistedSessionState, SessionEntry};
 use super::snapshot_delta::StoredSnapshotDelta;
 #[cfg(test)]
 use super::tree::SessionTreeFacts;
 use super::tree::{
-    MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree, StoredCompactionFacts,
-    StoredStateTransition, TurnEnd,
+    DisplayMarks, MessageKey, NodeId, SessionNode, SessionNodeKind, SessionTree,
+    StoredCompactionFacts, StoredStateTransition, TurnEnd,
 };
 use super::{index, Session};
 
@@ -41,24 +40,24 @@ impl Session {
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
     ) -> anyhow::Result<()> {
-        self.save_node(
-            snapshot,
-            display_tail,
-            /*keys*/ &[],
-            NodeMarks::default(),
-        )?;
+        self.save_node(snapshot, display_tail, NodeMarks::default())?;
         Ok(())
     }
 
-    /// [`Self::save_snapshot`], with the [`MessageKey`] a live turn showed
-    /// some of `display_tail` under, by their place in it.
+    /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
+    /// `display_tail`: the key a live turn showed a row under, and the run
+    /// an `agent` call result links.
     pub(crate) fn save_snapshot_keyed(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
+        display: DisplayMarks,
     ) -> anyhow::Result<()> {
-        self.save_node(snapshot, display_tail, keys, NodeMarks::default())?;
+        let marks = NodeMarks {
+            display,
+            ..NodeMarks::default()
+        };
+        self.save_node(snapshot, display_tail, marks)?;
         Ok(())
     }
 
@@ -68,34 +67,43 @@ impl Session {
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
+        display: DisplayMarks,
         turn_end: TurnEnd,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
+            display,
             turn_end: Some(turn_end),
             ..NodeMarks::default()
         };
-        self.save_node(snapshot, display_tail, keys, marks)?;
+        self.save_node(snapshot, display_tail, marks)?;
         Ok(())
     }
 
-    /// [`Self::save_snapshot_keyed`], returning the saved node, whose display
-    /// rows are `display_tail` in order.
+    /// [`Self::save_snapshot`], with the [`DisplayMarks`] of some of
+    /// `display_tail`, by their place in it, returning the saved node, whose
+    /// display rows are `display_tail` in order.
     pub(crate) fn save_snapshot_node(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
+        display: DisplayMarks,
     ) -> anyhow::Result<NodeId> {
-        let (node, _) = self.save_node(snapshot, display_tail, keys, NodeMarks::default())?;
+        let marks = NodeMarks {
+            display,
+            ..NodeMarks::default()
+        };
+        let (node, _) = self.save_node(snapshot, display_tail, marks)?;
         Ok(node)
     }
 
+    /// Saves `snapshot`, which `outcome` compacted, as a compaction node,
+    /// marked as a handoff when `handoff` names one.
     pub(crate) fn save_compaction_snapshot(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         outcome: &rho_sdk::CompactionOutcome,
+        handoff: Option<rho_protocol::ContextHandoff>,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
             compaction: Some(StoredCompactionFacts {
@@ -104,10 +112,12 @@ impl Session {
                 previous_tokens: outcome.previous_tokens(),
                 current_tokens: outcome.current_tokens(),
                 cost_usd_micros: outcome.cost_usd_micros(),
+                handoff,
+                instructions: None,
             }),
             ..NodeMarks::default()
         };
-        self.save_node(snapshot, display_tail, /*keys*/ &[], marks)?;
+        self.save_node(snapshot, display_tail, marks)?;
         Ok(())
     }
 
@@ -118,7 +128,6 @@ impl Session {
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
-        keys: &[(usize, MessageKey)],
         marks: NodeMarks,
     ) -> anyhow::Result<(NodeId, Option<super::SessionIndexRecord>)> {
         if snapshot.session_id().as_str() != self.id {
@@ -158,8 +167,19 @@ impl Session {
                     .last_current_tokens()
                     .unwrap_or_default(),
                 cost_usd_micros: None,
+                handoff: None,
+                instructions: None,
             })
         });
+        // Whichever save writes the compaction: the snapshot says whether it
+        // moved the session to other instructions.
+        let compaction_facts = match compaction_facts {
+            Some(facts) => Some(StoredCompactionFacts {
+                instructions: self.instructions_moved_to(&tree, snapshot)?,
+                ..facts
+            }),
+            None => None,
+        };
         // A compacted baseline shares no delta continuity with its predecessor.
         let transition = if compaction_changed {
             StoredStateTransition::Snapshot {
@@ -177,6 +197,8 @@ impl Session {
                     },
                 )
         };
+        // Before the node's rows are encoded in the header's format.
+        self.prepare_header_for(compaction_facts.as_ref(), &mut cursor, &mut tree)?;
         let node_timestamp = timestamp();
         let display_messages = StoredDisplayRow::encode(
             display_tail,
@@ -194,7 +216,10 @@ impl Session {
             compaction_facts,
             transition,
             display_messages,
-            display_keys: keys.to_vec(),
+            display_keys: marks.display.keys,
+            display_subagents: marks.display.subagents,
+            display_origins: marks.display.origins,
+            display_outputs: marks.display.outputs,
             turn_end: marks.turn_end,
         };
 
@@ -225,13 +250,31 @@ impl Session {
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
     ) -> anyhow::Result<super::SessionIndexRecord> {
-        let (_, record) = self.save_node(
-            snapshot,
-            display_tail,
-            /*keys*/ &[],
-            NodeMarks::default(),
-        )?;
+        let (_, record) = self.save_node(snapshot, display_tail, NodeMarks::default())?;
         record.ok_or_else(|| anyhow::anyhow!("save produced no mirrored index record"))
+    }
+
+    /// Saves `snapshot`, which must change its parent's compaction state,
+    /// as the node of `handoff`, as a host's handoff saves it.
+    #[cfg(test)]
+    pub(crate) fn save_handoff_for_tests(
+        &self,
+        snapshot: &SessionSnapshot,
+        handoff: rho_protocol::ContextHandoff,
+    ) -> anyhow::Result<NodeId> {
+        let marks = NodeMarks {
+            compaction: Some(StoredCompactionFacts {
+                previous_messages: 0,
+                current_messages: snapshot.history().len(),
+                previous_tokens: 0,
+                current_tokens: 0,
+                cost_usd_micros: None,
+                handoff: Some(handoff),
+                instructions: None,
+            }),
+            ..NodeMarks::default()
+        };
+        Ok(self.save_node(snapshot, &[], marks)?.0)
     }
 
     #[cfg(test)]
@@ -271,14 +314,7 @@ impl Session {
         &self,
         visit: impl FnOnce(&SessionTree) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let mut cursor = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let tree = load_cached_tree(&mut cursor, &self.path)?;
-        let result = visit(&tree);
-        cursor.store_tree(tree, &self.path);
-        result
+        read_cached_tree(&self.write_lock, &self.path, visit)
     }
 
     /// The [`MessageKey`] of every keyed display row the session saved, on
@@ -310,7 +346,7 @@ impl Session {
     pub(crate) fn active_display_history(
         &self,
     ) -> anyhow::Result<Vec<super::tree::ProjectedMessage>> {
-        self.with_session_tree(super::persistence::active_display_from_tree)
+        self.with_session_tree(super::loaded_history::active_display_from_tree)
     }
 
     pub(crate) fn snapshot_for_node(
@@ -368,6 +404,85 @@ impl Session {
         self.with_session_tree(|tree| Ok(tree.newest_node_metadata(key).map(str::to_owned)))
     }
 
+    /// Reads the exact local session's starter without taking its lease.
+    pub(crate) fn started_by_id(cwd: &std::path::Path, id: &str) -> anyhow::Result<Option<String>> {
+        super::agent_identity::read_started_by(&super::resolve_saved(cwd, id)?.path)
+    }
+
+    /// Updates the node read by [`Self::session_metadata`] without selecting
+    /// it or recording activity. Returns false only before the first snapshot.
+    pub(crate) fn replace_session_metadata(
+        &self,
+        entries: &[(&str, &str)],
+    ) -> anyhow::Result<bool> {
+        let mut cursor = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let tree = load_cached_tree(&mut cursor, &self.path)?;
+        let Some(newest) = tree.nodes_in_storage_order().last() else {
+            return Ok(false);
+        };
+        // A display-only save shares its parent's revision. Restore (also
+        // in older rho) requires identical state at the same revision.
+        let mut update: std::collections::HashSet<_> = tree
+            .nodes_in_storage_order()
+            .filter(|node| node.facts().revision == newest.facts().revision)
+            .map(|node| node.id().clone())
+            .collect();
+        let (header, mut rest) = self.read_for_rewrite()?;
+        let mut replacements = Vec::new();
+        let mut start = rest.len();
+        for line in rest.split_inclusive(|&byte| byte == b'\n').rev() {
+            let end = start;
+            start -= line.len();
+            let line = std::str::from_utf8(line)?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut node = match serde_json::from_str::<SessionEntry>(line) {
+                Ok(SessionEntry::Node { node }) => node,
+                Ok(SessionEntry::SetLeaf { .. }) => continue,
+                Ok(SessionEntry::Session { .. }) => anyhow::bail!("duplicate session header"),
+                // Like SessionTree::read, ignore an interrupted final append.
+                Err(error) if !line.ends_with('\n') && error.is_eof() => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if !update.remove(&node.id) {
+                continue;
+            }
+            match node.transition {
+                StoredStateTransition::Snapshot { snapshot } => {
+                    let mut snapshot = *snapshot;
+                    for &(key, value) in entries {
+                        snapshot = snapshot.with_metadata(key, value);
+                    }
+                    node.transition = StoredStateTransition::Snapshot {
+                        snapshot: Box::new(snapshot),
+                    };
+                }
+                StoredStateTransition::SnapshotDelta { ref mut delta } => {
+                    delta.replace_metadata(entries);
+                }
+            }
+            let mut record = serde_json::to_vec(&SessionEntry::Node { node })?;
+            record.push(b'\n');
+            replacements.push((start..end, record));
+            if update.is_empty() {
+                break;
+            }
+        }
+        anyhow::ensure!(
+            update.is_empty(),
+            "session changed while saving child settings"
+        );
+        for (range, record) in replacements {
+            rest.splice(range, record);
+        }
+        self.replace_file(&mut cursor, &header, &rest)?;
+        Ok(true)
+    }
+
     pub(crate) fn snapshot_for_resume(
         &self,
         provider: ModelIdentity,
@@ -388,6 +503,17 @@ impl Session {
     ) -> anyhow::Result<SessionSnapshot> {
         let state = self.active_persisted_state()?;
         self.snapshot_from_state(state, provider, prompt_cache_key, Some(fork))
+    }
+
+    /// The system prompt the session's conversation opens with, as last
+    /// saved; `None` for one that has none, or none saved yet.
+    pub(crate) fn stored_system_prompt(&self) -> anyhow::Result<Option<String>> {
+        Ok(
+            match self.active_persisted_state()?.model.into_iter().next() {
+                Some(Message::System(text)) => Some(text),
+                _ => None,
+            },
+        )
     }
 
     fn active_persisted_state(&self) -> anyhow::Result<PersistedSessionState> {
@@ -522,6 +648,22 @@ fn persistence_error(error: impl std::fmt::Display) -> rho_sdk::Error {
     }
 }
 
+/// [`Session::with_session_tree`], for the session at `path` whose saves
+/// take `cursor`.
+pub(super) fn read_cached_tree<R>(
+    cursor: &std::sync::Mutex<AppendCursor>,
+    path: &std::path::Path,
+    visit: impl FnOnce(&SessionTree) -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
+    let mut cursor = cursor
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let tree = load_cached_tree(&mut cursor, path)?;
+    let result = visit(&tree);
+    cursor.store_tree(tree, path);
+    result
+}
+
 fn load_cached_tree(
     cursor: &mut AppendCursor,
     path: &std::path::Path,
@@ -552,4 +694,6 @@ struct NodeMarks {
     compaction: Option<StoredCompactionFacts>,
     /// How the turn ended, for the save that settles it.
     turn_end: Option<TurnEnd>,
+    /// What some of the save's display rows are marked with.
+    display: DisplayMarks,
 }

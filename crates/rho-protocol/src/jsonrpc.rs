@@ -62,7 +62,7 @@ impl fmt::Display for RequestId {
 }
 
 /// A call that expects exactly one [`Response`] with the same id.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Request {
     pub id: RequestId,
     pub method: String,
@@ -70,11 +70,28 @@ pub struct Request {
     pub params: Option<Value>,
 }
 
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("id", &self.id)
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A one-way message. The receiver never replies, even with an error.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Notification {
     pub method: String,
     pub params: Option<Value>,
+}
+
+impl fmt::Debug for Notification {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Notification")
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The reply to one [`Request`].
@@ -294,25 +311,37 @@ pub enum FrameError {
 /// Reads newline-delimited messages from one stream half.
 pub struct MessageReader<R> {
     inner: BufReader<R>,
+    /// Decodes what follows a hello answer that named
+    /// [`crate::Compression::Zstd`], once [`Self::decompress`] switched.
+    zstd: Option<crate::zstd_codec::Decoding>,
 }
 
 impl<R: AsyncRead + Unpin> MessageReader<R> {
     pub fn new(reader: R) -> Self {
         Self {
             inner: BufReader::new(reader),
+            zstd: None,
         }
+    }
+
+    /// Decodes everything read from here on as a zstd stream
+    /// ([`crate::Compression::Zstd`]): what follows the hello answer that
+    /// named it.
+    pub(crate) fn decompress(&mut self) -> Result<(), FrameError> {
+        self.zstd = Some(crate::zstd_codec::Decoding::new()?);
+        Ok(())
     }
 
     /// Reads the next line without its newline (and without a trailing `\r`).
     ///
     /// Returns `Ok(None)` at end of stream. A final line without a newline is
     /// still returned. Lines over [`MAX_LINE_BYTES`] fail without being
-    /// buffered in full.
+    /// buffered in full; a decompressed line counts its decompressed bytes.
     pub async fn read_line(&mut self) -> Result<Option<Vec<u8>>, FrameError> {
         let mut line = Vec::new();
         loop {
             let (consumed, complete) = {
-                let available = self.inner.fill_buf().await?;
+                let available = self.fill_buf().await?;
                 if available.is_empty() {
                     return Ok((!line.is_empty()).then_some(line));
                 }
@@ -331,7 +360,7 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
                     None => (available.len(), false),
                 }
             };
-            self.inner.consume(consumed);
+            self.consume(consumed);
             if complete {
                 if line.last() == Some(&b'\r') {
                     line.pop();
@@ -340,21 +369,94 @@ impl<R: AsyncRead + Unpin> MessageReader<R> {
             }
         }
     }
+
+    /// The stream, and the bytes read from it that no line returned yet,
+    /// as they arrived: for a relay that hands the rest of the stream on
+    /// untouched, as the WebSocket bridge does once a hello answer names a
+    /// codec. Outside this crate a reader never decompresses, so nothing
+    /// decoded is lost.
+    ///
+    /// # Panics
+    ///
+    /// On a reader that decompresses, which only this crate can make.
+    pub fn into_parts(self) -> (R, Vec<u8>) {
+        assert!(self.zstd.is_none(), "a decompressing reader's parts");
+        let buffered = self.inner.buffer().to_vec();
+        (self.inner.into_inner(), buffered)
+    }
+
+    /// The bytes of the stream read but not taken, decompressed once
+    /// [`Self::decompress`] switched; empty at end of stream.
+    async fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if let Some(zstd) = &mut self.zstd {
+            return zstd.fill_buf(&mut self.inner).await;
+        }
+        self.inner.fill_buf().await
+    }
+
+    /// Marks `amount` bytes of [`Self::fill_buf`] taken.
+    fn consume(&mut self, amount: usize) {
+        if let Some(zstd) = &mut self.zstd {
+            return zstd.consume(amount);
+        }
+        self.inner.consume(amount);
+    }
 }
 
 /// Writes newline-delimited messages to one stream half.
 pub struct MessageWriter<W> {
     inner: W,
+    /// Compresses what follows the hello answer, once
+    /// [`Self::compress`] switched. Only a daemon compresses, so a browser
+    /// build has no encoder.
+    #[cfg(not(target_family = "wasm"))]
+    zstd: Option<crate::zstd_encoder::ZstdEncoder>,
+}
+
+/// Whether a message shares compression context with the rest of a
+/// compressed stream: one that may carry secrets goes in a zstd frame of
+/// its own ([`crate::Compression::Zstd`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompressionContext {
+    Shared,
+    Sealed,
 }
 
 impl<W: AsyncWrite + Unpin> MessageWriter<W> {
     pub fn new(writer: W) -> Self {
-        Self { inner: writer }
+        Self {
+            inner: writer,
+            #[cfg(not(target_family = "wasm"))]
+            zstd: None,
+        }
+    }
+
+    /// Compresses every message written from here on as a zstd stream
+    /// ([`crate::Compression::Zstd`]): what follows a hello answer that
+    /// named it.
+    /// A browser build, which serves no client, cannot, and fails.
+    pub(crate) fn compress(&mut self) -> Result<(), FrameError> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.zstd = Some(crate::zstd_encoder::ZstdEncoder::new()?);
+            Ok(())
+        }
+        #[cfg(target_family = "wasm")]
+        Err(unsupported_in_browser())
     }
 
     /// Writes and flushes one message. Refuses a message the peer's reader
     /// would reject, so the failure names this side instead of the peer.
     pub async fn write(&mut self, message: &Message) -> Result<(), FrameError> {
+        self.write_in(message, CompressionContext::Shared).await
+    }
+
+    /// [`Self::write`], in `context` once the stream is compressed.
+    pub(crate) async fn write_in(
+        &mut self,
+        message: &Message,
+        context: CompressionContext,
+    ) -> Result<(), FrameError> {
         let mut line =
             serde_json::to_vec(&message.to_value()).expect("a serde_json::Value always serializes");
         if line.len() > MAX_LINE_BYTES {
@@ -364,6 +466,12 @@ impl<W: AsyncWrite + Unpin> MessageWriter<W> {
             });
         }
         line.push(b'\n');
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(zstd) = &mut self.zstd {
+            line = zstd.message(&line, context)?;
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = context;
         self.inner.write_all(&line).await?;
         self.inner.flush().await?;
         Ok(())
@@ -374,6 +482,17 @@ impl<W: AsyncWrite + Unpin> MessageWriter<W> {
     pub(crate) async fn shutdown(&mut self) -> std::io::Result<()> {
         self.inner.shutdown().await
     }
+}
+
+/// Why a browser build fails to compress: it decodes what a daemon sends
+/// but, serving no client, has no encoder.
+#[cfg(target_family = "wasm")]
+fn unsupported_in_browser() -> FrameError {
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "a browser build of rho-protocol decodes zstd but does not encode it",
+    )
+    .into()
 }
 
 #[cfg(test)]

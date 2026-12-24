@@ -18,6 +18,10 @@ pub enum ToolFamily {
     Skill,
     Form,
     Agent,
+    /// One of the browser tools, which drive the session's browser: every
+    /// one of them, from `navigate` and `left_click` to `wait`. A daemon
+    /// before 3.10 sends `web` or `default` for them.
+    Browser,
     Default,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.

@@ -11,8 +11,11 @@
 //!
 //! A run's job follows the run's status: `queued` until the run has
 //! capacity, `running`, then `completed`, `failed`, or `cancelled`. A run
-//! stopped because the daemon is stopping ends `interrupted`, as does one
-//! the daemon's stop leaves unfinished (see `JobRegistry`).
+//! that gave its slot back while it waited for an answer to its question is
+//! `queued` again while it waits for one for its next model request (see
+//! `agent_concurrency::RunSlot`). A run stopped because the daemon is
+//! stopping ends `interrupted`, as does one the daemon's stop leaves
+//! unfinished (see `JobRegistry`).
 //!
 //! A run also streams its session's events (#1668): the task that follows
 //! its status writes them to a stream clients observe by the run's session
@@ -26,6 +29,7 @@
 
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -35,7 +39,10 @@ use rho_sdk::CancellationToken;
 use tokio::sync::{oneshot, watch};
 
 use super::{
-    jobs::{JobEvent, JobId, JobRecord, JobRegistry, JobState, RegisterError, TurnEnd},
+    jobs::{
+        JobAgent, JobEvent, JobId, JobRecord, JobRegistry, JobState, Moved, RegisterError,
+        TransitionError, TurnEnd,
+    },
     sessions::{ChildFeeds, ChildStream},
 };
 use crate::{
@@ -43,12 +50,12 @@ use crate::{
         agent_binding::CapacityClass,
         agent_concurrency::{AgentConcurrency, QueuePlace, QueueWatch, QueuedRun},
         subagent_pool::{
-            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, StartedSubagent,
+            ChildEvent, ChildEvents, ChildObserver, HostedWorkflow, RunStarter, StartedSubagent,
             StartedWorkflow, SubagentPool, WorkflowEnd,
         },
     },
     config::DEFAULT_AGENT_CONCURRENCY,
-    subagent::{RunState, RunStatus},
+    subagent::{RunFailure, RunState, RunStatus},
 };
 
 /// The daemon-wide budget and the jobs of the runs it admits.
@@ -71,7 +78,7 @@ impl Subagents {
     /// the config.
     pub(super) fn new(jobs: Arc<JobRegistry>, stopping: CancellationToken) -> Self {
         Self {
-            concurrency: AgentConcurrency::from_config(DEFAULT_AGENT_CONCURRENCY),
+            concurrency: AgentConcurrency::from_config(Some(DEFAULT_AGENT_CONCURRENCY)),
             jobs,
             queues: Queues::default(),
             feeds: ChildFeeds::default(),
@@ -111,15 +118,16 @@ impl Subagents {
     /// subagent runs (#1714). The job reports where it waits for as long as
     /// the turn's [`TurnBudget::listing`] lives.
     pub(super) fn queue_turn(&self, job: &JobId) -> TurnBudget {
-        let queued = self.concurrency.join(CapacityClass::Rho);
-        lock(&self.queues).insert(job.clone(), queued.watch());
+        let line = TurnLine {
+            job: job.clone(),
+            concurrency: self.concurrency.clone(),
+            queues: Arc::clone(&self.queues),
+        };
+        let (queued, listing) = line.join();
         TurnBudget {
             queued,
-            concurrency: self.concurrency.clone(),
-            listing: Listing {
-                job: job.clone(),
-                queues: Arc::clone(&self.queues),
-            },
+            line,
+            listing,
         }
     }
 
@@ -132,11 +140,40 @@ impl Subagents {
 /// A started session's turn in line for the daemon-wide budget.
 pub(super) struct TurnBudget {
     pub(super) queued: QueuedRun,
-    /// The budget, for taking a slot again after lending it (see
+    /// The line, for taking a slot again after lending it (see
     /// `sessions::budget`).
-    pub(super) concurrency: AgentConcurrency,
+    pub(super) line: TurnLine,
     /// Keeps the job's place in line listed until dropped.
     pub(super) listing: Listing,
+}
+
+/// Where the turns of session job `job` get in line for the daemon-wide
+/// budget.
+#[derive(Clone)]
+pub(super) struct TurnLine {
+    job: JobId,
+    concurrency: AgentConcurrency,
+    queues: Queues,
+}
+
+impl TurnLine {
+    /// A place in line, which the job reports for as long as the listing
+    /// lives.
+    pub(super) fn join(&self) -> (QueuedRun, Listing) {
+        let queued = self.concurrency.join(CapacityClass::Rho);
+        lock(&self.queues).insert(self.job.clone(), queued.watch());
+        let listing = Listing {
+            job: self.job.clone(),
+            queues: Arc::clone(&self.queues),
+        };
+        (queued, listing)
+    }
+
+    /// The budget's limit now, `behavior.agent_concurrency`; `None` for no
+    /// cap.
+    pub(super) fn limit(&self) -> Option<NonZeroUsize> {
+        self.concurrency.total_limit()
+    }
 }
 
 /// A job's place in line, listed for `rho/job/list` until dropped.
@@ -158,8 +195,9 @@ fn listed_workspace(workspace: PathBuf) -> PathBuf {
     crate::paths::without_verbatim_prefix(workspace)
 }
 
-/// Records the runs a session or workflow run starts as children of its
-/// job.
+/// Records the runs a session, workflow run or subagent run starts as
+/// children of its job: a subagent run's are the children its agent starts
+/// on its own.
 #[derive(Clone)]
 struct ChildJobs {
     parent: JobId,
@@ -167,6 +205,16 @@ struct ChildJobs {
     queues: Queues,
     feeds: ChildFeeds,
     stopping: CancellationToken,
+}
+
+impl ChildJobs {
+    /// The same, recording children of job `parent`.
+    fn under(&self, parent: JobId) -> Self {
+        Self {
+            parent,
+            ..self.clone()
+        }
+    }
 }
 
 impl ChildObserver for ChildJobs {
@@ -191,10 +239,7 @@ impl ChildObserver for ChildJobs {
             self.stopping.clone(),
         ));
         HostedWorkflow {
-            observer: Arc::new(Self {
-                parent: job,
-                ..self.clone()
-            }),
+            observer: Arc::new(self.under(job)),
             end,
         }
     }
@@ -207,17 +252,42 @@ impl ChildObserver for ChildJobs {
             status,
             queue,
             events,
+            task,
+            started_by,
         } = run;
         let workspace = listed_workspace(workspace);
         // Set before the run was handed over, as the executor's first status.
-        let worktree = status.borrow().worktree.clone();
-        let record = JobRecord::new_subagent(
-            self.parent.clone(),
-            workspace.clone(),
-            session.as_ref().map(|session| session.id().clone()),
-            run_id.clone(),
-            worktree,
-        );
+        // A run not titled yet shows as its task, from the moment it queues,
+        // until `record_title` takes the title it reports.
+        let (worktree, agent, title) = {
+            let status = status.borrow();
+            (
+                status.worktree.clone(),
+                run_agent(&status),
+                status.title.clone().or(task),
+            )
+        };
+        let shown_as = session.as_ref().map(|session| session.id().clone());
+        let started = match started_by {
+            RunStarter::Rho => JobRecord::new_subagent(
+                self.parent.clone(),
+                workspace.clone(),
+                shown_as,
+                run_id.clone(),
+                worktree,
+            ),
+            RunStarter::Runtime => JobRecord::new_runtime_child(
+                self.parent.clone(),
+                workspace.clone(),
+                shown_as,
+                run_id.clone(),
+            ),
+        };
+        let record = JobRecord {
+            agent,
+            title,
+            ..started
+        };
         let job = record.id.clone();
         // Listed before the job is, so a client that finds the job finds
         // its stream.
@@ -226,6 +296,7 @@ impl ChildObserver for ChildJobs {
             stream: self
                 .feeds
                 .list(session.id().clone(), workspace, &record.state),
+            children: self.under(job.clone()),
         });
         if let Err(error) = self.jobs.register(record) {
             unlisted(&error, &self.parent, &run_id, "subagent");
@@ -233,6 +304,12 @@ impl ChildObserver for ChildJobs {
         }
         tracing::info!(parent = %self.parent, %job, run = %run_id, "subagent run started");
         lock(&self.queues).insert(job.clone(), queue);
+        tokio::spawn(record_title(
+            job.clone(),
+            status.clone(),
+            Arc::clone(&self.jobs),
+            self.stopping.clone(),
+        ));
         tokio::spawn(follow(
             job,
             status,
@@ -258,11 +335,15 @@ fn unlisted(error: &RegisterError, parent: &JobId, run: &str, kind: &str) {
     }
 }
 
-/// A run whose session's events the daemon streams.
+/// A run whose session's events the daemon streams, and whose agent's own
+/// children it lists as the run's.
 struct Followed {
     /// What the run's child tells; `None` once the child let go of it.
     events: Option<ChildEvents>,
     stream: ChildStream,
+    /// Records the children the run's agent starts on its own as the run
+    /// job's.
+    children: ChildJobs,
 }
 
 impl Followed {
@@ -288,15 +369,21 @@ impl Followed {
         }
     }
 
-    /// Shows what the run's child told, with the run's `status` as it
+    /// Shows what the run's child told, or lists the child its agent
+    /// started, with the run's `status` as it
     /// stands: a stream that opens takes the title the run already has.
     fn show(&self, event: ChildEvent, status: &RunStatus) {
         match event {
-            ChildEvent::Opened { options, agent } => {
-                self.stream.open(*options, agent);
+            ChildEvent::Opened {
+                options,
+                agent,
+                runtime,
+            } => {
+                self.stream.open(*options, agent, runtime);
                 self.show_status(status);
             }
             ChildEvent::Session(event) => self.stream.publish([event]),
+            ChildEvent::RuntimeChild(started) => self.children.subagent_started(*started),
         }
     }
 
@@ -311,20 +398,28 @@ impl Followed {
             self.show(event, status);
         }
     }
+}
 
-    /// Tells the run's clients its job moved to `state`, as `run` stands:
-    /// a job that ended ends the run's turn, after the rest of its events.
-    fn moved(&mut self, state: &JobState, run: &RunStatus) {
-        match state {
-            JobState::Ended(end) => {
-                self.show_rest(run);
-                self.stream.end(outcome(end, run), state);
-            }
-            JobState::Idle | JobState::Queued | JobState::Running | JobState::WaitingForInput => {
-                self.stream.moved(state);
-            }
-        }
-    }
+/// Records `event` on job `job`, and tells the clients of a `followed` run
+/// where it left the job, as `run` stands: a job that ended ends the run's
+/// turn, after the rest of its events (see [`ChildStream::record`]).
+fn record_and_tell(
+    jobs: &JobRegistry,
+    job: &JobId,
+    event: JobEvent,
+    followed: &mut Option<Followed>,
+    run: &RunStatus,
+) -> Result<Moved, TransitionError> {
+    let Some(followed) = followed else {
+        return jobs.record(job, event);
+    };
+    let ended = if let JobEvent::TurnEnded(end) = &event {
+        followed.show_rest(run);
+        outcome(end, run)
+    } else {
+        None
+    };
+    followed.stream.record(|| jobs.record(job, event), ended)
 }
 
 /// How the turn of a run that ended as `end`, with status `run`, ended, as
@@ -340,13 +435,45 @@ pub(in crate::app::daemon_host) fn outcome(end: &TurnEnd, run: &RunStatus) -> Op
         TurnEnd::Cancelled => Some(TurnOutcome::Cancelled),
         TurnEnd::Failed(message) => Some(TurnOutcome::Failed {
             error: TurnError {
-                kind: TurnErrorKind::Other,
+                kind: failure_kind(run.failure),
                 message: message.clone(),
             },
         }),
         TurnEnd::Interrupted => None,
         // A run has no time limit of the daemon's.
         TurnEnd::TimedOut { .. } => None,
+    }
+}
+
+/// What clients are told of a failed run of an external agent's, from what
+/// its status says of the failure.
+pub(super) fn failure_kind(failure: Option<RunFailure>) -> TurnErrorKind {
+    match failure {
+        Some(RunFailure::ConversationNotRestored) => TurnErrorKind::ConversationNotRestored,
+        Some(RunFailure::SignInRequired) => TurnErrorKind::Authentication,
+        Some(RunFailure::Other) | None => TurnErrorKind::Other,
+    }
+}
+
+/// Records on job `job` the title its run's `status` names, once it does:
+/// a follow-up's from the start, as it keeps the title of the run it
+/// follows up, and otherwise one generated beside the run, which may land
+/// after the run ended. A run is titled at most once. Gives up once the
+/// status closes untitled, or the daemon stops.
+async fn record_title(
+    job: JobId,
+    mut status: watch::Receiver<RunStatus>,
+    jobs: Arc<JobRegistry>,
+    stopping: CancellationToken,
+) {
+    let titled = tokio::select! {
+        titled = status.wait_for(|status| status.title.is_some()) => {
+            titled.ok().and_then(|status| status.title.clone())
+        }
+        () = stopping.cancelled() => None,
+    };
+    if let Some(title) = titled {
+        jobs.set_title(&job, &title);
     }
 }
 
@@ -367,13 +494,8 @@ async fn follow(
             followed.show_status(&run);
         }
         if let Some(event) = next_event(&state, &run, stopping.is_cancelled()) {
-            match jobs.record(&job, event) {
-                Ok(next) => {
-                    state = next.state;
-                    if let Some(followed) = &mut followed {
-                        followed.moved(&state, &run);
-                    }
-                }
+            match record_and_tell(&jobs, &job, event, &mut followed, &run) {
+                Ok(next) => state = next.state,
                 // Only the daemon's stop moves a subagent job on besides
                 // this task, by recording it interrupted, which no later
                 // event of the run undoes.
@@ -405,13 +527,10 @@ async fn follow(
             } else {
                 TurnEnd::Failed("the subagent run ended without a status".into())
             };
-            match jobs.record(&job, JobEvent::TurnEnded(end)) {
-                Ok(next) => {
-                    if let Some(followed) = &mut followed {
-                        followed.moved(&next.state, &run);
-                    }
-                }
-                Err(error) => tracing::debug!(%job, %error, "subagent job already ended"),
+            if let Err(error) =
+                record_and_tell(&jobs, &job, JobEvent::TurnEnded(end), &mut followed, &run)
+            {
+                tracing::debug!(%job, %error, "subagent job already ended");
             }
             break;
         }
@@ -463,10 +582,21 @@ fn workflow_end(ended: Option<WorkflowEnd>, stopping: bool) -> TurnEnd {
 /// `stopping` was interrupted, not cancelled.
 fn next_event(state: &JobState, run: &RunStatus, stopping: bool) -> Option<JobEvent> {
     match run.state {
-        RunState::Queued => None,
-        RunState::Starting | RunState::Running => {
-            (*state == JobState::Queued).then_some(JobEvent::Admitted)
-        }
+        RunState::Queued => match state {
+            // Back in line, once a run that gave its slot back wants it again.
+            JobState::Running => Some(JobEvent::SlotWanted),
+            JobState::Idle
+            | JobState::Queued
+            | JobState::Requeued
+            | JobState::WaitingForInput
+            | JobState::Ended(_) => None,
+        },
+        RunState::Starting | RunState::Running => match state {
+            JobState::Queued | JobState::Requeued => Some(JobEvent::Admitted),
+            JobState::Idle | JobState::Running | JobState::WaitingForInput | JobState::Ended(_) => {
+                None
+            }
+        },
         RunState::Ok | RunState::Error | RunState::Stopped => run_end(run, stopping)
             .filter(|_| state.in_progress())
             .map(JobEvent::TurnEnded),
@@ -493,6 +623,20 @@ pub(in crate::app::daemon_host) fn run_end(run: &RunStatus, stopping: bool) -> O
 fn lock(queues: &Queues) -> MutexGuard<'_, HashMap<JobId, QueueWatch>> {
     // Entries are only inserted and removed whole.
     queues.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The agent a run's `status` says it runs as, and what runs it. The
+/// executor's first status always names both; a retired runtime reads as
+/// unknown.
+fn run_agent(status: &crate::subagent::RunStatus) -> Option<JobAgent> {
+    let engine = match status.runtime? {
+        crate::subagent::RecordedRuntime::Known(runtime) => runtime.into(),
+        crate::subagent::RecordedRuntime::Retired(_) => rho_protocol::AgentRuntime::Unknown,
+    };
+    Some(JobAgent {
+        id: status.agent_id.clone()?,
+        engine,
+    })
 }
 
 #[cfg(test)]

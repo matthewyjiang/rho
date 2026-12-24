@@ -48,6 +48,22 @@ fn skips_invalid_user_files_and_blocks_their_ids() {
             message: "reserved for an internal agent",
             blocked_id: None,
         },
+        // The built-in one goes on running sessions on Claude Code.
+        Case {
+            name: "a runtime's session agent id",
+            files: &[(
+                "claude-cli.md",
+                "---
+description: shadow
+runtime: claude-cli
+---
+",
+            )],
+            skipped: "claude-cli.md",
+            field: "id",
+            message: "built-in agent for sessions on that runtime",
+            blocked_id: None,
+        },
     ];
 
     for case in cases {
@@ -138,12 +154,13 @@ fn edit_capability_format_names_match_edit() {
     }
 }
 
-/// Golden v1 fingerprints for builtin agents, so resume keeps accepting the
-/// values sessions stored before the runtime axis.
+/// Golden v1 fingerprints for builtin agents, so a reopen keeps recognizing
+/// the values sessions stored before the runtime axis as the current
+/// definition, and runs its instructions rather than reading them back from
+/// the session's saved prompt.
 ///
-/// Editing a builtin definition changes its fingerprint and stops older
-/// sessions for that agent from resuming. Update a value here only alongside a
-/// deliberate change to the matching `builtin_agents/*.md`.
+/// Editing a builtin definition changes these. Update a value here only
+/// alongside a deliberate change to the matching `builtin_agents/*.md`.
 #[test]
 fn golden_legacy_v1_fingerprints_for_builtin_rho_agents() {
     let root = tempfile::tempdir().unwrap();
@@ -187,7 +204,7 @@ fn golden_legacy_v1_fingerprints_for_builtin_rho_agents() {
 }
 
 #[test]
-fn real_definition_change_still_rejects_resume() {
+fn a_changed_definition_matches_no_stored_fingerprint() {
     let original = parse_definition(
         Path::new("worker.md"),
         "worker",
@@ -381,4 +398,43 @@ fn plugin_agents_rank_below_user_files_and_cannot_replace_builtins() {
         ]
     );
     assert!(catalog.find("permission-classifier-screen").is_err());
+}
+
+// Covers: no custom provider may take the provider a runtime names its
+// models under, since a model's provider says which runtime runs it
+// (`model_runtime`). The reserved list lives in rho-providers, apart from
+// the runtimes, so a new runtime must be added there too.
+// Owner: agent runtime model providers
+#[test]
+fn every_runtime_model_provider_is_reserved_from_custom_providers() {
+    for runtime in AgentRuntime::ALL {
+        let Some(provider) = runtime.model_provider() else {
+            continue;
+        };
+        assert!(
+            rho_providers::provider::validate_custom_provider_name(provider).is_err(),
+            "{runtime}: custom providers may take `{provider}`"
+        );
+    }
+}
+
+// Covers: a model named under an agent runtime's provider runs on that
+// runtime, whose agent keeps its own conversation, so the TUI never asks
+// before switching it; any other provider runs on rho's loop.
+// Owner: agent runtime model providers
+#[test]
+fn model_provider_names_its_runtime() {
+    for (provider, runtime) in [
+        ("openai", AgentRuntime::Rho),
+        ("claude-code", AgentRuntime::ClaudeCli),
+        ("antigravity", AgentRuntime::Antigravity),
+        ("devin", AgentRuntime::Devin),
+        ("kiro", AgentRuntime::Kiro),
+    ] {
+        pretty_assertions::assert_eq!(
+            AgentRuntime::of_model_provider(provider),
+            runtime,
+            "{provider}"
+        );
+    }
 }

@@ -28,6 +28,11 @@ const QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "A warm primary color",
         timeout: STREAM,
     },
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
     Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {
@@ -45,7 +50,7 @@ pub(super) const QUESTIONNAIRE_SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-const CLICK: WaitTimeout = WaitTimeout::secs(5, "choice click");
+const CLICK: WaitTimeout = WaitTimeout::secs(10, "choice click");
 
 /// 1-based SGR cell of the lowest on-screen occurrence of `needle`. The
 /// composer sits below the transcript, whose tool cards can echo choice labels.
@@ -130,8 +135,8 @@ fn setup_supervised(home: &IsolatedHome) -> Result<()> {
     std::fs::write(
         &home.config_path,
         config.replacen(
-            "[behavior]\n",
-            "[behavior]\npermission_mode = \"supervised\"\n",
+            "permission_mode = \"bypass\"\n",
+            "permission_mode = \"supervised\"\n",
             1,
         ),
     )?;

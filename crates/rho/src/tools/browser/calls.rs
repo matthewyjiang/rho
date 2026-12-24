@@ -1,11 +1,15 @@
 //! Each browser tool as an SDK tool: its input parsed before the browser
 //! starts, then one function per tool on the session's tabs.
 
+use super::actions::{self, Done};
+use super::downloads::Started;
 use super::inputs::{Request, TabsRequest};
 use super::schema::Action;
-use super::tabs::{execution, Held, SessionTabs, Tabs};
+use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
-use super::{actions, reads, view};
+use super::{captured, reads, view};
+use crate::browser::config::BrowserConfig;
+use crate::browser::view::{acted_on, Placed};
 use crate::browser::{connect, navigation};
 use rho_browser::manager::Context;
 use rho_browser::tab::{LoadError, Step};
@@ -16,6 +20,7 @@ use rho_sdk::tool::{
 };
 use rho_sdk::{CapabilityKind, CapabilityRequest, CapabilitySource, NetworkTarget};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +28,30 @@ pub(super) struct BrowserTool {
     pub(super) tabs: Arc<SessionTabs>,
     pub(super) action: Action,
     pub(super) max_output_bytes: usize,
+    pub(super) offer: Arc<Offer>,
+}
+
+/// What `[browser]` offers a session: which tools, and where
+/// `file_upload` takes files from.
+#[derive(Debug)]
+pub(super) struct Offer {
+    pub(super) actions: Vec<Action>,
+    pub(super) upload_dir: Option<PathBuf>,
+}
+
+impl Offer {
+    pub(super) fn new(config: &BrowserConfig) -> Self {
+        Self {
+            actions: Action::offered(config),
+            upload_dir: config.upload_dir.clone(),
+        }
+    }
+}
+
+impl Default for Offer {
+    fn default() -> Self {
+        Self::new(&BrowserConfig::default())
+    }
 }
 
 impl Tool for BrowserTool {
@@ -50,9 +79,14 @@ impl Tool for BrowserTool {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let request = match Request::parse(self.action, invocation.into_arguments())? {
+            let arguments = invocation.into_arguments();
+            let upload_dir = self.offer.upload_dir.as_deref();
+            let request = match Request::parse(self.action, arguments, upload_dir)? {
                 Request::Wait { seconds } => {
-                    return wait(seconds, &context).await.map(Reply::into_output)
+                    let downloads = Started::watch(self.tabs.browser().downloads());
+                    let waited = wait(seconds, &context).await?;
+                    return with_downloads(Ok(waited), downloads.told().await)
+                        .map(Reply::into_output);
                 }
                 Request::Tabs(request) => request,
             };
@@ -69,9 +103,25 @@ impl Tool for BrowserTool {
                 let target = NetworkTarget::Url(url.to_string());
                 authorize(&context, target, Action::Navigate).await?;
             }
+            let card_tab = request.card_tab();
             let mut held = self.tabs.hold().await?;
-            let reply = self.run(&mut held, request, &context).await;
-            after_lost_tabs(reply, held.lost_tabs)
+            let before = held.tabs.current().map(str::to_owned);
+            let downloads = Started::watch(self.tabs.browser().downloads());
+            let reply = self.run(&mut held, request, &downloads, &context).await;
+            let placed = reply.as_ref().ok().and_then(|reply| reply.placed.clone());
+            let tabs = &held.tabs;
+            let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
+            held.show_tabs().await;
+            // Last to wait, so a call that is dropped before takes no report
+            // with it.
+            let reply = with_downloads(reply, downloads.told().await);
+            after_notices(reply, held.person_drove, held.lost_tabs).map(|output| match card_tab {
+                Some(tab) => {
+                    let metadata = acted_on(output.presentation().clone(), &tab, placed.as_ref());
+                    output.metadata(metadata)
+                }
+                None => output,
+            })
         })
     }
 }
@@ -81,6 +131,7 @@ impl BrowserTool {
         &self,
         held: &mut Held<'_>,
         request: TabsRequest,
+        downloads: &Started<'_>,
         context: &ToolContext,
     ) -> Result<Reply, ToolError> {
         let tabs = &mut held.tabs;
@@ -89,7 +140,7 @@ impl BrowserTool {
             TabsRequest::Navigate {
                 destination,
                 tab_id,
-            } => navigate(held, &destination, tab_id.as_deref()).await,
+            } => navigate(held, &destination, tab_id.as_deref(), downloads).await,
             TabsRequest::ReadPage {
                 filter,
                 depth,
@@ -123,6 +174,16 @@ impl BrowserTool {
             TabsRequest::ScrollTo { element, tab_id } => {
                 view::scroll_to(tabs.get(tab_id.as_deref())?, &element).await
             }
+            TabsRequest::ReadConsole { filter, tab_id } => {
+                let capture = tabs.capture_of(tab_id.as_deref()).await?;
+                let open = tabs.get(tab_id.as_deref())?;
+                captured::console(open, &capture, &filter, limit).await
+            }
+            TabsRequest::ReadNetwork { query, tab_id } => {
+                let capture = tabs.capture_of(tab_id.as_deref()).await?;
+                let open = tabs.get(tab_id.as_deref())?;
+                captured::network(open, &capture, &query, limit).await
+            }
             TabsRequest::Act { act, tab_id } => {
                 let open = tabs.get(tab_id.as_deref())?;
                 // Asked of each action, so a mode that only reads, such as
@@ -130,6 +191,9 @@ impl BrowserTool {
                 let target = NetworkTarget::PageAction(open.url().await);
                 authorize(context, target, self.action).await?;
                 let done = actions::run(tabs.get(tab_id.as_deref())?, &act).await;
+                if done.as_ref().is_ok_and(|done| done.may_download) {
+                    downloads.expected().await;
+                }
                 acted(tabs, &held.context, tab_id.as_deref(), done).await
             }
             TabsRequest::NewTab => {
@@ -155,7 +219,7 @@ impl BrowserTool {
                 Ok(Reply::text(format!("Switched to tab {tab_id}")))
             }
             TabsRequest::CloseTab { tab_id } => {
-                tabs.close(&tab_id).await?;
+                tabs.close(&tab_id, held.browser.downloads()).await?;
                 let mut text = format!("Closed tab {tab_id}");
                 if let Some(current) = tabs.current().map(str::to_owned) {
                     with_tab_context(tabs, &held.context, &current, &mut text).await;
@@ -170,6 +234,8 @@ impl BrowserTool {
 pub(super) struct Reply {
     pub(super) text: String,
     pub(super) image: Option<Image>,
+    /// Where the element a click or hover by ref acted on was.
+    pub(super) placed: Option<Placed>,
 }
 
 /// A captured image, base64 for the model and decoded for the transcript.
@@ -183,6 +249,7 @@ impl Reply {
         Self {
             text: text.into(),
             image: None,
+            placed: None,
         }
     }
 
@@ -200,24 +267,57 @@ impl Reply {
     }
 }
 
-/// `reply` as the tool's output, telling the model first when the
-/// session's earlier tabs are gone: the browser closed since its last call.
-fn after_lost_tabs(
+/// `reply` as the tool's output, telling the model first what happened to
+/// the session's browser while it was not looking: since its last call, a
+/// person drove it, or the browser closed, taking the session's earlier
+/// tabs.
+fn after_notices(
     reply: Result<Reply, ToolError>,
+    person_drove: bool,
     lost_tabs: bool,
 ) -> Result<ToolOutput, ToolError> {
-    const NOTICE: &str = "The browser closed since this session's last browser call (it closes after going unused for a while, and when it crashes), so the session's earlier tabs and refs are gone.";
-    if !lost_tabs {
+    const PERSON_DROVE: &str = "A person drove the browser since this session's last browser call, so its pages may have changed: refs from earlier reads may be stale.";
+    const LOST_TABS: &str = "The browser closed since this session's last browser call (it closes after going unused for a while, and when it crashes), so the session's earlier tabs and refs are gone.";
+    let notices: Vec<&str> = [
+        person_drove.then_some(PERSON_DROVE),
+        lost_tabs.then_some(LOST_TABS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if notices.is_empty() {
         return reply.map(Reply::into_output);
     }
+    let notices = notices.join("\n\n");
     match reply {
         Ok(mut reply) => {
-            reply.text = format!("{NOTICE}\n\n{}", reply.text);
+            reply.text = format!("{notices}\n\n{}", reply.text);
             Ok(reply.into_output())
         }
         Err(error) => Err(ToolError::new(
             error.kind(),
-            format!("{NOTICE}\n\n{}", error.message()),
+            format!("{notices}\n\n{}", error.message()),
+        )),
+    }
+}
+
+/// `reply` followed by what became of the session's downloads, if anything
+/// did since the last call.
+fn with_downloads(
+    reply: Result<Reply, ToolError>,
+    downloads: Option<String>,
+) -> Result<Reply, ToolError> {
+    let Some(downloads) = downloads else {
+        return reply;
+    };
+    match reply {
+        Ok(reply) => Ok(Reply {
+            text: format!("{}\n\n{downloads}", reply.text),
+            ..reply
+        }),
+        Err(error) => Err(ToolError::new(
+            error.kind(),
+            format!("{}\n\n{downloads}", error.message()),
         )),
     }
 }
@@ -226,18 +326,26 @@ async fn navigate(
     held: &mut Held<'_>,
     destination: &Destination,
     tab_id: Option<&str>,
+    downloads: &Started<'_>,
 ) -> Result<Reply, ToolError> {
+    let browser = held.browser;
     let tabs = &mut held.tabs;
     let open = match (tab_id, tabs.current()) {
         (None, None) => tabs.open(&held.context).await?,
         (tab_id, _) => tabs.get(tab_id)?,
     };
+    let new_url = match destination {
+        Destination::Url(url) => Some(url.as_str()),
+        Destination::Back | Destination::Forward | Destination::Reload => None,
+    };
+    let loading = show_loading(browser, held.context.id(), open, new_url);
     let (loaded, target) = match destination {
         Destination::Url(url) => (open.load(url.as_str()).await, url.to_string()),
         Destination::Back => (open.go(Step::Back).await, "the previous page".to_owned()),
         Destination::Forward => (open.go(Step::Forward).await, "the next page".to_owned()),
         Destination::Reload => (open.go(Step::Reload).await, "the reloaded page".to_owned()),
     };
+    drop(loading);
     let dialogs = text::dialogs(&open.take_dialogs());
     let unconnected = match (&loaded, destination) {
         (Err(LoadError::Failed(reason)), Destination::Url(url)) if reason == UNCONNECTED => {
@@ -248,6 +356,16 @@ async fn navigate(
         }
         _ => None,
     };
+    if let Err(LoadError::Download) = loaded {
+        downloads.expected().await;
+        let id = open.id.clone();
+        let mut text = format!(
+            "{} is a download, not a page, so tab {id} stays on the page it showed.",
+            text::url(&target)
+        );
+        with_tab_context(tabs, &held.context, &id, &mut text).await;
+        return Ok(Reply::text(text));
+    }
     loaded.map_err(|error| navigation_failed(&target, error, unconnected, dialogs.as_deref()))?;
     let id = open.id.clone();
     let url = match open.url().await {
@@ -270,17 +388,17 @@ async fn acted(
     tabs: &mut Tabs,
     context: &Context,
     tab_id: Option<&str>,
-    done: Result<String, ToolError>,
+    done: Result<Done, ToolError>,
 ) -> Result<Reply, ToolError> {
     // A tab that closed has no dialogs left to tell of.
     let Ok(open) = tabs.get(tab_id) else {
-        return done.map(Reply::text);
+        return done.map(|done| Reply::text(done.text));
     };
     let id = open.id.clone();
     let dialogs = text::dialogs(&open.take_dialogs());
-    let mut text = match (done, dialogs) {
-        (Ok(text), None) => text,
-        (Ok(text), Some(dialogs)) => format!("{text}\n\n{dialogs}"),
+    let (mut text, placed) = match (done, dialogs) {
+        (Ok(done), None) => (done.text, done.placed),
+        (Ok(done), Some(dialogs)) => (format!("{}\n\n{dialogs}", done.text), done.placed),
         (Err(error), None) => return Err(error),
         (Err(error), Some(dialogs)) => {
             let message = format!("{}\n\n{dialogs}", error.message());
@@ -288,7 +406,10 @@ async fn acted(
         }
     };
     with_tab_context(tabs, context, &id, &mut text).await;
-    Ok(Reply::text(text))
+    Ok(Reply {
+        placed,
+        ..Reply::text(text)
+    })
 }
 
 /// Appends to `text` the tabs pages in `context` opened since the last
@@ -333,7 +454,10 @@ fn navigation_failed(
             None => format!("Navigation to {target} failed: the browser could not connect."),
         },
         LoadError::Failed(reason) => format!("Navigation to {target} failed: {reason}."),
-        LoadError::NoHistory(_) | LoadError::Closed | LoadError::Cdp(_) => {
+        LoadError::NoHistory(_)
+        | LoadError::Closed
+        | LoadError::Download
+        | LoadError::Cdp(_) => {
             format!("Navigation to {target} failed: {error}.")
         }
     };

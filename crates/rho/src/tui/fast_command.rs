@@ -7,7 +7,7 @@ impl App {
         let model = &self.info.runtime.model;
         let message = if provider == "xai" && model == rho_providers::providers::fast_mode::GROK_4_7
         {
-            "fast mode for xai/grok-4.7 requires SpaceXAI OAuth".to_string()
+            "fast mode for xai/grok-4.7 requires SpaceXSI OAuth".to_string()
         } else {
             format!("fast mode is not available for {provider}/{model}")
         };

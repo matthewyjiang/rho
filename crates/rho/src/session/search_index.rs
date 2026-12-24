@@ -21,8 +21,9 @@ use sha2::{Digest, Sha256};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 use super::{
+    index::RootSpelling,
     layout::{self, SessionUnit},
-    persistence::active_display_from_tree,
+    loaded_history::active_display_from_tree,
     search_evidence,
     tree::{ProjectedMessage, SessionTree},
     workspace_scope::Workspace,
@@ -197,6 +198,10 @@ fn resolve_workspace(cwd: &Path, indexed: Option<&IndexedFile>) -> Workspace {
 /// has, so an interrupted refresh resumes where it stopped: files it
 /// indexed keep their stamps and are not read again. After the last
 /// commit, a best-effort `VACUUM` reclaims space left by deletes.
+///
+/// Paths are indexed as the catalog's rows spell them, whichever name of the
+/// root this process was given. Any indexed under another is a reason to
+/// reconcile.
 pub(crate) fn refresh(
     connection: &mut Connection,
     root: &Path,
@@ -204,41 +209,46 @@ pub(crate) fn refresh(
     locate: Locate,
     cancellation: &CancellationToken,
 ) -> anyhow::Result<Refresh> {
+    let spelling = RootSpelling::of(root);
     let cursor = connection
         .query_row("select identity,seq from cursor", [], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })
         .optional()?;
     let changes = super::search_journal::since(root, cursor.as_ref().map_or(0, |(_, seq)| *seq))?;
+    let root = spelling.stored_root();
+    let named = |table: &str| {
+        connection
+            .prepare(&format!("select path from {table}"))?
+            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
+            .collect::<rusqlite::Result<BTreeSet<_>>>()
+    };
+    let cached = named("files")?;
+    let mut paths: BTreeSet<PathBuf> = changes.paths.into_iter().collect();
+    paths.extend(named("pending")?);
+    // A path under another name of the root, which an older Rho wrote, is
+    // dropped, and may be all that names its transcript. Compared as text, as
+    // the tables hold it.
+    let root_text = root.to_string_lossy().into_owned();
+    let is_outside = |path: &PathBuf| !path.starts_with(&root_text);
     let reconcile = reconcile
+        || cached.iter().chain(&paths).any(is_outside)
         || cursor
             .as_ref()
             .is_none_or(|(identity, seq)| identity != &changes.identity || *seq > changes.through);
-    let mut paths: BTreeSet<PathBuf> = if reconcile {
-        discover(root)?
-    } else {
-        changes.paths.into_iter().collect()
-    };
     if reconcile {
+        paths.extend(discover(root)?);
         // Include absent cached paths so out-of-band deletes are reconciled too.
-        paths.extend(
-            connection
-                .prepare("select path from files")?
-                .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
-                .collect::<rusqlite::Result<Vec<_>>>()?,
-        );
+        paths.extend(cached);
     }
-    paths.extend(
-        connection
-            .prepare("select path from pending")?
-            .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
-            .collect::<rusqlite::Result<Vec<_>>>()?,
-    );
+    // Those outside go last: an interrupted refresh leaves them, so the next
+    // one reconciles again.
+    let (outside, inside): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_outside);
     let mut report = Refresh {
         reconciled: reconcile,
         ..Refresh::default()
     };
-    for path in paths {
+    for path in inside.into_iter().chain(outside) {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -307,9 +317,9 @@ pub(crate) fn complete(connection: &Connection) -> rusqlite::Result<bool> {
 }
 
 /// Brings one transcript's evidence up to date, or drops it when the file is
-/// gone. A file whose read failed, or that changed while it was read, is
-/// left out and retried next refresh (`pending`); a path that is no session
-/// transcript is left out for good.
+/// gone or outside `root`. A file whose read failed, or that changed while it
+/// was read, is left out and retried next refresh (`pending`); a path that is
+/// no session transcript is left out for good.
 fn refresh_file(
     transaction: &Transaction<'_>,
     root: &Path,
@@ -329,7 +339,9 @@ fn refresh_file(
         .unwrap_or(0);
     transaction.execute("delete from pending where path=?1", [&path_string])?;
     report.files_checked += 1;
-    if !path.try_exists()? {
+    // One under another name of the root, as an older Rho wrote it, would list
+    // its session twice.
+    if !path.starts_with(root) || !path.try_exists()? {
         transaction.execute("delete from files where path=?1", [&path_string])?;
         return Ok(());
     }

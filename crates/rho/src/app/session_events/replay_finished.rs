@@ -52,6 +52,8 @@ impl FinishedCalls {
             event: WireEvent::ToolCall(update),
             at,
             notification: None,
+            after_entry: None,
+            origin: None,
         } = event
         else {
             self.finish(sent);
@@ -91,6 +93,12 @@ impl FinishedCalls {
             at,
             ..WireEvent::tool_call(open).into()
         }));
+    }
+
+    /// Whether no open waits for its result, so every event taken so far
+    /// was sent.
+    pub(super) fn is_settled(&self) -> bool {
+        self.held.is_empty()
     }
 
     /// Whether `result` finishes the oldest call held in one event.

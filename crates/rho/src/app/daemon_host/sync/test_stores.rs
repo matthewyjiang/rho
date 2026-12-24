@@ -35,13 +35,14 @@ impl<S: Deref<Target = MemoryCredentialStore> + Send + Sync> CredentialStore for
 }
 
 impl SecretSync {
-    /// Sync state that keeps keys in `keys` and its journal in `journal`.
+    /// Sync state that keeps keys in `keys`, and its journal and
+    /// MCP servers' secrets in `untracked`.
     pub(super) fn with_stores(
         keys: Arc<dyn CredentialStore>,
-        journal: Arc<dyn CredentialStore>,
+        untracked: Arc<dyn CredentialStore>,
     ) -> Self {
         Self {
-            stores: StoreSource::Fixed { keys, journal },
+            stores: StoreSource::Fixed { keys, untracked },
             ..Self::default()
         }
     }
@@ -52,6 +53,6 @@ pub(super) fn settings(home: &Path, file: &str) -> ConfigStore {
     std::fs::write(home.join("config.toml"), file).unwrap();
     ConfigStore::new(
         home,
-        AgentConcurrency::from_config(crate::config::DEFAULT_AGENT_CONCURRENCY),
+        AgentConcurrency::from_config(Some(crate::config::DEFAULT_AGENT_CONCURRENCY)),
     )
 }

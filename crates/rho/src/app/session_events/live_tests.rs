@@ -5,9 +5,9 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    CardTone, CompactionStatus, CompactionTrigger, ContentBlock, Location, MessageId, PlanEntry,
-    PlanStatus, RetryReason, SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolKind, ToolStatus,
+    CardTone, CompactionStatus, CompactionTrigger, ContentBlock, Location, MessageId,
+    MessageOrigin, PlanEntry, PlanStatus, RetryReason, SessionEvent as WireEvent, ToolCallId,
+    ToolCallUpdate, ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
     tool::{ToolFileChange, ToolMetadata, ToolOutput, ToolProgress},
@@ -29,6 +29,7 @@ use crate::{
         },
         session_runtime::{InsertedMessage, SessionEvent, SessionTools, TurnKeys},
     },
+    browser::view::{acted_on, Placed},
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
     tools::{
         mcp::exported_name::McpToolNames,
@@ -118,7 +119,7 @@ fn usage(tokens: u64) -> WireEvent {
 fn a_live_turn_streams_its_prompt_text_and_calls() {
     let tool_set = AppToolSet::disabled();
     let mut live = live(&tool_set);
-    live.prompt(&UserInput::text("list files"));
+    live.prompt(&UserInput::text("list files"), /*origin*/ None);
     let events = [
         SessionEvent::MessageInserted(InsertedMessage::Saved(origin(0))),
         SessionEvent::RunStarted {
@@ -177,8 +178,10 @@ fn a_live_turn_streams_its_prompt_text_and_calls() {
 // starting still opens a complete card (titled from its proposal, or
 // generically), late progress cannot reopen a finished call, an edit shows
 // whole-file diffs and points at its first changed line, output the tool
-// marked failed closes the call failed with that output, and a failed run
-// closes only the calls still open.
+// marked failed closes the call failed with that output, a browser call's
+// result names the tab it acted on, and after it the element it acted on
+// by ref with where it was, and a failed run closes only the calls still
+// open.
 // Owner: session event live mapping
 #[test]
 fn tool_results_open_complete_cards_and_never_reopen() {
@@ -284,6 +287,72 @@ fn tool_results_open_complete_cards_and_never_reopen() {
             vec![
                 opened("call-1", "ls"),
                 updated("call-1", ToolStatus::Failed, vec![text("no such file")]),
+            ],
+        ),
+        (
+            "a browser call that acted on a tab",
+            vec![
+                proposed("call-1", "ls"),
+                started("call-1", ToolMetadata::new()),
+                finished(
+                    "call-1",
+                    ToolCompletion::Completed(ToolOutput::text("clicked").metadata(acted_on(
+                        ToolMetadata::new(),
+                        "tab-2",
+                        None,
+                    ))),
+                ),
+            ],
+            vec![
+                opened("call-1", "ls"),
+                updated(
+                    "call-1",
+                    ToolStatus::Completed,
+                    vec![
+                        text("clicked"),
+                        ToolContent::Browser {
+                            tab: "tab-2".into(),
+                        },
+                    ],
+                ),
+            ],
+        ),
+        (
+            "a browser call that acted on an element by ref",
+            vec![
+                proposed("call-1", "ls"),
+                started("call-1", ToolMetadata::new()),
+                finished(
+                    "call-1",
+                    ToolCompletion::Completed(ToolOutput::text("clicked").metadata(acted_on(
+                        ToolMetadata::new(),
+                        "tab-2",
+                        Some(&Placed {
+                            element: "ref_12".into(),
+                            rect: rho_protocol::BrowserRect::new(10, 20, 300, 40),
+                            viewport: rho_protocol::BrowserViewport::new(1280, 800),
+                        }),
+                    ))),
+                ),
+            ],
+            vec![
+                opened("call-1", "ls"),
+                updated(
+                    "call-1",
+                    ToolStatus::Completed,
+                    vec![
+                        text("clicked"),
+                        ToolContent::Browser {
+                            tab: "tab-2".into(),
+                        },
+                        ToolContent::BrowserElement(rho_protocol::BrowserElement::new(
+                            "tab-2",
+                            "ref_12",
+                            rho_protocol::BrowserRect::new(10, 20, 300, 40),
+                            rho_protocol::BrowserViewport::new(1280, 800),
+                        )),
+                    ],
+                ),
             ],
         ),
     ];
@@ -463,7 +532,11 @@ fn steers_show_as_user_messages_once_applied() {
         for (index, (step, expected)) in steps.into_iter().enumerate() {
             let shown = match step {
                 Step::Steered => {
-                    live.steered(id.clone(), &UserInput::text("use tabs"));
+                    live.steered(
+                        id.clone(),
+                        &UserInput::text("use tabs"),
+                        /*origin*/ None,
+                    );
                     Vec::new()
                 }
                 Step::Withdrawn => {
@@ -475,6 +548,148 @@ fn steers_show_as_user_messages_once_applied() {
             assert_eq!(canonical_messages(shown), expected, "{name}, step {index}");
         }
     }
+}
+
+// Covers: a steer the run's end applied showed above the call that end
+// interrupted, though the conversation has it after the call; it follows the
+// call's closing, also when the daemon records it only after it applied. A
+// background call, which outlives its step, holds up nothing.
+// Owner: session event live mapping
+#[test]
+fn an_applied_steer_follows_the_calls_the_run_waits_for() {
+    #[derive(Debug, PartialEq)]
+    enum Shown {
+        Opened,
+        Closed,
+        Steer,
+    }
+    for (name, execution, record_before, expected) in [
+        (
+            "attached",
+            ToolExecution::Attached,
+            /*SteeringApplied*/ 1,
+            [Shown::Opened, Shown::Closed, Shown::Steer],
+        ),
+        (
+            "attached, recorded after it applied",
+            ToolExecution::Attached,
+            /*Cancelled*/ 2,
+            [Shown::Opened, Shown::Closed, Shown::Steer],
+        ),
+        (
+            "detached",
+            ToolExecution::Detached,
+            /*SteeringApplied*/ 1,
+            [Shown::Opened, Shown::Steer, Shown::Closed],
+        ),
+    ] {
+        let tool_set = AppToolSet::disabled();
+        let mut live = live(&tool_set);
+        let id = rho_sdk::SteeringId::new();
+        let events = [
+            SessionEvent::Run(RunEvent::ToolStarted {
+                call_id: call_id("call-1"),
+                name: "bash".into(),
+                metadata: ToolMetadata::new(),
+                execution,
+            }),
+            SessionEvent::Run(RunEvent::SteeringApplied {
+                ids: vec![id.clone()],
+            }),
+            SessionEvent::Run(RunEvent::Cancelled {
+                revision: Revision::INITIAL,
+            }),
+            SessionEvent::RunClosed,
+        ];
+        let mut sent = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            if index == record_before {
+                live.steered(
+                    id.clone(),
+                    &UserInput::text("use tabs"),
+                    /*origin*/ None,
+                );
+            }
+            sent.extend(map(&mut live, event));
+        }
+        let shown: Vec<_> = sent
+            .into_iter()
+            .filter_map(|event| match event {
+                WireEvent::UserMessage { .. } => Some(Shown::Steer),
+                WireEvent::ToolCall(call) if call.status == Some(ToolStatus::Cancelled) => {
+                    Some(Shown::Closed)
+                }
+                WireEvent::ToolCall(_) => Some(Shown::Opened),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, expected, "{name}");
+    }
+}
+
+// Covers: live, the prompt and each applied steer carry who wrote them
+// beside their user message, a steer applied before the daemon recorded it
+// too, and the person's carry nothing.
+// Owner: session event live mapping
+#[test]
+fn live_user_messages_carry_who_wrote_them() {
+    let sender =
+        |name: &str| MessageOrigin::session(rho_protocol::SessionId::new(name), Some(name.into()));
+    let (prompter, steerer, late) = (sender("prompter"), sender("steerer"), sender("late"));
+    let tool_set = AppToolSet::disabled();
+    let mut live = live(&tool_set);
+    let (early, after, person) = (
+        rho_sdk::SteeringId::new(),
+        rho_sdk::SteeringId::new(),
+        rho_sdk::SteeringId::new(),
+    );
+    let applied = |id: &rho_sdk::SteeringId| {
+        SessionEvent::Run(RunEvent::SteeringApplied {
+            ids: vec![id.clone()],
+        })
+    };
+    let mut shown = Vec::new();
+    let mut take = |events: Vec<FeedEvent>| {
+        shown.extend(events.into_iter().filter_map(|event| match event.event {
+            WireEvent::UserMessage { content, .. } => Some((content, event.origin)),
+            _ => None,
+        }));
+    };
+
+    live.prompt(&UserInput::text("go"), Some(prompter.clone()));
+    take(
+        live.map(&SessionEvent::MessageInserted(InsertedMessage::Saved(
+            origin(0),
+        ))),
+    );
+    live.steered(
+        early.clone(),
+        &UserInput::text("early"),
+        Some(steerer.clone()),
+    );
+    take(live.map(&applied(&early)));
+    take(live.map(&applied(&after)));
+    live.steered(after, &UserInput::text("after"), Some(late.clone()));
+    take(live.map(&SessionEvent::Notice {
+        text: "next".into(),
+    }));
+    live.steered(
+        person.clone(),
+        &UserInput::text("person"),
+        /*origin*/ None,
+    );
+    take(live.map(&applied(&person)));
+
+    let text = |text: &str| vec![ContentBlock::Text { text: text.into() }];
+    assert_eq!(
+        shown,
+        vec![
+            (text("go"), Some(prompter)),
+            (text("early"), Some(steerer)),
+            (text("after"), Some(late)),
+            (text("person"), None),
+        ]
+    );
 }
 
 /// A call update with `status` and `content`, and nothing else.
@@ -731,9 +946,11 @@ fn a_discarded_response_drops_what_it_proposed() {
 }
 
 // Covers: each time the run asks the provider again, clients hear why and
-// how long the provider said to wait. A stream reset discards the response
-// first only when its attempt streamed some: an attempt that failed before
-// streaming, as one that could not connect, restarted nothing.
+// how long the run waits first, whatever the provider asked for, and a wait
+// long enough to look like a hang says which retry it is for and how long it
+// lasts. A stream reset discards the response first only when its attempt
+// streamed some: an attempt that failed before streaming, as one that could
+// not connect, restarted nothing.
 // Owner: session event live mapping
 #[test]
 fn a_retry_says_why() {
@@ -753,6 +970,13 @@ fn a_retry_says_why() {
         reason,
         retry_after_ms,
     };
+    let scheduled = |retry, seconds| {
+        SessionEvent::Run(RunEvent::ProviderRetryScheduled {
+            retry,
+            max_retries: 9,
+            wait: Duration::from_secs(seconds),
+        })
+    };
     let cases = [
         (
             "request failed",
@@ -761,19 +985,25 @@ fn a_retry_says_why() {
             vec![retry(RetryReason::RequestFailed, None)],
         ),
         (
-            "rate limited",
-            vec![],
+            "rate limited, for longer than the run waits",
+            vec![scheduled(1, 300)],
             reset(ProviderStreamResetReason::RetryableFailure {
                 kind: ProviderErrorKind::RateLimit,
-                retry_after: Some(Duration::from_secs(5)),
+                retry_after: Some(Duration::from_secs(7_200)),
             }),
-            vec![retry(RetryReason::RateLimit, Some(5_000))],
+            vec![retry(RetryReason::RateLimit, Some(300_000))],
         ),
         (
-            "could not connect",
-            vec![],
+            "could not connect, and the provider named no wait",
+            vec![scheduled(2, 2)],
             unavailable(),
-            vec![retry(RetryReason::ProviderError, None)],
+            vec![retry(RetryReason::ProviderError, Some(2_000))],
+        ),
+        (
+            "a malformed response after a compaction's retry",
+            vec![scheduled(1, 1)],
+            reset(ProviderStreamResetReason::InvalidResponse),
+            vec![retry(RetryReason::InvalidResponse, None)],
         ),
         (
             "context overflow",
@@ -783,29 +1013,51 @@ fn a_retry_says_why() {
         ),
         (
             "failed mid-stream",
-            vec![delta("partial")],
+            vec![delta("partial"), scheduled(1, 1)],
             unavailable(),
             vec![
                 WireEvent::ResponseDiscarded,
-                retry(RetryReason::ProviderError, None),
+                retry(RetryReason::ProviderError, Some(1_000)),
             ],
         ),
         (
             "failed after a hosted search",
-            vec![SessionEvent::Run(RunEvent::WebSearch {
-                detail: "rho docs".into(),
-            })],
+            vec![
+                SessionEvent::Run(RunEvent::WebSearch {
+                    detail: "rho docs".into(),
+                }),
+                scheduled(1, 1),
+            ],
             unavailable(),
             vec![
                 WireEvent::ResponseDiscarded,
-                retry(RetryReason::ProviderError, None),
+                retry(RetryReason::ProviderError, Some(1_000)),
             ],
         ),
         (
             "the retry of a streamed response could not connect",
-            vec![delta("partial"), unavailable()],
+            vec![
+                delta("partial"),
+                scheduled(1, 1),
+                unavailable(),
+                scheduled(2, 2),
+            ],
             unavailable(),
-            vec![retry(RetryReason::ProviderError, None)],
+            vec![retry(RetryReason::ProviderError, Some(2_000))],
+        ),
+        (
+            "a wait too short to look like a hang",
+            vec![],
+            scheduled(3, 4),
+            vec![],
+        ),
+        (
+            "a long wait",
+            vec![],
+            scheduled(9, 256),
+            vec![WireEvent::Notice {
+                text: "provider request failed; retry 9 of 9 in 4m 16s".into(),
+            }],
         ),
     ];
     for (case, before, event, expected) in cases {
@@ -1106,6 +1358,7 @@ fn background_cards_carry_plain_text_and_tone() {
     assert_eq!(
         live.map(&applied),
         vec![FeedEvent {
+            origin: None,
             event: WireEvent::Card {
                 title: "Background process".into(),
                 markdown: "exited 1\nfailed\n\n```text\nboom\n```".into(),
@@ -1115,6 +1368,7 @@ fn background_cards_carry_plain_text_and_tone() {
             },
             at: None,
             notification: row.info.map(Box::new),
+            after_entry: None,
         }]
     );
 }

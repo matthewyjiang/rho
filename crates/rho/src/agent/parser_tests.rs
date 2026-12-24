@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::parse_definition;
 use crate::agent::{
     AgentRuntimeSpec, AntigravityAgentConfig, AntigravityTool, ModelPolicy, ModelSelection,
-    ToolPolicy,
+    SessionModel, StarterHears, ToolPolicy,
 };
 
 fn parse(contents: &str) -> Result<crate::agent::AgentDefinition, crate::agent::AgentCatalogError> {
@@ -39,6 +39,7 @@ fn parses_claude_cli_runtime_and_tools_independent_of_key_order() {
     assert_eq!(
         tools_first.runtime,
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec![
                 "Read".into(),
                 "Edit".into(),
@@ -113,6 +114,7 @@ fn allows_nested_parentheses_inside_claude_tool_specifier() {
     assert_eq!(
         definition.runtime,
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec![
                 "Bash(git log --format=%(refname))".into(),
                 "Bash(git *)".into(),
@@ -130,6 +132,7 @@ fn omits_claude_tools_as_empty_allowlist() {
     assert_eq!(
         definition.runtime,
         AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::None,
             inherit_claude_config: false,
             model: None,
@@ -199,6 +202,96 @@ fn inherit_claude_config_is_opt_in_for_claude_runtime_only() {
     .unwrap_err();
     assert_eq!(bad_bool.field.as_deref(), Some("inherit_claude_config"));
     assert!(bad_bool.to_string().contains("expected true or false"));
+}
+
+// Covers: `starter_hears` defaults to turn_ends, which keeps the fingerprint
+// of a definition written before the field, so its saved sessions keep
+// reopening; reports changes the fingerprint and has no legacy v1 one; an
+// unknown value, or reports on another runtime, which no session starts, is
+// refused at the field.
+// Owner: agent definition parser.
+#[test]
+fn starter_hears_defaults_to_turn_ends_and_only_reports_changes_the_fingerprint() {
+    let base = parse("---\ndescription: demo\n---\nbody\n").unwrap();
+    let read = |front_matter: &str| {
+        parse(&format!(
+            "---\ndescription: demo\n{front_matter}---\nbody\n"
+        ))
+        .map(|definition| {
+            (
+                definition.starter_hears,
+                definition.fingerprint() == base.fingerprint(),
+                definition.legacy_v1_fingerprint().is_some(),
+            )
+        })
+        .map_err(|error| error.field)
+    };
+    let refused = Err(Some("starter_hears".to_owned()));
+
+    assert_eq!(
+        [
+            "",
+            "starter_hears: turn_ends\n",
+            "starter_hears: reports\n",
+            "starter_hears: always\n",
+            "runtime: claude-cli\nstarter_hears: reports\n",
+        ]
+        .map(read),
+        [
+            Ok((StarterHears::TurnEnds, true, true)),
+            Ok((StarterHears::TurnEnds, true, true)),
+            Ok((StarterHears::Reports, false, false)),
+            refused.clone(),
+            refused,
+        ]
+    );
+}
+
+// Covers: `session_model` defaults to started_sessions, which keeps the
+// fingerprint of a definition written before the field; starter changes
+// the fingerprint and has no legacy v1 one; an unknown value, starter on
+// another runtime, or starter beside a model or reasoning of the agent's
+// own, which would replace its starter's, is refused at the field.
+// Owner: agent definition parser.
+#[test]
+fn session_model_defaults_to_started_sessions_and_starter_takes_no_model_of_its_own() {
+    let base = parse("---\ndescription: demo\n---\nbody\n").unwrap();
+    let read = |front_matter: &str| {
+        parse(&format!(
+            "---\ndescription: demo\n{front_matter}---\nbody\n"
+        ))
+        .map(|definition| {
+            (
+                definition.session_model,
+                definition.fingerprint() == base.fingerprint(),
+                definition.legacy_v1_fingerprint().is_some(),
+            )
+        })
+        .map_err(|error| error.field)
+    };
+    let refused = Err(Some("session_model".to_owned()));
+
+    assert_eq!(
+        [
+            "",
+            "session_model: started_sessions\n",
+            "session_model: starter\n",
+            "session_model: parent\n",
+            "runtime: claude-cli\nsession_model: starter\n",
+            "model: openai/gpt-5\nsession_model: starter\n",
+            "reasoning: high\nsession_model: starter\n",
+        ]
+        .map(read),
+        [
+            Ok((SessionModel::StartedSessions, true, true)),
+            Ok((SessionModel::StartedSessions, true, true)),
+            Ok((SessionModel::Starter, false, false)),
+            refused.clone(),
+            refused.clone(),
+            refused.clone(),
+            refused,
+        ]
+    );
 }
 
 #[test]
@@ -295,6 +388,7 @@ fn closed_tool_runtime_frontmatter_rules() {
         "read_file",
         "invoke_subagent",
         AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
+            options: Default::default(),
             tools: vec![AntigravityTool::ReadFile],
             model: Some("gpt-5.3-codex[effort=high,fast=false]".into()),
         }),
@@ -345,6 +439,99 @@ fn closed_tool_runtime_frontmatter_rules() {
         .expect_err("replace prompt");
         assert_eq!(error.field.as_deref(), Some("prompt"), "{runtime}: {error}");
     }
+}
+
+// Covers: a Kiro definition lists no tools (the permission mode decides
+// them), passes its model and effort option through, and is refused what
+// Kiro takes another way or not at all.
+// Owner: agent parser
+#[test]
+fn kiro_runtime_frontmatter_rules() {
+    let source =
+        |extra: &str| format!("---\ndescription: demo\nruntime: kiro\n{extra}\n---\nbody\n");
+    let definition = parse(&source(
+        "tools: all\nmodel: m\noptions:\n  effortLevel: high",
+    ))
+    .expect("valid");
+    assert_eq!(
+        definition.runtime,
+        AgentRuntimeSpec::Kiro(crate::agent::KiroAgentConfig {
+            model: Some("m".into()),
+            options: std::collections::BTreeMap::from([(
+                "effortLevel".to_owned(),
+                "high".to_owned()
+            )])
+            .into(),
+        })
+    );
+    for (extra, field) in [
+        ("tools: [shell]", "tools"),
+        ("reasoning: high", "reasoning"),
+        ("prompt: replace", "prompt"),
+        ("options:\n  mode: vibe", "options"),
+    ] {
+        let error = parse(&source(extra)).expect_err(extra);
+        assert_eq!(error.field.as_deref(), Some(field), "{extra:?}: {error}");
+    }
+}
+
+// Covers: a Devin definition lists no tools (`all` is the only value, as
+// Devin runs its own on its VM), passes its model through byte-for-byte as
+// the `devin_version` it runs, takes runtime options as an indented block
+// but not its model's option, and takes no reasoning, replace prompt,
+// Claude-only field, or role only a Rho agent takes; a Rho agent takes no
+// runtime options.
+// Owner: agent parser
+#[test]
+fn devin_runtime_frontmatter_rules() {
+    let devin = |model: Option<&str>, options: &[(&str, &str)]| {
+        AgentRuntimeSpec::Devin(crate::agent::DevinAgentConfig {
+            options: options
+                .iter()
+                .map(|(id, value)| (id.to_string(), value.to_string()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into(),
+            model: model.map(str::to_owned),
+        })
+    };
+    for (extra, expected) in [
+        ("", devin(None, &[])),
+        ("tools: all", devin(None, &[])),
+        (
+            "model: devin-swe21-low",
+            devin(Some("devin-swe21-low"), &[]),
+        ),
+        (
+            "options:\n  platform: macos",
+            devin(None, &[("platform", "macos")]),
+        ),
+    ] {
+        let definition = parse(&format!(
+            "---\ndescription: demo\nruntime: devin\n{extra}\n---\nbody\n"
+        ))
+        .unwrap_or_else(|error| panic!("{extra:?}: {error}"));
+        assert_eq!(definition.runtime, expected, "{extra:?}");
+    }
+    for (extra, field) in [
+        ("tools: [shell]", "tools"),
+        ("reasoning: high", "reasoning"),
+        ("prompt: replace", "prompt"),
+        ("inherit_claude_config: true", "inherit_claude_config"),
+        ("fast: true\nmodel: devin-swe21-low", "fast"),
+        ("starter_hears: reports", "starter_hears"),
+        ("session_model: starter", "session_model"),
+        ("options: macos", "options"),
+        ("options:\n  devin_version: devin-2-5", "options"),
+    ] {
+        let error = parse(&format!(
+            "---\ndescription: demo\nruntime: devin\n{extra}\n---\nReplacement\n"
+        ))
+        .expect_err(extra);
+        assert_eq!(error.field.as_deref(), Some(field), "{extra:?}: {error}");
+    }
+    let error = parse("---\ndescription: demo\noptions:\n  platform: macos\n---\nbody\n")
+        .expect_err("rho with options");
+    assert_eq!(error.field.as_deref(), Some("options"), "rho: {error}");
 }
 
 // Covers: a definition that still names the removed cursor runtime is told

@@ -11,15 +11,11 @@ use rho_sdk::{
 use serde_json::json;
 
 use super::{diagnostic_notice, finished, turn_error, withheld_diagnostic};
-use crate::config::Config;
+use crate::config::{AuthOrigin, Config};
 
 /// A session config whose model runs on `provider` with `auth`.
 fn model(provider: &str, auth: &str) -> Config {
-    Config {
-        provider: provider.into(),
-        auth: auth.into(),
-        ..Config::default()
-    }
+    Config::with_model(provider, "model", auth)
 }
 
 /// The outcome of a scripted run whose one model step is `response`,
@@ -163,12 +159,14 @@ fn a_provider_failure_names_no_host_another_summarizer_may_own() {
             "xai: provider failed: provider request failed to connect",
         ),
     ] {
-        let session = Config {
-            provider: "xai".into(),
-            auth: "xai-oauth".into(),
-            ..Config::parse_settings(&format!("[internal_agents.compaction]\n{summarizer}"))
-                .unwrap()
-        };
+        let mut session =
+            Config::parse_settings(&format!("[internal_agents.compaction]\n{summarizer}")).unwrap();
+        session.set_conversation_model(
+            "xai".into(),
+            "grok-4.5".into(),
+            "xai-oauth".into(),
+            AuthOrigin::Inferred,
+        );
         assert_eq!(
             turn_error(&error, &session).message,
             expected,
@@ -261,4 +259,43 @@ fn an_authentication_failure_names_the_way_to_log_in() {
             "{provider}/{auth}"
         );
     }
+}
+
+// Covers: a host signed in to by its credential command has no login, so
+// its authentication failure says why the command failed, in rho's words,
+// or that the host refused the token, never a `/login` hint.
+// Owner: turn outcome on the wire.
+#[test]
+fn a_credential_command_failure_says_why() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    rho_providers::provider::install_custom_openai_compatible_providers([
+        rho_providers::provider::CustomProviderSpec::new("gateway", None)
+            .with_auth(rho_providers::provider::CustomHostAuth::Command),
+    ])
+    .unwrap();
+    let refused = |message: &str| {
+        anyhow::Error::new(rho_sdk::Error::Provider(rho_sdk::ProviderError::new(
+            rho_sdk::ProviderErrorKind::Authentication,
+            message,
+            rho_sdk::Retryability::Permanent,
+        )))
+    };
+    let failed =
+        "the credential command for gateway failed: /home/u/bin/token exited with status 3";
+    let cases = [
+        (
+            refused(failed),
+            format!("authentication failed for gateway (auth: gateway-command): {failed}"),
+        ),
+        (
+            refused("HTTP 401"),
+            "authentication failed for gateway (auth: gateway-command): the host refused the token its credential command printed; check providers.custom.gateway.auth in config.toml".to_owned(),
+        ),
+    ];
+    let messages: Vec<String> = cases
+        .iter()
+        .map(|(error, _)| turn_error(error, &model("gateway", "gateway-command")).message)
+        .collect();
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+    assert_eq!(messages, cases.map(|(_, expected)| expected).to_vec());
 }

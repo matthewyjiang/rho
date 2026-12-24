@@ -9,11 +9,12 @@ use std::{
 use crate::app::daemon_install::{self, Installed};
 use crate::installation::{
     self, cargo_install_root_contains_crate, cargo_update_root_for_exe, InstallHint,
-    ManagedInstallation, ScoopInstallScope,
+    ManagedInstallation, Probe, ScoopInstallScope, ThisProcess,
 };
 use anyhow::Context;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT};
-use serde::{Deserialize, Serialize};
+#[cfg(not(windows))]
+use rho_protocol::ClientEnvironment;
+use serde::Serialize;
 #[cfg(not(windows))]
 use tokio::process::Command;
 
@@ -21,14 +22,22 @@ use tokio::process::Command;
 mod check;
 #[path = "update_in_place.rs"]
 mod in_place;
-pub(crate) use check::{run_check, CheckFormat};
+#[path = "update_lookup.rs"]
+mod lookup;
+#[path = "update_scoop.rs"]
+mod scoop;
+pub(crate) use scoop::ScoopFolder;
+#[path = "update_unattended.rs"]
+mod unattended;
+pub(crate) use check::{run_check, CheckFormat, UpdateCheck};
+pub(crate) use in_place::process_runs;
 #[cfg(windows)]
 pub(crate) use in_place::remove_update_leftovers;
+pub(crate) use lookup::latest_release_tag;
+pub(crate) use unattended::{
+    check_unattended, is_copy, scoop_rho_of_copy, update_unattended, Lands, Unattended,
+};
 
-const RELEASES_URL: &str = "https://api.github.com/repos/matthewyjiang/rho/releases";
-// GitHub documents 100 as the maximum releases page size. Use it so old drafts
-// or releases for sibling workspace crates cannot hide the latest app release.
-const RELEASES_PER_PAGE: u64 = 100;
 const CRATE_NAME: &str = "rho-coding-agent";
 const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
 const PACMAN_PACKAGE_TARGET: &str = "mjiang-extras/rho-coding-agent";
@@ -112,42 +121,57 @@ impl InstallMethod {
         }
     }
 
-    /// How `rho update` installs a release for this method on this
-    /// platform.
-    fn updater(self) -> Updater {
+    /// The Scoop scope of a Scoop install.
+    pub(crate) fn scoop_scope(self) -> Option<ScoopInstallScope> {
+        match self {
+            Self::Scoop => Some(ScoopInstallScope::User),
+            Self::ScoopGlobal => Some(ScoopInstallScope::Global),
+            Self::Cargo | Self::Mise | Self::Pacman | Self::Dnf | Self::Script => None,
+        }
+    }
+
+    /// How `by` installs a release for this method on this platform.
+    fn updater(self, by: By) -> Updater {
         if !cfg!(windows) {
             return Updater::Command;
         }
         match self {
             Self::Script => Updater::InPlace,
-            Self::Cargo
-            | Self::Mise
-            | Self::Pacman
-            | Self::Dnf
-            | Self::Scoop
-            | Self::ScoopGlobal => Updater::PrintsCommand,
+            // Scoop is PowerShell, so this starts a hidden `powershell.exe`,
+            // which rho#106 otherwise avoids: what got rho flagged there was
+            // an `irm | iex` download run as a command string. This runs
+            // Scoop's local `scoop.ps1` with `-File`, as Scoop's own
+            // `scoop.cmd` shim does each time a person types `scoop`.
+            Self::Scoop => match by {
+                By::Daemon(ScoopFolder::Free) => Updater::Command,
+                By::Daemon(ScoopFolder::Blocked) | By::RhoUpdate => {
+                    Updater::PrintsCommand(Printed::ScoopSkipsRunningRho)
+                }
+            },
+            Self::ScoopGlobal => Updater::PrintsCommand(Printed::ScoopGlobalNeedsAdmin),
+            Self::Cargo | Self::Mise | Self::Pacman | Self::Dnf => {
+                Updater::PrintsCommand(Printed::NoShellOnWindows)
+            }
         }
     }
 
     /// Where this method's update puts the new rho, which decides whether
-    /// a running daemon can re-execute it in place.
+    /// a running daemon can re-execute it in place. Who runs the update
+    /// does not change it.
     fn installs(self) -> Installed {
-        match self.updater() {
-            Updater::InPlace => return Installed::MovingTheRunningAside,
-            Updater::Command | Updater::PrintsCommand => {}
-        }
         match self {
+            Self::Script if cfg!(windows) => Installed::MovingTheRunningAside,
             Self::Cargo | Self::Pacman | Self::Dnf | Self::Script => Installed::OverTheExecutable,
             Self::Mise | Self::Scoop | Self::ScoopGlobal => Installed::AtAnotherPath,
         }
     }
 
-    /// Whether `rho update` needs a person at a terminal to finish: pacman
-    /// and dnf ask for sudo's password, and where rho only prints the
-    /// command, a person runs it.
-    fn needs_terminal(self) -> bool {
-        match self.updater() {
-            Updater::PrintsCommand => true,
+    /// Whether the update `by` runs needs a person at a terminal to finish:
+    /// pacman and dnf ask for sudo's password, and where rho only prints
+    /// the command, a person runs it.
+    fn needs_terminal(self, by: By) -> bool {
+        match self.updater(by) {
+            Updater::PrintsCommand(_) => true,
             Updater::InPlace => false,
             Updater::Command => match self {
                 Self::Pacman | Self::Dnf => true,
@@ -159,19 +183,36 @@ impl InstallMethod {
     /// The command shown to the user. Fails when a mise install's tool cannot
     /// be resolved, rather than showing a command that would not work.
     pub fn update_command(self, git_ref: &str) -> anyhow::Result<String> {
+        self.update_command_in(git_ref, &Lookups::OfThisProcess)
+    }
+
+    /// [`Self::update_command`], naming what `lookups` found.
+    fn update_command_in(self, git_ref: &str, lookups: &Lookups) -> anyhow::Result<String> {
         Ok(match self {
-            Self::Cargo => cargo_update_command_display(),
-            Self::Mise => mise_update_command_display(current_mise_tool()?),
+            Self::Cargo => cargo_update_command_display(lookups.cargo_root()),
+            Self::Mise => mise_update_command_display(lookups.mise_tool()?),
             Self::Pacman => pacman_update_command_display(),
             Self::Dnf => dnf_update_command_display(),
-            Self::Scoop => scoop_update_command_display(ScoopInstallScope::User),
-            Self::ScoopGlobal => scoop_update_command_display(ScoopInstallScope::Global),
+            Self::Scoop => scoop::command_display(ScoopInstallScope::User),
+            Self::ScoopGlobal => scoop::command_display(ScoopInstallScope::Global),
             Self::Script => script_update_command_display(git_ref),
         })
     }
 }
 
-/// How `rho update` installs a release.
+/// Who runs an update, which decides how it can install a release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    /// `rho update`, from the installed rho, in a person's terminal: for a
+    /// Scoop install, a process in Scoop's folder.
+    RhoUpdate,
+    /// The daemon's update for a person's frontend ([`update_unattended`]),
+    /// with Scoop's folder as the daemon found it. For a Scoop install the
+    /// daemon runs from its own copy of rho (`daemon::RunFrom::Copy`).
+    Daemon(ScoopFolder),
+}
+
+/// How an update installs a release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Updater {
     /// Runs the install method's update command.
@@ -180,27 +221,42 @@ enum Updater {
     /// (`update_in_place.rs`): the install script's rho on Windows, where
     /// running the script meant a hidden PowerShell (rho#106).
     InPlace,
-    /// Prints the install method's command for a person to run: package
-    /// managers on Windows.
-    PrintsCommand,
+    /// Prints the install method's command for a person to run, for the
+    /// reason it holds: on Windows only.
+    PrintsCommand(Printed),
 }
 
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
+/// Why an update prints the install method's command rather than run it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Printed {
+    /// rho starts no package manager's shell on Windows (rho#106), where
+    /// only a Scoop install updates unattended.
+    NoShellOnWindows,
+    /// Scoop skips an app while any process runs from its folder
+    /// (`test_running_process` in Scoop's `lib/install.ps1`), as the rho
+    /// running `rho update` does.
+    ScoopSkipsRunningRho,
+    /// Scoop updates a global app only for an administrator (`scoop
+    /// update -g` refuses otherwise, in Scoop's `libexec/scoop-update.ps1`),
+    /// and nothing unattended can say yes to elevating.
+    ScoopGlobalNeedsAdmin,
 }
 
-fn latest_app_release_tag(releases: &[Release]) -> Option<&str> {
-    releases
-        .iter()
-        .find(|release| {
-            !release.draft
-                && !release.prerelease
-                && release_tag_to_version(&release.tag_name).is_some()
-        })
-        .map(|release| release.tag_name.as_str())
+impl Printed {
+    /// The reason, as `rho update` says it before the command.
+    fn why(self) -> &'static str {
+        match self {
+            Self::NoShellOnWindows => {
+                "automatic updates are disabled on Windows to avoid launching background shells that can trigger security software."
+            }
+            Self::ScoopSkipsRunningRho => {
+                "Scoop skips rho while a rho runs from Scoop's folder, as this one does, so run the command once it exits."
+            }
+            Self::ScoopGlobalNeedsAdmin => {
+                "Scoop updates a global install only for an administrator, so run the command in a terminal opened as one."
+            }
+        }
+    }
 }
 
 /// Looks up the newest published release. `rho update`, `rho update --check`,
@@ -233,12 +289,92 @@ pub async fn update_notice(current_version: &str) -> Option<String> {
     }
 }
 
+/// Where an update says what it does, a line at a time: `rho update`
+/// prints to its terminal ([`Terminal`]), and the daemon's update streams
+/// to the client that asked (`app::daemon_host::machine_update`). Neither
+/// may block: an update never waits on its report.
+pub(crate) trait Report {
+    /// A line `rho update` prints to stdout.
+    fn say(&mut self, line: &str);
+    /// A warning, which `rho update` prints to stderr.
+    fn warn(&mut self, line: &str);
+}
+
+/// `rho update`'s report: its terminal.
+struct Terminal;
+
+impl Report for Terminal {
+    fn say(&mut self, line: &str) {
+        println!("{line}");
+    }
+
+    fn warn(&mut self, line: &str) {
+        eprintln!("{line}");
+    }
+}
+
+/// What an update command names besides how rho was installed: the Cargo
+/// root that holds rho, for a Cargo install, the mise tool that installed
+/// it, for a mise one, and the Scoop root that holds it, for a Scoop one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Lookups {
+    /// Looked up in this process's environment as the command needs them,
+    /// as `rho update` does.
+    OfThisProcess,
+    /// Looked up already, as the daemon's update does in the user's login
+    /// environment (`unattended::install_method`).
+    Found {
+        cargo_root: Option<PathBuf>,
+        /// The tool, or why it could not be found, which fails only a
+        /// command that names it, as for [`Self::OfThisProcess`].
+        mise_tool: Result<String, String>,
+        /// The Scoop root of a Scoop install's scope, which holds rho and
+        /// Scoop itself ([`installation::scoop_root`]).
+        scoop_root: Option<PathBuf>,
+    },
+}
+
+impl Lookups {
+    /// The Cargo root to pass `cargo install --root`, unless rho is in
+    /// Cargo's default one.
+    fn cargo_root(&self) -> Option<PathBuf> {
+        match self {
+            Self::OfThisProcess => current_cargo_update_root(),
+            Self::Found { cargo_root, .. } => cargo_root.clone(),
+        }
+    }
+
+    /// The mise tool that installed rho.
+    fn mise_tool(&self) -> anyhow::Result<&str> {
+        match self {
+            Self::OfThisProcess => current_mise_tool(),
+            Self::Found { mise_tool, .. } => mise_tool.as_deref().map_err(|err| {
+                anyhow::anyhow!("could not find the mise tool that installed rho: {err}")
+            }),
+        }
+    }
+
+    /// The root of Scoop's `scope`, which holds a Scoop install's rho. A
+    /// [`Self::Found`] one was looked up for the install's own scope.
+    fn scoop_root(&self, scope: ScoopInstallScope) -> anyhow::Result<PathBuf> {
+        let root = match self {
+            Self::OfThisProcess => installation::scoop_root(scope, &ThisProcess),
+            Self::Found { scoop_root, .. } => scoop_root.clone(),
+        };
+        root.context(
+            "could not find Scoop's folder: set SCOOP, or SCOOP_GLOBAL for a global install",
+        )
+    }
+}
+
 /// What `rho update` does, once it looked up the latest release.
+#[derive(Debug, PartialEq, Eq)]
 enum Plan {
     /// Runs the install method's command, pinned to `git_ref`.
     Run { git_ref: String },
-    /// Prints the install method's command, pinned to `git_ref`.
-    Print { git_ref: String },
+    /// Prints the install method's command, pinned to `git_ref`, for the
+    /// reason `why` holds.
+    Print { git_ref: String, why: Printed },
     /// Replaces the running rho with the release.
     InPlace(UpdateInfo),
 }
@@ -246,22 +382,31 @@ enum Plan {
 impl Plan {
     /// `latest` is the release when one is newer, or why it could not be
     /// looked up. Only the in-place update fails without it: a command
-    /// goes on, pinned to `main`.
-    fn new(method: InstallMethod, latest: anyhow::Result<UpdateInfo>) -> anyhow::Result<Self> {
-        let git_ref = |latest: anyhow::Result<UpdateInfo>| match latest {
+    /// goes on, pinned to `main`, which `report` hears.
+    fn new(
+        method: InstallMethod,
+        by: By,
+        latest: anyhow::Result<UpdateInfo>,
+        report: &mut impl Report,
+    ) -> anyhow::Result<Self> {
+        let mut git_ref = |latest: anyhow::Result<UpdateInfo>| match latest {
             Ok(update) => install_script_ref(update.latest_tag),
             Err(err) => {
-                eprintln!("warning: could not check latest release: {err}");
-                println!("continuing with {} update command.", method.label());
+                report.warn(&format!("warning: could not check latest release: {err}"));
+                report.say(&format!(
+                    "continuing with {} update command.",
+                    method.label()
+                ));
                 "main".to_string()
             }
         };
-        Ok(match method.updater() {
+        Ok(match method.updater(by) {
             Updater::Command => Self::Run {
                 git_ref: git_ref(latest),
             },
-            Updater::PrintsCommand => Self::Print {
+            Updater::PrintsCommand(why) => Self::Print {
                 git_ref: git_ref(latest),
+                why,
             },
             Updater::InPlace => {
                 Self::InPlace(latest.context("could not check the latest rho release")?)
@@ -270,43 +415,73 @@ impl Plan {
     }
 }
 
-pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
-    let method = detect_install_method();
-    println!("detected install method: {}", method.label());
+/// Looks up the latest release for `method`, saying so to `report` as `rho
+/// update` does, and plans the update `by` runs; `None` once rho is up to
+/// date. Both `rho update` and the daemon's update ([`update_unattended`])
+/// start here.
+async fn prepare(
+    method: InstallMethod,
+    by: By,
+    current_version: &str,
+    report: &mut impl Report,
+) -> anyhow::Result<Option<Plan>> {
+    report.say(&format!("detected install method: {}", method.label()));
 
     let latest = match latest_release(current_version).await {
         Ok(update) if update.is_available() => {
-            println!(
+            report.say(&format!(
                 "rho v{} is available (current v{}).",
                 update.latest_version, update.current_version
-            );
+            ));
             Ok(update)
         }
         Ok(_) => {
-            println!("rho is up to date (v{current_version}).");
-            return Ok(());
+            report.say(&format!("rho is up to date (v{current_version})."));
+            return Ok(None);
         }
         Err(err) => Err(err),
     };
-    let plan = Plan::new(method, latest)?;
+    Plan::new(method, by, latest, report).map(Some)
+}
 
-    match &plan {
-        Plan::Run { git_ref } | Plan::Print { git_ref } => {
-            println!("update command: {}", method.update_command(git_ref)?);
+/// Says what `plan` runs, naming what `lookups` found, and what `method`
+/// may ask of a person, as `rho update` does before it installs.
+fn announce(
+    method: InstallMethod,
+    plan: &Plan,
+    lookups: &Lookups,
+    report: &mut impl Report,
+) -> anyhow::Result<()> {
+    match plan {
+        Plan::Run { git_ref } | Plan::Print { git_ref, .. } => {
+            report.say(&format!(
+                "update command: {}",
+                method.update_command_in(git_ref, lookups)?
+            ));
         }
         Plan::InPlace(_) => {}
     }
     match method {
-        InstallMethod::Pacman => println!("pacman may prompt for your sudo password."),
-        InstallMethod::Dnf => println!("dnf may prompt for your sudo password."),
-        InstallMethod::Mise => {
-            println!("mise upgrades within your configured version request; a pinned version stays pinned.")
-        }
+        InstallMethod::Pacman => report.say("pacman may prompt for your sudo password."),
+        InstallMethod::Dnf => report.say("dnf may prompt for your sudo password."),
+        InstallMethod::Mise => report.say(
+            "mise upgrades within your configured version request; a pinned version stays pinned.",
+        ),
         InstallMethod::Cargo
         | InstallMethod::Scoop
         | InstallMethod::ScoopGlobal
         | InstallMethod::Script => {}
     }
+    Ok(())
+}
+
+pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
+    let method = detect_install_method();
+    let mut terminal = Terminal;
+    let Some(plan) = prepare(method, By::RhoUpdate, current_version, &mut terminal).await? else {
+        return Ok(());
+    };
+    announce(method, &plan, &Lookups::OfThisProcess, &mut terminal)?;
 
     let mut output = std::io::stdout();
     // The daemon is a courtesy to the update, never a reason to fail it: one
@@ -321,14 +496,12 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
         .ok();
     match plan {
         Plan::Run { git_ref } => run_update_command(method, &git_ref).await?,
-        Plan::Print { git_ref } => {
-            println!(
-                "automatic updates are disabled on Windows to avoid launching background shells that can trigger security software."
-            );
+        Plan::Print { git_ref, why } => {
+            println!("{}", why.why());
             println!("copy and run this command yourself to update:");
             println!("{}", method.update_command(&git_ref)?);
         }
-        Plan::InPlace(update) => update_in_place(method, &update).await?,
+        Plan::InPlace(update) => update_in_place(method, &update, &mut terminal).await?,
     }
     if let Some(watched) = watched {
         if let Err(error) = watched.follow(&mut output).await {
@@ -341,10 +514,14 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
 }
 
 /// Replaces the running rho, installed by `method`, with `update`'s
-/// release.
-async fn update_in_place(method: InstallMethod, update: &UpdateInfo) -> anyhow::Result<()> {
-    let installed = std::env::current_exe().context("could not find the rho executable")?;
-    let aside = in_place::update(update, &installed).await.with_context(|| {
+/// release, saying so to `report`.
+async fn update_in_place(
+    method: InstallMethod,
+    update: &UpdateInfo,
+    report: &mut impl Report,
+) -> anyhow::Result<()> {
+    let installed = current_exe().context("could not find the rho executable")?;
+    let aside = in_place::update(update, &installed, report).await.with_context(|| {
         // The daemon still runs the installed rho, which the install script
         // cannot write over.
         format!(
@@ -354,25 +531,25 @@ async fn update_in_place(method: InstallMethod, update: &UpdateInfo) -> anyhow::
                 .unwrap_or_default()
         )
     })?;
-    println!(
+    report.say(&format!(
         "installed rho v{} at {}; rho removes the previous one, now {}, once nothing runs it",
         update.latest_version,
         installed.display(),
         aside.display()
-    );
+    ));
     Ok(())
 }
 
 #[cfg(windows)]
 async fn run_update_command(method: InstallMethod, _git_ref: &str) -> anyhow::Result<()> {
-    // Unreachable: `InstallMethod::updater` never chooses `Updater::Command`
-    // on Windows, which spawns no update command.
+    // Unreachable: on Windows `InstallMethod::updater` chooses
+    // `Updater::Command` only for the daemon's update of a Scoop install.
     anyhow::bail!("rho runs no {} update command on Windows", method.label())
 }
 
 #[cfg(not(windows))]
 async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Result<()> {
-    let status = update_command(method, git_ref)?
+    let status = update_command(method, git_ref, &Lookups::OfThisProcess, None)?
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -388,52 +565,68 @@ async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Res
 
 /// What `rho update` does for `method`, as the update notice says it.
 fn update_action_label(method: InstallMethod) -> &'static str {
-    match method.updater() {
+    match method.updater(By::RhoUpdate) {
         Updater::Command | Updater::InPlace => "update",
-        Updater::PrintsCommand => "show the update command",
+        Updater::PrintsCommand(_) => "show the update command",
     }
 }
 
+/// The command that updates rho installed by `method`, pinned to `git_ref`,
+/// naming what `lookups` found. It runs with `environment` alone when
+/// given, as the daemon's update runs it in the user's login environment,
+/// and with this process's otherwise.
 #[cfg(not(windows))]
-fn update_command(method: InstallMethod, git_ref: &str) -> anyhow::Result<Command> {
+fn update_command(
+    method: InstallMethod,
+    git_ref: &str,
+    lookups: &Lookups,
+    environment: Option<&ClientEnvironment>,
+) -> anyhow::Result<Command> {
+    let program = |name: &str| {
+        let mut command = Command::new(name);
+        if let Some(environment) = environment {
+            command.env_clear().envs(environment.iter());
+        }
+        command
+    };
     Ok(match method {
         InstallMethod::Cargo => {
-            let mut command = Command::new("cargo");
+            let mut command = program("cargo");
             command.args(["install", CRATE_NAME, "--locked"]);
-            if let Some(root) = current_cargo_update_root() {
+            if let Some(root) = lookups.cargo_root() {
                 command.arg("--root").arg(root);
             }
             command
         }
         InstallMethod::Mise => {
             // Never a bare `mise upgrade`, which would upgrade every tool.
-            let tool = current_mise_tool()?;
-            let mut command = Command::new("mise");
+            let tool = lookups.mise_tool()?;
+            let mut command = program("mise");
             command.args(["upgrade", "--global", tool]);
             command
         }
         InstallMethod::Pacman => {
-            let mut command = Command::new("sudo");
+            let mut command = program("sudo");
             command.args(["pacman", "-Sy", PACMAN_PACKAGE_TARGET]);
             command
         }
         InstallMethod::Dnf => {
-            let mut command = Command::new("sudo");
+            let mut command = program("sudo");
             command.args(["dnf", "upgrade", "--refresh", DNF_PACKAGE]);
             command
         }
         InstallMethod::Scoop | InstallMethod::ScoopGlobal => {
-            let mut command = Command::new("sh");
-            command.args(["-c", &method.update_command(git_ref)?]);
+            let mut command = program("sh");
+            command.args(["-c", &method.update_command_in(git_ref, lookups)?]);
             command
         }
-        InstallMethod::Script => script_update_command(git_ref),
+        InstallMethod::Script => script_update_command(git_ref, program("sh")),
     })
 }
 
-fn cargo_update_command_display() -> String {
+fn cargo_update_command_display(root: Option<PathBuf>) -> String {
     let mut command = format!("cargo install {CRATE_NAME} --locked");
-    if let Some(root) = current_cargo_update_root() {
+    if let Some(root) = root {
         command.push_str(" --root ");
         command.push_str(&shell_quote_path(&root));
     }
@@ -456,17 +649,6 @@ fn pacman_update_command_display() -> String {
 // the repo's `metadata_expire` window is visible.
 fn dnf_update_command_display() -> String {
     format!("sudo dnf upgrade --refresh {DNF_PACKAGE}")
-}
-
-fn scoop_update_command_display(scope: ScoopInstallScope) -> String {
-    // Refresh Scoop/buckets first so a just-published release is visible even when
-    // Scoop's own outdated check would still skip a bucket sync.
-    match scope {
-        ScoopInstallScope::User => format!("scoop update; scoop update {SCOOP_PACKAGE}"),
-        ScoopInstallScope::Global => {
-            format!("scoop update; scoop update -g {SCOOP_PACKAGE}")
-        }
-    }
 }
 
 #[cfg(windows)]
@@ -499,9 +681,9 @@ fn script_update_command_display(git_ref: &str) -> String {
     )
 }
 
+/// `sh`, as `command`, running the install script pinned to `git_ref`.
 #[cfg(not(windows))]
-fn script_update_command(git_ref: &str) -> Command {
-    let mut command = Command::new("sh");
+fn script_update_command(git_ref: &str, mut command: Command) -> Command {
     command.args(["-c", &script_install_sh_command(git_ref)]);
     if let Some(install_dir) = current_exe_parent() {
         command.env("RHO_INSTALL_DIR", install_dir);
@@ -510,6 +692,13 @@ fn script_update_command(git_ref: &str) -> Command {
 }
 
 pub fn detect_install_method() -> InstallMethod {
+    detect_install_method_in(&ThisProcess)
+}
+
+/// [`detect_install_method`], asking `probe` what detection asks. The
+/// `RHO_INSTALL_METHOD` override is this process's own all the same: a
+/// daemon's is what its service, or its test, set.
+fn detect_install_method_in(probe: &impl Probe) -> InstallMethod {
     if let Ok(method) = std::env::var("RHO_INSTALL_METHOD") {
         match installation::install_hint(&method) {
             InstallHint::Cargo => return InstallMethod::Cargo,
@@ -522,10 +711,10 @@ pub fn detect_install_method() -> InstallMethod {
         }
     }
 
-    let current_exe = std::env::current_exe().ok();
-    match current_exe
+    match current_exe()
+        .ok()
         .as_deref()
-        .and_then(|path| installation::detect(path).managed)
+        .and_then(|path| installation::detect_in(path, probe).managed)
     {
         Some(ManagedInstallation::Cargo { .. }) => InstallMethod::Cargo,
         Some(ManagedInstallation::Mise { .. }) => InstallMethod::Mise,
@@ -537,8 +726,23 @@ pub fn detect_install_method() -> InstallMethod {
     }
 }
 
+/// This process's executable, which `rho update` updates and finds how it
+/// was installed from. On Linux the OS names it `<path> (deleted)` once an
+/// installer replaced the file, as a daemon that updated finds it while it
+/// waits to restart; the installed path is `<path>` all the same.
+fn current_exe() -> std::io::Result<PathBuf> {
+    let path = std::env::current_exe()?;
+    let installed = path
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"));
+    Ok(match installed {
+        Some(installed) if cfg!(target_os = "linux") => PathBuf::from(installed),
+        _ => path,
+    })
+}
+
 fn current_exe_parent() -> Option<PathBuf> {
-    std::env::current_exe()
+    current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
 }
@@ -547,24 +751,34 @@ fn current_exe_parent() -> Option<PathBuf> {
 /// `rho update` both prints and runs the command.
 fn current_mise_tool() -> anyhow::Result<&'static str> {
     static TOOL: OnceLock<Result<String, String>> = OnceLock::new();
-    TOOL.get_or_init(|| {
-        let current_exe = std::env::current_exe().map_err(|err| err.to_string())?;
-        let Some(ManagedInstallation::Mise { install_path }) =
-            installation::detect(&current_exe).managed
-        else {
-            return Err(format!(
-                "{current_exe:?} is not in a mise installs directory"
-            ));
-        };
-        installation::mise_tool(&install_path).map_err(|err| format!("{err:#}"))
-    })
-    .as_deref()
-    .map_err(|err| anyhow::anyhow!("could not find the mise tool that installed rho: {err}"))
+    TOOL.get_or_init(|| mise_tool_in(&ThisProcess).map_err(|err| format!("{err:#}")))
+        .as_deref()
+        .map_err(|err| anyhow::anyhow!("could not find the mise tool that installed rho: {err}"))
+}
+
+/// The mise tool that installed the running executable, as `probe` finds
+/// it, looked up each time.
+fn mise_tool_in(probe: &impl Probe) -> anyhow::Result<String> {
+    let current_exe = current_exe()?;
+    let Some(ManagedInstallation::Mise { install_path }) =
+        installation::detect_in(&current_exe, probe).managed
+    else {
+        anyhow::bail!("{current_exe:?} is not in a mise installs directory");
+    };
+    installation::mise_tool(&install_path, probe)
 }
 
 fn current_cargo_update_root() -> Option<PathBuf> {
-    let current_exe = std::env::current_exe().ok()?;
-    cargo_update_root_for_exe(&current_exe, cargo_install_root_contains_crate)
+    cargo_update_root_in(&ThisProcess)
+}
+
+/// The Cargo root holding the running executable that `cargo install
+/// --root` needs, as `probe` finds it: none for Cargo's default one.
+fn cargo_update_root_in(probe: &impl Probe) -> Option<PathBuf> {
+    let current_exe = current_exe().ok()?;
+    cargo_update_root_for_exe(&current_exe, |root| {
+        cargo_install_root_contains_crate(root, probe)
+    })
 }
 
 fn shell_quote_path(path: &Path) -> String {
@@ -592,37 +806,6 @@ fn powershell_quote(value: &str) -> String {
 #[cfg(windows)]
 fn powershell_quote_path(path: &Path) -> String {
     powershell_quote(&path.to_string_lossy())
-}
-
-pub(crate) async fn latest_release_tag() -> anyhow::Result<String> {
-    let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static("rho-coding-agent"));
-    headers.insert(
-        ACCEPT,
-        HeaderValue::from_static("application/vnd.github+json"),
-    );
-    let client = crate::reqwest_client_builder()
-        .default_headers(headers)
-        .timeout(Duration::from_secs(10))
-        .build()?;
-    let mut page = 1_u64;
-    loop {
-        let releases = client
-            .get(RELEASES_URL)
-            .query(&[("per_page", RELEASES_PER_PAGE), ("page", page)])
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Vec<Release>>()
-            .await?;
-        if let Some(tag) = latest_app_release_tag(&releases) {
-            return Ok(tag.to_string());
-        }
-        if releases.len() < RELEASES_PER_PAGE as usize {
-            anyhow::bail!("GitHub releases did not include a published {CRATE_NAME} release");
-        }
-        page += 1;
-    }
 }
 
 pub(crate) fn release_tag_to_version(tag: &str) -> Option<String> {
@@ -705,155 +888,5 @@ fn parse_version(version: &str) -> Option<Version> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        install_script_ref, latest_app_release_tag, release_tag_to_version,
-        scoop_update_command_display, version_is_newer, InstallMethod, Release, ScoopInstallScope,
-    };
-
-    #[test]
-    fn install_script_ref_accepts_release_tags_and_rejects_shell_metacharacters() {
-        assert_eq!(
-            install_script_ref("rho-coding-agent-v1.13.0".into()),
-            "rho-coding-agent-v1.13.0"
-        );
-        // A tag that would inject into `sh -c` falls back to the safe `main` ref.
-        assert_eq!(install_script_ref("$(rm -rf ~)v1.0.0".into()), "main");
-        assert_eq!(install_script_ref("v1.0.0; echo pwned".into()), "main");
-        assert_eq!(install_script_ref(String::new()), "main");
-    }
-
-    // Covers: another workspace package's major release must not become a rho update.
-    // Owner: update release selection
-    #[test]
-    fn selects_latest_published_app_release() {
-        let releases = [
-            Release {
-                tag_name: "rho-providers-v3.0.0".into(),
-                draft: false,
-                prerelease: false,
-            },
-            Release {
-                tag_name: "rho-coding-agent-v2.3.0".into(),
-                draft: true,
-                prerelease: false,
-            },
-            Release {
-                tag_name: "rho-coding-agent-vbroken".into(),
-                draft: false,
-                prerelease: false,
-            },
-            Release {
-                tag_name: "rho-coding-agent-v2.2.0".into(),
-                draft: false,
-                prerelease: false,
-            },
-        ];
-
-        assert_eq!(
-            latest_app_release_tag(&releases),
-            Some("rho-coding-agent-v2.2.0")
-        );
-        assert_eq!(
-            release_tag_to_version("rho-coding-agent-v2.2.0").as_deref(),
-            Some("2.2.0")
-        );
-        assert_eq!(release_tag_to_version("rho-providers-v3.0.0"), None);
-    }
-
-    // Covers: a development build such as 3.0.0-alpha.dev is not offered
-    // the last 2.x release as an update, is offered the 3.0.0 betas and
-    // 3.0.0 once they ship, and is not newer or older than another build of
-    // the same version.
-    // Owner: pure unit
-    #[test]
-    fn orders_versions_by_semantic_precedence() {
-        let cases = [
-            ("0.12.3", "0.12.1", true),
-            ("0.13.0", "0.12.9", true),
-            ("0.12.1", "0.12.1", false),
-            ("0.12.0", "0.12.1", false),
-            ("2.33.1", "3.0.0-alpha.dev", false),
-            ("3.0.0-alpha.dev", "2.33.1", true),
-            ("3.0.0-alpha.dev", "3.0.0-alpha.dev", false),
-            ("3.0.0-beta", "3.0.0-alpha.dev", true),
-            ("3.0.0-beta.1", "3.0.0-alpha.dev", true),
-            ("3.0.0-alpha.dev", "3.0.0-beta.1", false),
-            ("3.0.0", "3.0.0-alpha.dev", true),
-            ("3.0.0-alpha.dev", "3.0.0", false),
-            ("3.0.0-beta.10", "3.0.0-beta.2", true),
-            ("3.0.0-beta.1", "3.0.0-beta", true),
-            ("3.0.0-beta.1", "3.0.0-1", true),
-            ("3.0.0-beta+build.2", "3.0.0-beta+build.1", false),
-            ("not-a-version", "3.0.0-alpha.dev", false),
-            ("3.0.0-alpha.dev", "not-a-version", false),
-        ];
-        for (candidate, current, newer) in cases {
-            assert_eq!(
-                version_is_newer(candidate, current),
-                newer,
-                "{candidate} newer than {current}"
-            );
-        }
-    }
-
-    #[test]
-    fn script_update_command_display_uses_platform_installer() {
-        let command = InstallMethod::Script
-            .update_command("rho-coding-agent-v1.2.3")
-            .unwrap();
-
-        // The install script is fetched from the targeted release tag, never
-        // from mutable `main`.
-        assert!(command.contains("rho-coding-agent-v1.2.3/scripts/install"));
-        assert!(!command.contains("/main/scripts/install"));
-
-        #[cfg(windows)]
-        {
-            assert!(command.contains("powershell"));
-            assert!(command.contains("install.ps1"));
-            assert!(!command.contains("install.sh"));
-        }
-
-        #[cfg(not(windows))]
-        {
-            assert!(command.contains("sh -c"));
-            assert!(command.contains("install.sh"));
-            assert!(!command.contains("install.ps1"));
-        }
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn script_update_command_display_preserves_curl_failure_status() {
-        let command = InstallMethod::Script
-            .update_command("rho-coding-agent-v1.2.3")
-            .unwrap();
-
-        assert!(command.contains("curl"));
-        assert!(command.contains("--proto"));
-        assert!(command.contains("-o"));
-        assert!(command.contains("$tmp"));
-        assert!(command.contains("exit $status"));
-        assert!(!command.contains("| sh"));
-    }
-
-    #[test]
-    fn scoop_update_command_refreshes_buckets_then_updates_rho() {
-        for (scope, method, expected) in [
-            (
-                ScoopInstallScope::User,
-                InstallMethod::Scoop,
-                "scoop update; scoop update rho",
-            ),
-            (
-                ScoopInstallScope::Global,
-                InstallMethod::ScoopGlobal,
-                "scoop update; scoop update -g rho",
-            ),
-        ] {
-            assert_eq!(scoop_update_command_display(scope), expected);
-            assert_eq!(method.update_command("main").unwrap(), expected);
-        }
-    }
-}
+#[path = "update_tests.rs"]
+mod tests;

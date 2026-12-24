@@ -2,53 +2,63 @@
 //! restart`, or an upgrade's re-execution).
 //!
 //! The restarting daemon marks the job of each session whose turn its stop
-//! interrupts, if the turn may be continued (see `jobs`): only a turn with
-//! no time limit, of a session whose client takes the turns the daemon
-//! starts (`idle_wake: turn`, see [`super::idle_wake`]). The turn that
+//! interrupts, if the turn may be continued (see `jobs`): only a turn that
+//! began, with no time limit, of a session whose client takes the turns the
+//! daemon starts (`idle_wake: turn`, see [`super::idle_wake`]), as its setup
+//! records. One the stop cut short before it saved its prompt has nothing
+//! to continue: a prompt still waiting for its turn to begin is refused as
+//! stopping, which a client such as the TUI sends again to the restarted
+//! daemon. A prompt answered before its turn began, as one queued for
+//! capacity or waiting on a handoff (`DaemonView::accept`), is saved as its
+//! turn ends, which then counts as begun; a session on another runtime loses
+//! it. A continuing turn counts as begun from its start,
+//! since it carries on the interrupted turn's work. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
 //! that had a limit, stays interrupted. The daemon the restart re-executes
 //! takes the marks as it starts, and every daemon start clears them, so a
 //! turn is continued at most once and only right after the restart that
 //! cut it short: a stop, a crash, a signal, or a client's cancel never
-//! continues one.
+//! continues one. A session session control opened has no client to
+//! attach, so its turn stays interrupted, even one the daemon takes turns
+//! for since it reports to its starter; the session that started that
+//! turn is told so (see `peer_wake`). A continuing turn tells the session that
+//! started the interrupted one of its end, as that turn would have.
+//!
+//! A session's idle watcher, which starts as the attach adds the session,
+//! can find a result waiting before the attach takes the turn lock, such as
+//! a notice of a turn this session started that the restart interrupted.
+//! It then starts the continuing turn in the attach's place (see
+//! `idle_wake`), which takes that result at its first boundary, so neither
+//! is lost to the other.
 //!
 //! The restarted daemon continues a session's turn once a client attaches
-//! to the session, rather than reopening the session itself: only a
-//! client's request brings what the session runs with, its environment,
-//! credentials among them (#1659, #1779), and its setup, and neither ever
-//! reaches disk. So the continuing turn runs in the environment of the
-//! client whose attach reopened the session, which must take the daemon's
-//! turns too. The TUI attaches again on its own once told the daemon is
-//! restarting. A turn that starts first, such as a prompt's, takes the
-//! continuing turn's place.
+//! to the session, rather than reopening the session for it: only a
+//! client's request brings the environment the session ran in, credentials
+//! among them (#1659, #1779), and its MCP servers, and neither ever reaches
+//! disk. So the continuing turn runs in the environment of the client whose
+//! attach reopened the session, which must take the daemon's turns too.
+//! Should pull request news open the session first (see `unattended`), its
+//! idle watcher continues the turn as above, in what that opened it with. The
+//! TUI attaches again on its own once told the daemon is restarting. A turn
+//! that starts first, such as a prompt's, takes the continuing turn's place.
 
 use std::{
     collections::HashSet,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::SessionSetup;
+use rho_protocol::{MessageOrigin, RhoNotice, SessionSetup};
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot,
 };
-use crate::app::session_runtime::{Turn, TurnStart};
-
-/// What the model reads as the turn that continues an interrupted one
-/// begins, as an approved plan's implementation turn begins with the
-/// host's message. The session saves it as the turn's user message, which
-/// a later replay of the saved conversation shows as one; live, clients
-/// see [`RESUME_NOTICE`] instead.
-const RESUME_NOTE: &str = "The rho daemon restarted and interrupted your previous turn. \
-                           Continue where you left off. A tool call the restart interrupted \
-                           may have partly run; check its effects before repeating it.";
-
-/// What clients following the session are told as the continuing turn
-/// begins.
-const RESUME_NOTICE: &str = "rho daemon restarted mid-turn; continuing the interrupted turn";
+use crate::app::{
+    session_events::{RESUME_NOTE, RESUME_NOTICE},
+    session_runtime::{Turn, TurnStart},
+};
 
 /// The sessions whose turn the restart that ran this daemon interrupted, and
 /// that wait for a client to attach to continue it.
@@ -60,6 +70,11 @@ impl RestartResumes {
     /// more.
     pub(super) fn take(&self, session: &SessionId) -> bool {
         self.lock().remove(session)
+    }
+
+    /// Whether `session`'s interrupted turn still waits to continue.
+    pub(super) fn waits(&self, session: &SessionId) -> bool {
+        self.lock().contains(session)
     }
 
     fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
@@ -99,6 +114,19 @@ impl Sessions {
         if !self.restart_resumes.take(&session.id) {
             return None;
         }
+        let started = self.continue_interrupted(session, turn);
+        if started.is_none() {
+            self.tell_starter_it_stays(session);
+        }
+        started
+    }
+
+    /// [`Self::resume_interrupted`], once it took `session`'s mark.
+    fn continue_interrupted(
+        &self,
+        session: &LoadedSession,
+        turn: &mut TurnSlot,
+    ) -> Option<StartedTurn> {
         let skipped = |reason: &str| {
             tracing::info!(
                 session = %session.id,
@@ -115,6 +143,9 @@ impl Sessions {
             skipped("the session's job is not recorded");
             return None;
         };
+        // The interrupted turn's, read before the continuing turn replaces it.
+        let starter = self.jobs.starter_of(&session.job);
+        let prompted_by = self.jobs.prompted_by(&session.job);
         let with = OpenWith {
             environment: session.environment.current(),
             // Unread: `start_turn` takes the environment and grant alone,
@@ -122,8 +153,24 @@ impl Sessions {
             setup: SessionSetup::default(),
             grant,
         };
-        match self.start_turn(session, turn, &with, /*key*/ None, /*limit*/ None) {
+        match self.start_turn(
+            session,
+            turn,
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            prompted_by,
+        ) {
             Ok(Entered::Started(started)) => {
+                if let Some(starter) = starter {
+                    self.carry_starter(session, &started.id, starter);
+                }
+                // It carries on work the interrupted turn began, so a second
+                // restart that cuts it short before it begins its own still
+                // leaves that work to continue. It names no key, so no prompt
+                // sent again reads it as one that ran.
+                self.jobs
+                    .turn_began(&session.job, &started.id, /*message*/ None);
                 tracing::info!(
                     session = %session.id,
                     job = %session.job,
@@ -148,8 +195,33 @@ impl Sessions {
     }
 }
 
+impl Sessions {
+    /// Tells the session whose call started `session`'s interrupted turn,
+    /// which no turn continues after all, that it stays interrupted, if
+    /// that session is loaded: it was told nothing as it loaded, since the
+    /// turn waited to continue then (see `peer_wake`). One that loads later
+    /// is told as it loads. One on another machine is handed the end now,
+    /// as the stop that interrupted the turn left it (see `remote_notices`).
+    fn tell_starter_it_stays(&self, session: &LoadedSession) {
+        session.hand_over_remote();
+        let Some(starter) = self.jobs.starter_of(&session.job) else {
+            return;
+        };
+        let loaded = self.loaded_at(&starter);
+        if let Some(inbox) = loaded
+            .as_ref()
+            .and_then(|starter| starter.peer_wake.inbox())
+        {
+            if let Some(untold) = self.jobs.untold_end(&session.job, &starter) {
+                self.tell_untold(inbox, &starter, untold);
+            }
+        }
+    }
+}
+
 /// The daemon turn that continues an interrupted one: [`RESUME_NOTE`] for
-/// the model, [`RESUME_NOTICE`] for clients.
+/// the model, saved as rho's ([`RhoNotice::Restart`]), and
+/// [`RESUME_NOTICE`] for clients.
 pub(super) fn resume_turn() -> DaemonTurn {
     let note = UserInput::text(RESUME_NOTE);
     DaemonTurn {
@@ -157,6 +229,7 @@ pub(super) fn resume_turn() -> DaemonTurn {
             display: note.clone(),
             model: note,
             calls: Vec::new(),
+            origin: Some(MessageOrigin::rho(RhoNotice::Restart)),
         }),
         notice: Some(RESUME_NOTICE.to_owned()),
     }

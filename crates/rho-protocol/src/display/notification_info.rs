@@ -247,6 +247,12 @@ pub enum NotificationOutcome {
     Refused,
     /// The turn reached its step limit before the model answered.
     OutOfSteps,
+    /// A session that reports to the session that started it reported:
+    /// its card's label says what (done, needs a decision, blocked).
+    Reported,
+    /// A session that reports to the session that started it stopped, with
+    /// nothing left to wake it, without reporting.
+    Unreported,
     /// A pull request's head moved.
     NewCommits,
     /// A pull request's checks failed, or finished with some failing.

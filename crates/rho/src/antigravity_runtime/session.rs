@@ -9,7 +9,7 @@ use rho_tools::cancellation::RunCancellation;
 use crate::{
     acp_runtime::{self, AcpSessionRequest},
     agent::{AntigravityTool, PromptPolicy},
-    cli_runtime::{parent_messages::ParentMessageInbox, CliSessionOverrides},
+    cli_runtime::{parent_messages::ParentMessageInbox, CliPrompt, CliSessionOverrides},
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
     subagent::RunStatus,
@@ -19,14 +19,14 @@ use super::policy::AntigravityAcpPolicy;
 
 /// Inputs for one Antigravity subagent run, including bound runtime values.
 pub(crate) struct AntigravitySessionRequest {
-    /// Extend is prepended to the first prompt; Replace is rejected (ACP has
-    /// no system-role override).
+    /// Extend is appended to agy's system prompt; Replace is rejected (agy
+    /// only appends).
     pub(crate) system_prompt: PromptPolicy,
     /// Bound snapshot stamped onto `result.json`; the model comes from here.
     pub(crate) identity: RunArtifactIdentity,
     /// Declared tools; the fence narrows them for the permission mode.
     pub(crate) tools: Vec<AntigravityTool>,
-    pub(crate) prompt: String,
+    pub(crate) prompt: CliPrompt,
     pub(crate) output_file: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) permission_mode: PermissionMode,
@@ -59,12 +59,22 @@ pub(crate) async fn run_session(request: AntigravitySessionRequest) -> anyhow::R
         overrides,
         environment,
     } = request;
-    let policy =
-        AntigravityAcpPolicy::new(identity.model.clone(), tools, permission_mode, cwd.clone());
+    let policy = AntigravityAcpPolicy::new(
+        identity.model.clone(),
+        tools,
+        permission_mode,
+        cwd.clone(),
+        system_prompt,
+    );
+    // A daemon session serves its agent rho's tools (see
+    // `acp_runtime::agent_tools`).
+    let policy = match overrides.agent_tools {
+        Some(_) => policy.serving_rho_tools(),
+        None => policy,
+    };
     let request = AcpSessionRequest {
         identity,
         prompt,
-        system_prompt,
         output_file,
         cwd,
         cancellation,

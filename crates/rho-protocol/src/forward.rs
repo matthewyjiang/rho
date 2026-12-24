@@ -43,13 +43,13 @@ use tokio::{
 };
 
 use crate::{
-    browser_relay::BrowserFrames,
+    browser_relay::{BrowserFrames, Relayed},
     jsonrpc,
     login_relay::{LoginEvent, LoginStream},
     methods::{
         AuthLoginFinishedNotification, AuthLoginFinishedParams, AuthLoginPromptNotification,
-        AuthLoginPromptParams, BrowserFrameNotification, LoginId, Notification,
-        SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
+        AuthLoginPromptParams, BrowserCursorNotification, BrowserFrameNotification, LoginId,
+        Notification, SessionDetachedNotification, SessionDetachedParams, SessionEventEnvelope,
         SessionEventNotification, SessionEventParams, SessionId,
     },
     server_outbox::{Outbox, Outgoing},
@@ -311,7 +311,8 @@ async fn forward(
 ) {
     /// What woke the forwarder.
     enum Wake {
-        Next(Option<StreamEvent>),
+        /// Boxed: an event is far larger than the other variants.
+        Next(Option<Box<StreamEvent>>),
         Flush(oneshot::Sender<()>),
         Ending,
     }
@@ -321,6 +322,8 @@ async fn forward(
             event,
             at,
             notification,
+            after_entry,
+            origin,
         } = event;
         let envelope = SessionEventEnvelope {
             params: SessionEventParams {
@@ -330,6 +333,8 @@ async fn forward(
             },
             at,
             notification,
+            after_entry,
+            origin,
         };
         // A publisher sends only events that encode (`Publisher`), replayed
         // or live.
@@ -339,14 +344,14 @@ async fn forward(
     };
     let published_all = loop {
         let wake = tokio::select! {
-            next = subscription.next() => Wake::Next(next),
+            next = subscription.next() => Wake::Next(next.map(Box::new)),
             Some(done) = flush_requests.recv() => Wake::Flush(done),
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => Wake::Ending,
         };
         match wake {
             Wake::Next(Some(event)) => {
-                if !send_event(event).await {
+                if !send_event(*event).await {
                     return;
                 }
             }
@@ -354,7 +359,7 @@ async fn forward(
             Wake::Flush(done) => {
                 // Whatever was published before the request is taken now.
                 while let Next::Event(event) = subscription.try_next() {
-                    if !send_event(event).await {
+                    if !send_event(*event).await {
                         return;
                     }
                 }
@@ -367,7 +372,7 @@ async fn forward(
         loop {
             match subscription.try_next() {
                 Next::Event(event) => {
-                    if !send_event(event).await {
+                    if !send_event(*event).await {
                         return;
                     }
                 }
@@ -423,7 +428,8 @@ async fn relay(
     }
 }
 
-/// Writes a browser watch's frames until the watch or the connection ends.
+/// Writes a browser watch's frames and cursor until the watch or the
+/// connection ends.
 async fn relay_frames(
     forwarders: Arc<Forwarders>,
     outbox: Outbox,
@@ -436,11 +442,12 @@ async fn relay_frames(
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => return,
         };
-        let Some(frame) = next else {
-            return;
-        };
-        let message = notification::<BrowserFrameNotification>(&frame)
-            .expect("browser frames hold only strings and numbers");
+        let message = match next {
+            Some(Relayed::Frame(frame)) => notification::<BrowserFrameNotification>(&frame),
+            Some(Relayed::Cursor(cursor)) => notification::<BrowserCursorNotification>(&cursor),
+            None => return,
+        }
+        .expect("browser frames and cursors hold only strings and numbers");
         if !forwarders.send_relayed(message, &outbox).await {
             return;
         }

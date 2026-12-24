@@ -50,7 +50,11 @@ pub(crate) async fn refresh_all(
 ) -> wire::ModelRefreshResponse {
     let mut lists = Vec::new();
     for descriptor in refreshable_providers(available_auths, &config.providers) {
-        let auth = provider_auth_with_credentials(descriptor, &config.auth, available_auths);
+        let preferred = config
+            .conversation_model
+            .as_ref()
+            .map(|chosen| chosen.auth.as_str());
+        let auth = provider_auth_with_credentials(descriptor, preferred, available_auths);
         lists.extend(refresh_provider(descriptor.name, auth, store, config).await);
     }
     let catalog = match force_refresh_models_dev_catalog().await {
@@ -166,6 +170,7 @@ fn failure(error: &ModelError) -> String {
         ModelError::Credentials(_) => "could not read the credential store".into(),
         // rho's own words, naming at most the provider, auth mode or model.
         ModelError::MissingCredentials(_)
+        | ModelError::CredentialCommand(_)
         | ModelError::Io(_)
         | ModelError::UnsupportedReasoning { .. }
         | ModelError::UnsupportedProvider(_) => error.to_string(),

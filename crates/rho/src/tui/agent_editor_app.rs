@@ -14,6 +14,10 @@ impl App {
         &mut self,
         value: &str,
     ) -> anyhow::Result<()> {
+        if crate::tui::agent_picker::is_skipped_file(value) {
+            self.input_ui.set_composer(ComposerMode::Input);
+            return Ok(());
+        }
         if self.open_selected_internal_agent_model_picker(value) {
             return Ok(());
         }
@@ -30,7 +34,7 @@ impl App {
                 return Ok(());
             }
         };
-        use crate::tui::agent_picker::AgentAccess;
+        use crate::agent::AgentAccess;
         let access = AgentAccess::of(entry);
         if access == AgentAccess::ModelOnly {
             self.open_catalog_agent_model_picker(entry);
@@ -371,7 +375,7 @@ impl App {
             }
             // The server advertises models only after `session/new`, so
             // there is no list to pick from before a run.
-            AgentRuntime::Antigravity => {
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                 self.open_agent_text_input(AgentField::Model, draft.model_text());
                 return;
             }
@@ -498,10 +502,8 @@ impl App {
                 self.reopen_agent_field_picker(AGENT_FIELD_SAVE);
                 self.set_status("agent save conflict");
             }
-            Err(SaveDefinitionError::Write(message)) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not write agent file: {message}"
-                )));
+            Err(error @ (SaveDefinitionError::Write(_) | SaveDefinitionError::Busy)) => {
+                self.insert_entry(&Entry::Error(format!("could not save agent: {error}")));
                 self.reopen_agent_field_picker(AGENT_FIELD_SAVE);
                 self.set_status("agent save failed");
             }

@@ -44,7 +44,9 @@ pub const SESSION_ANSWER_QUESTION_BY_AGENT: &str = "rho/session/answer_question_
 pub const SESSION_HOLD: &str = "rho/session/hold";
 
 /// Identifies one input request among its session's, for as long as the
-/// daemon has the session loaded.
+/// daemon has the session loaded; for good, never given to another of the
+/// session's requests, from a daemon with
+/// [`super::DaemonFeature::UniqueInputIds`].
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -87,6 +89,51 @@ pub struct InputRequest {
     /// `asker` is [`InputAsker::Subagent`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<super::SubagentRef>,
+    /// Whether the daemon gave this question to a session, which may answer
+    /// it: set exactly when [`Self::held_by`] is, for clients that predate
+    /// it. Absent from a daemon without [`super::DaemonFeature::ToldStarter`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by
+    ///
+    /// The end state is [`Self::held_by`] alone, which names the session
+    /// that holds the question; this flag only says that one does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told_starter: bool,
+    /// The session the daemon gave this question to, which may answer it
+    /// ([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as
+    /// asking that session rather than as needing the user, still
+    /// answerable. First the session that started the asking one; a
+    /// holder that reports to its own starter passes a question it leaves
+    /// unanswered up to that starter as its turn ends. Once a turn of a
+    /// holder that reports to no session ends with the question still open,
+    /// or the holder is gone, the question is the person's: absent.
+    /// [`super::SessionEvent::InputHolderChanged`] tells each move. Absent
+    /// from a daemon without [`super::DaemonFeature::HeldQuestions`], which
+    /// sets only [`Self::told_starter`]. Unrelated to holding a request's
+    /// timeout ([`super::SESSION_HOLD`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<SessionId>,
+}
+
+impl InputRequest {
+    /// Whether the request is a person's to answer, so a client asks for
+    /// their attention: any but a question the daemon gave a session
+    /// ([`Self::held_by`], or [`Self::told_starter`] from an older daemon).
+    pub fn for_person(&self) -> bool {
+        self.held_by.is_none() && !self.told_starter
+    }
+
+    /// Moves the question to `held_by`, a session, or the person, keeping
+    /// [`Self::told_starter`] in step for clients that predate
+    /// [`Self::held_by`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by
+    pub fn set_held_by(&mut self, held_by: Option<SessionId>) {
+        self.told_starter = held_by.is_some();
+        self.held_by = held_by;
+    }
 }
 
 /// Who waits on an input request, which says what ends it unanswered.
@@ -101,6 +148,12 @@ pub enum InputAsker {
     /// A subagent, which outlives the turn that started it: only the
     /// subagent withdraws the request, and cancelling the turn does not.
     Subagent,
+    /// The session itself, asking without waiting: a session that reports
+    /// to the session that started it asks, ends its turn, and takes the
+    /// answer in a later turn. No turn waits on the request: only an
+    /// answer, or the timeout of a question with fallback answers, ends it.
+    /// The daemon keeps it across restarts.
+    Session,
     /// A value a newer daemon sends that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -207,7 +260,23 @@ pub enum Ask {
     /// stores the value in its credential store, as `rho/mcp/secret/set`
     /// does; it never reaches the agent, the transcript, or other clients.
     /// Show the input masked. Only a person answers it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
+    ///
+    /// A daemon whose `request_secret` tool replaced `mcp_request_secret`
+    /// no longer sends it; it stays so a client can still parse a daemon
+    /// from before.
     Secret(SecretAsk),
+    /// A secret the session's commands get as an environment variable, for
+    /// the user to type. Answer [`InputAnswer::Secret`] or
+    /// [`InputAnswer::Decline`]. The daemon never gives the value to the
+    /// agent, the transcript, or other clients, and masks it in tool
+    /// output, but the commands the session runs can use it or send it
+    /// anywhere: show that scope with the ask. Show the input masked. Only
+    /// a person answers it.
+    SessionSecret(SessionSecretAsk),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -364,6 +433,10 @@ pub enum PathScope {
 
 /// The agent asks the user for the secret `name` that MCP server `server`
 /// reads, as its `env_from_secret` or `headers_from_secret` names it.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SecretAsk {
     /// The server's identity in config.
@@ -379,7 +452,37 @@ pub struct SecretAsk {
     pub destination: SecretDestination,
 }
 
+/// The agent asks the user for a secret that the commands its session runs
+/// get as the environment variable `name`, until the turn that asked ends.
+/// The agent refers to it by name: the daemon never gives it the value and
+/// masks the value in tool output, though a command can still pass it on. Built with
+/// [`SessionSecretAsk::new`], so a later minor can add an optional field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionSecretAsk {
+    /// The environment variable the session's commands read it as: ASCII
+    /// letters, digits, and `_`, not starting with a digit.
+    pub name: String,
+    /// Why the agent asks, in its words; absent when it gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl SessionSecretAsk {
+    /// Builds it from each of its fields.
+    pub fn new(name: impl Into<String>, reason: Option<String>) -> Self {
+        Self {
+            name: name.into(),
+            reason,
+        }
+    }
+}
+
 /// What receives a secret an MCP server reads.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -567,6 +670,75 @@ pub struct SessionAnswerParams {
     pub answer: InputAnswer,
 }
 
+/// What [`SESSION_ANSWER`]'s params carry: [`SessionAnswerParams`], flat,
+/// and what that struct cannot take in a protocol minor. A client that
+/// sends only [`SessionAnswerParams`] answers unchecked; one that sends
+/// this type asks with [`super::SessionAnswerQueried`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+///
+/// `SessionAnswerParams` has only public fields and is not
+/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
+/// publishes [`SESSION_ANSWER`]'s params as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionAnswerQuery {
+    #[serde(flatten)]
+    pub params: SessionAnswerParams,
+    /// The fingerprint a push notification carried for the request
+    /// ([`crate::PushContent::fingerprint`]), echoed as it came. The
+    /// daemon refuses the answer as [`crate::ErrorCode::FingerprintMismatch`]
+    /// when the open request asks something else, leaving that request
+    /// open; a request no longer open is still
+    /// [`crate::ErrorCode::InputNotOpen`]. Send it only on a connection
+    /// whose hello named [`super::DaemonFeature::AnswerFingerprints`]: an
+    /// earlier daemon ignores it and takes the answer unchecked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<crate::AskFingerprint>,
+}
+
+impl SessionAnswerQuery {
+    /// `params`, unchecked.
+    pub fn new(params: SessionAnswerParams) -> Self {
+        Self {
+            params,
+            fingerprint: None,
+        }
+    }
+
+    /// The answer, taken only while its request still asks what
+    /// `fingerprint` names ([`Self::fingerprint`]).
+    #[must_use]
+    pub fn checked(self, fingerprint: crate::AskFingerprint) -> Self {
+        Self {
+            fingerprint: Some(fingerprint),
+            ..self
+        }
+    }
+
+    /// The answer as a service that does not check fingerprints serves it:
+    /// its params, or [`crate::ErrorCode::InvalidParams`] when it carries a
+    /// fingerprint, which such a service would otherwise ignore, taking
+    /// the answer unchecked.
+    pub(crate) fn params_alone(self) -> Result<SessionAnswerParams, crate::RpcError> {
+        match self.fingerprint {
+            None => Ok(self.params),
+            Some(_) => Err(crate::RpcError::new(
+                crate::ErrorCode::InvalidParams,
+                "this daemon does not check an answer's fingerprint",
+            )),
+        }
+    }
+}
+
+impl From<SessionAnswerParams> for SessionAnswerQuery {
+    fn from(params: SessionAnswerParams) -> Self {
+        Self::new(params)
+    }
+}
+
 /// An answer to an input request. Each [`Ask`] lists the answers it takes;
 /// any other is [`crate::ErrorCode::InvalidParams`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -599,7 +771,8 @@ pub enum InputAnswer {
     Answers {
         answers: BTreeMap<String, Vec<String>>,
     },
-    /// The value the user typed for a [`Ask::Secret`]. Must not be empty.
+    /// The value the user typed for an [`Ask::Secret`] or
+    /// [`Ask::SessionSecret`]. Must not be empty.
     Secret { value: SecretValue },
     /// The user declined to answer the questions, or to give the secret.
     Decline,

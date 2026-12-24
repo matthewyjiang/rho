@@ -1,109 +1,46 @@
-//! Daemon side of a connection: the handshake gate, concurrent dispatch,
-//! session forwarding, and the single writer every outgoing message goes
-//! through.
+//! The daemon's answers to the protocol: [`Service`], one method per
+//! protocol method, which [`crate::serve_connection`] calls for each
+//! request a connection reads.
 
-use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, future::Future};
 
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    sync::{mpsc, watch},
-    task::JoinSet,
-};
-
-use crate::methods::{
-    BrowserCloseParams, BrowserCloseResponse, BrowserControlParams, BrowserControlResponse,
-    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserInputParams, BrowserInputResponse,
-    BrowserNavigateParams, BrowserNavigateResponse, BrowserTabParams, BrowserTabResponse,
-    BrowserUnwatchParams, BrowserUnwatchResponse, BrowserWatchParams, BrowserWatchResponse,
-    BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME_ACK, BROWSER_INPUT, BROWSER_NAVIGATE,
-    BROWSER_TAB, BROWSER_UNWATCH, BROWSER_WATCH,
-};
-use crate::methods::{DaemonStatusAnswer, ReplaceParams, ReplaceResponse, DAEMON_REPLACE};
-use crate::methods::{SessionMcpInventoryAnswer, SessionMcpReloadAnswer};
-use crate::server_codec::unsupported;
-use crate::server_outbox::{self, Outgoing};
-use crate::server_read::{read_requests, Stopped};
-use crate::server_settings::SettingsService;
-use crate::BrowserFrames;
+use crate::methods::*;
 use crate::{
-    forward::{Forwarders, JobWatch},
+    forward::JobWatch,
     login_relay::LoginStream,
-    methods::{
-        AuthChooseStoreParams, AuthChooseStoreResponse, AuthKeyParams, AuthKeyResponse,
-        AuthListParams, AuthListResponse, AuthLoginCancelParams, AuthLoginCancelResponse,
-        AuthLoginParams, AuthLoginResponse, AuthLogoutParams, AuthLogoutResponse, ClientInfo,
-        JobListResponse, SessionAnswerParams, SessionAnswerQuestionByAgentParams,
-        SessionAnswerQuestionByAgentResponse, SessionAnswerQuestionParams,
-        SessionAnswerQuestionResponse, SessionAnswerResponse, SessionAttachParams,
-        SessionAttachResponse, SessionBackgroundHoldParams, SessionBackgroundHoldResponse,
-        SessionBackgroundListAnswer, SessionBackgroundListResponse, SessionBackgroundStopParams,
-        SessionBackgroundStopResponse, SessionCancelParams, SessionCancelResponse,
-        SessionConfigureParams, SessionConfigureResponse, SessionDeleteParams,
-        SessionDeleteResponse, SessionForkParams, SessionForkResponse, SessionHoldParams,
-        SessionHoldResponse, SessionHooksReloadParams, SessionHooksReloadResponse,
-        SessionInspectParams, SessionInspectResponse, SessionListDetailedResponse,
-        SessionListParams, SessionListResponse, SessionMarkParams, SessionMarkResponse,
-        SessionMcpCatalog, SessionMcpCatalogParams, SessionMcpCompleteParams,
-        SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams,
-        SessionMcpReloadResponse, SessionMcpResourceParams, SessionMcpResourceResponse,
-        SessionNewParams, SessionNewResponse, SessionObserveParams, SessionProcessesParams,
-        SessionProcessesResponse, SessionPromptAnswer, SessionPromptParams, SessionPromptResponse,
-        SessionPromptSentParams, SessionPromptSentResponse, SessionPullRequestLinkParams,
-        SessionPullRequestLinkResponse, SessionPullRequestListParams,
-        SessionPullRequestListResponse, SessionPullRequestShowParams,
-        SessionPullRequestShowResponse, SessionPullRequestUnlinkParams,
-        SessionPullRequestUnlinkResponse, SessionRenameParams, SessionRenameResponse,
-        SessionReportParams, SessionReportResponse, SessionRewindParams,
-        SessionRewindPreviewParams, SessionRewindPreviewResponse, SessionRewindResponse,
-        SessionSearchParams, SessionSearchResponse, SessionSteerParams, SessionSteerResponse,
-        SessionSurfaceActionParams, SessionSurfaceActionResponse, SessionTreeParams,
-        SessionTreeResponse, SessionUnsteerParams, SessionUnsteerResponse, WorktreePruneParams,
-        WorktreePruneResponse, AUTH_CHOOSE_STORE, AUTH_KEY, AUTH_LIST, AUTH_LOGIN,
-        AUTH_LOGIN_CANCEL, AUTH_LOGOUT, SESSION_ANSWER, SESSION_ANSWER_QUESTION,
-        SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_ATTACH, SESSION_BACKGROUND_HOLD,
-        SESSION_BACKGROUND_LIST, SESSION_BACKGROUND_STOP, SESSION_CANCEL, SESSION_CONFIGURE,
-        SESSION_DELETE, SESSION_FORK, SESSION_HOLD, SESSION_HOOKS_RELOAD, SESSION_INSPECT,
-        SESSION_LIST, SESSION_LIST_DETAILED, SESSION_MARK, SESSION_MCP, SESSION_MCP_CATALOG,
-        SESSION_MCP_COMPLETE, SESSION_MCP_RELOAD, SESSION_MCP_RESOURCE, SESSION_NEW,
-        SESSION_OBSERVE, SESSION_PROCESSES, SESSION_PROMPT, SESSION_PROMPT_SENT,
-        SESSION_PULL_REQUEST_LINK, SESSION_PULL_REQUEST_LIST, SESSION_PULL_REQUEST_SHOW,
-        SESSION_PULL_REQUEST_UNLINK, SESSION_RENAME, SESSION_REPORT, SESSION_REWIND,
-        SESSION_REWIND_PREVIEW, SESSION_SEARCH, SESSION_STEER, SESSION_SURFACE_ACTION,
-        SESSION_TREE, SESSION_UNSTEER, WORKTREE_PRUNE,
-    },
+    server_codec::unsupported,
+    server_host::{HostService, NoHost},
+    server_session_order::SessionOrder,
+    server_settings::SettingsService,
     subscription::Subscription,
-    BuildId, DaemonEnding, DaemonFeature, DaemonInfo, DaemonStatus, FrameError, MessageReader,
-    MessageWriter, ProtocolVersion, RestartCost, RpcError,
+    BrowserFrames, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
 /// method.
 ///
-/// [`serve_connection`] owns the protocol: framing, the hello gate, version
-/// checks, params decoding, and concurrency. Implementors supply only daemon
-/// behavior.
+/// [`crate::serve_connection`] owns the protocol: framing, the hello gate,
+/// version checks, params decoding, and concurrency. Implementors supply
+/// only daemon behavior.
 ///
-/// Each call runs in its own task, so calls overlap within a connection and
-/// across connections; implementors synchronize their own state. Every call
-/// the connection has read runs to completion, even after the peer leaves or
-/// a write fails; only its answer may go unheard. A call should resolve once
-/// its answer is known. Work that outlives a request belongs in a task the
-/// implementor owns: a connection waits for its calls before it closes, even
-/// at shutdown, so a call that never resolves keeps its connection, and a
-/// stopping daemon, open.
+/// Calls overlap within and across connections, save those
+/// [`Self::session_order`] lines up, so implementors synchronize their own
+/// state. A call should resolve once its answer is known: a connection waits
+/// for its calls before it closes, even at shutdown, so work that outlives a
+/// request belongs in a task the implementor owns.
 ///
 /// A fallible method's error is sent to the client as is; use the
-/// [`ErrorCode`] that names the failure.
+/// [`crate::ErrorCode`] that names the failure.
 ///
 /// Every fallible method, and every [`SettingsService`] method, answers
-/// [`ErrorCode::MethodNotFound`] unless overridden, so a daemon that serves
+/// [`crate::ErrorCode::MethodNotFound`] unless overridden, so a daemon that serves
 /// part of the protocol, such as a test double, implements only what it
 /// serves. The handshake hooks, status, stop, restart, and the job list
 /// cannot fail, so every implementor answers them.
 ///
-/// `rho/session/detach` has no method: the connection answers it by
-/// dropping that session's [`Subscription`], which the publisher sees as
-/// [`crate::Published::Gone`].
+/// NEXT_MAJOR(rho-protocol Service): split Service into supertraits and accessors by feature group.
+/// Until then this file, the trait alone, keeps a legacy line budget
+/// (`scripts/architecture.json`).
 pub trait Service: SettingsService + Send + Sync {
     /// Called once a connection's `rho/hello` is accepted, before its answer
     /// is written, with the client the hello names. It runs in the
@@ -119,9 +56,25 @@ pub trait Service: SettingsService + Send + Sync {
     /// It must return without waiting. Does nothing unless overridden.
     fn left(&self) {}
 
+    /// Called as [`Self::left`] is, with the connection that left, which
+    /// may have taken a session's browser over with
+    /// [`Self::control_browser_from`]. Calls [`Self::left`] unless
+    /// overridden; an override should call it too.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): pass the connection to `left` and remove `left_connection`.
+    ///
+    /// A new parameter on `left` would break every implementor, so this
+    /// method carries the connection until the next major.
+    fn left_connection(&self, connection: ConnectionId) {
+        let _ = connection;
+        self.left();
+    }
+
     /// Called when the handshake refuses a client newer than the daemon,
     /// which speaks `client`. Returns what restarting the daemon would cost
-    /// now, which the refusal carries ([`VersionMismatch::restart`]). That
+    /// now, which the refusal carries ([`crate::VersionMismatch::restart`]). That
     /// client may replace a daemon whose restart is free, so never report
     /// less than there is. The refused connection was never accepted, so it
     /// is not one of the clients a restart disconnects. It runs in the
@@ -129,25 +82,32 @@ pub trait Service: SettingsService + Send + Sync {
     fn refused_newer(&self, client: ProtocolVersion) -> RestartCost;
 
     /// Called when the handshake accepts `client`, whose hello names
-    /// `build`, another build than the daemon's ([`DaemonInfo::build`]).
+    /// `build`, another build than the daemon's ([`crate::DaemonInfo::build`]).
     /// Returns what restarting the daemon would cost now, which the answer
-    /// carries ([`HelloResponse::skew`]). It is called before
+    /// carries ([`crate::HelloResponse::skew`]). It is called before
     /// [`Self::hello`], so that client is not one of the clients a restart
     /// disconnects. It runs in the connection's read loop, so it must
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
-    /// What the service does that a daemon of an earlier protocol minor
-    /// may not, which every hello's answer names
-    /// ([`HelloAnswer::features`]). None by default. It runs in the
+    /// What the service does that a daemon of an earlier release may not,
+    /// which every hello's answer names
+    /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
         BTreeSet::new()
     }
 
+    /// Which daemon this is, which every hello's and status's answer names
+    /// ([`crate::HelloAnswer::identity`]); `None`, the default, names none.
+    /// It runs in the connection's read loop, so it must return without waiting.
+    fn identity(&self) -> Option<DaemonIdentity> {
+        None
+    }
+
     /// How the daemon ends, which each connection whose hello was accepted
     /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the
-    /// `shutdown` future passed to [`serve_connection`] closed it; called
+    /// `shutdown` future passed to [`crate::serve_connection`] closed it; called
     /// once per such connection, after its forwarders ended. `None`, the
     /// default, tells nothing. A service that returns `Some` names
     /// [`DaemonFeature::StoppingNotice`] in [`Self::features`], so its
@@ -170,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
@@ -178,14 +138,14 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/daemon/stop`: begin a graceful shutdown, typically by
-    /// resolving the `shutdown` future passed to [`serve_connection`]. The
+    /// resolving the `shutdown` future passed to [`crate::serve_connection`]. The
     /// acknowledgement is written once this resolves, and that shutdown does
     /// not cancel it.
     fn stop(&self) -> impl Future<Output = ()> + Send;
 
     /// Handles `rho/daemon/restart`: begin re-executing the daemon in place,
     /// which, like a stop, resolves the `shutdown` future passed to
-    /// [`serve_connection`]. The acknowledgement is written once this
+    /// [`crate::serve_connection`]. The acknowledgement is written once this
     /// resolves, and that shutdown does not cancel it.
     fn restart(&self) -> impl Future<Output = ()> + Send;
 
@@ -211,6 +171,30 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_NEW)
+    }
+
+    /// Handles `rho/session/new` as [`Self::new_session`] does, on the
+    /// runtime the query names ([`SessionNewQuery::runtime`]). By default,
+    /// [`Self::new_session`] for a query that names none, or rho's own
+    /// loop, and [`crate::ErrorCode::InvalidParams`] for one that names
+    /// another runtime, which such a service does not run.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+    fn new_session_query(
+        &self,
+        query: SessionNewQuery,
+    ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
+        async move {
+            match query.runtime {
+                None | Some(crate::AgentRuntime::Rho) => self.new_session(query.params).await,
+                Some(_) => Err(RpcError::new(
+                    crate::ErrorCode::InvalidParams,
+                    "this daemon runs sessions on rho's own loop alone",
+                )),
+            }
+        }
     }
 
     /// Handles `rho/session/fork`: open a fork of a saved session and
@@ -253,6 +237,22 @@ pub trait Service: SettingsService + Send + Sync {
         }
     }
 
+    /// Handles `rho/session/prompt` as [`Self::answer_prompt`] does, sent by
+    /// the session the query names ([`SessionPromptQuery::from`]). By
+    /// default, [`Self::answer_prompt`] with the params alone, so the
+    /// prompt's message reads as the person's. A service that marks who
+    /// sent it names [`DaemonFeature::MessageOrigins`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+    fn answer_prompt_query(
+        &self,
+        query: SessionPromptQuery,
+    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
+        self.answer_prompt(query.params)
+    }
+
     /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would
     /// answer a prompt sent again with the key, starting nothing. A service
     /// that serves it names [`DaemonFeature::PromptRetries`] in
@@ -286,6 +286,24 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_STEER)
     }
 
+    /// Handles `rho/session/steer` with the full query. By default, refuses
+    /// attachments and [`SessionSteerQuery::expected_turn`] with
+    /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
+    /// either. Otherwise calls [`Self::steer_session`], ignoring
+    /// [`SessionSteerQuery::from`] and
+    /// [`SessionSteerQuery::idempotency_key`]. A service that takes
+    /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    fn steer_session_query(
+        &self,
+        query: SessionSteerQuery,
+    ) -> impl Future<Output = Result<SessionSteerResponse, RpcError>> + Send {
+        async move { self.steer_session(query.text_alone()?).await }
+    }
+
     /// Handles `rho/session/unsteer`: withdraw a steer the running turn has
     /// not applied yet, resolving with what became of it.
     fn unsteer_session(
@@ -304,6 +322,24 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_ANSWER)
+    }
+
+    /// Handles `rho/session/answer` as [`Self::answer_session`] does, with
+    /// the push's fingerprint ([`SessionAnswerQuery::fingerprint`]). By
+    /// default, [`Self::answer_session`] for an answer that carries none,
+    /// and [`crate::ErrorCode::InvalidParams`] for one that does, so a
+    /// service that does not check it never takes such an answer
+    /// unchecked. A service that checks it names
+    /// [`DaemonFeature::AnswerFingerprints`] in [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
+    fn answer_session_query(
+        &self,
+        query: SessionAnswerQuery,
+    ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
+        async move { self.answer_session(query.params_alone()?).await }
     }
 
     /// Handles `rho/session/answer_question`: hand a question's answer
@@ -348,9 +384,8 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOLD)
     }
 
-    /// Handles `rho/session/configure`: apply one change to the session's
-    /// settings between its turns, once the turn under way ends, and answer
-    /// with its options then.
+    /// Handles `rho/session/configure`: apply one change, immediately
+    /// for child defaults, otherwise between turns. Return current options.
     fn configure_session(
         &self,
         params: SessionConfigureParams,
@@ -496,6 +531,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_BACKGROUND_HOLD)
     }
 
+    /// Handles `rho/session/background/ended`: list the background work a
+    /// session ran that has ended.
+    fn session_background_ended(
+        &self,
+        params: SessionBackgroundEndedParams,
+    ) -> impl Future<Output = Result<SessionBackgroundEndedResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_BACKGROUND_ENDED)
+    }
+
     /// Handles `rho/session/pull_request/list`: lease and list the sessions' pull requests.
     fn list_session_pull_requests(
         &self,
@@ -552,9 +597,9 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_REPORT)
     }
 
-    /// Handles `rho/session/tree`: list the loaded session's conversation
-    /// tree and its turns' workspace checkpoints, between its turns,
-    /// refusing while one runs.
+    /// Handles `rho/session/tree`: list the session's conversation tree
+    /// and its turns' workspace checkpoints, leaving those out while a turn
+    /// runs and for a session not loaded, which it reads without loading it.
     fn session_tree(
         &self,
         params: SessionTreeParams,
@@ -594,6 +639,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HOOKS_RELOAD)
     }
 
+    /// Handles `rho/session/commands/refresh`: list the loaded session's
+    /// commands again from their files, without waiting for its turn.
+    fn refresh_session_commands(
+        &self,
+        params: SessionCommandsRefreshParams,
+    ) -> impl Future<Output = Result<SessionCommandsRefreshResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_COMMANDS_REFRESH)
+    }
+
     /// Handles `rho/session/attach`: subscribe this connection to the
     /// session's events (see [`crate::subscription()`]). The connection sends
     /// the response, then forwards the subscription's events until the
@@ -620,6 +675,66 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_OBSERVE)
     }
 
+    /// Handles `rho/session/attach` as [`Self::attach_session`] does, also
+    /// reading the query's entry cursor, window and tool output deferral and
+    /// saying how the replay used them ([`SessionAttachAnswer`]). By
+    /// default, [`Self::attach_session`] of the query's params, which
+    /// ignores them; a service that overrides it names
+    /// [`DaemonFeature::EntryCursors`], [`DaemonFeature::ReplayWindows`] or
+    /// [`DaemonFeature::DeferredToolOutput`], for what it reads, in
+    /// [`Self::features`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    fn attach_session_query(
+        &self,
+        query: SessionAttachQuery,
+    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
+        async move {
+            let (response, subscription) = self.attach_session(query.params).await?;
+            Ok((SessionAttachAnswer::new(response), subscription))
+        }
+    }
+
+    /// Handles `rho/session/observe` as [`Self::observe_session`] does, as
+    /// [`Self::attach_session_query`] does for an attach.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    fn observe_session_query(
+        &self,
+        query: SessionObserveQuery,
+    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
+        async move {
+            let (response, subscription) = self.observe_session(query.params).await?;
+            Ok((SessionAttachAnswer::new(response), subscription))
+        }
+    }
+
+    /// Answers `rho/session/history`: a page of the session's saved
+    /// conversation through an entry. A service that serves it names
+    /// [`DaemonFeature::ReplayWindows`] in [`Self::features`].
+    fn session_history(
+        &self,
+        params: SessionHistoryParams,
+    ) -> impl Future<Output = Result<SessionHistoryResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_HISTORY)
+    }
+
+    /// Answers `rho/session/tool_output`: deferred tool output items by ref. A
+    /// service that serves it, and defers tool output where a query asks,
+    /// names [`DaemonFeature::DeferredToolOutput`] in [`Self::features`].
+    fn session_tool_output(
+        &self,
+        params: SessionToolOutputParams,
+    ) -> impl Future<Output = Result<SessionToolOutputResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_TOOL_OUTPUT)
+    }
+
     /// Answers `rho/session/list`: a page of the saved sessions a person
     /// can resume.
     fn list_sessions(
@@ -639,6 +754,16 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<SessionListDetailedResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_LIST_DETAILED)
+    }
+
+    /// Answers `rho/session/owned`: a page of the saved sessions one
+    /// session owns, which [`Self::list_sessions`] leaves out.
+    fn list_owned_sessions(
+        &self,
+        params: SessionOwnedParams,
+    ) -> impl Future<Output = Result<SessionOwnedResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_OWNED)
     }
 
     /// Answers `rho/session/search`: a page of the saved sessions
@@ -672,6 +797,16 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MARK)
     }
 
+    /// Handles `rho/session/seen`: a person saw the session. A service that
+    /// serves it names [`DaemonFeature::SessionSeen`] in [`Self::features`].
+    fn see_session(
+        &self,
+        params: SessionSeenParams,
+    ) -> impl Future<Output = Result<SessionSeenResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(SESSION_SEEN)
+    }
+
     /// Handles `rho/session/delete`: unload the session, if loaded, and
     /// delete its files.
     fn delete_session(
@@ -703,6 +838,26 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<WorktreePruneResponse, RpcError>> + Send {
         let _ = params;
         unsupported(WORKTREE_PRUNE)
+    }
+
+    /// Handles `rho/runtime/list`: the runtimes a session may run on, each
+    /// with why this machine cannot run it, if it cannot.
+    fn list_runtimes(
+        &self,
+        params: RuntimeListParams,
+    ) -> impl Future<Output = Result<RuntimeListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(RUNTIME_LIST)
+    }
+
+    /// Answers `rho/provider/list`: the providers a setup screen offers,
+    /// popular first, each with how to sign in to it.
+    fn list_providers(
+        &self,
+        params: ProviderListParams,
+    ) -> impl Future<Output = Result<ProviderListResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(PROVIDER_LIST)
     }
 
     /// Handles `rho/auth/key`: check the key with its provider and save it.
@@ -771,10 +926,10 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/browser/watch`: start a screencast of the tab, which
-    /// sends its frames through the [`crate::BrowserFrameSender`] whose
-    /// [`BrowserFrames`] this returns (see [`crate::browser_frames()`]),
-    /// no more than the client's `rho/browser/frame_ack`s allow. The
-    /// connection sends the response, then forwards the frames until the
+    /// sends its frames, as the client's `rho/browser/frame_ack`s allow,
+    /// and its cursors, unacked, through the [`crate::BrowserFrameSender`]
+    /// whose [`BrowserFrames`] this returns (see [`crate::browser_frames()`]).
+    /// The connection sends the response, then forwards them until the
     /// sender is gone or the connection ends, when it drops the stream: the
     /// watch's client left, so the service should stop the screencast.
     fn watch_browser(
@@ -806,10 +961,10 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// Handles `rho/browser/input`: send a person's input to the tab. The
     /// connection calls this, `navigate_browser`, `browser_tab`,
-    /// `control_browser` and `close_browser` one at a time for each of its
-    /// clients, in the order the client sent them, so an answer resolves
-    /// only once the input was dispatched; calls of other connections may
-    /// run meanwhile.
+    /// `control_browser`, `browser_viewport` and `close_browser` one at a
+    /// time for each of its clients, in the order the client sent them, so
+    /// an answer resolves only once the input was dispatched; calls of
+    /// other connections may run meanwhile.
     fn browser_input(
         &self,
         params: BrowserInputParams,
@@ -837,6 +992,27 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(BROWSER_TAB)
     }
 
+    /// Handles `rho/browser/control` as [`Self::control_browser`] does,
+    /// from `connection`: a browser a person took over goes back to the
+    /// agent once the connection that took it leaves
+    /// ([`Self::left_connection`]). Calls [`Self::control_browser`] unless
+    /// overridden. The connection calls this, not that.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): pass the connection to `control_browser` and remove `control_browser_from`.
+    ///
+    /// A new parameter on `control_browser` would break every implementor,
+    /// so this method carries the connection until the next major.
+    fn control_browser_from(
+        &self,
+        connection: ConnectionId,
+        params: BrowserControlParams,
+    ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
+        let _ = connection;
+        self.control_browser(params)
+    }
+
     /// Handles `rho/browser/control`: hand the browser to a person or back
     /// to the agent.
     fn control_browser(
@@ -847,6 +1023,20 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(BROWSER_CONTROL)
     }
 
+    /// Handles `rho/browser/viewport`: render the session's tabs at the
+    /// viewport the client a person drives from reports, as
+    /// [`BrowserViewportParams::clamp`] clamps it, answering the one
+    /// applied. Any connection's request applies, the last one winning, so
+    /// it takes none. The connection runs it in order with
+    /// `browser_input` and the rest.
+    fn browser_viewport(
+        &self,
+        params: BrowserViewportParams,
+    ) -> impl Future<Output = Result<BrowserViewportResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BROWSER_VIEWPORT)
+    }
+
     /// Handles `rho/browser/close`: close the session's browser context.
     fn close_browser(
         &self,
@@ -855,120 +1045,27 @@ pub trait Service: SettingsService + Send + Sync {
         let _ = params;
         unsupported(BROWSER_CLOSE)
     }
-}
 
-/// How long a closing connection waits for its peer to take each message
-/// before it gives up on the rest, so a client that stopped reading, such as
-/// a suspended TUI, cannot hold the daemon's stop open.
-//
-// Measured: a client reading a Unix socket decoded 16 MiB of session event
-// lines, as much as a session's whole replay buffer, in 92 ms; one line, at
-// most `MAX_LINE_BYTES`, takes no longer. So this trips only on a peer that
-// is not reading, and still leaves the stop most of its turn drain budget.
-pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
+    /// What answers host calls, which work on the daemon's machine for a
+    /// person's frontend, such as `rho/host/info`. A service that works on
+    /// no machine keeps this, which answers each with
+    /// [`crate::ErrorCode::MethodNotFound`]. An accessor, not a supertrait
+    /// as [`SettingsService`] is, so implementors outside this crate build
+    /// unchanged.
+    fn host(&self) -> &impl HostService {
+        &NoHost
+    }
 
-/// Serves one connection until the peer stops sending or `shutdown`
-/// resolves.
-///
-/// Requests are read in order, and `rho/hello` is answered before the next
-/// line is read, so nothing reaches `service` until the handshake succeeds.
-/// A hello that names another build than `info`'s is accepted with a
-/// [`HelloResponse::skew`], whose cost comes from [`Service::skewed`].
-/// After it, each service request runs in its own task and is answered when
-/// it completes: a slow request does not hold up later ones, and responses
-/// may arrive out of order, paired with their requests by id. Every outgoing
-/// message goes through one writer, so frames never interleave.
-///
-/// Requests also *run* concurrently, so a client that needs one request to
-/// take effect before another sends the second only after the first's
-/// response arrives.
-///
-/// `rho/auth/login` likewise answers, then forwards the login's prompt and
-/// end as `rho/auth/login_prompt` and `rho/auth/login_finished`; the
-/// connection's end drops the login's stream, which tells the login its
-/// client left.
-///
-/// `rho/session/attach` and `rho/session/observe` answer, then forward the
-/// session's events as `rho/session/event` notifications, and
-/// `rho/session/detached` when the publisher closes with a reason. Attaching
-/// or observing a session again replaces its forwarder; `rho/session/detach`
-/// stops it. Events a forwarder queued come before the response that
-/// replaced or stopped it, and none come after.
-///
-/// When the peer stops sending, a write fails, or `shutdown` resolves, the
-/// connection stops reading, lets every request it has already read run to
-/// completion, writes the responses it still can, and closes. That is how
-/// the `rho/daemon/stop` acknowledgement reaches the client although the
-/// stop itself resolves `shutdown`. Its forwarders send what their
-/// publishers have already published, and the reason of each publisher
-/// already closed, then end; they never wait for more, so a service that
-/// closes its publishers before `shutdown` resolves tells every attached
-/// client why it was detached. Once they ended, a connection that
-/// `shutdown` closes, whose hello was accepted, sends `rho/daemon/stopping`
-/// with the service's [`Service::ending`], if it has one, after them and
-/// before only the responses still to come. Once it is closing, each write
-/// must finish within [`CLOSE_GRACE`]; a peer that stops reading loses the
-/// rest, and the connection ends with [`FrameError::Stalled`].
-///
-/// Recoverable protocol errors (bad JSON, invalid messages, unknown methods)
-/// get an error response and the connection continues; framing errors end it
-/// once the requests already read are answered.
-///
-/// # Panics
-///
-/// Outside a Tokio runtime, because each request runs in a spawned task.
-pub async fn serve_connection<S, Svc>(
-    stream: S,
-    info: &DaemonInfo,
-    service: Arc<Svc>,
-    shutdown: impl Future<Output = ()>,
-) -> Result<(), FrameError>
-where
-    S: AsyncRead + AsyncWrite,
-    Svc: Service + 'static,
-{
-    let (reader, writer) = tokio::io::split(stream);
-    let (outbox, inbox) = mpsc::unbounded_channel();
-    let mut calls = JoinSet::new();
-    let forwarders = Arc::new(Forwarders::new());
-    let closing = watch::Sender::new(false);
-    // The writer ends once every sender is gone (the reader's once its
-    // forwarders ended, each forwarder's when the reader stops them, and
-    // each call's when that call has answered) or a write fails.
-    let (read, write) = tokio::join!(
-        async {
-            let read = read_requests(
-                MessageReader::new(reader),
-                info,
-                Arc::clone(&service),
-                &outbox,
-                shutdown,
-                &mut calls,
-                &forwarders,
-            )
-            .await;
-            closing.send_replace(true);
-            // Unlike calls, forwarders end with the connection. A forwarder
-            // waiting for queue room is freed once the writer gives up,
-            // which drops the queued messages and their permits.
-            forwarders.end_all().await;
-            // After every notification the forwarders queued, such as each
-            // session's detach reason. A send fails only once the writer
-            // gave up; then nobody can hear it.
-            if let Ok(Stopped::Shutdown { accepted: true }) = read {
-                if let Some(ending) = service.ending() {
-                    let _ = outbox.send(Outgoing::Stopping(ending));
-                }
-            }
-            drop(outbox);
-            read.map(drop)
-        },
-        server_outbox::write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
-    );
-    // After a failed write, calls may still be running; their answers go
-    // nowhere, but they finish.
-    while calls.join_next().await.is_some() {}
-    read.and(write)
+    /// What hears of the compression clients ask for; an accessor, as [`Self::host`] is.
+    fn compression(&self) -> &impl CompressionHooks {
+        &()
+    }
+
+    /// What lines up the calls that take a session in turn
+    /// ([`SessionOrder`]); an accessor, as [`Self::host`] is.
+    fn session_order(&self) -> &impl SessionOrder {
+        &()
+    }
 }
 
 #[cfg(test)]

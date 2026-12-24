@@ -1,6 +1,6 @@
 use super::*;
 use crate::acp_runtime::person::Attendance;
-use agent_client_protocol::v1::schema::{ToolCallUpdate, ToolCallUpdateFields, UsageUpdate};
+use agent_client_protocol::v1::schema::UsageUpdate;
 use pretty_assertions::assert_eq;
 use std::ffi::OsString;
 
@@ -17,42 +17,74 @@ fn shape(system_prompt: PromptPolicy, persistence: SessionPersistence) -> Claude
 
 // Covers: a delegated run carries identity, the turn cap, tools, the settings fence,
 // and the extended system prompt in `session/new` `_meta`, under the mode the
-// fence picked. Owner: Claude ACP policy (the whole session contract).
+// fence picked; Claude's own subagent tools are on only in a run that records
+// the subagents they start, and not where loaded settings could define a
+// subagent looser than an unattended Plan run. Owner: Claude ACP policy (the
+// whole session contract).
 #[test]
 fn delegated_session_carries_identity_and_fence_in_meta() {
-    let dir = tempfile::tempdir().unwrap();
-    let policy = ClaudeAcpPolicy::delegated(
-        shape(
-            PromptPolicy::Extend("be brief".into()),
-            SessionPersistence::Keep,
+    let options = |nested: Value| {
+        let mut options = json!({
+            "tools": ["Read", "Bash"],
+            "allowedTools": ["Read", "Bash(git *)"],
+            "settingSources": ["project"],
+            "strictMcpConfig": true,
+            "maxTurns": 40,
+            "promptSuggestions": false,
+            "model": "opus",
+            "effort": "high",
+        });
+        let options_map = options.as_object_mut().unwrap();
+        for (key, value) in nested.as_object().unwrap() {
+            options_map.insert(key.clone(), value.clone());
+        }
+        options
+    };
+    let off = options(json!({"disallowedTools": ["Task", "Agent"]}));
+    let on = options(json!({"tools": ["Read", "Bash", "Task", "Agent"]}));
+    let cases = [
+        (
+            PermissionMode::Bypass,
+            NestedAgents::Off,
+            "bypassPermissions",
+            off.clone(),
         ),
-        PermissionMode::Bypass,
-        /*inherit_claude_config*/ false,
-        Attendance::Unattended,
-        dir.path().into(),
-        None,
-    );
-    assert_eq!(
-        policy.session_mode(),
-        Some(SessionModeId::new("bypassPermissions"))
-    );
-    assert_eq!(
-        Value::Object(policy.session_meta().unwrap()),
-        json!({
-            "systemPrompt": {"append": "be brief"},
-            "claudeCode": {"options": {
-                "tools": ["Read", "Bash"],
-                "allowedTools": ["Read", "Bash(git *)"],
-                "disallowedTools": ["Task", "Agent"],
-                "settingSources": ["project"],
-                "strictMcpConfig": true,
-                "maxTurns": 40,
-                "promptSuggestions": false,
-                "model": "opus",
-                "effort": "high",
-            }},
-        })
-    );
+        (
+            PermissionMode::Bypass,
+            NestedAgents::Recorded,
+            "bypassPermissions",
+            on,
+        ),
+        (PermissionMode::Plan, NestedAgents::Recorded, "plan", off),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (mode, nested, claude_mode, options) in cases {
+        let policy = ClaudeAcpPolicy::delegated(
+            shape(
+                PromptPolicy::Extend("be brief".into()),
+                SessionPersistence::Keep,
+            ),
+            mode,
+            /*inherit_claude_config*/ false,
+            Attendance::Unattended,
+            dir.path().into(),
+            None,
+        );
+        assert_eq!(
+            (
+                policy.session_mode(),
+                Value::Object(policy.session_meta(nested).unwrap())
+            ),
+            (
+                Some(SessionModeId::new(claude_mode)),
+                json!({
+                    "systemPrompt": {"append": "be brief"},
+                    "claudeCode": {"options": options},
+                })
+            ),
+            "{mode:?} {nested:?}"
+        );
+    }
 }
 
 // Covers: Rho's own one-shot replaces Claude's system prompt, loads no
@@ -71,7 +103,7 @@ fn headless_one_shot_replaces_the_prompt_and_discards_the_session() {
     assert_eq!(
         (
             policy.session_mode(),
-            Value::Object(policy.session_meta().unwrap())
+            Value::Object(policy.session_meta(NestedAgents::Off).unwrap())
         ),
         (
             Some(SessionModeId::new("default")),
@@ -179,9 +211,10 @@ fn model_pin_outranks_claude_settings() {
     );
 }
 
-// Covers: a permission ask names the Rho tool it is for only when Claude
-// names a tool of Rho's own server; a built-in tool, another server's tool
-// and an ask with no tool name name none.
+// Covers: an agent's tool call, on its permission ask or its update, names
+// the Rho tool it is for from `_meta.claudeCode.toolName`; a built-in tool
+// and a call with no tool name name none. Which names Claude's naming reads
+// back as Rho's is `each_naming_reads_back_only_rhos_tools`'.
 // Owner: Claude ACP policy (served tools).
 #[test]
 fn asks_name_only_rho_served_tools() {
@@ -193,19 +226,20 @@ fn asks_name_only_rho_served_tools() {
         ),
         dir.path().into(),
     );
-    let ask = |meta: serde_json::Value| {
-        RequestPermissionRequest::new(
-            "s",
-            ToolCallUpdate::new("t", ToolCallUpdateFields::new()).meta(meta.as_object().cloned()),
-            vec![],
-        )
-    };
     let named = [
         json!({"claudeCode": {"toolName": "mcp__rho__questionnaire"}}),
         json!({"claudeCode": {"toolName": "Bash"}}),
-        json!({"claudeCode": {"toolName": "mcp__rhoish__x"}}),
         json!({}),
     ]
-    .map(|meta| policy.agent_tool(&ask(meta)).map(str::to_owned));
-    assert_eq!(named, [Some("questionnaire".to_owned()), None, None, None]);
+    .map(|meta| {
+        let call = AgentToolCallRef {
+            meta: meta.as_object(),
+            name: None,
+            title: None,
+            kind: None,
+            ask: None,
+        };
+        policy.agent_tool(call).map(str::to_owned)
+    });
+    assert_eq!(named, [Some("questionnaire".to_owned()), None, None]);
 }

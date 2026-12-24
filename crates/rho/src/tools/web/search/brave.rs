@@ -2,6 +2,8 @@ use serde_json::Value;
 
 use rho_tools::tool::ToolError;
 
+use crate::error_causes::with_causes;
+
 use super::{apply_site_filters, read_bounded_text, search_error, SearchBackendConfig, SearchItem};
 
 pub(super) async fn search(
@@ -27,7 +29,12 @@ pub(super) async fn search(
         .header("X-Subscription-Token", key)
         .send()
         .await
-        .map_err(|err| search_error(format!("Brave search request failed: {err}"), &secrets))?;
+        .map_err(|err| {
+            search_error(
+                format!("Brave search request failed: {}", with_causes(&err)),
+                &secrets,
+            )
+        })?;
     let (status, text) = read_bounded_text(response, &secrets).await?;
     if !status.is_success() {
         return Err(search_error(

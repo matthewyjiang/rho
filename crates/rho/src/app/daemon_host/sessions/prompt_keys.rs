@@ -24,8 +24,8 @@ use super::{
 };
 use crate::{app::session_events::user_message_id, session::tree::MessageKey};
 
-/// A prompt's idempotency key as the session keeps it: a one-way digest of
-/// the session's id and the key, so a key names nothing in another session
+/// A prompt's or a steer's idempotency key as the session keeps it: a
+/// one-way digest of the session's id and the key, so a key names nothing in another session
 /// and a saved row never reveals it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -123,6 +123,11 @@ impl PromptMessage {
         });
     }
 
+    /// Whether the turn may yet insert it.
+    pub(super) fn is_pending(&self) -> bool {
+        *self.0.borrow() == Inserting::Pending
+    }
+
     /// The message, if the turn inserted one by now.
     pub(super) fn get(&self) -> Option<MessageId> {
         match &*self.0.borrow() {
@@ -193,6 +198,11 @@ impl PromptKeys {
             began: true,
             message,
             continues_after_restart: _,
+            starter: _,
+            report: _,
+            prompter: _,
+            steer_keys: _,
+            prompted_by: _,
         }) = job.turn.clone()
         {
             // A saved row names the turn's message as well as the record.
@@ -210,6 +220,15 @@ impl PromptKeys {
             .get(digest)
             .filter(|sent| !matches!(*sent.start.borrow(), PromptStart::Ended(_)))
             .cloned()
+    }
+
+    /// [`Self::sent_before`] for a prompt of `session` naming `key`.
+    pub(super) fn sent_with(
+        &self,
+        session: &SessionId,
+        key: &IdempotencyKey,
+    ) -> Option<SentBefore> {
+        self.sent_before(&KeyDigest::of(session, key))
     }
 
     /// The prompt naming `digest` started the turn `sent`.

@@ -34,8 +34,9 @@ const DEMO_SIZE: PtySize = PtySize {
 const DEMO_MODEL: &str = "gpt-5.6-sol";
 const DEMO_PROMPT: &str = "Add request IDs to API logs and update the tests.";
 /// Stable header version for the proof plate. Not the live package version -
-/// release bumps must not force SVG regen.
-const DEMO_DISPLAY_VERSION: &str = "1.0.0";
+/// release bumps must not force SVG regen. Pinned to the major only, so it
+/// matches the major of every 3.x release.
+const DEMO_DISPLAY_VERSION: &str = "3.0.0";
 
 const STARTUP: WaitTimeout = WaitTimeout::secs(20, "startup");
 const STREAM: WaitTimeout = WaitTimeout::secs(30, "stream response");
@@ -223,6 +224,7 @@ fn capture_demo(binary: &Path) -> Result<DemoCapture> {
     // present `K (…%)` run - so wait until they paint before settling.
     harness.wait_for_text("session titled: Request ID middleware", STREAM)?;
     harness.wait_for_text("K (", STREAM)?;
+    // timing-ok: proof-plate capture, not a test; the snapshot needs a still frame.
     harness.wait_for_quiet(Duration::from_millis(500), SETTLE)?;
 
     let screen = harness.screen();

@@ -36,7 +36,7 @@ fn the_auth_with_credentials_follows_the_selection_rules() {
             .map(|auth| auth.to_string())
             .collect::<Vec<_>>();
         assert_eq!(
-            super::provider_auth_with_credentials(descriptor, preferred, &available),
+            super::provider_auth_with_credentials(descriptor, Some(preferred), &available),
             expected,
             "{case}"
         );

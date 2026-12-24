@@ -152,6 +152,16 @@ impl CatalogValidator {
     ///
     /// Fails with every [`Violation`] found.
     pub fn validate_component(&self, instance: &Value) -> Result<(), ValidationError> {
+        self.validate_component_with(instance, &[])
+    }
+
+    /// With a known surface default, a call can run in a different catalog
+    /// from the component containing it. The first catalog is the default.
+    pub(crate) fn validate_component_with(
+        &self,
+        instance: &Value,
+        catalogs: &[Self],
+    ) -> Result<(), ValidationError> {
         let Some(name) = instance.get("component").and_then(Value::as_str) else {
             return Err(Violation::NotAComponent.into());
         };
@@ -175,7 +185,18 @@ impl CatalogValidator {
             }
         };
         schema_violations(validator, &body, "", &mut violations);
-        self.check_calls(&body, home, &mut String::new(), &mut violations);
+        if catalogs.is_empty() {
+            self.check_calls(&body, home, &mut String::new(), &mut violations);
+        } else {
+            for (index, catalog) in catalogs.iter().enumerate() {
+                let home = if index == 0 {
+                    Home::SurfaceDefault
+                } else {
+                    Home::Named
+                };
+                catalog.check_calls(&body, home, &mut String::new(), &mut violations);
+            }
+        }
         ValidationError::check(violations)
     }
 

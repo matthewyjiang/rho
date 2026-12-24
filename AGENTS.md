@@ -110,11 +110,12 @@ Short defaults:
 
 ## UI copy
 
-Interactive TUI strings follow three conventions:
+Interactive TUI strings follow these conventions:
 
 - **Key hints**: capitalize key names (`Enter`, `Esc`, `Tab`, `Space`, `Ctrl+O`, `PgUp`/`PgDn`); verbs stay lowercase (`Enter confirm`, `Esc close`). Bare letter keys (`q`, `d`, `c`, `hjkl`) stay lowercase. When Enter and Esc do the same thing, use `Enter/Esc <verb>`.
 - **Picker and overlay titles**: sentence case (`Loaded skills`, `Resume session`, `Sessions`, `Select provider to login`). Status-bar text may stay lowercase when it mirrors a command name.
 - **Transcript errors**: lowercase `could not <verb> <object>: {detail}`. Success notices stay lowercase with no trailing period.
+- **Setting help**: leave `help` empty when the label and choices are self-explanatory; write help only for non-obvious behavior, defaults, or costs.
 
 ## Rho experience tests
 

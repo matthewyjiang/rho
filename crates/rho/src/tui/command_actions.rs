@@ -68,18 +68,15 @@ impl App {
             media,
             paste_segments,
         } = submission;
+        if self.refuse_command(&invocation) {
+            return Ok(());
+        }
         match command_route(invocation.id) {
             CommandRoute::Options => return self.execute_daemon_option_command(&invocation),
             CommandRoute::Prompt => {
                 if !self.daemon_offers_built_in(invocation.id) {
                     self.daemon_command_unavailable(&invocation.name);
                     return Ok(());
-                }
-                // `/compact` is no send: it passes no confirmation.
-                if invocation.id == CommandId::Compact {
-                    return self
-                        .send_daemon_command(turn, media, paste_segments, terminal)
-                        .await;
                 }
                 return self
                     .submit_daemon_turn(turn, media, paste_segments, terminal)
@@ -108,10 +105,6 @@ impl App {
                 self.execute_remember_command(&invocation)
             }
             CommandId::Rewind => self.execute_rewind_command(invocation),
-            CommandId::Sessions => {
-                self.execute_sessions_command();
-                Ok(())
-            }
             CommandId::Tree => self.execute_tree_command(),
             CommandId::Config => {
                 self.open_daemon_config();
@@ -126,14 +119,25 @@ impl App {
             CommandId::Theme => self.open_theme_picker(),
             CommandId::Agents => self.execute_agents_command(),
             CommandId::Attach => self.execute_attach_command(),
+            CommandId::Background => self.execute_background_command(),
             CommandId::Changelog => self.execute_changelog_command(&invocation, terminal),
             CommandId::Diff => self.execute_diff_command(),
             CommandId::Doctor => self.execute_doctor_command(terminal),
-            CommandId::Jobs => self.execute_jobs_command(),
+            CommandId::Jobs | CommandId::Sessions => {
+                self.open_sessions_view(super::sessions_view::Scope::All);
+                Ok(())
+            }
             CommandId::Export => self.execute_export_command(&invocation),
-            CommandId::Mcp => self.execute_mcp_command(&invocation.args),
+            CommandId::Mcp => {
+                let command = super::mcp_actions::McpCommand::parse(&invocation.args);
+                self.execute_mcp_command(command, terminal).await
+            }
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => self.execute_limits_command(terminal),
+            CommandId::Machines => {
+                self.execute_machines_command();
+                Ok(())
+            }
             CommandId::Spend => self.execute_spend_command(),
             CommandId::Todo => self.execute_todo_command(terminal),
             CommandId::RefreshModels => self.execute_refresh_models_command(terminal).await,
@@ -142,26 +146,16 @@ impl App {
             CommandId::Model
             | CommandId::Permissions
             | CommandId::Fast
+            | CommandId::Persistent
             | CommandId::Advisor
             | CommandId::Codemode
             | CommandId::Init
             | CommandId::Compact
+            | CommandId::Handoff
             | CommandId::CreateAgent => {
                 unreachable!("command_route sends /{} to the daemon", invocation.name)
             }
         }
-    }
-
-    pub(super) fn report_unknown_command(&mut self, name: &str) {
-        self.insert_entry(&Entry::Error(format!(
-            "unknown command '/{name}'. Type / to choose one of: {}",
-            super::commands::COMMANDS
-                .iter()
-                .map(|command| command.usage)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-        self.set_status("unknown command");
     }
 
     pub(super) fn execute_exit_command(&mut self) -> anyhow::Result<()> {
@@ -174,14 +168,17 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        match self
-            .switch_daemon_session(super::daemon_launch::DaemonTarget::New, terminal)
+        if let Err(error) = self
+            .switch_daemon_session(
+                super::daemon_launch::DaemonTarget::New,
+                "new session",
+                terminal,
+            )
             .await
         {
-            Ok(()) => self.set_status("new session"),
-            Err(error) => self.insert_entry(&Entry::Error(format!(
+            self.insert_entry(&Entry::Error(format!(
                 "could not start new session: {error:#}"
-            ))),
+            )));
         }
         Ok(())
     }

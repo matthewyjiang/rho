@@ -162,6 +162,7 @@ pub(crate) fn session_mcp_inventory(
                         McpServerStatus::TimedOut => SessionMcpStatus::TimedOut,
                         McpServerStatus::NotLoaded => SessionMcpStatus::NotLoaded,
                         McpServerStatus::NeedsSecret => SessionMcpStatus::NeedsSecret,
+                        McpServerStatus::NeedsLogin => SessionMcpStatus::NeedsLogin,
                     },
                     tool_count: server.tool_count() as u64,
                     detail,

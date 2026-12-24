@@ -3,7 +3,7 @@ use thiserror::Error;
 mod availability;
 pub(crate) mod create_agent_turn;
 pub(crate) mod init_turn;
-pub(crate) use availability::CommandContext;
+pub(crate) use availability::{CommandContext, SessionEngine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
@@ -26,6 +26,7 @@ pub enum CommandId {
     Init,
     Help,
     Compact,
+    Handoff,
     Copy,
     Skills,
     Theme,
@@ -33,16 +34,19 @@ pub enum CommandId {
     Agents,
     CreateAgent,
     Attach,
+    Background,
     Changelog,
     Codemode,
     Diff,
     Doctor,
     Jobs,
     Limits,
+    Machines,
     Export,
     Mcp,
     Title,
     Fast,
+    Persistent,
     Workflow,
     Side,
     Spend,
@@ -106,6 +110,14 @@ pub struct CommandArgumentChoice {
     pub description: &'static str,
 }
 
+impl CommandArgumentChoice {
+    /// Whether the completion leaves an argument to type, as `/mcp login `
+    /// does, so Enter on it cannot submit yet.
+    pub fn awaits_argument(&self) -> bool {
+        self.completion.ends_with(' ')
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandInvocation {
     pub id: CommandId,
@@ -132,11 +144,21 @@ const AGENTS_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentChoic
     description: "create an agent through a guided questionnaire",
 }];
 
-const MCP_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[CommandArgumentChoice {
-    completion: "/mcp reload",
-    usage: "/mcp reload",
-    description: "start, restart, or stop servers to match config",
-}];
+/// `/mcp`'s usage, which its usage error repeats.
+pub(crate) const MCP_USAGE: &str = "/mcp [reload | login <server>]";
+
+const MCP_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
+    CommandArgumentChoice {
+        completion: "/mcp reload",
+        usage: "/mcp reload",
+        description: "start, restart, or stop servers to match config",
+    },
+    CommandArgumentChoice {
+        completion: "/mcp login ",
+        usage: "/mcp login <server>",
+        description: "sign in to a server in your browser",
+    },
+];
 
 const ADVISOR_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
     CommandArgumentChoice {
@@ -166,6 +188,19 @@ const FAST_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
         completion: "/fast off",
         usage: "/fast off",
         description: "use standard response speed",
+    },
+];
+
+const PERSISTENT_ARGUMENT_CHOICES: &[CommandArgumentChoice] = &[
+    CommandArgumentChoice {
+        completion: "/persistent on",
+        usage: "/persistent on",
+        description: "beta: up to 24h per turn, may cost more; Codex unverified",
+    },
+    CommandArgumentChoice {
+        completion: "/persistent off",
+        usage: "/persistent off",
+        description: "return to the selected reasoning effort",
     },
 ];
 
@@ -237,7 +272,7 @@ const REMOVED_COMMANDS: &[(&str, &str)] = &[
 pub(crate) fn removed_command_notice(name: &str) -> Option<&'static str> {
     REMOVED_COMMANDS
         .iter()
-        .find_map(|(removed, notice)| (*removed == name).then_some(*notice))
+        .find_map(|(removed, notice)| removed.eq_ignore_ascii_case(name).then_some(*notice))
 }
 
 // Keep alphabetical by `name` so the slash palette stays sorted as commands are added.
@@ -267,7 +302,14 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Attach,
         name: "attach",
         usage: "/attach",
-        description: "attach to a subagent run",
+        description: "attach to a subagent run or a session this one started",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Background,
+        name: "background",
+        usage: "/background",
+        description: "show and stop this session's background work",
         argument_choices: &[],
     },
     CommandSpec::alias("btw", "/btw [prompt]", "alias for /side", CommandId::Side),
@@ -356,6 +398,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         argument_choices: FAST_ARGUMENT_CHOICES,
     },
     CommandSpec {
+        id: CommandId::Handoff,
+        name: "handoff",
+        usage: "/handoff [focus]",
+        description: "start over from a full summary on the current model, optionally saying what to focus on",
+        argument_choices: &[],
+    },
+    CommandSpec {
         id: CommandId::Help,
         name: "help",
         usage: "/help",
@@ -387,7 +436,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Jobs,
         name: "jobs",
         usage: "/jobs",
-        description: "watch and control every job the daemon runs, across projects",
+        description: "list every session and what it is doing",
         argument_choices: &[],
     },
     CommandSpec {
@@ -395,6 +444,14 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "limits",
         usage: "/limits",
         description: "show connected usage limits in an overlay",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Machines,
+        name: "machines",
+        usage: "/machines",
+        // Syncing settings joins this once the page can do it.
+        description: "link machines and change what each may do",
         argument_choices: &[],
     },
     CommandSpec {
@@ -414,7 +471,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::Mcp,
         name: "mcp",
-        usage: "/mcp [reload]",
+        usage: MCP_USAGE,
         description: "show configured MCP servers and session load status",
         argument_choices: MCP_ARGUMENT_CHOICES,
     },
@@ -440,6 +497,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         argument_choices: PERMISSIONS_ARGUMENT_CHOICES,
     },
     CommandSpec {
+        id: CommandId::Persistent,
+        name: "persistent",
+        usage: "/persistent [on|off]",
+        description: "toggle persistent reasoning (beta, up to 24h per turn, may cost more)",
+        argument_choices: PERSISTENT_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
         id: CommandId::RefreshModels,
         name: "refresh-models",
         usage: "/refresh-models",
@@ -457,7 +521,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Resume,
         name: "resume",
         usage: "/resume [id]",
-        description: "resume a saved session",
+        description: "list this folder's sessions, or resume one by its id",
         argument_choices: &[],
     },
     CommandSpec {
@@ -471,7 +535,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::Sessions,
         name: "sessions",
         usage: "/sessions",
-        description: "browse, resume, and delete saved sessions in every directory",
+        description: "list every session, in every folder",
         argument_choices: &[],
     },
     CommandSpec {
@@ -635,26 +699,46 @@ fn canonicalize_invocation(mut invocation: CommandInvocation) -> CommandInvocati
 }
 
 pub fn complete_command(input: &str, cursor: usize, spec: &CommandSpec) -> (String, usize) {
+    complete_command_name(input, cursor, spec.name, CommandInput::Takes)
+}
+
+/// Whether a command takes input after its name: completing one that does
+/// leaves the space its input is typed after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandInput {
+    Takes,
+    Bare,
+}
+
+/// `input` with its command token completed to `/name`, its arguments kept,
+/// and where the cursor goes: where it was in the arguments, else after the
+/// name, and after the space a command that `takes` input is typed after.
+pub(crate) fn complete_command_name(
+    input: &str,
+    cursor: usize,
+    name: &str,
+    takes: CommandInput,
+) -> (String, usize) {
     let token_end = first_token_end_byte(input);
     let token_len = input[..token_end].chars().count();
     let args = input[token_end..].trim_start();
-    let completed_prefix = format!("/{} ", spec.name);
-    let completed_prefix_len = completed_prefix.chars().count();
-    let completed = if args.is_empty() {
-        completed_prefix
-    } else {
-        format!("{completed_prefix}{args}")
+    let completed = match (args.is_empty(), takes) {
+        (true, CommandInput::Bare) => format!("/{name}"),
+        (true, CommandInput::Takes) => format!("/{name} "),
+        (false, _) => format!("/{name} {args}"),
     };
-
+    let completed_token_len = name.chars().count() + 1;
     let new_cursor = if cursor <= token_len {
-        completed_prefix_len
+        match takes {
+            CommandInput::Takes => completed_token_len + 1,
+            CommandInput::Bare => completed_token_len,
+        }
     } else {
         completed
             .chars()
             .count()
-            .min(completed_prefix_len.saturating_add(cursor.saturating_sub(token_len)))
+            .min(completed_token_len.saturating_add(cursor.saturating_sub(token_len)))
     };
-
     (completed, new_cursor)
 }
 
@@ -845,15 +929,48 @@ mod tests {
         assert_eq!(create_agent_request("create-agent", ""), "");
     }
 
+    // Covers: completing a command keeps its arguments and leaves the cursor
+    // where input goes: after the name for a bare one, after a space for one
+    // that takes input, and in place inside the arguments.
+    // Owner: command completion
     #[test]
-    fn completes_command_and_preserves_args() {
-        let spec = COMMANDS
-            .iter()
-            .find(|command| command.name == "model")
-            .unwrap();
-        let (input, cursor) = complete_command("/m gpt-5.5", 2, spec);
-
-        assert_eq!(input, "/model gpt-5.5");
-        assert_eq!(cursor, 7);
+    fn completes_command_name_and_keeps_args() {
+        let cases = [
+            (
+                "/m gpt-5.5",
+                2,
+                "model",
+                CommandInput::Takes,
+                ("/model gpt-5.5", 7),
+            ),
+            (
+                "/cav",
+                4,
+                "skill:caveman",
+                CommandInput::Bare,
+                ("/skill:caveman", 14),
+            ),
+            (
+                "/prompt:rev",
+                11,
+                "prompt:review",
+                CommandInput::Takes,
+                ("/prompt:review ", 15),
+            ),
+            (
+                "/prompt:rev a b",
+                13,
+                "prompt:review",
+                CommandInput::Takes,
+                ("/prompt:review a b", 16),
+            ),
+        ];
+        for (input, cursor, name, takes, (completed, completed_cursor)) in cases {
+            assert_eq!(
+                complete_command_name(input, cursor, name, takes),
+                (completed.to_owned(), completed_cursor),
+                "{input}"
+            );
+        }
     }
 }

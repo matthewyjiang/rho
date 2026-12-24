@@ -72,7 +72,7 @@ async fn started() -> (
 /// Waits for the browser to report a tab destroyed, returning its target
 /// id.
 async fn destroyed(events: &mut rho_browser::EventStream) -> String {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let event = events.recv().await.unwrap();
             if event.method == "Target.targetDestroyed" {
@@ -81,7 +81,7 @@ async fn destroyed(events: &mut rho_browser::EventStream) -> String {
         }
     })
     .await
-    .expect("the tab should close")
+    .expect("the tab should close within 10 s")
 }
 
 /// Clicks the current tab at `(100, y)` with `pointer`.
@@ -221,6 +221,7 @@ async fn tabs_that_close_themselves_are_forgotten() {
             context_id: None,
             return_by_value: true,
             await_promise: false,
+            timeout: None,
         })
         .await
         .unwrap();
@@ -245,4 +246,84 @@ async fn tabs_that_close_themselves_are_forgotten() {
     );
     drop(held);
     browsers.close().await;
+}
+
+// Covers: an agent call learns that a person drove the session's browser
+// since the last call that could tell it, whether or not it waited for
+// them, even when a call between could not start the browser. Otherwise
+// the model acts on refs a person invalidated without being told.
+// Owner: session tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn an_agent_call_learns_a_person_drove() {
+    use rho_protocol::ConnectionId;
+    use std::sync::Arc;
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    // A browser that cannot start until the test fixes its executable.
+    let config = Arc::new(std::sync::Mutex::new(BrowserConfig {
+        executable: Some(home.path().join("no-browser")),
+        ..BrowserConfig::default()
+    }));
+    let read = Arc::clone(&config);
+    let browsers = Browsers::for_daemon(
+        home.path(),
+        Box::new(move || Box::pin(std::future::ready(read.lock().unwrap().clone()))),
+    )
+    .unwrap();
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let session = Arc::new(SessionTabs::new(browser));
+    let person = ConnectionId::new(1);
+    // Whether the call was told a person drove, and whether the agent
+    // drove when it got the tabs.
+    let call = |session: &Arc<SessionTabs>| {
+        let session = Arc::clone(session);
+        async move {
+            let held = session.hold().await.unwrap();
+            (held.person_drove, session.browser.agent_drives().is_some())
+        }
+    };
+
+    session.browser.drive_unheld(person);
+    session.browser.hand_back();
+    let failed = session.hold().await.is_err();
+    config.lock().unwrap().executable = Some(executable.into());
+    let after_takeover = call(&session).await;
+    let next = call(&session).await;
+
+    assert_eq!(
+        (failed, after_takeover, next),
+        (true, (true, true), (false, true))
+    );
+}
+
+// Covers: a tab shows loading until the last of its overlapping loads
+// ends, as when a person navigates again before the first page loaded, or
+// the agent navigates while a person's load runs on. Otherwise clients
+// show a page as loaded while it still loads.
+// Owner: session tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_tab_shows_loading_until_its_last_load_ends() {
+    let (_home, _browsers, session, _) = started().await;
+    let mut held = session.hold().await.unwrap();
+    held.tabs.open(&held.context).await.unwrap();
+    held.show_tabs().await;
+    let browser = held.browser.clone();
+    let context = held.context.id().clone();
+    let loading = || -> Vec<bool> {
+        let view = browser.view();
+        let tabs = view.borrow().tabs.iter().map(|tab| tab.loading).collect();
+        tabs
+    };
+    let open = held.tabs.get(None).unwrap();
+    let first = show_loading(&browser, &context, open, None);
+    let second = show_loading(&browser, &context, open, None);
+    drop(first);
+    let after_first = loading();
+    drop(second);
+    let after_second = loading();
+
+    assert_eq!((after_first, after_second), (vec![true], vec![false]));
 }

@@ -1,4 +1,6 @@
-# SDK concepts and ownership
+---
+title: SDK concepts and ownership
+---
 
 The SDK splits configuration, conversation state, and one active model loop into
 explicit owners. Hosts build a runtime once, open sessions from it, and drive

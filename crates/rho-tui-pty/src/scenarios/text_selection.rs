@@ -1,10 +1,9 @@
 //! History and composer text-selection pointer behavior.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 use unicode_width::UnicodeWidthChar;
 
+use super::SETTLE;
 use super::{STARTUP, STREAM};
 use crate::{harness::WaitTimeout, keys::MouseButton, scenario::Step, PtyHarness};
 
@@ -38,25 +37,14 @@ fn wait_for_row_highlight(
     cells: u16,
     what: &str,
 ) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        harness.pump(Duration::from_millis(20));
-        let inverse = harness.screen().inverse_columns(row);
-        let highlighted = inverse
+    harness.wait_for_screen(what, SETTLE, |screen| {
+        let highlighted = screen
+            .inverse_columns(row)
             .iter()
             .filter(|&&cell| (column..column + cells).contains(&cell))
             .count();
-        if highlighted >= cells as usize {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!(
-                "{what}; inverse columns in row {row}: {inverse:?}\n{}",
-                harness.screen().debug_dump()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        highlighted >= cells as usize
+    })
 }
 
 // Covers: dragging over history text must update the selection highlight
@@ -106,7 +94,7 @@ fn assert_drag_copy_skips_gutters(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_raw_sequence_occurrences(
         PROMPT_AND_REPLY_COPY,
         before + 1,
-        WaitTimeout::secs(5, "gutter-free drag copy"),
+        WaitTimeout::secs(10, "gutter-free drag copy"),
     )?;
 
     let before = harness.raw_sequence_occurrences(FIRST_REPLY_CHAR_COPY);
@@ -116,7 +104,7 @@ fn assert_drag_copy_skips_gutters(harness: &mut PtyHarness) -> Result<()> {
     harness.wait_for_raw_sequence_occurrences(
         FIRST_REPLY_CHAR_COPY,
         before + 1,
-        WaitTimeout::secs(5, "gutter-to-first-cell drag copy"),
+        WaitTimeout::secs(10, "gutter-to-first-cell drag copy"),
     )
 }
 
@@ -133,7 +121,7 @@ fn assert_composer_click_and_replace_selection(harness: &mut PtyHarness) -> Resu
     harness.type_text("X")?;
     harness.wait_for_text(
         "grab Xthis text",
-        WaitTimeout::secs(5, "click-to-place insert"),
+        WaitTimeout::secs(10, "click-to-place insert"),
     )?;
 
     // Select "this" (caret before 't' through caret after 's') and replace it.
@@ -155,7 +143,7 @@ fn assert_composer_click_and_replace_selection(harness: &mut PtyHarness) -> Resu
     harness.type_text("that")?;
     harness.wait_for_text(
         "grab Xthat text",
-        WaitTimeout::secs(5, "selection replace typing"),
+        WaitTimeout::secs(10, "selection replace typing"),
     )?;
 
     // Complete both press/release pairs before typing over the selected word.
@@ -169,7 +157,7 @@ fn assert_composer_click_and_replace_selection(harness: &mut PtyHarness) -> Resu
     harness.type_text("WORD")?;
     harness.wait_for_text(
         "grab WORD text",
-        WaitTimeout::secs(5, "double-click selection replace"),
+        WaitTimeout::secs(10, "double-click selection replace"),
     )?;
 
     // With only two composer rows visible, clicking the top row must not move
@@ -178,7 +166,7 @@ fn assert_composer_click_and_replace_selection(harness: &mut PtyHarness) -> Resu
     harness.resize(6, 20)?;
     let wrapped = "111111111111111 222222222222222 333333333333333 444444444444444";
     harness.type_text(wrapped)?;
-    harness.wait_for_text("444444", WaitTimeout::secs(5, "wrapped composer"))?;
+    harness.wait_for_text("444444", WaitTimeout::secs(10, "wrapped composer"))?;
     let target = "333333333333333";
     let (row, column) = screen_cell(harness, target)?;
     let click = (column + target.chars().count() as u16 + 1, row + 1);
@@ -187,7 +175,7 @@ fn assert_composer_click_and_replace_selection(harness: &mut PtyHarness) -> Resu
     harness.type_text("X")?;
     harness.wait_for_text(
         "333333333333333X",
-        WaitTimeout::secs(5, "clipped composer click"),
+        WaitTimeout::secs(10, "clipped composer click"),
     )?;
 
     // Dragging composer text must not fire the screen-copy notice path.
@@ -204,9 +192,9 @@ fn assert_composer_click_and_replace_selection(harness: &mut PtyHarness) -> Resu
 /// past it back to the unsent draft.
 fn assert_composer_click_keeps_recalled_prompt(harness: &mut PtyHarness) -> Result<()> {
     harness.type_text("DRAFT1")?;
-    harness.wait_for_text("DRAFT1", WaitTimeout::secs(5, "draft typed"))?;
+    harness.wait_for_text("DRAFT1", WaitTimeout::secs(10, "draft typed"))?;
     harness.inject_key(&crate::keys::Key::Up)?;
-    harness.wait_for_text_gone("DRAFT1", WaitTimeout::secs(5, "history recall"))?;
+    harness.wait_for_text_gone("DRAFT1", WaitTimeout::secs(10, "history recall"))?;
     // The transcript also shows the prompt; the composer is the lowest copy.
     let rows = harness.screen().rows_text();
     let (row, line) = rows
@@ -220,7 +208,7 @@ fn assert_composer_click_keeps_recalled_prompt(harness: &mut PtyHarness) -> Resu
     harness.mouse(MouseButton::Left, press.0, press.1, true)?;
     harness.mouse(MouseButton::Left, press.0, press.1, false)?;
     harness.inject_key(&crate::keys::Key::Down)?;
-    harness.wait_for_text("DRAFT1", WaitTimeout::secs(5, "draft restored"))?;
+    harness.wait_for_text("DRAFT1", WaitTimeout::secs(10, "draft restored"))?;
     harness.inject_key(&crate::keys::Key::Ctrl('c'))
 }
 

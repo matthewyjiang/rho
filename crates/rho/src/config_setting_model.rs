@@ -1,11 +1,13 @@
 //! The model setting type: a model table's `runtime`, `provider`, `model`,
 //! and `auth` leaves, read, written, and carried over the protocol.
 
+use std::collections::BTreeMap;
+
 use rho_protocol::{ModelRuntime, SettingKind, SettingValue};
 use toml_edit::Value;
 
 use super::{path_starts_with, read_string, takes, SettingType};
-use crate::config::document::ConfigDocument;
+use crate::{config::document::ConfigDocument, model_aliases::ModelAliases};
 
 /// The runtimes a model setting may pick.
 pub(crate) struct ModelSpec {
@@ -29,7 +31,8 @@ pub(crate) enum ModelSetting {
     },
 }
 
-const MODEL_LEAVES: [&str; 4] = ["runtime", "provider", "model", "auth"];
+/// The keys of a model table that hold the model itself.
+pub(crate) const MODEL_LEAVES: [&str; 4] = ["runtime", "provider", "model", "auth"];
 
 fn read_model(
     doc: &ConfigDocument,
@@ -39,7 +42,9 @@ fn read_model(
     if doc.get(key).is_some_and(|item| !item.is_table_like()) {
         return Err("must be a table with provider and model keys".into());
     }
-    let leaf = |name: &str| read_string(doc, &format!("{key}.{name}"));
+    let leaf = |name: &str| {
+        read_string(doc, &format!("{key}.{name}")).map_err(|reason| format!("{name} {reason}"))
+    };
     let (runtime, provider, model, auth) = (
         leaf("runtime")?,
         leaf("provider")?,
@@ -52,9 +57,11 @@ fn read_model(
     let runtime_allowed = |runtime: ModelRuntime| spec.runtimes.contains(&runtime);
     match runtime.as_deref().unwrap_or(crate::config::RHO_RUNTIME_KEY) {
         crate::config::RHO_RUNTIME_KEY if runtime_allowed(ModelRuntime::Rho) => {
+            // No default fills a leaf the table leaves out (see
+            // `ConversationModelSetting`).
             Ok(Some(ModelSetting::Rho {
-                provider: provider.unwrap_or_else(|| crate::config::DEFAULT_PROVIDER.into()),
-                model: model.unwrap_or_else(|| crate::config::DEFAULT_MODEL.into()),
+                provider: provider.unwrap_or_default(),
+                model: model.unwrap_or_default(),
                 auth,
             }))
         }
@@ -67,7 +74,7 @@ fn read_model(
             }
             Ok(Some(ModelSetting::ClaudeCli { model }))
         }
-        other => {
+        _ => {
             let expected = spec
                 .runtimes
                 .iter()
@@ -78,9 +85,7 @@ fn read_model(
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            Err(format!(
-                "runtime must be one of {expected}; got \"{other}\""
-            ))
+            Err(format!("runtime must be one of {expected}"))
         }
     }
 }
@@ -115,24 +120,59 @@ fn write_model(model: &ModelSetting, doc: &mut ConfigDocument, key: &str) {
     }
 }
 
-fn model_wire(model: &ModelSetting) -> SettingValue {
-    SettingValue::Model(match model {
-        ModelSetting::Rho {
-            provider, model, ..
-        } => rho_protocol::ModelSelection::Rho {
-            provider: provider.clone(),
-            model: model.clone(),
-        },
-        ModelSetting::ClaudeCli { model } => rho_protocol::ModelSelection::ClaudeCli {
-            model: model.clone(),
-        },
-    })
+impl ModelSetting {
+    /// The model as the protocol carries it, without its auth.
+    pub(crate) fn selection(&self) -> rho_protocol::ModelSelection {
+        match self {
+            Self::Rho {
+                provider, model, ..
+            } => rho_protocol::ModelSelection::Rho {
+                provider: provider.clone(),
+                model: model.clone(),
+            },
+            Self::ClaudeCli { model } => rho_protocol::ModelSelection::ClaudeCli {
+                model: model.clone(),
+            },
+        }
+    }
+
+    /// The protocol's `selection`. A Rho model keeps `current`'s auth while
+    /// its provider stays, else names none: the protocol picks no auth, so
+    /// the loader fills one in, which a session settles on the provider's
+    /// auth with credentials.
+    pub(crate) fn from_selection(
+        selection: &rho_protocol::ModelSelection,
+        current: Option<&ModelSetting>,
+    ) -> Self {
+        match selection {
+            rho_protocol::ModelSelection::Rho { provider, model } => {
+                let auth = match current {
+                    Some(Self::Rho {
+                        provider: current,
+                        auth,
+                        ..
+                    }) if current == provider => auth.clone(),
+                    _ => None,
+                };
+                Self::Rho {
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    auth,
+                }
+            }
+            rho_protocol::ModelSelection::ClaudeCli { model } => Self::ClaudeCli {
+                model: model.clone(),
+            },
+        }
+    }
 }
 
-/// The protocol `value` as a model `spec` allows. A Rho model keeps
-/// `current`'s auth while its provider stays, else names none: the
-/// protocol picks no auth, so the loader fills one in, which a session
-/// settles on the provider's auth with credentials.
+fn model_wire(model: &ModelSetting) -> SettingValue {
+    SettingValue::Model(model.selection())
+}
+
+/// The protocol `value` as a model `spec` allows, as
+/// [`ModelSetting::from_selection`] reads it.
 fn model_from_wire(
     value: &SettingValue,
     spec: &ModelSpec,
@@ -148,26 +188,7 @@ fn model_from_wire(
     if !spec.runtimes.contains(&runtime) {
         return Err("does not run on that runtime".into());
     }
-    Ok(match selection {
-        rho_protocol::ModelSelection::Rho { provider, model } => {
-            let auth = match current {
-                Some(ModelSetting::Rho {
-                    provider: current,
-                    auth,
-                    ..
-                }) if current == provider => auth.clone(),
-                _ => None,
-            };
-            ModelSetting::Rho {
-                provider: provider.clone(),
-                model: model.clone(),
-                auth,
-            }
-        }
-        rho_protocol::ModelSelection::ClaudeCli { model } => ModelSetting::ClaudeCli {
-            model: model.clone(),
-        },
-    })
+    Ok(ModelSetting::from_selection(selection, current))
 }
 
 /// Removes a model's leaves, leaving the other settings of its table,
@@ -209,6 +230,65 @@ impl SettingType for ModelSetting {
     }
     fn from_wire(value: &SettingValue, spec: &ModelSpec, current: &Self) -> Result<Self, String> {
         model_from_wire(value, spec, Some(current))
+    }
+}
+
+/// The conversation model, unset until someone chooses one. A table that
+/// names only one of `provider` and `model` reads unset, as no table does,
+/// unless its model is an `@alias` whose target names the provider, or
+/// that the file does not define, which fails to load. Its
+/// table holds other settings, such as the reasoning level and the
+/// aliases, so unsetting it removes only the model's own leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConversationModelSetting(pub(crate) Option<ModelSetting>);
+
+impl SettingType for ConversationModelSetting {
+    type Spec = ModelSpec;
+    fn kind(spec: &ModelSpec) -> SettingKind {
+        ModelSetting::kind(spec)
+    }
+    fn read(doc: &ConfigDocument, key: &str, spec: &ModelSpec) -> Result<Option<Self>, String> {
+        // As config load resolves it, so a table it leaves unset reads
+        // unset. An alias the file does not define, or defines badly, is
+        // kept for the load to refuse.
+        let alias_names_provider = |model: &str| {
+            let Some(name) = model.strip_prefix('@') else {
+                return false;
+            };
+            let Ok(Some(target)) = read_string(doc, &format!("{key}.aliases.{name}")) else {
+                return true;
+            };
+            ModelAliases::from_entries(BTreeMap::from([(name.to_owned(), target)]))
+                .map_or(true, |aliases| {
+                    aliases.get(name).is_some_and(|t| t.provider.is_some())
+                })
+        };
+        Ok(read_model(doc, key, spec)?
+            .filter(|model| match model {
+                ModelSetting::Rho {
+                    provider, model, ..
+                } => !model.is_empty() && (!provider.is_empty() || alias_names_provider(model)),
+                ModelSetting::ClaudeCli { .. } => true,
+            })
+            .map(|model| Self(Some(model))))
+    }
+    fn write(&self, doc: &mut ConfigDocument, key: &str) {
+        match &self.0 {
+            Some(model) => write_model(model, doc, key),
+            None => remove_model(doc, key),
+        }
+    }
+    fn remove(doc: &mut ConfigDocument, key: &str) {
+        remove_model(doc, key);
+    }
+    fn owns(key: &str, path: &[String]) -> bool {
+        owns_model_leaf(key, path)
+    }
+    fn to_wire(&self) -> Option<SettingValue> {
+        self.0.as_ref().map(model_wire)
+    }
+    fn from_wire(value: &SettingValue, spec: &ModelSpec, current: &Self) -> Result<Self, String> {
+        model_from_wire(value, spec, current.0.as_ref()).map(|model| Self(Some(model)))
     }
 }
 

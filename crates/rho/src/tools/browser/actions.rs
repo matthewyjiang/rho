@@ -1,19 +1,24 @@
 //! The tools that act on a page: the clicks, `hover`, `type`, `key` and
-//! `form_input`.
+//! `form_input`, and when config turns them on, `javascript_exec` and
+//! `file_upload`.
 //!
 //! Each sends its input, then waits for the page to act on it: two drawn
 //! frames, or, when the input starts a navigation of the tab, until the
 //! page it leads to is ready (see [`Watch::settle`]).
 
 use super::keys::{self, Chord, Typed};
+use super::opt_in::{self, Uploads};
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
-use super::tabs::{execution, Node, OpenTab, VIEWPORT};
+use super::tabs::{execution, Node, OpenTab};
 use super::text;
+use crate::browser::view::Placed;
+use crate::browser::VIEWPORT;
 use rho_browser::cdp::dom::GetContentQuads;
 use rho_browser::cdp::input::{
     DispatchMouseEvent, InsertText, Modifiers, MouseButton, MouseEventKind,
 };
 use rho_browser::tab::{Effect, LoadError, Viewport, Watch};
+use rho_protocol::{BrowserRect, BrowserViewport};
 use rho_sdk::tool::ToolError;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,6 +43,10 @@ pub(super) enum Act {
     },
     /// Setting the form field a ref names to a string, number or boolean.
     FormInput { element: String, value: Value },
+    /// Running the model's JavaScript in the page (`javascript_exec`).
+    Script(String),
+    /// Setting the files of the file input a ref names (`file_upload`).
+    Upload { element: String, files: Uploads },
 }
 
 /// Where a pointer action lands.
@@ -86,8 +95,19 @@ impl Pointer {
     }
 }
 
+/// What an action did, for the reply, and where the element it acted on
+/// by ref was just before it acted, for a client to outline.
+#[derive(Debug)]
+pub(super) struct Done {
+    pub(super) text: String,
+    pub(super) placed: Option<Placed>,
+    /// Whether it set off a navigation that led to no page, as one that
+    /// becomes a download does.
+    pub(super) may_download: bool,
+}
+
 /// Does `act` on `open`'s page and says what it did.
-pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<String, ToolError> {
+pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<Done, ToolError> {
     match act {
         Act::Point {
             pointer,
@@ -101,6 +121,17 @@ pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<String, ToolErr
             repeat,
         } => press_keys(open, text, chords, *repeat).await,
         Act::FormInput { element, value } => form_input(open, element, value).await,
+        Act::Script(script) => {
+            let watch = open.watch();
+            let value = opt_in::run_script(open, script).await?;
+            settle(open, watch, value).await
+        }
+        Act::Upload { element, files } => {
+            let node = open.node(element).await?;
+            let watch = open.watch();
+            let done = opt_in::upload(open, &node, files).await?;
+            settle(open, watch, done).await
+        }
     }
 }
 
@@ -284,10 +315,18 @@ async fn point(
     pointer: Pointer,
     target: &Target,
     modifiers: Modifiers,
-) -> Result<String, ToolError> {
-    let (x, y) = match target {
-        Target::Point { x, y } => (f64::from(*x), f64::from(*y)),
-        Target::Ref(element) => element_point(open, element).await?,
+) -> Result<Done, ToolError> {
+    let ((x, y), placed) = match target {
+        Target::Point { x, y } => ((f64::from(*x), f64::from(*y)), None),
+        Target::Ref(element) => {
+            let drawn = element_box(open, element).await?;
+            let placed = Placed {
+                element: element.clone(),
+                rect: drawn.rect(),
+                viewport: BrowserViewport::new(VIEWPORT.width, VIEWPORT.height),
+            };
+            (drawn.center(), Some(placed))
+        }
     };
     let watch = open.watch();
     let mouse = |kind, button, click_count| DispatchMouseEvent {
@@ -317,11 +356,12 @@ async fn point(
         Target::Ref(element) => format!("element {element}"),
         Target::Point { x, y } => format!("({x}, {y})"),
     };
-    settle(open, watch, pointer.done(&what)).await
+    let done = settle(open, watch, pointer.done(&what)).await?;
+    Ok(Done { placed, ..done })
 }
 
 /// Types `text` at the page's focus.
-async fn type_text(open: &mut OpenTab, text: &str) -> Result<String, ToolError> {
+async fn type_text(open: &mut OpenTab, text: &str) -> Result<Done, ToolError> {
     let watch = open.watch();
     for step in keys::typing(text) {
         match step {
@@ -347,7 +387,7 @@ async fn press_keys(
     text: &str,
     chords: &[Chord],
     repeat: u8,
-) -> Result<String, ToolError> {
+) -> Result<Done, ToolError> {
     let watch = open.watch();
     for _ in 0..repeat {
         for chord in chords {
@@ -362,7 +402,7 @@ async fn press_keys(
 }
 
 /// Sets the form field `element` names to `value`.
-async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<String, ToolError> {
+async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<Done, ToolError> {
     let node = open.node(element).await?;
     let watch = open.watch();
     let answer = open
@@ -381,19 +421,20 @@ async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<
     settle(open, watch, format!("Set {element} to {shown}.")).await
 }
 
-/// The point to click `element` at: the center of the part of its box in
-/// the viewport, once scrolled into view, if nothing covers it there.
-async fn element_point(open: &mut OpenTab, element: &str) -> Result<(f64, f64), ToolError> {
+/// The part of `element`'s box in the viewport, once scrolled into view,
+/// whose center a click lands on, if nothing covers it there.
+async fn element_box(open: &mut OpenTab, element: &str) -> Result<Visible, ToolError> {
     let node = open.node(element).await?;
     open.scroll_into_view(&node).await?;
-    let (x, y) = drawn_center(open, &node).await?;
+    let drawn = drawn_box(open, &node).await?;
+    let (x, y) = drawn.center();
     let cover = open
         .call_on(&node, UNCOVERED, vec![json!(x), json!(y)])
         .await?;
     let cover: Option<Cover> = serde_json::from_value(cover)
         .map_err(|error| execution(format!("the browser answered oddly: {error}")))?;
     match cover {
-        None => Ok((x, y)),
+        None => Ok(drawn),
         Some(cover) => Err(execution(format!(
             "{element} is covered by {} at ({x:.0}, {y:.0}), which would get the click instead. Close or move what covers it, or click by coordinate.",
             cover.describe()
@@ -401,8 +442,8 @@ async fn element_point(open: &mut OpenTab, element: &str) -> Result<(f64, f64), 
     }
 }
 
-/// The center of the part of `node`'s box in the viewport.
-async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), ToolError> {
+/// The part of `node`'s box in the viewport.
+async fn drawn_box(open: &OpenTab, node: &Node<'_>) -> Result<Visible, ToolError> {
     let quads = open
         .on_node(&GetContentQuads {
             backend_node_id: node.id,
@@ -411,7 +452,7 @@ async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), Too
         // A node the page does not draw has no box.
         .map(|quads| quads.quads)
         .unwrap_or_default();
-    visible_center(&quads, VIEWPORT).ok_or_else(|| {
+    visible_box(&quads, VIEWPORT).ok_or_else(|| {
         execution(format!(
             "{} is not visible in the viewport, so it cannot be clicked: it may be hidden or have no size. Use read_page or screenshot to find what to click.",
             node.name
@@ -419,10 +460,41 @@ async fn drawn_center(open: &OpenTab, node: &Node<'_>) -> Result<(f64, f64), Too
     })
 }
 
-/// The center of the first of `quads`, each four corners as `x, y` pairs,
-/// whose part within `viewport` is at least a pixel each way, so the point
-/// is on the element.
-fn visible_center(quads: &[[f64; 8]], viewport: Viewport) -> Option<(f64, f64)> {
+/// The part within the viewport of an element's box, in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Visible {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Visible {
+    /// Its center, where a click lands.
+    fn center(self) -> (f64, f64) {
+        (
+            (self.left + self.right) / 2.0,
+            (self.top + self.bottom) / 2.0,
+        )
+    }
+
+    /// It rounded out to whole pixels. It lies within the viewport, so
+    /// each edge fits a `u32`.
+    fn rect(self) -> BrowserRect {
+        let (left, top) = (self.left.floor(), self.top.floor());
+        BrowserRect::new(
+            left as u32,
+            top as u32,
+            (self.right.ceil() - left) as u32,
+            (self.bottom.ceil() - top) as u32,
+        )
+    }
+}
+
+/// The part within `viewport` of the first of `quads`, each four corners
+/// as `x, y` pairs, that is at least a pixel each way, so its center is on
+/// the element.
+fn visible_box(quads: &[[f64; 8]], viewport: Viewport) -> Option<Visible> {
     let (width, height) = (f64::from(viewport.width), f64::from(viewport.height));
     quads.iter().find_map(|quad| {
         let xs = [quad[0], quad[2], quad[4], quad[6]];
@@ -439,8 +511,12 @@ fn visible_center(quads: &[[f64; 8]], viewport: Viewport) -> Option<(f64, f64)> 
             .copied()
             .fold(f64::NEG_INFINITY, f64::max)
             .min(height);
-        (right - left >= 1.0 && bottom - top >= 1.0)
-            .then(|| ((left + right) / 2.0, (top + bottom) / 2.0))
+        (right - left >= 1.0 && bottom - top >= 1.0).then_some(Visible {
+            left,
+            top,
+            right,
+            bottom,
+        })
     })
 }
 
@@ -463,25 +539,40 @@ async fn press(open: &OpenTab, chord: &Chord) -> Result<(), ToolError> {
 }
 
 /// Waits for the input sent since `watch` began to take effect, then
-/// returns `done`, with a note when the page it led to did not load.
-async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<String, ToolError> {
+/// says `done`, with a note when the page it led to did not load.
+async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<Done, ToolError> {
     let drawn = async {
         // A page that cannot run the script has acted all the same.
         let _ = open.drawn().await;
     };
-    match watch.settle(drawn, NAVIGATION_LIMIT).await {
-        Ok(Effect::Stayed | Effect::Navigated) => Ok(done),
-        Err(LoadError::TimedOut(limit)) => Ok(format!(
+    let (text, may_download) = match watch.settle(drawn, NAVIGATION_LIMIT).await {
+        Ok(Effect::Stayed | Effect::Navigated) => (done, false),
+        Ok(Effect::Stopped) => (done, true),
+        Err(LoadError::TimedOut(limit)) => (format!(
             "{done} The page it led to was still loading after {} s, so its loading was stopped. Use screenshot or read_page to see what loaded.",
             limit.as_secs()
-        )),
-        Err(LoadError::Closed) => Err(execution(format!(
-            "{done} Then the tab closed, or the browser exited."
-        ))),
-        Err(error @ (LoadError::Cdp(_) | LoadError::Failed(_) | LoadError::NoHistory(_))) => Err(
-            execution(format!("{done} Then the browser could not tell what it did: {error}")),
-        ),
-    }
+        ), false),
+        Err(LoadError::Closed) => {
+            return Err(execution(format!(
+                "{done} Then the tab closed, or the browser exited."
+            )))
+        }
+        Err(
+            error @ (LoadError::Cdp(_)
+            | LoadError::Failed(_)
+            | LoadError::Download
+            | LoadError::NoHistory(_)),
+        ) => {
+            return Err(execution(format!(
+                "{done} Then the browser could not tell what it did: {error}"
+            )))
+        }
+    };
+    Ok(Done {
+        text,
+        placed: None,
+        may_download,
+    })
 }
 
 #[cfg(test)]

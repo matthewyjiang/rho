@@ -7,9 +7,26 @@
 //! carry their own state in [`CustomHostStep`], so that widget stays a plain
 //! line editor.
 
-use rho_providers::{model::catalog, provider, provider::OpenAiCompatibleApi};
+use rho_providers::{model::catalog::LoginTarget, provider, provider::OpenAiCompatibleApi};
 
-use super::{login::SecretInput, text_input::TextInput, App, ComposerMode, Entry, PickerItem};
+use super::{
+    login::{KeyLogin, SecretInput},
+    text_input::TextInput,
+    App, ComposerMode, Entry, InlineChoice, InlineChoiceModal, InlineChoiceOption,
+    InlineChoicePending, PickerItem,
+};
+use crate::{
+    app::endpoint_login::{HostLogin, ProxyLogin},
+    config::ProxySetup,
+};
+
+/// Keep the proposed inference base for the monitor association, even if
+/// config changes between the login and the daemon's inspection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProxySignIn {
+    pub(super) login: ProxyLogin,
+    pub(super) base: String,
+}
 
 /// Picker value for a new Chat Completions host.
 ///
@@ -32,21 +49,26 @@ const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8000/v1";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum CustomHostStep {
     /// Provider name, carrying the wire API chosen in the login picker.
-    Name { api: OpenAiCompatibleApi },
+    Name {
+        api: OpenAiCompatibleApi,
+    },
     /// Base URL for a new custom host, carrying the same wire API.
     CustomUrl {
         name: String,
         api: OpenAiCompatibleApi,
     },
     /// Base URL for a built-in that only persists an endpoint.
-    BuiltinUrl { name: String },
+    BuiltinUrl {
+        name: String,
+    },
+    ProxyUrl(Box<ProxySetup>),
 }
 
 impl CustomHostStep {
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Name { .. } => "provider name",
-            Self::CustomUrl { .. } | Self::BuiltinUrl { .. } => "base URL",
+            Self::CustomUrl { .. } | Self::BuiltinUrl { .. } | Self::ProxyUrl(_) => "base URL",
         }
     }
 }
@@ -81,6 +103,82 @@ pub(super) fn login_group_items() -> [PickerItem; 2] {
 }
 
 impl App {
+    pub(super) fn start_proxy_login(&mut self) -> bool {
+        match self
+            .info
+            .services
+            .config_repository
+            .load()
+            .and_then(|config| ProxySetup::start(&config.providers))
+        {
+            Ok(None) => return false,
+            Ok(Some(setup)) => {
+                let value = setup.base().to_owned();
+                self.edit_custom_host_step(
+                    CustomHostStep::ProxyUrl(Box::new(setup)),
+                    value,
+                    "enter the CLIProxyAPI base URL",
+                );
+            }
+            Err(err) => self.proxy_login_error(err),
+        }
+        true
+    }
+
+    fn choose_proxy_api(
+        &mut self,
+        mut setup: Box<ProxySetup>,
+        value: String,
+    ) -> anyhow::Result<()> {
+        if let Err(err) = setup.set_base(&value) {
+            return self.retry_custom_host_step(CustomHostStep::ProxyUrl(setup), value, err);
+        }
+        let mut choice = InlineChoice::new(
+            "Select CLIProxyAPI request format",
+            setup.base(),
+            vec![
+                InlineChoiceOption::available("responses", '1', "Responses", ""),
+                InlineChoiceOption::available("chat-completions", '2', "Chat Completions", ""),
+            ],
+        )?;
+        if setup.api() == OpenAiCompatibleApi::ChatCompletions {
+            choice.focus_option(1);
+        }
+        self.input_ui
+            .set_composer(ComposerMode::InlineChoice(InlineChoiceModal {
+                choice,
+                pending: InlineChoicePending::ProxyApi(setup),
+                parent_picker: None,
+            }));
+        Ok(())
+    }
+
+    pub(super) fn select_proxy_api(&mut self, mut setup: ProxySetup, value: &str) {
+        let base = setup.base().to_owned();
+        let prepared = setup
+            .set_api(value)
+            .and_then(|()| ProxyLogin::prepare(&self.info.services.config_repository, setup));
+        match prepared {
+            Ok(login) => {
+                self.set_status(login.prompt());
+                self.input_ui
+                    .set_composer(ComposerMode::SecretInput(SecretInput::proxy(ProxySignIn {
+                        login,
+                        base,
+                    })));
+            }
+            Err(err) => self.proxy_login_error(err),
+        }
+    }
+
+    pub(super) fn proxy_login_error(&mut self, error: anyhow::Error) {
+        self.restore_after_cancelled_login();
+        self.fail_sign_in(
+            "login failed",
+            format!("could not configure CLIProxyAPI: {error:#}"),
+        );
+    }
+
     pub(super) fn start_custom_provider_onboarding(&mut self, api: OpenAiCompatibleApi) {
         self.edit_custom_host_step(
             CustomHostStep::Name { api },
@@ -99,12 +197,10 @@ impl App {
                 prefill,
                 "enter the API base URL",
             ),
-            Err(err) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not load config before login: {err}"
-                )));
-                self.set_status("login failed");
-            }
+            Err(err) => self.fail_sign_in(
+                "login failed",
+                format!("could not load config before login: {err:#}"),
+            ),
         }
     }
 
@@ -129,6 +225,7 @@ impl App {
         value: String,
     ) -> anyhow::Result<()> {
         match step {
+            CustomHostStep::ProxyUrl(setup) => self.choose_proxy_api(setup, value),
             CustomHostStep::Name { api } => self.submit_custom_provider_name(api, value),
             CustomHostStep::CustomUrl { name, api } => {
                 self.submit_custom_provider_url(name, api, value)
@@ -160,39 +257,72 @@ impl App {
         api: OpenAiCompatibleApi,
         value: String,
     ) -> anyhow::Result<()> {
-        let base_url = value.trim().to_string();
-        if let Err(error) = self.persist_custom_provider(&name, &base_url, api) {
-            return self.retry_custom_host_step(
-                CustomHostStep::CustomUrl { name, api },
-                value,
-                error,
-            );
+        let repository = &self.info.services.config_repository;
+        match HostLogin::custom(repository, &name, value.trim(), api) {
+            Ok(login) => self.ask_host_key(login),
+            Err(error) => {
+                let step = CustomHostStep::CustomUrl { name, api };
+                return self.retry_custom_host_step(step, value, error);
+            }
         }
-        self.after_endpoint_saved(&name, &base_url)
+        Ok(())
     }
 
     fn submit_builtin_endpoint_url(&mut self, name: String, value: String) -> anyhow::Result<()> {
-        let base_url = value.trim().to_string();
-        if let Err(error) = self.persist_builtin_endpoint(&name, &base_url) {
-            return self.retry_custom_host_step(CustomHostStep::BuiltinUrl { name }, value, error);
+        let repository = &self.info.services.config_repository;
+        match HostLogin::builtin(repository, &name, value.trim()) {
+            Ok(login) => self.ask_host_key(login),
+            Err(error) => {
+                let step = CustomHostStep::BuiltinUrl { name };
+                return self.retry_custom_host_step(step, value, error);
+            }
         }
-        self.after_endpoint_saved(&name, &base_url)
+        Ok(())
     }
 
-    fn after_endpoint_saved(&mut self, name: &str, base_url: &str) -> anyhow::Result<()> {
-        self.insert_entry(&Entry::Notice(saved_endpoint_notice(name, base_url)));
-        // The host is interned now, so its API-key target comes from the registry.
-        let Some(target) = catalog::login_target_for_provider(name) else {
-            self.insert_entry(&Entry::Error(format!(
-                "saved custom provider {name}, but it has no API key login"
-            )));
-            self.set_status("login failed");
-            return Ok(());
-        };
+    fn ask_host_key(&mut self, (host, target): (HostLogin, LoginTarget)) {
         self.input_ui
-            .set_composer(ComposerMode::SecretInput(SecretInput::optional(target)));
+            .set_composer(ComposerMode::SecretInput(SecretInput::host(target, host)));
         self.set_status("enter API key or leave blank");
-        Ok(())
+    }
+
+    /// Saves the address `login` collected, if any. `false` when that
+    /// failed, which ends the login.
+    pub(super) fn save_login_host(&mut self, login: &KeyLogin) -> bool {
+        let Some(host) = &login.host else {
+            return true;
+        };
+        match host.save(&self.info.services.config_repository) {
+            Ok(()) => true,
+            Err(error) => {
+                self.fail_sign_in(
+                    "login failed",
+                    format!("could not save {}: {error:#}", host.name()),
+                );
+                false
+            }
+        }
+    }
+
+    /// Takes back the address [`Self::save_login_host`] saved, for a login
+    /// that failed for `reason`. Returns the reason to report.
+    pub(super) fn undo_login_host(&self, login: &KeyLogin, reason: String) -> String {
+        let Some(host) = &login.host else {
+            return reason;
+        };
+        match host.undo(&self.info.services.config_repository) {
+            Ok(()) => reason,
+            Err(error) => format!("{reason}; could not remove {}: {error:#}", host.name()),
+        }
+    }
+
+    pub(super) fn announce_login_host(&mut self, login: &KeyLogin) {
+        if let Some(host) = &login.host {
+            self.insert_entry(&Entry::Notice(saved_endpoint_notice(
+                host.name(),
+                host.base_url(),
+            )));
+        }
     }
 
     /// Reports the failure and reopens the same step with what the user typed.
@@ -202,7 +332,7 @@ impl App {
         value: String,
         error: anyhow::Error,
     ) -> anyhow::Result<()> {
-        self.insert_entry(&Entry::Error(error.to_string()));
+        self.fail_sign_in("login failed", format!("{error:#}"));
         self.edit_custom_host_step(step, value, "login failed");
         Ok(())
     }
@@ -210,28 +340,6 @@ impl App {
     pub(super) fn cancel_custom_host_step(&mut self) {
         // Same recovery as pending-login / API-key Esc.
         self.restore_after_cancelled_login();
-    }
-
-    fn persist_custom_provider(
-        &mut self,
-        name: &str,
-        base_url: &str,
-        api: OpenAiCompatibleApi,
-    ) -> anyhow::Result<()> {
-        let providers = self.info.services.config_repository.update(|config| {
-            config.providers.set_custom_endpoint(name, base_url, api)?;
-            Ok::<_, anyhow::Error>(config.providers.clone())
-        })??;
-        // Nothing overlays the process-wide set, so installing is enough to
-        // make the durably saved host visible here and in every spawned task.
-        providers.activate()
-    }
-
-    fn persist_builtin_endpoint(&mut self, name: &str, base_url: &str) -> anyhow::Result<()> {
-        self.info.services.config_repository.update(|config| {
-            config.providers.set_endpoint(name, base_url)?;
-            config.providers.activate()
-        })?
     }
 }
 

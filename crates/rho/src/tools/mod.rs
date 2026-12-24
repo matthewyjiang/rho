@@ -17,13 +17,16 @@ mod output_contract_tests;
 pub(crate) mod plan_exit;
 pub(crate) mod process;
 pub(crate) mod pull_request;
+pub(crate) mod questionnaire_tool;
+pub(crate) mod report_to_starter;
+pub(crate) mod request_secret;
 pub mod rho;
 mod sdk_features;
 pub(crate) mod sessions;
 pub(crate) mod todo;
 pub(crate) mod tool_name;
 pub(crate) use sdk_features::message_parent_bundle;
-pub(crate) use sessions::share_agent_budget;
+pub(crate) use sessions::queue_in_agent_budget;
 pub mod sdk_registry;
 #[cfg(debug_assertions)]
 pub(crate) mod tui_fixture;
@@ -81,6 +84,18 @@ pub(crate) fn canonical_tool_names() -> &'static [&'static str] {
         names
     });
     NAMES.as_slice()
+}
+
+/// Whether `name` is one of the browser tools, which a build without the
+/// `browser` feature has none of.
+pub(crate) fn is_browser_tool(name: &str) -> bool {
+    #[cfg(feature = "browser")]
+    return browser::tool_names().any(|tool| tool == name);
+    #[cfg(not(feature = "browser"))]
+    {
+        let _ = name;
+        false
+    }
 }
 
 /// Returns whether a canonical built-in tool can mutate workspace or run state.

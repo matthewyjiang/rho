@@ -2,17 +2,25 @@
 //! external runtime over ACP (see [`super::acp_turns`]).
 //!
 //! The engine sits in the session's turn slot, which turns, settings
-//! changes and the daemon's stop take one at a time either way. A request
-//! that only Rho's loop can serve, such as a model change, the tree, or an
-//! MCP reload, is refused for a session an agent runs ([`agent_runs_it`]).
+//! changes and the daemon's stop take one at a time either way. A client's
+//! request that only Rho's loop can serve, such as a model change, the
+//! tree, or an MCP reload, reaches it through [`Engine::rho_for`], which
+//! names the capability the request needs and refuses it, typed, for a
+//! session an agent runs (see `capabilities.rs`).
 
 use std::path::Path;
 
-use rho_protocol::{ErrorCode, RpcError};
+use rho_protocol::{RpcError, SessionCapability};
 use rho_sdk::SessionId;
 
-use super::acp_turns::AcpTurns;
-use crate::{app::session_runtime::SessionRuntime, session::SessionPersistence};
+use super::{acp_turns::AcpTurns, capabilities};
+use crate::app::daemon_host::jobs::JobAgent;
+use crate::{
+    added_dirs::AddedDirs,
+    agent::AgentRuntime,
+    app::{background_delivery::CountedWork, session_runtime::SessionRuntime},
+    session::SessionPersistence,
+};
 
 pub(super) enum Engine {
     Rho(Box<SessionRuntime>),
@@ -34,6 +42,14 @@ impl Engine {
         }
     }
 
+    /// The directories the session added beside its workspace.
+    pub(super) fn added_dirs(&self) -> &AddedDirs {
+        match self {
+            Self::Rho(runtime) => runtime.added_dirs(),
+            Self::Acp(turns) => turns.added_dirs(),
+        }
+    }
+
     pub(super) fn persistence(&self) -> SessionPersistence {
         match self {
             Self::Rho(runtime) => runtime.persistence(),
@@ -51,16 +67,68 @@ impl Engine {
         }
     }
 
-    /// Whether work the session's turns started runs on, or holds a result:
-    /// none of an agent's, whose process ends with its turn.
-    pub(super) fn has_background_work(&self) -> bool {
+    /// Whether work the session's turns started runs on, or holds a result
+    /// or a child's notice no turn took, as `counted` says, which a teardown
+    /// would stop or drop. An agent's own process ends with its turn, but
+    /// what the tools rho serves it started runs on; a result counts only
+    /// where the daemon wakes the session to deliver it (see
+    /// `acp_background::has_work`).
+    pub(super) fn has_background_work(&self, counted: CountedWork) -> bool {
         match self {
-            Self::Rho(runtime) => runtime.has_background_work(),
-            Self::Acp(_) => false,
+            Self::Rho(runtime) => runtime.has_background_work(counted),
+            Self::Acp(turns) => turns.served().is_some_and(|served| {
+                super::acp_background::has_work(turns.session_id().as_str(), served, counted)
+            }),
         }
     }
 
-    /// Rho's loop, when it runs the session.
+    /// The agent the session runs as now, and what runs it, as its job
+    /// records them.
+    pub(super) fn job_agent(&self) -> JobAgent {
+        let id = match self {
+            Self::Rho(runtime) => runtime.agent_id().as_str().to_owned(),
+            Self::Acp(turns) => turns.agent_id().to_owned(),
+        };
+        JobAgent {
+            id,
+            engine: self.runtime().into(),
+        }
+    }
+
+    /// What runs the session: Rho's loop, or the agent's runtime.
+    pub(super) fn runtime(&self) -> AgentRuntime {
+        match self {
+            Self::Rho(_) => AgentRuntime::Rho,
+            Self::Acp(turns) => turns.runtime(),
+        }
+    }
+
+    /// Rho's loop, to serve a client's request for `capability`, which only
+    /// it does; for a session an agent runs, the typed refusal.
+    pub(super) fn rho_for(
+        &self,
+        capability: SessionCapability,
+    ) -> Result<&SessionRuntime, RpcError> {
+        match self {
+            Self::Rho(runtime) => Ok(runtime),
+            Self::Acp(turns) => Err(capabilities::rho_only(turns.runtime(), capability)),
+        }
+    }
+
+    /// [`Self::rho_for`], to change it.
+    pub(super) fn rho_for_mut(
+        &mut self,
+        capability: SessionCapability,
+    ) -> Result<&mut SessionRuntime, RpcError> {
+        match self {
+            Self::Rho(runtime) => Ok(runtime),
+            Self::Acp(turns) => Err(capabilities::rho_only(turns.runtime(), capability)),
+        }
+    }
+
+    /// Rho's loop, when it runs the session, for what the daemon does with
+    /// it on its own, such as warming its cache. A client's request goes
+    /// through [`Self::rho_for`] instead, which refuses it typed.
     pub(super) fn as_rho(&self) -> Option<&SessionRuntime> {
         match self {
             Self::Rho(runtime) => Some(runtime),
@@ -77,11 +145,12 @@ impl Engine {
     }
 
     /// Tears the engine down: Rho's loop stops its tools; an agent has no
-    /// process between turns.
+    /// process between turns, but the tools rho served it may have started
+    /// work, which stops.
     pub(super) async fn shutdown(self) {
         match self {
             Self::Rho(runtime) => runtime.shutdown().await,
-            Self::Acp(_) => {}
+            Self::Acp(turns) => turns.shutdown().await,
         }
     }
 
@@ -94,13 +163,4 @@ impl Engine {
             Self::Acp(turns) => turns.discard(),
         }
     }
-}
-
-/// The refusal of a request that only Rho's own loop serves, `what`, for a
-/// session an agent on an external runtime runs.
-pub(super) fn agent_runs_it(what: &str) -> RpcError {
-    RpcError::new(
-        ErrorCode::InvalidParams,
-        format!("the session runs on an agent of another runtime, which keeps its own {what}"),
-    )
 }

@@ -95,8 +95,9 @@ impl HostFeatures {
         }
     }
 
-    /// Whether the host is told of a session's subagents as child
-    /// sessions (ACP v2). An ACP v1 host hears only their results.
+    /// Whether the host is told of a session's subagents, and the sessions
+    /// it starts, as child sessions (ACP v2). An ACP v1 host hears only
+    /// their results.
     pub(super) const fn child_sessions(self) -> bool {
         self.display_terminals()
     }

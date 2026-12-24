@@ -54,6 +54,11 @@ impl Record {
         terminal(self.state) && !self.observed
     }
 
+    /// Live, or finished with its result not yet delivered: a host rail row.
+    fn on_rail(&self) -> bool {
+        !terminal(self.state) || self.result_pending()
+    }
+
     fn host_timing(&self) -> (u64, Option<u64>) {
         if terminal(self.state) {
             let elapsed = self
@@ -80,6 +85,11 @@ pub struct ProcessManager {
     exited: Arc<Notify>,
     /// Fires as a process is registered, before it starts.
     started: Arc<Notify>,
+    /// Masks text the host wants kept from the agent and the transcript,
+    /// such as a session's secrets, in output that leaves other than as a
+    /// tool result, which the runtime masks itself: finished processes'
+    /// notifications and the host's peek.
+    text_filter: Arc<dyn rho_sdk::tool::ToolTextFilter>,
 }
 
 impl std::fmt::Debug for ProcessManager {
@@ -95,12 +105,19 @@ impl ProcessManager {
     /// stricter child-process policy.
     #[cfg(test)]
     pub fn new(limits: ProcessLimits) -> Self {
-        Self::with_environment(limits, rho_sdk::ProcessEnvironment::InheritAll)
+        Self::with_environment(
+            limits,
+            rho_sdk::ProcessEnvironment::InheritAll,
+            Arc::new(crate::session_secrets::SecretFilter::default()),
+        )
     }
 
+    /// A manager whose processes start in `environment`, and whose output
+    /// leaving other than as a tool result passes `text_filter`.
     pub fn with_environment(
         limits: ProcessLimits,
         environment: impl Into<rho_tools::SharedProcessEnvironment>,
+        text_filter: Arc<dyn rho_sdk::tool::ToolTextFilter>,
     ) -> Self {
         let exited = Arc::new(Notify::new());
         Self {
@@ -111,6 +128,7 @@ impl ProcessManager {
             environment: environment.into(),
             exited,
             started: Arc::new(Notify::new()),
+            text_filter,
         }
     }
 
@@ -430,12 +448,18 @@ impl ProcessManager {
                         command: record.command.clone(),
                         state: record.state,
                         exit_code: record.exit_code,
+                        // Masked whole, so a secret two reads split is
+                        // masked too, then cut to the excerpt.
                         output: super::notify::excerpt_output(
-                            &record
-                                .chunks
-                                .iter()
-                                .map(|item| item.chunk.clone())
-                                .collect::<Vec<_>>(),
+                            self.text_filter
+                                .filter(
+                                    &record
+                                        .chunks
+                                        .iter()
+                                        .map(|item| item.chunk.text.as_str())
+                                        .collect::<String>(),
+                                )
+                                .into_owned(),
                             super::notify::output_excerpt_budget(),
                         ),
                         terminal_detail: record.detail.clone(),
@@ -513,17 +537,34 @@ impl ProcessManager {
     ///
     /// Host UI uses this to render the activity rail. It is not a tool action.
     pub(crate) fn live_summaries(&self) -> Vec<super::LiveProcessSummary> {
-        self.summaries(|_| true)
+        self.summaries(Record::on_rail)
     }
 
     /// [`Self::live_summaries`] of tasks only: the processes a session
     /// waits on, never its services.
     pub(crate) fn task_summaries(&self) -> Vec<super::LiveProcessSummary> {
-        self.summaries(ProcessRole::is_task)
+        self.summaries(|record| record.role.is_task() && record.on_rail())
     }
 
-    /// [`Self::live_summaries`] of the processes whose role `wanted` keeps.
-    fn summaries(&self, wanted: impl Fn(ProcessRole) -> bool) -> Vec<super::LiveProcessSummary> {
+    /// Every process the manager still keeps, oldest first, each with when
+    /// it started: those of [`Self::live_summaries`] and those whose result
+    /// was delivered, until pruned. The daemon reads it to record each
+    /// process's end, which a poll may deliver before the rail is read.
+    pub(crate) fn kept_summaries(&self) -> Vec<(Instant, super::LiveProcessSummary)> {
+        self.started_summaries(|_| true)
+    }
+
+    /// The summaries of the records `wanted` keeps, oldest first.
+    fn summaries(&self, wanted: impl Fn(&Record) -> bool) -> Vec<super::LiveProcessSummary> {
+        let started = self.started_summaries(wanted).into_iter();
+        started.map(|(_, summary)| summary).collect()
+    }
+
+    /// [`Self::summaries`], each with when its process started.
+    fn started_summaries(
+        &self,
+        wanted: impl Fn(&Record) -> bool,
+    ) -> Vec<(Instant, super::LiveProcessSummary)> {
         let records = {
             let inner = self.inner.lock().unwrap();
             inner.records.values().cloned().collect::<Vec<_>>()
@@ -532,10 +573,10 @@ impl ProcessManager {
             .into_iter()
             .filter_map(|record| {
                 let record = record.lock().unwrap();
-                let is_terminal = terminal(record.state);
-                if !wanted(record.role) || (is_terminal && !record.result_pending()) {
+                if !wanted(&record) {
                     return None;
                 }
+                let is_terminal = terminal(record.state);
                 let (elapsed_seconds, quiet_seconds) = record.host_timing();
                 let exit_code = is_terminal.then_some(record.exit_code).flatten();
                 Some((
@@ -553,7 +594,9 @@ impl ProcessManager {
             })
             .collect::<Vec<_>>();
         live.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-        live.into_iter().map(|(_, _, summary)| summary).collect()
+        live.into_iter()
+            .map(|(started, _, summary)| (started, summary))
+            .collect()
     }
 
     /// Records that tool call `call` started process `process`, which
@@ -609,7 +652,13 @@ impl ProcessManager {
         cursor: u64,
     ) -> Result<super::HostProcessView, String> {
         let rec = self.get(id)?;
-        let snapshot = snapshot(&rec, cursor);
+        let mut snapshot = snapshot(&rec, cursor);
+        // Chunk by chunk, as the host appends them: a secret two reads
+        // split shows here unmasked, to the people the session's clients
+        // show it to, never to the agent.
+        for chunk in &mut snapshot.chunks {
+            chunk.text = self.text_filter.filter(&chunk.text).into_owned();
+        }
         let record = rec.lock().unwrap();
         let (elapsed_seconds, quiet_seconds) = record.host_timing();
         Ok(super::HostProcessView {
@@ -684,6 +733,30 @@ fn is_login_bash(execution: &ProcessExecution) -> bool {
     )
 }
 
+/// `executable` as the child will find it, on the `PATH` its environment
+/// gives it, so that starting it doesn't fork this process
+/// ([`rho_tools::process_session::program_on_path`]).
+fn program_command(executable: &Path, execution: &ProcessExecution) -> tokio::process::Command {
+    #[cfg(unix)]
+    {
+        let path = rho_tools::parent_path_for(execution.environment());
+        let found = rho_tools::process_session::program_on_path(
+            executable.as_os_str(),
+            path.as_deref(),
+            execution.working_directory(),
+        );
+        if let Some(found) = found {
+            use std::os::unix::process::CommandExt;
+            let mut command = tokio::process::Command::new(found);
+            command.as_std_mut().arg0(executable);
+            return command;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = execution;
+    tokio::process::Command::new(executable)
+}
+
 fn command_from_execution(execution: &ProcessExecution) -> Result<tokio::process::Command, String> {
     match execution.invocation() {
         ProcessInvocation::Shell {
@@ -692,7 +765,7 @@ fn command_from_execution(execution: &ProcessExecution) -> Result<tokio::process
             command,
             ..
         } => {
-            let mut cmd = tokio::process::Command::new(executable);
+            let mut cmd = program_command(executable, execution);
             // As the shell tool runs it: login init may reset `PATH`, so the
             // parent's, or a daemon client's (#1659), is re-prepended.
             let script = if is_login_bash(execution) {
@@ -708,7 +781,7 @@ fn command_from_execution(execution: &ProcessExecution) -> Result<tokio::process
             arguments,
             ..
         } => {
-            let mut cmd = tokio::process::Command::new(executable);
+            let mut cmd = program_command(executable, execution);
             cmd.args(arguments);
             Ok(cmd)
         }

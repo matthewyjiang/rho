@@ -17,7 +17,9 @@ use super::{
     sessions::{session_environment, Workspace},
     settings::ConfigStore,
 };
-use crate::{app::configured_mcp::ConfiguredMcp, workspace::ProjectTrusts};
+use crate::{
+    app::configured_mcp::ConfiguredMcp, tools::mcp::McpSightings, workspace::ProjectTrusts,
+};
 
 /// Answers `rho/mcp/list`: the servers of `config.toml` as a new session
 /// reads it, then those of the plugins a session in the params' workspace
@@ -32,7 +34,8 @@ pub(super) async fn mcp(
         .await
         .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
     let cwd = workspace.or_else(crate::paths::home_dir);
-    let servers = ConfiguredMcp::discover(&config.mcp, cwd.as_deref(), trust).listing();
+    let servers = ConfiguredMcp::discover(&config.mcp, cwd.as_deref(), trust)
+        .listing(&McpSightings::process());
     let config_path = crate::paths::without_verbatim_prefix(settings.agent_path().to_path_buf());
     Ok(McpListResponse::new(config_path, servers))
 }
@@ -45,6 +48,49 @@ pub(super) fn hooks(params: HooksListParams) -> Result<HooksListResponse, RpcErr
         workspace.as_deref(),
         trust,
     )))
+}
+
+/// Where a `rho/plugins/*` or `rho/agents/*` request acts: the directory a
+/// session would open in, the daemon user's home standing in for an absent
+/// workspace, and the project trust the client grants.
+pub(super) struct Place {
+    pub(super) cwd: PathBuf,
+    /// Whether the params named the workspace `cwd` is, rather than the
+    /// home standing in for one.
+    pub(super) workspace: bool,
+    pub(super) home: Option<PathBuf>,
+    pub(super) trusts: ProjectTrusts,
+}
+
+impl Place {
+    pub(super) fn parse(
+        workspace: Option<&Path>,
+        environment: &ClientEnvironment,
+    ) -> Result<Self, RpcError> {
+        let (workspace, trusts) = parse(workspace, environment)?;
+        let home = crate::paths::home_dir();
+        let cwd = workspace
+            .clone()
+            .or_else(|| home.clone())
+            .ok_or_else(no_home)?;
+        Ok(Self {
+            cwd,
+            workspace: workspace.is_some(),
+            home,
+            trusts,
+        })
+    }
+
+    pub(super) fn home(&self) -> Result<&Path, RpcError> {
+        self.home.as_deref().ok_or_else(no_home)
+    }
+}
+
+pub(super) fn no_home() -> RpcError {
+    RpcError::new(
+        ErrorCode::InternalError,
+        "could not determine the daemon user's home directory",
+    )
 }
 
 /// The workspace a session would open in, parsed as `rho/session/new`

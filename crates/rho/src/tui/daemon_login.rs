@@ -21,8 +21,15 @@
 //! one key directory (`OLLAMA_DEVICE_KEY_DIR`, else each process's
 //! `~/.ollama`). So the daemon's prompt is compared with the one shown, and
 //! shown too when it names another key.
+//!
+//! `/mcp login` has the daemon sign one of its MCP servers in the same
+//! way: the daemon runs the OAuth flow and listens for the browser, whose
+//! prompt shows here. Its prompt can wait on the server's discovery, so
+//! the TUI does not: the pending login holds the composer from the start,
+//! where Esc cancels it. An approval that takes the composer meanwhile
+//! keeps it, and `/mcp login` shows the login again.
 
-use rho_protocol::{LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget, SessionChange};
+use rho_protocol::{ErrorCode, LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget};
 use rho_providers::{
     auth::{
         browser::{self, BrowserAvailability},
@@ -37,8 +44,14 @@ use rho_providers::{
 };
 
 use super::{
-    daemon_events::LoginUpdate, login::RemovedLogin, login_presentation, App, ComposerMode,
-    DefaultTerminal, Entry, PendingLoginComposer, PendingLoginFinish,
+    daemon_events::LoginUpdate,
+    daemon_failure::DaemonFailure,
+    login::{KeyLogin, RemovedLogin},
+    login_presentation,
+    model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
+    setup_screen::NoticeTone,
+    App, ComposerMode, DaemonSession, DefaultTerminal, Entry, PendingLoginComposer,
+    PendingLoginFinish, PendingLoginStage,
 };
 use crate::credential_store::AppCredentialStore;
 
@@ -55,16 +68,30 @@ pub(super) enum LoginModelLists {
 /// The interactive login the daemon runs for this TUI.
 pub(super) struct DaemonLogin {
     id: LoginId,
-    target: LoginTarget,
+    target: LoginSubject,
     prompt: PromptSource,
     /// Esc asked the daemon to cancel it; its end has not arrived yet.
     cancelling: bool,
+    /// The composer it shows, kept so that starting it again shows it
+    /// again once an approval took the composer.
+    shown: Option<PendingLoginComposer>,
+}
+
+/// What a login the daemon runs signs in.
+#[derive(Clone)]
+enum LoginSubject {
+    /// A provider, as its auth profile.
+    Provider(LoginTarget),
+    /// An MCP server of the daemon's config, by identity.
+    McpServer(String),
 }
 
 /// Who shows the prompt of a login the daemon runs.
 enum PromptSource {
-    /// The daemon's prompt is shown when it arrives, under this label.
-    Daemon { provider_label: &'static str },
+    /// The daemon's prompt is shown when it arrives: the notices and status
+    /// name it `label`, and the composer `heading`, which names a provider
+    /// as its in-process login does.
+    Daemon { label: String, heading: String },
     /// This process showed it, at `url`, before asking the daemon, whose
     /// copy is dropped when it names the same URL: the person already
     /// confirmed that one.
@@ -72,45 +99,131 @@ enum PromptSource {
 }
 
 impl App {
-    /// Has the daemon check and save `key` for `target`, then finishes the
-    /// login.
-    pub(super) async fn save_daemon_api_key(
+    pub(super) fn is_proxy_profile(&self, provider: &str) -> bool {
+        provider == rho_providers::provider::CliProxyApi::NAME
+            && self
+                .info
+                .services
+                .config_repository
+                .load()
+                .is_ok_and(|config| config.providers.proxy().is_some())
+    }
+
+    pub(super) async fn commit_proxy_login(
         &mut self,
-        target: LoginTarget,
+        sign_in: super::custom_provider_login::ProxySignIn,
         key: String,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.set_status(format!("checking the {} key", target.provider));
-        self.paint(terminal)?;
-        let session = self.daemon_session();
-        match session.save_key(&target.auth, key).await {
-            Ok(saved) => {
-                if let Some(unchecked) = saved.unchecked {
-                    self.insert_entry(&Entry::Notice(format!(
-                        "saved the {} key without checking it: {}",
-                        target.provider, unchecked.message
-                    )));
+        self.cancel_limits_command().await;
+        self.cancel_doctor_command().await;
+        let store = self.daemon_session().credential_store_status().await;
+        match store.and_then(|store| {
+            sign_in
+                .login
+                .commit(&self.info.services.config_repository, &key, &store)
+        }) {
+            Ok((target, _lock)) if key.is_empty() => {
+                self.finish_proxy_login(target, LoginModelLists::Unfetched, sign_in.base, terminal)
+                    .await
+            }
+            Ok((target, _lock)) => {
+                match self.check_daemon_key(&target, key, terminal).await? {
+                    Ok(lists) => {
+                        self.finish_proxy_login(target, lists, sign_in.base, terminal)
+                            .await?;
+                    }
+                    Err(error) => {
+                        let refusal = error
+                            .downcast_ref::<DaemonFailure>()
+                            .and_then(DaemonFailure::error_code);
+                        self.proxy_login_error(
+                            sign_in
+                                .login
+                                .key_failure(&self.info.services.config_repository, refusal),
+                        );
+                    }
                 }
-                self.finish_daemon_login(
-                    target,
-                    LoginModelLists::Fetched(saved.refreshed),
-                    terminal,
-                )
-                .await
+                Ok(())
             }
             Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not save the {} key: {error:#}",
-                    target.provider
-                )));
-                self.set_status("login failed");
+                self.proxy_login_error(error);
                 Ok(())
             }
         }
     }
 
-    /// Starts `target`'s interactive login in the daemon and shows its
-    /// prompt. Its end arrives as a view; see [`Self::show_daemon_login`].
+    /// Has the daemon check and save `key` for `login`, then finishes the
+    /// login. A key the provider refuses opens the field again with what
+    /// was `typed` in it.
+    pub(super) async fn save_daemon_api_key(
+        &mut self,
+        login: KeyLogin,
+        key: String,
+        typed: String,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.cancel_limits_command().await;
+        self.cancel_doctor_command().await;
+        if !self.save_login_host(&login) {
+            return Ok(());
+        }
+        match self.check_daemon_key(&login.target, key, terminal).await? {
+            Ok(lists) => {
+                self.announce_login_host(&login);
+                self.finish_daemon_login(login.target, lists, terminal)
+                    .await
+            }
+            Err(error) => {
+                let provider = &login.target.provider;
+                let failure = error.downcast_ref::<DaemonFailure>();
+                let reason = if failure.is_some_and(DaemonFailure::was_unanswered) {
+                    // The daemon may still save the key, which must not go
+                    // to the address the host had before.
+                    format!(
+                        "could not confirm that the {provider} key was saved; sign in again: {error:#}"
+                    )
+                } else {
+                    let reason = format!("could not save the {provider} key: {error:#}");
+                    self.undo_login_host(&login, reason)
+                };
+                if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::KeyRefused) {
+                    self.retry_key(login, typed, reason);
+                } else {
+                    self.fail_sign_in("login failed", reason);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Has the daemon check `key` with `target`'s provider and save it. The
+    /// inner error is the daemon's, or of reaching it.
+    async fn check_daemon_key(
+        &mut self,
+        target: &LoginTarget,
+        key: String,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<anyhow::Result<LoginModelLists>> {
+        self.set_status(format!("checking the {} key", target.provider));
+        self.paint(terminal)?;
+        let saved = match self.daemon_session().save_key(&target.auth, key).await {
+            Ok(saved) => saved,
+            Err(error) => return Ok(Err(error)),
+        };
+        if let Some(unchecked) = saved.unchecked {
+            let notice = format!(
+                "saved the {} key without checking it: {}",
+                target.provider, unchecked.message
+            );
+            self.note_in_setup(NoticeTone::Info, notice.clone());
+            self.insert_entry(&Entry::Notice(notice));
+        }
+        Ok(Ok(LoginModelLists::Fetched(saved.refreshed)))
+    }
+
+    /// Starts `target`'s interactive login in the daemon. Its prompt and
+    /// end arrive as views; see [`Self::show_daemon_login`].
     pub(super) async fn start_daemon_login(
         &mut self,
         target: LoginTarget,
@@ -118,46 +231,126 @@ impl App {
         mode: InteractiveLoginMode,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if let Some(login) = &self.daemon_login {
-            // A cancelled login is over once the daemon says how it ended:
-            // one its provider approved first is still saved.
-            self.insert_entry(&Entry::Notice(
-                if login.cancelling {
-                    "The last login is still being cancelled; try again in a moment."
-                } else {
-                    "Interactive login is already in progress."
-                }
-                .into(),
-            ));
-            return Ok(());
-        }
-        self.set_status(format!("starting {provider_label} login"));
-        self.paint(terminal)?;
         // The daemon's end maps them back (`app/login/relay_wire.rs`,
         // which only a platform with a daemon builds).
         let flow = match mode {
             InteractiveLoginMode::Browser => rho_protocol::LoginFlow::Browser,
             InteractiveLoginMode::Device => rho_protocol::LoginFlow::DeviceCode,
         };
-        let session = self.daemon_session_mut();
-        match session.start_login(&target.auth, flow).await {
-            Ok((id, first)) => {
+        let auth = target.auth.clone();
+        self.begin_daemon_login(
+            LoginSubject::Provider(target),
+            provider_label.to_owned(),
+            async |session: &mut DaemonSession| session.start_login(&auth, flow).await,
+            terminal,
+        )
+        .await
+    }
+
+    /// Starts MCP server `identity`'s OAuth sign-in in the daemon, for
+    /// `/mcp login`, the one place the TUI opens a browser for a server.
+    /// The daemon listens for the browser on its own loopback, which this
+    /// machine's browser reaches. Its end arrives as a view; see
+    /// [`Self::show_daemon_login`].
+    pub(super) async fn start_mcp_login(
+        &mut self,
+        identity: &str,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.begin_daemon_login(
+            LoginSubject::McpServer(identity.to_owned()),
+            format!("MCP server {identity}"),
+            async |session: &mut DaemonSession| session.start_mcp_login(identity).await,
+            terminal,
+        )
+        .await
+    }
+
+    /// Start listening before the first prompt, so Esc can cancel the
+    /// login while the provider or MCP server prepares it.
+    async fn begin_daemon_login(
+        &mut self,
+        target: LoginSubject,
+        label: String,
+        start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<LoginId>,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        if self.refuse_second_daemon_login() {
+            return Ok(());
+        }
+        self.set_status(format!("starting {label} login"));
+        self.paint(terminal)?;
+        match start(self.daemon_session_mut()).await {
+            Ok(id) => {
+                let heading = match &target {
+                    LoginSubject::Provider(target) => target.label.clone(),
+                    LoginSubject::McpServer(_) => label.clone(),
+                };
                 self.daemon_login = Some(DaemonLogin {
                     id,
                     target,
-                    prompt: PromptSource::Daemon { provider_label },
+                    prompt: PromptSource::Daemon {
+                        label,
+                        heading: heading.clone(),
+                    },
                     cancelling: false,
+                    shown: None,
                 });
-                self.show_daemon_login(first, terminal).await
+                self.show_daemon_login_composer(PendingLoginComposer {
+                    label: heading,
+                    stage: PendingLoginStage::Preparing,
+                });
+                Ok(())
             }
             Err(error) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not start the {provider_label} login: {error:#}"
-                )));
-                self.set_status("login failed");
+                self.fail_sign_in(
+                    "login failed",
+                    format!("could not start the {label} login: {error:#}"),
+                );
                 Ok(())
             }
         }
+    }
+
+    /// Whether a login already runs, which the daemon would refuse a
+    /// second one beside; shows its composer again when something else
+    /// took it, else says so.
+    pub(super) fn refuse_second_daemon_login(&mut self) -> bool {
+        if self.show_hidden_daemon_login() {
+            return true;
+        }
+        let Some(login) = &self.daemon_login else {
+            return false;
+        };
+        // A cancelled login is over once the daemon says how it ended:
+        // one its provider approved first is still saved.
+        let reason = if login.cancelling {
+            "The last login is still being cancelled; try again in a moment."
+        } else {
+            "Interactive login is already in progress."
+        };
+        self.note_in_setup(NoticeTone::Info, reason);
+        self.insert_entry(&Entry::Notice(reason.into()));
+        true
+    }
+
+    /// Shows the login under way again once what took its composer closed.
+    /// Returns whether it did.
+    pub(super) fn show_hidden_daemon_login(&mut self) -> bool {
+        let Some(DaemonLogin {
+            cancelling: false,
+            shown: Some(shown),
+            ..
+        }) = &self.daemon_login
+        else {
+            return false;
+        };
+        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+            return false;
+        }
+        let shown = shown.clone();
+        self.show_daemon_login_composer(shown);
+        true
     }
 
     /// Enter on a login the provider cannot confirm, whose prompt this
@@ -169,15 +362,23 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let ComposerMode::InteractivePending(pending) = self.input_ui.composer() else {
+        let ComposerMode::InteractivePending(PendingLoginComposer {
+            stage:
+                PendingLoginStage::Prompted {
+                    prompt,
+                    finish: finish @ PendingLoginFinish::UserConfirms { target, .. },
+                },
+            ..
+        }) = self.input_ui.composer()
+        else {
             return Ok(());
         };
         // A second Enter while the daemon records the first.
         if self.daemon_login.is_some() {
             return Ok(());
         }
-        let (target, finish) = (pending.target.clone(), pending.finish.clone());
-        let url = pending.prompt.copyable_url().to_string();
+        let (target, finish) = (target.clone(), finish.clone());
+        let url = prompt.copyable_url().to_string();
         self.set_status(format!("recording the {} login", target.provider));
         self.paint(terminal)?;
         // The provider has one flow, so the daemon ignores this one.
@@ -187,21 +388,24 @@ impl App {
             .start_login(&target.auth, flow)
             .await
         {
-            Ok((id, first)) => {
+            Ok(id) => {
                 self.daemon_login = Some(DaemonLogin {
                     id,
-                    target,
+                    target: LoginSubject::Provider(target),
                     prompt: PromptSource::ShownHere { url },
                     cancelling: false,
+                    shown: None,
                 });
-                self.show_daemon_login(first, terminal).await
+                Ok(())
             }
             Err(error) => {
-                self.insert_entry(&Entry::Error(format!("could not record login: {error:#}")));
-                self.set_status(format!(
-                    "login failed · {}",
-                    login_presentation::login_key_hint(&finish)
-                ));
+                self.fail_sign_in(
+                    format!(
+                        "login failed · {}",
+                        login_presentation::login_key_hint(&finish)
+                    ),
+                    format!("could not record login: {error:#}"),
+                );
                 Ok(())
             }
         }
@@ -219,51 +423,7 @@ impl App {
         };
         match update {
             LoginUpdate::Prompt { login: id, prompt } if id == login.id => {
-                let provider_label = match &login.prompt {
-                    PromptSource::Daemon { provider_label } => *provider_label,
-                    PromptSource::ShownHere { url } => {
-                        // The daemon recorded the login it prompts for. A
-                        // prompt at another URL names a key the person has
-                        // not approved, which is the one its sessions sign
-                        // with.
-                        if *url != prompt.url {
-                            self.insert_entry(&Entry::Error(format!(
-                                "the rho daemon signs in with a different device key than the one shown above; approve it too: {}",
-                                prompt.url
-                            )));
-                        }
-                        return Ok(());
-                    }
-                };
-                let target = login.target.clone();
-                let prompt = match prompt.user_code {
-                    Some(code) => LoginPrompt::device_code(
-                        prompt.url,
-                        code,
-                        prompt.url_with_code,
-                        prompt.instruction,
-                    ),
-                    None => LoginPrompt::browser_flow(prompt.url, prompt.instruction),
-                };
-                // The browser opens here, so this process's display decides.
-                let opened =
-                    browser::try_open(prompt.copyable_url(), BrowserAvailability::from_process());
-                let prompt = prompt.with_browser(opened);
-                for line in login_presentation::notice_lines(provider_label, &prompt) {
-                    self.insert_entry(&Entry::Notice(line));
-                }
-                let finish = PendingLoginFinish::ProviderCallback;
-                self.set_status(format!(
-                    "waiting for {provider_label} login · {}",
-                    login_presentation::login_key_hint(&finish)
-                ));
-                self.input_ui.set_composer(ComposerMode::InteractivePending(
-                    PendingLoginComposer {
-                        target,
-                        prompt,
-                        finish,
-                    },
-                ));
+                self.show_daemon_login_prompt(prompt);
                 Ok(())
             }
             LoginUpdate::Finished {
@@ -271,15 +431,28 @@ impl App {
                 outcome,
                 refreshed,
             } if id == login.id => {
-                let target = login.target.clone();
+                let (target, cancelling) = (login.target.clone(), login.cancelling);
                 self.end_daemon_login();
                 match outcome {
                     // Also one the provider approved before a cancel
                     // reached the daemon.
-                    LoginOutcome::Succeeded => {
-                        let lists = LoginModelLists::Fetched(refreshed);
-                        self.finish_daemon_login(target, lists, terminal).await
-                    }
+                    LoginOutcome::Succeeded => match target {
+                        LoginSubject::Provider(target) => {
+                            if cancelling {
+                                // Setup says it was cancelled.
+                                let signed_in = format!("signed in to {}", target.provider);
+                                self.note_in_setup(NoticeTone::Info, signed_in);
+                            }
+                            let lists = LoginModelLists::Fetched(refreshed);
+                            self.finish_daemon_login(target, lists, terminal).await
+                        }
+                        // The daemon restarted it in the sessions that
+                        // waited for it before it said so.
+                        LoginSubject::McpServer(identity) => {
+                            self.set_status(format!("signed in to MCP server {identity}"));
+                            Ok(())
+                        }
+                    },
                     LoginOutcome::Cancelled => {
                         self.set_status("login cancelled");
                         Ok(())
@@ -309,6 +482,96 @@ impl App {
         }
     }
 
+    /// Shows the prompt of the login under way, and opens its browser here,
+    /// unless Esc cancelled it first.
+    fn show_daemon_login_prompt(&mut self, prompt: rho_protocol::LoginPrompt) {
+        let Some(login) = &self.daemon_login else {
+            return;
+        };
+        let (label, heading) = match &login.prompt {
+            PromptSource::Daemon { label, heading } => (label.clone(), heading.clone()),
+            PromptSource::ShownHere { url } => {
+                // The daemon recorded the login it prompts for. A
+                // prompt at another URL names a key the person has
+                // not approved, which is the one its sessions sign
+                // with.
+                if *url != prompt.url {
+                    self.insert_entry(&Entry::Error(format!(
+                        "the rho daemon signs in with a different device key than the one shown above; approve it too: {}",
+                        prompt.url
+                    )));
+                }
+                return;
+            }
+        };
+        // Esc cancelled it while the daemon prepared this.
+        if login.cancelling {
+            return;
+        }
+        let prompt = match prompt.user_code {
+            Some(code) => {
+                LoginPrompt::device_code(prompt.url, code, prompt.url_with_code, prompt.instruction)
+            }
+            None => LoginPrompt::browser_flow(prompt.url, prompt.instruction),
+        };
+        // The browser opens here, so this process's display decides.
+        let opened = browser::try_open(prompt.copyable_url(), BrowserAvailability::from_process());
+        let prompt = prompt.with_browser(opened);
+        for line in login_presentation::notice_lines(&label, &prompt) {
+            self.insert_entry(&Entry::Notice(line));
+        }
+        let finish = PendingLoginFinish::ProviderCallback;
+        let composer = PendingLoginComposer {
+            label: heading,
+            stage: PendingLoginStage::Prompted { prompt, finish },
+        };
+        // An approval or a message that took the composer meanwhile keeps
+        // it: the transcript has the URL, the browser comes back the same,
+        // and the command shows the prompt again, where Esc cancels it.
+        let composer_free = match self.input_ui.composer() {
+            ComposerMode::Input => !self.input_ui.has_pending_draft(),
+            ComposerMode::InteractivePending(PendingLoginComposer { stage, .. }) => {
+                matches!(stage, PendingLoginStage::Preparing)
+            }
+            _ => false,
+        };
+        if !composer_free {
+            if let Some(login) = &mut self.daemon_login {
+                login.shown = Some(composer);
+                let command = match &login.target {
+                    LoginSubject::Provider(target) => format!("/login {}", target.auth),
+                    LoginSubject::McpServer(identity) => format!("/mcp login {identity}"),
+                };
+                self.set_status(format!("waiting for {label} login · {command} shows it"));
+            }
+            return;
+        }
+        self.show_daemon_login_composer(composer);
+    }
+
+    /// Shows `composer` for the login under way, and keeps it for
+    /// [`Self::refuse_second_daemon_login`] to show again.
+    fn show_daemon_login_composer(&mut self, composer: PendingLoginComposer) {
+        let Some(login) = &mut self.daemon_login else {
+            return;
+        };
+        login.shown = Some(composer.clone());
+        // The status names it as the notices do.
+        let label = match &login.prompt {
+            PromptSource::Daemon { label, .. } => label.clone(),
+            PromptSource::ShownHere { .. } => composer.label.clone(),
+        };
+        self.set_status(match &composer.stage {
+            PendingLoginStage::Preparing => format!("starting {label} login · Esc cancel"),
+            PendingLoginStage::Prompted { finish, .. } => format!(
+                "waiting for {label} login · {}",
+                login_presentation::login_key_hint(finish)
+            ),
+        });
+        self.input_ui
+            .set_composer(ComposerMode::InteractivePending(composer));
+    }
+
     /// Esc on the pending login: the daemon is asked to cancel it, and
     /// says how it ended.
     pub(super) fn cancel_daemon_login(&mut self) {
@@ -329,6 +592,14 @@ impl App {
     /// Whether the daemon runs an interactive login for this TUI.
     pub(super) fn daemon_login_pending(&self) -> bool {
         self.daemon_login.is_some()
+    }
+
+    /// Whether the daemon has yet to end the login this TUI asked it to
+    /// cancel.
+    pub(super) fn daemon_login_cancelling(&self) -> bool {
+        self.daemon_login
+            .as_ref()
+            .is_some_and(|login| login.cancelling)
     }
 
     /// Marks the session signed out when the logout of `target` left its
@@ -443,29 +714,52 @@ impl App {
         lists: LoginModelLists,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        self.refresh_login(&target, lists, terminal).await?;
+        self.resume_login(target, terminal).await
+    }
+
+    pub(super) async fn refresh_login(
+        &mut self,
+        target: &LoginTarget,
+        lists: LoginModelLists,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         // The OS store caches reads, misses included.
         AppCredentialStore::reread_external_logins();
-        self.persist_default_login_auth(&target);
+        self.persist_default_login_auth(target);
         self.refresh_available_auths();
         let refreshed = match lists {
             LoginModelLists::Fetched(refreshed) => refreshed,
-            LoginModelLists::Unfetched => self.fetch_login_model_lists(&target, terminal).await?,
+            LoginModelLists::Unfetched => self.fetch_login_model_lists(target, terminal).await?,
         };
         self.show_model_list_refreshes(&refreshed);
         self.model_lists_refreshed();
+        Ok(())
+    }
+
+    pub(super) async fn resume_login(
+        &mut self,
+        target: LoginTarget,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         if self.finish_decision_host_login(&target).await {
             return Ok(());
         }
         let in_use =
             target.provider == self.info.runtime.provider && target.auth == self.info.runtime.auth;
-        // A signed-out session moves to the provider just signed in to. Asked
-        // for, the switch counts as made: the daemon builds the provider from
-        // the credential it just saved, and says so in the session if it
-        // cannot.
+        // A signed-out session moves to the provider just signed in to,
+        // asking first when that hands its conversation off.
         if in_use {
             self.info.services.auth_unavailable = None;
         }
-        let switched_to = if in_use || self.setup_state().signed_in {
+        // Changing the API base invalidates the previous endpoint's auth id.
+        // Keep the model and history, but replace that id even on a signed-in session.
+        let changed_endpoint = !in_use
+            && self.info.runtime.provider == target.provider
+            && self.is_proxy_profile(&target.provider);
+        let switched_to = if changed_endpoint {
+            Some(Some(self.info.runtime.model.clone()))
+        } else if in_use || self.setup_state().signed_in {
             None
         } else {
             Some(catalog::default_model_for_provider(&target.provider))
@@ -473,24 +767,24 @@ impl App {
         let status = match switched_to {
             Some(Some(model)) => {
                 let reference = rho_providers::provider::model_reference(&target.provider, &model);
-                let asked = self.daemon_option_requests.len();
-                let model = rho_protocol::ModelRef {
-                    provider: target.provider.clone(),
-                    model,
-                };
-                self.configure_daemon(SessionChange::Model {
-                    model: model.clone(),
+                let request = SwitchRequest {
+                    model: rho_protocol::ModelRef {
+                        provider: target.provider.clone(),
+                        model,
+                    },
                     auth: Some(target.auth.clone()),
-                    setup: false,
-                })?;
-                if self.daemon_option_requests.len() > asked {
-                    self.info.services.auth_unavailable = None;
-                    self.daemon_login_selected = Some(model);
+                };
+                match self.request_model_switch(request, SwitchTrigger::SignIn)? {
+                    SwitchOutcome::Asked => format!("stored credentials for {}", target.provider),
+                    SwitchOutcome::Sent => format!(
+                        "stored credentials for {} and selected {reference}",
+                        target.provider
+                    ),
+                    SwitchOutcome::Busy => format!(
+                        "stored credentials for {}. Switch models with /model when you want to use it.",
+                        target.provider
+                    ),
                 }
-                format!(
-                    "stored credentials for {} and selected {reference}",
-                    target.provider
-                )
             }
             Some(None) => format!(
                 "stored credentials for {}, but no cached models are available. Run /refresh-models before switching to it.",
@@ -529,8 +823,7 @@ impl App {
     }
 
     fn fail_daemon_login(&mut self, message: String) {
-        self.insert_entry(&Entry::Error(message));
-        self.set_status("login failed");
+        self.fail_sign_in("login failed", message);
     }
 
     /// Has the daemon fetch `target`'s provider's model lists, for a login
@@ -566,3 +859,7 @@ impl App {
         &mut self.info.session.daemon
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_login_tests.rs"]
+mod tests;

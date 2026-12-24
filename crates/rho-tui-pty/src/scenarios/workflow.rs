@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use anyhow::Result;
 
 use crate::{
@@ -101,7 +99,6 @@ fn run_to_completion(
         harness.wait_for_text("finished · success", UPDATE)?;
         harness.wait_for_text("workflow completed", UPDATE)?;
         // Leave is allowed once the run is durable; footer may truncate with notices.
-        harness.wait_for_quiet(Duration::from_millis(150), UPDATE)?;
         harness.inject_key(&Key::Char('q'))?;
         let code = harness.wait_for_exit(UPDATE)?;
         if code != 0 {
@@ -128,7 +125,6 @@ fn cancel_then_resume(
         first.inject_key(&Key::Char('c'))?;
         first.wait_for_text("finished · cancelled", UPDATE)?;
         first.wait_for_text("rho workflow resume", UPDATE)?;
-        first.wait_for_quiet(Duration::from_millis(150), UPDATE)?;
         first.inject_key(&Key::Char('q'))?;
         let code = first.wait_for_exit(UPDATE)?;
         if code != 0 {
@@ -152,7 +148,6 @@ fn cancel_then_resume(
         // layer and by the deterministic attempt-record tests.
         resumed.wait_for_text("running", UPDATE)?;
         resumed.wait_for_text("finished · success", UPDATE)?;
-        resumed.wait_for_quiet(Duration::from_millis(150), UPDATE)?;
         resumed.inject_key(&Key::Char('q'))?;
         let code = resumed.wait_for_exit(UPDATE)?;
         if code != 0 {

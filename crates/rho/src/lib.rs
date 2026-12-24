@@ -1,6 +1,7 @@
 // Nested startup futures have exceeded rustc's default 128-query layout limit.
 #![recursion_limit = "256"]
 
+mod accept;
 mod acp_runtime;
 mod added_dirs;
 mod agent;
@@ -14,6 +15,7 @@ mod child_env;
 mod claude_runtime;
 mod cli;
 mod cli_runtime;
+mod client_variables;
 mod clipboard;
 mod commands;
 mod compaction;
@@ -21,12 +23,15 @@ mod compaction_metrics;
 mod config;
 mod config_writer;
 mod control_chars;
+mod credential_command;
 mod credential_store;
 mod daemon;
 mod decision;
+mod devin_runtime;
 mod diagnostics;
 mod display_transcript;
 mod doctor;
+mod drafts;
 mod error_causes;
 mod executable;
 mod export;
@@ -38,6 +43,7 @@ mod history_message;
 mod hooks;
 mod installation;
 mod keybindings;
+mod kiro_runtime;
 mod logging;
 mod login_prompt_print;
 mod model_aliases;
@@ -57,15 +63,23 @@ mod prompt_templates;
 #[doc(hidden)]
 pub mod pty;
 mod questionnaire;
+mod quiet_compaction;
 mod run_artifacts;
+mod runtime_options;
+mod runtime_sign_in;
+mod secrets;
 mod session;
 mod session_environment;
+mod session_secrets;
 mod session_temp_dir;
+mod settled_file;
 mod skills;
 mod sqlite_support;
 mod stdio;
 mod subagent;
 mod title;
+mod tls;
+mod toml_text;
 mod tools;
 mod transcript;
 mod tui;
@@ -74,6 +88,7 @@ mod update;
 mod usage;
 mod usage_limits;
 mod usage_limits_cache;
+mod web_client;
 pub(crate) mod workflow;
 mod workspace;
 mod worktree;
@@ -83,15 +98,6 @@ pub use cli::Cli;
 pub use rho_providers as providers_lib;
 pub use rho_sdk as sdk;
 pub use rho_tools as tools_lib;
-
-// Same pair as `rho_providers::tls`: keep the constructors crate-private here
-// rather than growing the published providers surface.
-pub(crate) fn reqwest_client() -> reqwest::Client {
-    rho_providers::ensure_rustls_ring_provider();
-    reqwest::Client::new()
-}
-
-pub(crate) fn reqwest_client_builder() -> reqwest::ClientBuilder {
-    rho_providers::ensure_rustls_ring_provider();
-    reqwest::Client::builder()
-}
+#[cfg(test)]
+pub(crate) use tls::reqwest_client;
+pub(crate) use tls::reqwest_client_builder;

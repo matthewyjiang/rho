@@ -129,9 +129,10 @@ async fn script(host: &ToolHost, source: &str) -> Result<Value, String> {
     Ok(output.structured_content().unwrap()["return_value"].clone())
 }
 
-// Covers: completed failures stay values, host status wins over payload status,
-// envelopes support native dictionary operations, and floats remain numeric
-// through JSON -> Starlark -> JSON.
+// Covers: failures a tool reports are values from `call_tool` and `call_tools`
+// alike, while a denial or cancellation stops the script; host status wins
+// over payload status, envelopes support native dictionary operations, and
+// floats remain numeric through JSON -> Starlark -> JSON.
 // Owner: codemode engine / ToolHost bridge.
 #[tokio::test]
 async fn nested_outcomes_preserve_values_and_failure_status() {
@@ -164,8 +165,13 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
         ),
         (
             Err(ToolError::new(ToolErrorKind::Execution, "boom")),
-            Err(()),
+            Ok(json!({"content": "boom", "data": null, "is_error": true})),
         ),
+        (
+            Err(ToolError::new(ToolErrorKind::InvalidArguments, "no tab")),
+            Ok(json!({"content": "no tab", "data": null, "is_error": true})),
+        ),
+        (Err(ToolError::cancelled()), Err(())),
         (
             Err(ToolError::new(ToolErrorKind::PolicyDenied, "plan mode")),
             Err(()),
@@ -205,6 +211,65 @@ async fn nested_outcomes_preserve_values_and_failure_status() {
         .unwrap(),
         json!(3.0)
     );
+}
+
+// Covers: a script that ends with nothing for the model to read, after calls
+// failed that it did not check, says which failed and the first one's whole
+// error, within the output limit; one that printed or returned something, or
+// whose calls all succeeded, says nothing of them.
+// Owner: codemode ToolHost output boundary.
+#[tokio::test]
+async fn a_silent_script_says_which_calls_failed() {
+    let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
+    let error = format!("broken block\n{} at line 7", "x".repeat(200));
+    let long = format!("broken block\n{}", "é".repeat(limit));
+    let calls = r#"call_tools([("fine", {"path": "f"}), ("bad", {"path": "a"}), ("worse", {"path": "b"})])"#;
+    for (name, error, source, reported) in [
+        ("silent", &error, calls.to_owned(), true),
+        ("long error", &long, calls.to_owned(), true),
+        ("printed", &error, format!("{calls}\nprint(1)"), false),
+        ("returned", &error, format!("{calls}\nresult = 1"), false),
+        ("succeeded", &error, "call_tool(\"fine\")".to_owned(), false),
+    ] {
+        let tools: [Arc<dyn Tool>; 3] = [
+            Arc::new(StubTool {
+                name: "fine",
+                ..StubTool::output(ToolOutput::text("ok"))
+            }),
+            Arc::new(StubTool {
+                name: "bad",
+                ..StubTool::output(ToolOutput::text(error.clone()).failed())
+            }),
+            Arc::new(StubTool {
+                name: "worse",
+                ..StubTool::output(ToolOutput::text("later error").failed())
+            }),
+        ];
+        let host = ToolHost::builder()
+            .tool(CodeModeTool::new(surface(tools.into())))
+            .build()
+            .unwrap();
+
+        let output = host
+            .invoke(ToolHostCall::new(
+                CODEMODE_TOOL_NAME,
+                json!({"script": source}),
+            ))
+            .await
+            .unwrap();
+
+        let content = output.content();
+        let says = |text: &str| content.contains(text);
+        assert_eq!(
+            (says("bad a"), says("worse b"), says("broken block")),
+            (reported, reported, reported),
+            "{name}: {content:.300}"
+        );
+        assert!(!says("fine") && !says("later error"), "{name}");
+        assert_eq!(says(error), reported && error.len() < limit, "{name}");
+        assert!(content.len() <= limit, "{name}: {}", content.len());
+        assert!(!output.is_failure(), "{name}");
+    }
 }
 
 #[derive(Clone)]
@@ -258,6 +323,34 @@ async fn foreign_mcp_spellings_reach_the_registered_tool() {
     );
 }
 
+// Covers: a name a proxy rewrote for the model fails with the registered
+// name it likely meant, and never runs that tool.
+// Owner: codemode ToolHost bridge.
+#[tokio::test]
+async fn a_renamed_tool_fails_with_the_name_it_likely_meant() {
+    let calls = Arc::new(Mutex::new(0));
+    let host = host(StubTool {
+        calls: Some(calls.clone()),
+        ..StubTool::output(ToolOutput::text("ran"))
+    });
+    let renamed = "mcp__great_regular__kind_probe";
+    let expected = super::bridge::BridgeError::UnknownTool(
+        super::unknown_tool::UnknownTool::check(renamed, ["probe"]).unwrap_err(),
+    )
+    .to_string();
+
+    let result = script(
+        &host,
+        &format!("r = call_tools([{renamed:?}])[0]\nresult = [r[\"content\"], r[\"is_error\"]]"),
+    )
+    .await;
+
+    assert_eq!(
+        (result, *calls.lock().unwrap()),
+        (Ok(json!([expected, true])), 0)
+    );
+}
+
 // Covers: tool_search hits summarize arguments (required first, optional
 // marked `?`), describe_tool keeps the complete
 // contract, and execution shares the inventory; orchestration is not a
@@ -291,6 +384,8 @@ async fn discovery_matches_callable_siblings() {
     })];
     tools.extend(orchestration.clone());
     surface.sync(&tools);
+    // Top-level search finds only tools that are not declared.
+    surface.set_mode(crate::config::CodemodeMode::Only);
     let host = tools
         .into_iter()
         .fold(ToolHost::builder(), |builder, tool| {
@@ -309,7 +404,7 @@ async fn discovery_matches_callable_siblings() {
         ))
         .await
         .unwrap();
-    // Discovery stays compact; only describe_tool carries schemas.
+    // Script discovery stays compact; top-level search carries schemas.
     assert_eq!(
         (listed, searched.clone()),
         (
@@ -320,7 +415,7 @@ async fn discovery_matches_callable_siblings() {
     let hits = json!([{
         "name": "mcp__github__create_issue",
         "description": "fixture sibling",
-        "parameters": ["title", "body?", "labels?"],
+        "parameters": parameters.clone(),
     }]);
     assert_eq!(discovered.structured_content(), Some(&hits));
     // A miss keeps empty data but must not read as a bare `[]` to the model,
@@ -396,6 +491,7 @@ async fn discovery_refreshes_live_definitions_without_resync() {
         output_schema_reads: AtomicUsize::new(0),
     });
     let surface = surface(vec![tool.clone()]);
+    surface.set_mode(crate::config::CodemodeMode::Only);
     let (progress, receiver) = rho_sdk::tool::tool_progress_channel(std::num::NonZeroUsize::MIN);
     drop(receiver);
     let context = ToolContext::new(
@@ -440,11 +536,11 @@ async fn discovery_refreshes_live_definitions_without_resync() {
         returns: revised.output_schema,
     };
     assert_eq!(
-        json!(surface.search_and_load(&expected.description, 1)),
+        json!(surface.search(&expected.description, 1)),
         json!([{
             "name": expected.name,
             "description": expected.description,
-            "parameters": ["priority"],
+            "parameters": expected.parameters,
         }])
     );
     assert_eq!(tool.output_schema_reads.load(Ordering::Relaxed), 1);
@@ -494,9 +590,7 @@ async fn bridge_discovery_and_execution_keep_one_snapshot() {
     );
     assert!(matches!(
         bridge.call_tool("late", json!({})).await,
-        Err(super::bridge::BridgeError::Host(
-            rho_sdk::Error::InvalidConfiguration { .. }
-        ))
+        Err(super::bridge::BridgeError::UnknownTool(_))
     ));
 }
 
@@ -740,6 +834,41 @@ async fn nested_events_reach_parent_and_finish() {
             true,
             json!({"content": "yes", "data": null, "is_error": false})
         )
+    );
+}
+
+// Covers: a question a person dismisses stops the script, though the tool that
+// asked reports it as an ordinary failure, and that tool learns of the refusal.
+// Owner: codemode ToolHost bridge.
+#[tokio::test]
+async fn a_dismissed_question_stops_the_script() {
+    let refusal = rho_sdk::HostInputRefusal::Dismissed;
+    let host = host(StubTool {
+        ask: true,
+        ..StubTool::output(ToolOutput::text(""))
+    });
+    let mut run = host
+        .start(ToolHostCall::new(
+            CODEMODE_TOOL_NAME,
+            json!({"script": "call_tool(\"probe\")\nprint(\"went on\")"}),
+        ))
+        .unwrap();
+    while let Some(event) = run.next_event().await {
+        if let rho_sdk::ToolHostEvent::HostInputRequested(mut question) = event {
+            question.refuse(refusal).unwrap();
+        }
+    }
+    let output = run.outcome().await.unwrap();
+    let data = output.structured_content().unwrap();
+    // The tool puts the error it got into its own.
+    let told = rho_sdk::Error::HostInputRefused { refusal }.to_string();
+    assert_eq!(
+        (
+            output.is_failure(),
+            data["prints"].clone(),
+            data["error"].as_str().unwrap().contains(&told),
+        ),
+        (true, json!([]), true)
     );
 }
 

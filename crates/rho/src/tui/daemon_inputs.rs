@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use rho_protocol::{Ask, InputRequest, InputRequestId, Resolution};
+use rho_protocol::{Ask, InputRequest, InputRequestId, Resolution, SessionId};
 
 use super::daemon_events::DaemonView;
 
@@ -101,6 +101,17 @@ impl OpenInputs {
         (!self.replaying).then_some(DaemonView::InputHeld(id))
     }
 
+    /// Question `id` moved to `held_by`, a session, or the person.
+    pub(super) fn holder_changed(
+        &mut self,
+        id: InputRequestId,
+        held_by: Option<SessionId>,
+    ) -> Option<DaemonView> {
+        let request = self.open.iter_mut().find(|open| open.id == id)?;
+        request.set_held_by(held_by.clone());
+        (!self.replaying).then_some(DaemonView::InputHolderChanged { id, held_by })
+    }
+
     /// Request `id`'s queued clock started: the daemon answers it at
     /// `deadline_ms`.
     pub(super) fn timeout_started(
@@ -157,7 +168,7 @@ fn closed_notice(request: &InputRequest, resolution: Resolution) -> String {
         Ask::Approval(_) => "the approval",
         Ask::PlanApproval(_) => "the plan approval",
         Ask::Question(_) => "the questions",
-        Ask::Secret(_) => "the secret request",
+        Ask::Secret(_) | Ask::SessionSecret(_) => "the secret request",
         // `Unknown`, or an ask a newer daemon sends.
         _ => "the request",
     };

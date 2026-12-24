@@ -85,6 +85,119 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonTokenCommand,
     },
+    /// Set this machine up for rho-ui to reach over the WebSocket bridge, or
+    /// undo it.
+    Bridge {
+        #[command(subcommand)]
+        command: DaemonBridgeCommand,
+    },
+    /// Manage this daemon's independent CLIProxyAPI quota monitor.
+    #[command(name = "cliproxyapi")]
+    CliProxyApi {
+        #[command(subcommand)]
+        command: ProxyMonitorCommand,
+    },
+    /// Set up push notifications to the devices paired with the bridge, or
+    /// undo it.
+    Push {
+        #[command(subcommand)]
+        command: DaemonPushCommand,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum ProxyMonitorCommand {
+    /// Trust a v8 service to check quota for all present and future eligible accounts.
+    Setup,
+    /// Stop monitoring and delete the management key, without changing inference.
+    Forget,
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum DaemonPushCommand {
+    /// Save your APNs signing key, so the daemon notifies the devices
+    /// registered for push when a session needs you.
+    ///
+    /// The key goes only into rho's credential store. A running daemon
+    /// takes it at once, without a restart.
+    Setup {
+        /// The `.p8` file Apple's developer site gave you for the key.
+        #[arg(long, value_name = "AUTHKEY_P8")]
+        key: std::path::PathBuf,
+        /// The key's 10-character id.
+        #[arg(long, value_name = "ID")]
+        key_id: String,
+        /// Your team's 10-character id.
+        #[arg(long, value_name = "ID")]
+        team_id: String,
+        /// The app's bundle id, such as com.matthewyjiang.rho.
+        #[arg(long, value_name = "BUNDLE_ID")]
+        topic: String,
+    },
+    /// Delete the APNs key from the credential store and stop sending.
+    Remove,
+    /// Send a test notification now to DEVICE, or to every registered
+    /// device.
+    Test {
+        /// The device's name, as `rho daemon token list` shows it.
+        #[arg(value_name = "DEVICE")]
+        device: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
+pub enum DaemonBridgeCommand {
+    /// Run `rho daemon serve --http` as a service that survives reboots
+    /// (systemd on Linux, launchd on macOS) and print a pairing string for
+    /// rho-ui, once.
+    ///
+    /// Listens on this machine's Tailscale or NetBird address, port 8766,
+    /// unless --http or --url says otherwise. Running it again rotates the
+    /// token and prints a new pairing string; the old one stops working.
+    Setup(BridgeSetupArgs),
+    // NEXT_MAJOR(cli): remove rho daemon bridge pair; rho machines pair replaces it.
+    /// Deprecated, replaced by `rho machines pair`: pair another device with
+    /// the bridge setup installed, giving it token NAME, and print a pairing
+    /// string for it, once. Leaves the service as it is.
+    ///
+    /// Use one name per device. Pairing a name again rotates its token, so
+    /// the device it paired before stops reaching the bridge. `rho machines
+    /// pair --name NAME` pairs with a one-time code instead of a long-lived
+    /// token; a script adds --json.
+    Pair {
+        /// The device's token name, which `rho daemon token list` shows and
+        /// `rho daemon token revoke` unpairs.
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// Stop and delete the bridge's service, and revoke its token.
+    Remove {
+        /// The token to revoke.
+        #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]
+        token: String,
+    },
+}
+
+/// The token `rho daemon bridge` pairs and revokes unless told another.
+const BRIDGE_TOKEN: &str = "rho-ui";
+
+#[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
+pub struct BridgeSetupArgs {
+    /// Listen on this address instead of the overlay's: loopback or this
+    /// machine's private address, such as 192.168.1.20:8766.
+    #[arg(long, value_name = "ADDR")]
+    pub http: Option<SocketAddr>,
+    /// Pair through a TLS proxy at this wss:// address, which forwards to the
+    /// bridge on loopback (127.0.0.1:8766 unless --http names another).
+    #[arg(long, value_name = "URL")]
+    pub url: Option<String>,
+    /// Also accept this `Host` header. May be repeated.
+    #[arg(long, value_name = "HOST")]
+    pub allow_host: Vec<String>,
+    /// The token the pairing string carries, which `rho daemon token list`
+    /// shows. Pair more devices with `rho machines pair`.
+    #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]
+    pub token: String,
 }
 
 #[derive(clap::Args, Clone, Debug, PartialEq, Eq)]
@@ -110,12 +223,21 @@ pub struct DaemonServeArgs {
     /// handed this one.
     #[arg(long, value_name = "FD", hide = true)]
     pub listener_fd: Option<i32>,
+    /// Internal: on Windows, the server that upgraded in place to this one,
+    /// whose exit this one waits for before it listens.
+    #[arg(long, value_name = "PID", hide = true)]
+    pub predecessor: Option<u32>,
+    /// Internal: this server runs a copy of the rho at this path, as a
+    /// Scoop install's does, and watches that path for upgrades.
+    #[arg(long, value_name = "PATH", hide = true)]
+    pub copy_of: Option<std::path::PathBuf>,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum DaemonTokenCommand {
     /// Create token NAME, or give it a new secret, and print the secret once.
-    /// The old secret stops working at once.
+    /// The old secret stops working at once: a running bridge closes its
+    /// open WebSockets within 6 seconds.
     ///
     /// A daemon HTTP token grants full user-level daemon protocol access
     /// (opening sessions in any workspace, answering approvals, and editing
@@ -132,8 +254,7 @@ pub enum DaemonTokenCommand {
         json: bool,
     },
     /// Delete token NAME; new connections presenting it are refused at once.
-    /// Open WebSockets stay connected until they close or the bridge
-    /// restarts.
+    /// A running bridge closes its open WebSockets within 6 seconds.
     Revoke {
         #[arg(value_name = "NAME")]
         name: String,

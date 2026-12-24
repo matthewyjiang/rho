@@ -1,10 +1,12 @@
-# SDK redaction audit procedure
+---
+title: SDK redaction audit procedure
+---
 
 ## Purpose and status
 
 Use this procedure to audit logs, errors, `Debug`, diagnostics, snapshots, events, provider adapters, tools, and application bridges for secret exposure before a release candidate.
 
-::: warning Machine-generated evidence is not human review
+:::caution[Machine-generated evidence is not human review]
 The crate publication workflow requires the release-evidence workflow to pass
 for the exact candidate commit before it publishes either crate. The workflow
 can also be run manually for an exact commit, producing an

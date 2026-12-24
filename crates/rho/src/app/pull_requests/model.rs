@@ -3,10 +3,16 @@
 //! asks and answers. Plain data, read by [`super::gh_query`] and consumed by
 //! the PR service.
 
+use rho_protocol::methods::{
+    PullRequestActionKind, PullRequestCustomAction, PullRequestCustomGroup, PullRequestScheduled,
+};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
-/// The host every session may read pull requests on, and the only one a
-/// branch's pull request is looked up on.
+use super::gh::ReadError;
+
+/// GitHub's host, which the built-in `gh` serves in every
+/// [`super::registry::ForgeRegistry`].
 pub(crate) const GITHUB: &str = "github.com";
 
 /// A repository on a forge, named as its origin remote's URL names it.
@@ -21,48 +27,91 @@ pub(crate) struct RepoId {
 impl RepoId {
     /// The repository a remote `url` names: `https://host/owner/name`,
     /// `ssh://git@host:22/owner/name.git`, or `git@host:owner/name.git`.
-    /// `None` for a local path or a URL without an owner.
+    /// `None` for a local path or a URL without an owner. A path of more
+    /// than two segments is read as a proxy's prefix, then the repository.
     pub(crate) fn from_url(url: &str) -> Option<Self> {
-        let url = url.trim().trim_end_matches('/');
-        let url = url.strip_suffix(".git").unwrap_or(url);
-        // `scheme://[user@]host[:port]/path`, or scp's `[user@]host:path`.
-        let (host, path) = if let Some((_, rest)) = url.split_once("://") {
-            let (authority, path) = rest.split_once('/')?;
-            let host = without_user(authority);
-            (host.split_once(':').map_or(host, |(host, _)| host), path)
-        } else {
-            let (authority, path) = url.split_once(':')?;
-            if authority.contains('/') {
-                return None;
-            }
-            (without_user(authority), path)
-        };
-        let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+        let location = crate::git::remote::location(url)?;
+        let mut segments = location
+            .path
+            .rsplit('/')
+            .filter(|segment| !segment.is_empty());
         let name = segments.next()?;
         let owner = segments.next()?;
-        if host.is_empty() {
+        Some(Self {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            host: location.host,
+        })
+    }
+
+    /// [`Self::from_url`] on a forge whose owners may hold `/`, as GitLab's
+    /// subgroups do: the owner is all of the path before the name.
+    pub(crate) fn from_url_nested(url: &str) -> Option<Self> {
+        let location = crate::git::remote::location(url)?;
+        let (owner, name) = location.path.rsplit_once('/')?;
+        if owner.is_empty() || name.is_empty() {
             return None;
         }
         Some(Self {
-            host: host.to_ascii_lowercase(),
             owner: owner.to_owned(),
             name: name.to_owned(),
+            host: location.host,
         })
     }
 }
 
-/// `host` from a URL's `[user@]host`.
-fn without_user(authority: &str) -> &str {
-    authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host)
-}
-
-/// A branch of a repository, which may have a pull request.
+/// What a workspace has checked out in a repository, which may have a pull
+/// request: a branch, or a commit looked up instead.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BranchId {
     pub(crate) repo: RepoId,
-    pub(crate) branch: String,
+    pub(crate) head: Head,
+}
+
+/// What a lookup asks the forge by.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Head {
+    /// A branch, for the pull request that merges from it.
+    Branch(String),
+    /// The commit HEAD is at, by its whole id, on `branch` or on none, for
+    /// an adapter whose `describe` says its `branch` finds pull requests by
+    /// commit too. Only such an adapter is asked by one.
+    Commit { oid: String, branch: Option<String> },
+}
+
+impl Head {
+    /// The branch checked out, if any.
+    pub(crate) fn branch(&self) -> Option<&str> {
+        match self {
+            Self::Branch(branch) => Some(branch),
+            Self::Commit { branch, .. } => branch.as_deref(),
+        }
+    }
+
+    /// The commit looked up by, if any.
+    pub(crate) fn oid(&self) -> Option<&str> {
+        match self {
+            Self::Branch(_) => None,
+            Self::Commit { oid, .. } => Some(oid),
+        }
+    }
+}
+
+impl std::fmt::Display for Head {
+    /// `fix/login`, `fix/login at 8f2c1d7b0e6a`, or `commit 8f2c1d7b0e6a` on
+    /// no branch.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Branch(branch) => f.write_str(branch),
+            Self::Commit { oid, branch } => {
+                let short = oid.get(..12).unwrap_or(oid);
+                match branch {
+                    Some(branch) => write!(f, "{branch} at {short}"),
+                    None => write!(f, "commit {short}"),
+                }
+            }
+        }
+    }
 }
 
 /// A pull request, by its repository and number.
@@ -95,9 +144,9 @@ impl PrId {
     pub(crate) fn parse(text: &str, repo: Option<&RepoId>) -> Result<Self, &'static str> {
         const FORMS: &str = "Give the pull request's URL, owner/name#number, or #number.";
         // Such as a GitLab merge request's or a GitHub issue's URL.
-        const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's; rho reads GitHub \
-                                    pull requests only, by a URL such as \
-                                    https://github.com/owner/name/pull/12.";
+        const NOT_A_PR_URL: &str = "That URL is not a GitHub pull request's, such as \
+                                    https://github.com/owner/name/pull/12. For another forge, \
+                                    name an adapter under its host in [forges] in config.toml.";
         let text = text.trim();
         let number = |text: &str| text.parse::<u32>().ok().filter(|&number| number > 0);
         if let Some((_, rest)) = text.split_once("://") {
@@ -113,7 +162,7 @@ impl PrId {
             };
             let number = number(n.split(['#', '?']).next().unwrap_or(n)).ok_or(NOT_A_PR_URL)?;
             let repo = RepoId {
-                host: without_user(host).to_ascii_lowercase(),
+                host: crate::git::remote::without_user(host).to_ascii_lowercase(),
                 owner: owner.to_owned(),
                 name: name.to_owned(),
             };
@@ -160,6 +209,14 @@ impl PrState {
             Self::Closed => "closed",
         }
     }
+
+    /// Whether it can still merge: a draft can too.
+    pub(crate) fn is_open(self) -> bool {
+        match self {
+            Self::Open | Self::Draft => true,
+            Self::Merged | Self::Closed => false,
+        }
+    }
 }
 
 /// What a PR's checks come to, together.
@@ -170,17 +227,64 @@ pub(crate) enum Rollup {
     Pending,
     Passing,
     Failing,
+    /// An adapter didn't say.
+    Unsaid,
 }
 
 /// What changes when anything about a PR does: its last update, its head
-/// commit, and its checks, which change neither. A detail read with the
+/// commit and, for one that changes several repositories, its head in each,
+/// and its checks, which change none of those. A detail read with the
 /// same key would read the same, except for what GitHub works out on its
-/// own, such as whether it still merges cleanly.
+/// own, such as whether it still merges cleanly: [`super::due::reads_as`]
+/// compares that beside the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChangeKey {
+    /// Empty when an adapter didn't say.
     pub(crate) updated_at: String,
+    /// Empty when an adapter didn't say.
     pub(crate) head_oid: String,
+    /// Each repository it changes, with its head there, when it changes
+    /// more than one; empty when it changes one. `head_oid` is still the
+    /// head in its own repository.
+    pub(crate) repos: Vec<RepoHead>,
     pub(crate) rollup: Rollup,
+}
+
+impl ChangeKey {
+    /// What the person saw of the heads of a PR that changes several
+    /// repositories, which a merge or a pinned action must still find: a
+    /// SHA-256, in 64 hex digits, of `head_oid` and each repository's head,
+    /// which moves when any of them does. Their order, and the case of a
+    /// commit id, say nothing. `None` for a PR that changes one repository,
+    /// whose `head_oid` says it all.
+    pub(crate) fn seen(&self) -> Option<String> {
+        if self.repos.is_empty() {
+            return None;
+        }
+        let mut heads: Vec<_> = self
+            .repos
+            .iter()
+            .map(|each| (&each.owner, &each.name, each.head_oid.to_ascii_lowercase()))
+            .collect();
+        heads.sort_unstable();
+        let mut digest = Sha256::new();
+        digest.update(self.head_oid.to_ascii_lowercase());
+        for (owner, name, head) in heads {
+            // No owner, name or commit id holds a NUL or a newline.
+            digest.update(format!("\n{owner}\0{name}\0{head}"));
+        }
+        Some(hex::encode(digest.finalize()))
+    }
+}
+
+/// One of the repositories a PR changes, on the PR's host, and its head
+/// there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RepoHead {
+    pub(crate) owner: String,
+    pub(crate) name: String,
+    /// Empty when an adapter didn't say.
+    pub(crate) head_oid: String,
 }
 
 /// What a cheap read tells of a PR: enough to tell whether it changed.
@@ -191,6 +295,25 @@ pub(crate) struct PrSummary {
     pub(crate) url: String,
     pub(crate) state: PrState,
     pub(crate) change: ChangeKey,
+    /// When it was opened, in unix seconds; `None` when the answer did not
+    /// say.
+    pub(crate) opened_at: Option<i64>,
+    /// When it merged, in unix seconds; `None` while it has not, or when
+    /// the answer did not say.
+    pub(crate) merged_at: Option<i64>,
+    /// Whether it merges cleanly, and where its review is; `None` when an
+    /// adapter didn't say. Once it merged or closed, the first is
+    /// [`Mergeable::Unknown`] and the second its last, and a list is told
+    /// neither.
+    pub(crate) mergeable: Option<Mergeable>,
+    pub(crate) review: Option<Review>,
+}
+
+impl PrSummary {
+    /// Whether the forge is still working out whether it merges.
+    pub(crate) fn merge_undetermined(&self) -> bool {
+        self.state.is_open() && self.mergeable == Some(Mergeable::Unknown)
+    }
 }
 
 /// Whether a PR's reviews let it merge.
@@ -239,10 +362,10 @@ pub(crate) struct PrDetail {
     pub(crate) base: String,
     /// Its description, as Markdown.
     pub(crate) body: String,
-    pub(crate) additions: u32,
-    pub(crate) deletions: u32,
-    pub(crate) changed_files: u32,
-    pub(crate) review: Review,
+    /// These three are `None` when an adapter didn't say.
+    pub(crate) additions: Option<u32>,
+    pub(crate) deletions: Option<u32>,
+    pub(crate) changed_files: Option<u32>,
     /// The first checks, those that need a look first; see
     /// [`Self::checks_total`].
     pub(crate) checks: Vec<CheckRun>,
@@ -263,7 +386,6 @@ pub(crate) struct PrDetail {
     pub(crate) threads: Vec<Thread>,
     /// Threads older than `threads`, not read.
     pub(crate) older_threads: u32,
-    pub(crate) mergeable: Mergeable,
     /// How its repository lets it merge, the viewer's default first.
     pub(crate) merge_methods: Vec<MergeMethod>,
     /// The login of the account that read it, whose own posts are not news
@@ -273,9 +395,29 @@ pub(crate) struct PrDetail {
     pub(crate) merged_by: Option<String>,
     /// The commit its merge made on the base branch, once merged.
     pub(crate) merge_commit: Option<String>,
+    /// What the forge that read it can do to it.
+    pub(crate) actions: Vec<PullRequestActionKind>,
+    /// What its adapter offers beyond `actions`.
+    pub(crate) custom: CustomOffers,
+}
+
+/// What a forge's adapter offers a PR beyond the actions rho knows, and
+/// what the forge will do to it on its own, as clients get them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CustomOffers {
+    /// In the order a client shows them.
+    pub(crate) actions: Vec<PullRequestCustomAction>,
+    /// The groups of `actions`, each with at least one.
+    pub(crate) groups: Vec<PullRequestCustomGroup>,
+    pub(crate) scheduled: Vec<PullRequestScheduled>,
 }
 
 impl PrDetail {
+    /// Whether it merges cleanly; an adapter that didn't say doesn't know.
+    pub(crate) fn mergeable(&self) -> Mergeable {
+        self.summary.mergeable.unwrap_or(Mergeable::Unknown)
+    }
+
     /// How many checks the read left out, past the first ones it lists:
     /// how they stand is not known.
     pub(crate) fn unread_checks(&self) -> u32 {
@@ -392,12 +534,18 @@ pub(crate) struct Batch {
     /// Repositories the account can't see, or that don't exist, with what
     /// the forge said.
     pub(crate) missing: Vec<(RepoId, String)>,
+    /// Each branch, and each linked or detailed PR, that failed alone, as
+    /// from a forge that is asked for each on its own.
+    pub(crate) failed_branches: Vec<(BranchId, ReadError)>,
+    pub(crate) failed_prs: Vec<(PrId, ReadError)>,
 }
 
 /// What a lookup found: a branch's PR, or a linked one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Found {
-    Pr(PrSummary),
+    // Boxed: a summary is far larger than the other variants
+    // (`clippy::large_enum_variant`).
+    Pr(Box<PrSummary>),
     None,
     /// The newest PRs it read, this many, all came from forks' branches of
     /// the same name: the repository's own may be older.

@@ -1,4 +1,6 @@
-# Authentication and models
+---
+title: Authentication and models
+---
 
 Rho supports several providers with different auth modes. This page covers the concepts shared across all of them. For provider-specific login, logout, environment overrides, and model selection, see the [provider index](/providers/) or the individual [provider pages](#providers).
 
@@ -24,7 +26,7 @@ Rho's implemented providers are:
 | `anthropic` | `anthropic-api-key` | [Anthropic](/providers/anthropic) |
 | `google` | `google-api-key` | [Google Gemini](/providers/google-gemini) |
 | `github-copilot` | `github-copilot` | [GitHub Copilot](/providers/github-copilot) |
-| `xai` | `xai-api-key`, `xai-oauth` | [SpaceXAI](/providers/xai) |
+| `xai` | `xai-api-key`, `xai-oauth` | [SpaceXSI](/providers/xai) |
 | `poolside` | `poolside-api-key` | [Poolside](/providers/poolside) |
 | `openrouter` | `openrouter-api-key`, `openrouter-oauth` | [OpenRouter](/providers/openrouter) |
 | `ollama` | `none`, optional `ollama-api-key` | [Ollama](/providers/ollama) |
@@ -32,7 +34,7 @@ Rho's implemented providers are:
 | `moonshot` | `moonshot-api-key` | [Moonshot and Kimi Code](/providers/moonshot-kimi) |
 | `kimi-code` | `kimi-oauth` | [Moonshot and Kimi Code](/providers/moonshot-kimi) |
 | `qwen-token-plan` | `qwen-token-plan-api-key` | [Qwen Token Plan](/providers/qwen-token-plan) |
-| `meta` | `meta-api-key`, `meta-muse` | [Meta Model API](/providers/meta) |
+| `meta` | `meta-api-key`, `meta-muse` | [Meta](/providers/meta) |
 | `minimax` | `minimax-api-key` | [MiniMax](/providers/minimax) |
 | `mistral` | `mistral-api-key` | [Mistral AI](/providers/mistral) |
 | `opencode-go` | `opencode-go-api-key` | [OpenCode Go](/providers/opencode-go) |
@@ -41,13 +43,13 @@ Rho's implemented providers are:
 
 User-defined OpenAI-compatible hosts use `[providers.custom.<name>]` with `auth = "none"` or `{name}-api-key`. They speak Chat Completions by default, or Responses when `api = "responses"`. Create one from `/login` by choosing **Custom · Chat Completions** or **Custom · Responses**, or add the table in config. See [Custom OpenAI-compatible hosts](/providers/openai-compatible).
 
-When `[model]` names a provider with several auth modes but no `auth`, a session starts on the mode you are signed in to, preferring an API key when you have both. Until you change one of its settings, it also moves to another mode when a sign-in or sign-out leaves its own without credentials. With only `rho login xai-oauth`, for example, a SpaceXAI session runs on `xai-oauth`. An `auth` you set in config, `--auth`, or a retired provider name such as `provider = "xai-oauth"` is used as written, signed in or not. Choosing a model in settings on another provider leaves `auth` unset, so it follows the same rule.
+When `[model]` names a provider with several auth modes but no `auth`, a session starts on the mode you are signed in to, preferring an API key when you have both. Until you change one of its settings, it also moves to another mode when a sign-in or sign-out leaves its own without credentials. With only `rho login xai-oauth`, for example, a SpaceXSI session runs on `xai-oauth`. An `auth` you set in config, `--auth`, or a retired provider name such as `provider = "xai-oauth"` is used as written, signed in or not. Choosing a model in settings on another provider leaves `auth` unset, so it follows the same rule.
 
-Most providers expose a refreshable API model list after authentication. The [daemon](/daemon) fetches it as soon as you sign in and shares it with every client. Which of those models a client or a session offers depends on the credentials it uses. `/login ollama` stores the local API base and an optional key, then refreshes the model list. Until that login, Rho neither refreshes nor lists Ollama. Custom hosts can run without a key. OpenAI Codex OAuth and SpaceXAI OAuth use static allowlists maintained by Rho, so `/refresh-models` does not fetch them.
+Most providers expose a refreshable API model list after authentication. The [daemon](/daemon) fetches it as soon as you sign in and shares it with every client. Which of those models a client or a session offers depends on the credentials it uses. `/login ollama` stores the local API base and an optional key, then refreshes the model list. Until that login, Rho neither refreshes nor lists Ollama. Custom hosts can run without a key. OpenAI Codex OAuth and SpaceXSI OAuth use static allowlists maintained by Rho, so `/refresh-models` does not fetch them.
 
 ## First run
 
-The first launch on a fresh machine opens a full-screen setup instead of a session. There is no history to read and no model you chose yet, so the composer, hints, and statusline stay out of the way until you have both:
+A launch with no conversation model set up opens a full-screen setup instead of a session. That covers a fresh machine, and a `config.toml` that never named a `[model]`, which earlier versions read as OpenAI's `gpt-5.5`. There is no model you chose yet, so the composer, hints, and statusline stay out of the way until you have one. A resumed session that runs on a model of its own, such as one on Claude Code, opens without setup:
 
 ```mermaid
 flowchart LR
@@ -66,15 +68,16 @@ Welcome. Two steps and you are ready to work.
 >
 
 → Anthropic
-  GitHub Copilot
+  CLIProxyAPI
   ...
 
-Esc to skip setup
+  Select provider to login · Type to search · Enter select · Tab complete
+  Esc skip setup
 ```
 
-Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. Choosing a model ends setup and hands off to a normal session.
+Each step drives the same picker the matching command opens, so sign-in behaves exactly as `/login` does, including method pickers, the credential-store question, and OAuth. A sign-in that fails or is cancelled shows why and returns to the provider list. Choosing a model ends setup and hands off to a normal session. While no model is set up, it also saves the choice as `[model]` in `config.toml`, so new sessions and later launches run on it.
 
-Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc leaves setup at any point.
+Setup opens at whichever step can do something. A launch whose available credentials, stored or from the environment, already list models starts at the model step rather than asking for a login that is done; a launch with no models to offer starts at sign-in. Esc on either step's list leaves setup. Nothing is saved then, so the next launch opens setup again, and a prompt sent meanwhile says no model is set up until you choose one with `/model`. `--model`, or an agent that names its own model, starts a session without setup.
 
 ## Signed-out sessions
 
@@ -96,11 +99,11 @@ flowchart TD
     logoutCmd["/logout"] --> remove[Delete stored credentials]
 ```
 
-`/login` opens a readable provider picker. Providers with multiple authentication methods open a second picker with prompts such as **API Key** and **OAuth**; providers with one method continue directly to that login flow. OAuth profiles that have both a local browser callback and device-code, currently Codex and SpaceXAI, then ask whether to use a browser callback or device-code, even when a browser is available. The default option is browser on a graphical session and device-code when headless. **Custom · Chat Completions** and **Custom · Responses** each collect a name, a base URL, and an optional API key. Direct args (`/login openai`, `/login anthropic`, and so on) target a single method. See each [provider page](#providers) for the exact flow.
+`/login` opens a readable provider picker. Providers with multiple authentication methods open a second picker with prompts such as **API Key** and **OAuth**; providers with one method continue directly to that login flow. OAuth profiles that have both a local browser callback and device-code, currently Codex and SpaceXSI, then ask whether to use a browser callback or device-code, even when a browser is available. The default option is browser on a graphical session and device-code when headless. **Custom · Chat Completions** and **Custom · Responses** each collect a name, a base URL, and an optional API key, and save the provider once the key prompt is answered. A key the provider refuses saves neither; the prompt stays open to correct it. When the provider cannot be reached, both are saved and Rho says the key was not checked. Direct args (`/login openai`, `/login anthropic`, and so on) target a single method. See each [provider page](#providers) for the exact flow.
 
 Interactive logins always show the authorize URL, including when a local browser opened. Headless or remote sessions (SSH, no display, nested harness) skip launching a browser and prefer a device-code flow when the provider has one. In the TUI the URL and any device code stay in the composer, including on first-run setup, so they are visible without the transcript. Press `c` to copy the URL (OSC-52 over SSH), or click **COPY** next to the link. Esc cancels, or goes back when a parent picker is open. `rho login` prints the same URL and code; it selects device-code automatically when no browser can appear, so you do not need `--device-auth` after the fact. `--device-auth` still forces device-code on a graphical session.
 
-Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity` does the same for `rho login antigravity`.
+Claude Code login is the exception: `/login claude-code` hands the terminal to `claude-agent-acp --cli auth login` and never sees an authorize URL. `/login antigravity`, `/login devin` and `/login kiro` hand it to their CLIs' own sign-ins too, as `rho login antigravity`, `rho login devin` and `rho login kiro` do.
 
 Successful login normally stores credentials only. It does not switch the active provider/model, because provider switching is model-driven through `/model`. If Rho started without usable auth and is running on an unauthenticated placeholder, a successful login selects that provider's default model so the session becomes usable.
 
@@ -112,9 +115,9 @@ Successful login normally stores credentials only. It does not switch the active
 
 ### Claude Code runtime sign-in
 
-Claude Code is a **runtime**, not a Rho provider. It is separate from the [Anthropic API-key provider](/providers/anthropic). Anthropic does not allow third-party clients to use Claude.ai subscription credentials on their own API stacks, so Rho cannot put a Pro/Max plan on the normal Anthropic provider path. `runtime: claude-cli` is the indirect workaround: delegate a child to Claude Code through the `claude-agent-acp` adapter; Claude Code owns sign-in and plan usage (see [subscription workaround and how to use it](/subagents/claude-cli)). Install `claude-agent-acp` first ([installation](/installation#claude-code-binary-optional)). It bundles the Claude Code CLI, and Rho runs that CLI as `claude-agent-acp --cli`. The sign-in is shared with any other Claude Code install.
+Claude Code is a **runtime**, not a Rho provider. It is separate from the [Anthropic API-key provider](/providers/anthropic). Anthropic does not allow third-party clients to use Claude.ai subscription credentials on their own API stacks, so Rho cannot put a Pro/Max plan on the normal Anthropic provider path. `runtime: claude-cli` is the indirect workaround: run a delegated agent or a [daemon session](/daemon#external-agent-sessions) on Claude Code through the `claude-agent-acp` adapter; Claude Code owns sign-in and plan usage (see [subscription workaround and how to use it](/subagents/claude-cli)). Install `claude-agent-acp` first ([installation](/installation#claude-code-binary-optional)). It bundles the Claude Code CLI, and Rho runs that CLI as `claude-agent-acp --cli`. The sign-in is shared with any other Claude Code install.
 
-- `/login claude-code` (or **Anthropic** → **Claude Code (delegation only)** in the picker) asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai`. Rho suspends its TUI for that process and resumes when it exits. Cancel the confirmation to stay in Rho. After the handoff, the Claude prompt has no cancel key; stop that process from another terminal or close that prompt if you need to get out.
+- `/login claude-code` (or **Anthropic** → **Claude Code (agent runtime)** in the picker) asks you to confirm, then hands the terminal to `claude-agent-acp --cli auth login --claudeai`. Rho suspends its TUI for that process and resumes when it exits. Cancel the confirmation to stay in Rho. After the handoff, the Claude prompt has no cancel key; stop that process from another terminal or close that prompt if you need to get out.
 - Claude Code runs the sign-in UI, stores the subscription credential, and remains the owner of that state. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
 - Rho reads signed-in state with bounded `claude-agent-acp --cli auth status` probes for `/info` and `/doctor`. Ownership wording stays explicit (`managed by Claude Code`).
 - Sign out with `/logout claude-code` (after an explicit confirmation that this signs out of Claude Code everywhere) or with `claude-agent-acp --cli auth logout` yourself. That is a global Claude Code logout, not a Rho token delete. Rho cannot remove a Claude token from the Rho credential store because it never stored one.
@@ -122,13 +125,31 @@ Claude Code is a **runtime**, not a Rho provider. It is separate from the [Anthr
 
 ### Antigravity runtime sign-in
 
-Google Antigravity is a **runtime**, not a Rho provider. Agent definitions with `runtime: antigravity` delegate to `agy acp`, which needs the `agy` CLI 1.5.0 or later on `PATH` ([installation](/installation#antigravity-cli-optional)).
+Google Antigravity is a **runtime**, not a Rho provider. Delegated agents with `runtime: antigravity`, and [daemon sessions](/daemon#external-agent-sessions) on Antigravity, run `agy acp`, which needs the `agy` CLI 1.5.0 or later on `PATH` ([installation](/installation#antigravity-cli-optional)).
 
-- `/login antigravity` (or **Google** → **Antigravity (delegation only)** in the picker) suspends the TUI and runs `agy acp --login`, agy's own Google sign-in. It prints a link and accepts the pasted code or final page address, so it also works over SSH. `rho login antigravity` runs the same command.
+- `/login antigravity` (or **Google** → **Antigravity (agent runtime)** in the picker) suspends the TUI and runs `agy acp --login`, agy's own Google sign-in. It prints a link and accepts the pasted code or final page address, so it also works over SSH. `rho login antigravity` runs the same command.
 - The sign-in is agy's and is shared with the agy CLI. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
 - `/doctor` and `/info` run `agy --version` and `agy models` to report the version and sign-in state.
 - `/logout antigravity` is not available from Rho. Sign out with `/logout` in agy.
 - Bare `/login` lists Antigravity under the Google group next to the Gemini API key method. Choosing it skips the Rho credential-store chooser.
+
+### Devin runtime sign-in
+
+Devin is a **runtime** ([a preview](/subagents/devin)), not a Rho provider. Delegated agents with `runtime: devin`, and [daemon sessions](/daemon#external-agent-sessions) on Devin, run `devin acp --cloud`, which needs the Devin CLI on `PATH`.
+
+- `/login devin` (or **Devin (agent runtime, preview)** in the picker, a row of its own) suspends the TUI and runs `devin auth login`, the Devin CLI's own sign-in. Where no browser can open, as over SSH, Rho adds `--force-manual-token-flow`, so you paste the token the sign-in page shows instead of relying on a localhost redirect. `rho login devin` runs the same command; `--device-auth` asks for the pasted token on a desktop too.
+- The sign-in is the Devin CLI's. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
+- `/doctor` and `/info` run `devin --version` and `devin auth status` to report the version and sign-in state. A Devin run checks the same status before it starts, and a signed-out one fails with the way to sign in.
+- `/logout devin` is not available from Rho. Sign out with `devin auth logout`.
+
+### Kiro runtime sign-in
+
+Kiro is a **runtime** ([a preview](/subagents/kiro)), not a Rho provider. Delegated agents with `runtime: kiro`, and [daemon sessions](/daemon#external-agent-sessions) on Kiro, run `kiro-cli acp`, which needs the Kiro CLI on `PATH`.
+
+- `/login kiro` (or **Kiro (agent runtime, preview)** in the picker, a row of its own) suspends the TUI and runs `kiro-cli login`, which asks how to sign in. `rho login kiro` runs the same command.
+- The sign-in is the Kiro CLI's. Rho never sees or stores the token and never writes a Rho credential-store entry for it.
+- `/doctor` and `/info` run `kiro-cli --version` and `kiro-cli whoami` to report the version and whether you are signed in, never the account. A run doesn't check first: a signed-out Kiro refuses it before the prompt, and the run says to run `kiro-cli login`.
+- `/logout kiro` is not available from Rho. Sign out with `kiro-cli logout`.
 
 ## Selecting models
 
@@ -148,7 +169,7 @@ Use `/model provider/model` to switch explicitly, including to another provider:
 
 A bare model id works when it uniquely matches the catalog for the active selection rules. Uncataloged bare model ids stay on the current provider as an escape hatch for newly released models.
 
-Refresh a provider list with `/refresh-models` before selecting a newly released model. Codex OAuth and SpaceXAI OAuth stay on static allowlists.
+Refresh a provider list with `/refresh-models` before selecting a newly released model. Codex OAuth and SpaceXSI OAuth stay on static allowlists.
 
 ## Where credentials live
 
@@ -165,7 +186,9 @@ Rho recommends the native OS credential store. When the credential backend is st
 
 `rho login` signs in through the [rho daemon](/daemon#credentials), which writes the credential, so the question offers the stores the daemon can reach rather than the ones your shell can. A daemon started from an SSH login has no session D-Bus, so it cannot reach the Secret Service: the question marks the OS store unavailable and Enter takes the file store. Rho never moves credentials to the file store on its own; until you choose it, sign-ins through that daemon fail with `CredentialStoreUnavailable`. `rho daemon status` and `rho doctor` show which store the daemon uses, what chose it, and why it cannot be reached.
 
-Interactive startup, including `rho --resume`, prints a notice before its first OS-keyring access. If startup pauses there, check your desktop for a keyring unlock prompt. The notice does not mean the keyring is locked; it identifies a step that can wait for desktop approval. File-backed credentials and non-interactive runs do not show it.
+On Linux and the BSDs, Rho does not prompt to unlock the Secret Service keyring when reading credentials. Locked entries are omitted from the list of usable sign-ins. If the selected model needs one, unlock the keyring in your desktop session or explicitly choose the file store and sign in there. Choosing a store does not copy existing credentials. A read the Secret Service does not answer within 2 seconds fails, and reads for the next 30 seconds fail at once rather than wait again.
+
+Interactive startup, including `rho --resume`, prints a notice before its first OS-keyring access. On platforms that prompt for access, check your desktop if it pauses there. File-backed credentials and non-interactive runs do not show the notice.
 
 Local file storage keeps secrets in `~/.rho/credentials/secrets.json` (or under `RHO_HOME`). Rho applies owner-only directory and file permissions on Unix and a protected user-only ACL on Windows. It is not encrypted at rest. Rho never selects it without an explicit login picker answer, CLI command, config value, or environment setting.
 
@@ -187,6 +210,6 @@ For normal interactive setup, prefer `/login`. Environment variables are CI/deve
 
 Rho uses cached model metadata to choose context windows for status display and [auto compaction](/configuration/compaction). The same metadata supplies each model's available [reasoning effort levels](/configuration#reasoning-options), so the TUI can skip unsupported choices without model-name allowlists. Override a window or reasoning list in `~/.rho/models.toml`. A custom OpenAI-compatible host that is not itself in models.dev can set `catalog` to another provider slug and borrow that catalog. See [local model metadata](/configuration#local-model-metadata) and [Custom OpenAI-compatible hosts](/providers/openai-compatible).
 
-For subscription auth modes such as Codex OAuth, SpaceXAI OAuth, and Muse subscription, the statusline still estimates an equivalent API cost from [models.dev](https://models.dev/) pricing (including long-context rate tiers when available). `/info` marks that cost as a subscription. When a model is seen for the first time, Rho refreshes models.dev so newly added providers are not stuck on a stale local snapshot.
+For subscription auth modes such as Codex OAuth, SpaceXSI OAuth, and Muse subscription, the statusline still estimates an equivalent API cost from [models.dev](https://models.dev/) pricing (including long-context rate tiers when available). `/info` marks that cost as a subscription. When a model is seen for the first time, Rho refreshes models.dev so newly added providers are not stuck on a stale local snapshot.
 
 For persistent defaults, see [configuration](/configuration). For one-shot prompts, see [automation and CLI](/automation-cli).

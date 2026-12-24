@@ -1,4 +1,6 @@
-# OpenRouter
+---
+title: OpenRouter
+---
 
 Rho supports OpenRouter through its OpenAI-compatible Chat Completions API. OpenRouter is one provider with two auth modes.
 

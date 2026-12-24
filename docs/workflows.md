@@ -1,4 +1,6 @@
-# Workflows
+---
+title: Workflows
+---
 
 Rho workflows run a fixed directed acyclic graph of agent and command nodes.
 You write the graph in Starlark. Rho evaluates the source and explicit inputs
@@ -89,7 +91,7 @@ flowchart TD
    run id to chat context, and returns to chat without starting a model turn.
 2. **RUNS** - `Watch <state> · <id>` opens the DAG watch screen (live or finished).
 3. **PLANS** - `Saved plans` opens the reusable frozen-plan list. Select a plan
-   by name and ID to start it, or press `d` to delete it.
+   by name and ID to start it, or press `Delete` to delete it.
 
 ### Start a workflow by name
 
@@ -146,7 +148,7 @@ pan; horizontal scrolling pans sideways.
 
 ### Cleanup
 
-Press `d` on a run or on a plan inside **Saved plans** to delete it after confirmation.
+Press `Delete` on a run or on a plan inside **Saved plans** to delete it after confirmation.
 Local `.star` source files are not deleted from disk.
 
 Starting from source removes its launch-only plan after the run has its own

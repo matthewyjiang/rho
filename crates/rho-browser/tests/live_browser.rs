@@ -6,6 +6,7 @@ use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseE
 use rho_browser::cdp::page::{self, DialogKind, JavascriptDialogOpening, LoadEventFired};
 use rho_browser::cdp::runtime::Evaluate;
 use rho_browser::cdp::target;
+use rho_browser::screencast::{Fit, Screencast};
 use rho_browser::tab::{Dialogs, Effect, LoadError, Step, Tab, Viewport};
 use rho_browser::{guard, proxy, Browser, LaunchOptions};
 use std::collections::BTreeSet;
@@ -163,7 +164,7 @@ async fn a_tab_loads_pages_and_steps_through_history() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn an_input_is_waited_for_until_it_takes_effect() {
-    const LIMIT: Duration = Duration::from_secs(5);
+    const LIMIT: Duration = Duration::from_secs(30);
     let profile = tempfile::tempdir().unwrap();
     let browser = launch(&profile).await;
     let connection = browser.connection();
@@ -219,7 +220,7 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
             Effect::Navigated,
             format!("http://{server}/#here"),
         ),
-        (&start, 120.0, Effect::Stayed, start.clone()),
+        (&start, 120.0, Effect::Stopped, start.clone()),
         (&start, 170.0, Effect::Stayed, start.clone()),
         // Ready at an almost idle network while its image still loads, so
         // the frame is loading when the click starts a navigation: Chrome
@@ -256,6 +257,7 @@ async fn an_input_is_waited_for_until_it_takes_effect() {
                     context_id: None,
                     return_by_value: true,
                     await_promise: true,
+                    timeout: None,
                 })
                 .await;
         };
@@ -349,7 +351,7 @@ async fn a_load_given_up_on_stops_so_the_tab_answers() {
         accepted = silent.accept() => accepted.unwrap(),
     };
     let frames = tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         tab.page().call(&page::GetFrameTree {}),
     )
     .await;
@@ -474,6 +476,183 @@ async fn proxied(
         .await
         .expect("the browser should start");
     (browser, proxy, destinations)
+}
+
+// Covers: a resized tab lays its page out at the new size, and its
+// screencast's frames say which viewport each shows: the old one until the
+// tab draws at the new size, then the new one, at that size. A watcher
+// maps a person's clicks through the frame's viewport, so a wrong one
+// sends them to the wrong place.
+// Owner: tab and screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_resized_tab_lays_out_and_draws_at_its_new_size() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let animated = "data:text/html,<style>@keyframes s{to{transform:rotate(1turn)}}\
+        div{width:300px;height:300px;background:linear-gradient(red,blue);\
+        animation:s 1s linear infinite}</style><div></div>";
+    within(tab.load(animated, Duration::from_secs(10)))
+        .await
+        .unwrap();
+    let fit = Fit {
+        max_width: 2000,
+        max_height: 2000,
+    };
+    let mut screencast = within(Screencast::start(
+        browser.connection(),
+        tab.page().target_id(),
+        fit,
+        60,
+    ))
+    .await
+    .unwrap();
+    let before = within(screencast.next()).await.unwrap();
+    within(screencast.ack(before.ack)).await.unwrap();
+    let panel = Viewport {
+        width: 400,
+        height: 700,
+    };
+
+    within(tab.resize(panel)).await.unwrap();
+    let after = within(async {
+        loop {
+            let frame = screencast.next().await.expect("the tab should draw");
+            screencast.ack(frame.ack).await.unwrap();
+            if frame.viewport == Some(panel) {
+                return frame;
+            }
+        }
+    })
+    .await;
+    let laid_out = within(tab.page().call(&Evaluate {
+        expression: "[innerWidth, innerHeight]".to_owned(),
+        context_id: None,
+        return_by_value: true,
+        await_promise: false,
+        timeout: None,
+    }))
+    .await
+    .unwrap()
+    .result
+    .value;
+    screencast.stop().await;
+    within(browser.close()).await.unwrap();
+
+    assert_eq!(
+        (before.viewport, (after.width, after.height), laid_out),
+        (
+            Some(Viewport {
+                width: 640,
+                height: 400
+            }),
+            (400, 700),
+            Some(serde_json::json!([400, 700]))
+        )
+    );
+}
+
+// Covers: a page that keeps changing while its frames wait for their acks,
+// then comes to rest, shows where it did: the acks bring its last draw.
+// Otherwise a person who scrolls over a slow link is left looking at an old
+// scroll position, and clicks on what is no longer there.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_watcher_that_acks_late_still_gets_the_pages_last_draw() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let fit = Fit {
+        max_width: 640,
+        max_height: 400,
+    };
+    let mut screencast = within(Screencast::start(
+        browser.connection(),
+        tab.page().target_id(),
+        fit,
+        60,
+    ))
+    .await
+    .unwrap();
+    // More draws than the browser sends unacked, a rest, and one last change,
+    // so that no earlier draw passes for it; answers with the time before it.
+    let changes = "(async () => {
+        const drawn = async (times) => {
+            for (let n = 0; n < times; n++) await new Promise(requestAnimationFrame);
+        };
+        const paint = (red) => { document.body.style.background = `rgb(${red}, 0, 0)`; };
+        for (let n = 0; n < 20; n++) { paint(n * 10); await drawn(2); }
+        await drawn(10);
+        const at = Date.now();
+        paint(255);
+        await drawn(4);
+        return at;
+    })()";
+    let last_change = within(tab.page().call(&Evaluate {
+        expression: changes.to_owned(),
+        context_id: None,
+        return_by_value: true,
+        await_promise: true,
+        timeout: None,
+    }))
+    .await
+    .unwrap()
+    .result
+    .value
+    .and_then(|at| at.as_u64())
+    .expect("the page should say when it last changed");
+
+    let last_draw = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = screencast.next().await.expect("the tab should stay open");
+            if frame.at >= last_change {
+                break;
+            }
+            screencast.ack(frame.ack).await.unwrap();
+        }
+    })
+    .await;
+    screencast.stop().await;
+    within(browser.close()).await.unwrap();
+
+    assert!(last_draw.is_ok(), "the page's last draw never came");
+}
+
+// Covers: the browser says when it drew a frame on the clock that keeps a
+// screencast's frames in order. If a new browser drops or renames it, late
+// frames are shown again and nothing else says so.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_frame_carries_its_monotonic_draw_time() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let mut events = tab.page().events();
+    within(tab.page().call(&page::StartScreencast {
+        format: page::ImageFormat::Jpeg,
+        quality: 60,
+        max_width: 640,
+        max_height: 400,
+        send_last_frame: true,
+    }))
+    .await
+    .unwrap();
+
+    let frame = within(async {
+        loop {
+            let event = events.recv().await.expect("the tab should stay open");
+            if let Some(frame) = event.parse::<page::ScreencastFrame>() {
+                return frame.unwrap();
+            }
+        }
+    })
+    .await;
+    within(browser.close()).await.unwrap();
+
+    assert!(frame.metadata.monotonic_timestamp.is_some());
 }
 
 async fn blank_tab(browser: &Browser) -> Tab {

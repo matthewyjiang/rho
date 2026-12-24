@@ -4,7 +4,13 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::JobStore;
-use crate::app::daemon_host::jobs::{JobId, JobRecord, JobState, TurnEnd};
+use crate::app::{
+    daemon_host::jobs::{
+        HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, SentSteer,
+        TurnEnd, TurnRecord, Word,
+    },
+    mesh::addressed::{here, Addressed},
+};
 
 fn record(state: JobState) -> JobRecord {
     JobRecord {
@@ -22,9 +28,9 @@ fn sorted(mut records: Vec<JobRecord>) -> Vec<JobRecord> {
     records
 }
 
-// Covers: a record written and loaded back is the same record, rewriting a
-// record replaces it rather than adding a second, a removed record is gone
-// and removing it again succeeds.
+// Covers: a record written and loaded back is the same record, the keyed
+// steers of its turn among it, rewriting a record replaces it rather than
+// adding a second, a removed record is gone and removing it again succeeds.
 // Owner: daemon job store.
 #[test]
 fn records_round_trip_and_rewrites_replace_them() {
@@ -34,6 +40,13 @@ fn records_round_trip_and_rewrites_replace_them() {
         "provider refused the request".into(),
     )));
     let mut running = record(JobState::Running);
+    running.turn = Some(TurnRecord {
+        steer_keys: vec![SentSteer {
+            digest: serde_json::from_value(serde_json::json!("digest")).unwrap(),
+            steer: rho_protocol::SteerId::new("steer"),
+        }],
+        ..TurnRecord::starting(/*key*/ None)
+    });
     store.write(&failed).unwrap();
     store.write(&running).unwrap();
     running.state = JobState::WaitingForInput;
@@ -84,10 +97,13 @@ fn unreadable_record_files_are_skipped() {
 
 // Covers: a subagent run's worktree, kept on its subject, loads back there
 // and not as the record's own `worktree`, which only a session job's
-// worktree is: one the daemon owns, prunes, and restores.
+// worktree is: one the daemon owns, prunes, and restores; and a run its
+// parent's agent runtime started loads back as one, so a restart keeps its
+// role, while Rho's run, whose record leaves `started_by` out as records
+// before it did, loads back as Rho's.
 // Owner: daemon job store.
 #[test]
-fn a_subagent_runs_worktree_loads_back_as_its_own() {
+fn a_subagent_runs_worktree_and_starter_load_back_as_its_own() {
     let home = TempDir::new().unwrap();
     let store = JobStore::open(home.path()).unwrap();
     let worktree = rho_protocol::SessionWorktree {
@@ -102,7 +118,99 @@ fn a_subagent_runs_worktree_loads_back_as_its_own() {
         "run".into(),
         Some(worktree),
     );
+    let runtime_child = JobRecord::new_runtime_child(
+        JobId::generate(),
+        PathBuf::from("/work"),
+        Some(rho_sdk::SessionId::new()),
+        "child".into(),
+    );
     store.write(&run).unwrap();
+    store.write(&runtime_child).unwrap();
 
-    assert_eq!(store.load().unwrap(), vec![run]);
+    assert_eq!(
+        sorted(store.load().unwrap()),
+        sorted(vec![run, runtime_child])
+    );
+}
+
+// Covers: a record names this daemon's sessions by bare id, as records did
+// before machines could be linked: a file an earlier rho wrote loads with
+// each starter, reporter and question holder as this daemon's session, and
+// the file this rho writes back is the same, so an earlier rho reads it too.
+// A session of another machine keeps its whole address. A miss loses a
+// starter's notice, a reporting session's word or a question's holder
+// across an upgrade or a downgrade.
+// Owner: daemon job store.
+#[test]
+fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let id = JobId::generate();
+    let earlier = serde_json::json!({
+        "id": id,
+        "kind": "session",
+        "session": "worker",
+        "state": "idle",
+        "workspace": "/work",
+        "parent": null,
+        "created_at": 1,
+        "updated_at": 2,
+        "turn": { "id": "turn", "began": true, "starter": "lead" },
+        "word": { "starter": "lead", "word": "working" },
+        "reports_to": "lead",
+        "questions": [{
+            "id": "question",
+            "arguments": {},
+            "ask": "Which color?",
+            "state": "open",
+            "held_by": { "session": "lead", "passed_by": "worker" },
+        }],
+    });
+    let path = home.path().join("jobs").join(format!("{id}.json"));
+    fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
+    let mut expected = JobRecord::new_session(
+        id,
+        PathBuf::from("/work"),
+        rho_sdk::SessionId::from_string("worker").unwrap(),
+    );
+    expected.created_at = 1;
+    expected.updated_at = 2;
+    expected.turn = Some(TurnRecord {
+        id: rho_protocol::TurnId::new("turn"),
+        began: true,
+        starter: Some(here("lead")),
+        ..TurnRecord::starting(/*key*/ None)
+    });
+    expected.word = Some(OwedWord {
+        starter: here("lead"),
+        word: Word::Working,
+    });
+    expected.reports_to = Some(here("lead"));
+    expected.questions = vec![SavedQuestion {
+        id: serde_json::from_value(serde_json::json!("question")).unwrap(),
+        arguments: serde_json::json!({}),
+        ask: "Which color?".into(),
+        state: QuestionState::Open {
+            held_by: Some(HeldBy {
+                session: here("lead"),
+                passed_by: Some(here("worker")),
+            }),
+        },
+    }];
+
+    let loaded = store.load().unwrap();
+    store.write(&expected).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut elsewhere = expected.clone();
+    let mac = rho_protocol::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+    elsewhere.reports_to = Some(Addressed::There(rho_protocol::SessionAddress::new(
+        mac,
+        rho_protocol::SessionId::new("lead"),
+    )));
+    store.write(&elsewhere).unwrap();
+
+    assert_eq!(
+        (loaded, written, store.load().unwrap()),
+        (vec![expected], earlier, vec![elsewhere])
+    );
 }

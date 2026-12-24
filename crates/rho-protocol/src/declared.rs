@@ -8,28 +8,40 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{
-    methods::{
-        BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB,
-        CONFIG_TABLE_SET, HELLO, MCP_CONFIG_SET, SESSION_ANSWER, SESSION_HOLD,
-        SESSION_SURFACE_ACTION, SYNC_COMPARE, SYNC_EXPORT,
-    },
-    ClientCapability, ClientInfo, ClientRole, ErrorCode, HelloParams, ProtocolVersion, RpcError,
-    SessionSetup, Surfaces,
-};
+use crate::methods::*;
+use crate::{server_host::HostCall, ErrorCode, ProtocolVersion, RpcError};
 
-/// The role and capabilities an accepted hello declared, which hold until
-/// its connection ends.
+/// The role and capabilities an accepted hello declared, and whether a
+/// linked machine opened its connection, which hold until it ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Declared {
     role: ClientRole,
     capabilities: BTreeSet<ClientCapability>,
+    opener: Opener,
+}
+
+/// Who opened a connection, as far as what it may call goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opener {
+    /// A client of this machine's.
+    Client,
+    /// A paired device, through the bridge, which may not call
+    /// [`LOCAL_ONLY`].
+    Device,
+    /// A linked machine, through the bridge ([`crate::Caller::bridge_peer`]),
+    /// which may call only [`FOR_LINKED_MACHINES`].
+    LinkedMachine,
 }
 
 impl Declared {
-    /// What `hello` declares, with the client it names, unless it declares a
-    /// capability its role may not, which is invalid params.
-    pub(crate) fn accept(hello: HelloParams) -> Result<(Self, ClientInfo), RpcError> {
+    /// What `hello`, from a connection `opener` opened, declares, with the
+    /// client it names, unless it declares a capability its role may not,
+    /// or is a linked machine's and declares a role other than `agent` or
+    /// any capability, which is invalid params.
+    pub(crate) fn accept(
+        hello: HelloParams,
+        opener: Opener,
+    ) -> Result<(Self, ClientInfo), RpcError> {
         let HelloParams {
             protocol: _,
             client,
@@ -50,13 +62,52 @@ impl Declared {
                 ),
             ));
         }
-        Ok((Self { role, capabilities }, client))
+        match opener {
+            Opener::LinkedMachine if role != ClientRole::Agent || !capabilities.is_empty() => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "a linked machine's connection is of role `agent`, with no capability",
+                ));
+            }
+            Opener::LinkedMachine | Opener::Device | Opener::Client => {}
+        }
+        Ok((
+            Self {
+                role,
+                capabilities,
+                opener,
+            },
+            client,
+        ))
     }
 
-    /// Refuses `method` when it needs a capability this connection did not
-    /// declare. It reads no params, so the refusal comes before they are
-    /// decoded.
+    pub(crate) fn role(&self) -> ClientRole {
+        self.role
+    }
+
+    /// Refuses `method` when a linked machine opened this connection and it
+    /// is not session control, when the bridge opened it and the method
+    /// serves this machine's own clients only, or when it needs a capability this
+    /// connection did not declare. It reads no params, so the refusal comes
+    /// before they are decoded.
     pub(crate) fn permit(&self, method: &str) -> Result<(), RpcError> {
+        match self.opener {
+            Opener::LinkedMachine if !FOR_LINKED_MACHINES.contains(&method) => {
+                return Err(RpcError::new(
+                    ErrorCode::NotForLinkedMachines,
+                    format!(
+                        "{method} is not for a linked machine: its connection may only control sessions"
+                    ),
+                ));
+            }
+            Opener::Device if LOCAL_ONLY.contains(&method) => {
+                return Err(RpcError::new(
+                    ErrorCode::LocalOnly,
+                    format!("{method} is served on the daemon's own socket only, not through its bridge"),
+                ));
+            }
+            Opener::LinkedMachine | Opener::Device | Opener::Client => {}
+        }
         match needed_by(method).filter(|needed| !self.capabilities.contains(needed)) {
             Some(needed) => Err(RpcError::new(
                 ErrorCode::CapabilityRequired,
@@ -72,6 +123,28 @@ impl Declared {
 }
 
 impl Declared {
+    pub(crate) fn permit_change(&self, change: &SessionChange) -> Result<(), RpcError> {
+        if change.for_started_sessions() && !self.capabilities.contains(&ClientCapability::Answer) {
+            return Err(RpcError::new(
+                ErrorCode::CapabilityRequired,
+                format!("{SESSION_CONFIGURE} for started sessions needs capability `answer`"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// A plain runtime list only looks up programs. Running one on the
+    /// client's behalf needs a person's frontend, as a host call does.
+    pub(crate) fn permit_runtime_list(&self, params: &RuntimeListParams) -> Result<(), RpcError> {
+        if params.probe_sign_in && !self.capabilities.contains(&ClientCapability::Answer) {
+            return Err(RpcError::new(
+                ErrorCode::CapabilityRequired,
+                format!("{RUNTIME_LIST} with `probe_sign_in` needs capability `answer`"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuses a setup that asks for surfaces from a connection that cannot
     /// act on one: `surfaces: drawn` promises the client sends what the user
     /// does with [`SESSION_SURFACE_ACTION`], which needs `answer`, so a `ui`
@@ -117,10 +190,10 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
     }
 }
 
-/// The capability `method` needs, if it needs one. A new method that acts
-/// for a person, as an answer does, belongs here.
+/// The capability `method` needs, if it needs one: `answer` for each method
+/// in [`NEEDS_ANSWER`]. A new method that acts for a person, as an answer
+/// does, belongs there.
 ///
-/// Answering, holding and acting on a surface are gated.
 /// `rho/session/answer_question` needs none: an agent's session answers
 /// through it a question asked by a session it started, never an approval,
 /// and the daemon checks that against its job records. Nor does
@@ -128,47 +201,212 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// any session answers a question of a session its caller may drive: it
 /// never reaches an approval either.
 ///
-/// So are the methods that could pull a secret out or send it elsewhere; a
-/// model driving session control must not do either through the protocol:
+/// Reading what a gated method writes stays open. An agent connection may
+/// still change settings (`rho/config/set` and the other settings methods)
+/// and reconfigure a session (`rho/session/configure`): agents legitimately
+/// tune the sessions they run. A role is declared, not authenticated, so a
+/// gate keeps a client to its part; it stops no process that opens the
+/// socket or reads the credential store or `config.toml` itself. Custom
+/// per-method permissions may come later (#1810).
 ///
-/// - exporting sealed secrets, which hands saved keys to whoever made the
-///   recipient key, and comparing them, which tells whether a guessed
-///   secret is right;
-/// - writing a config table, because a put can point a provider profile's
-///   `base_url` somewhere new while the provider's saved key stays, and the
-///   next session sends that key there;
-/// - writing MCP servers, because a put may keep a server's secret while
-///   pointing the server elsewhere, and the revision of a put that fills a
-///   guessed secret tells whether the guess was right.
-///
-/// So is driving a session's browser (`rho/browser/input`, `navigate`,
-/// `tab`, `control` and `close`), which acts for the person watching it;
-/// watching stays open.
-///
-/// Reading the tables and the MCP servers stays open. An agent connection
-/// may still change settings (`rho/config/set` and the other settings
-/// methods) and reconfigure a session (`rho/session/configure`): agents
-/// legitimately tune the sessions they run. A role is declared, not
-/// authenticated, so a gate keeps a client to its part; it stops no process
-/// that opens the socket or reads the credential store or `config.toml`
-/// itself. Custom per-method permissions may come after the beta (#1810).
+/// Every host call needs `answer` too ([`HostCall::handles`]): host calls
+/// read and write the user's files and read their environment, which may
+/// hold secrets, outside any session's approvals. The test host calls are
+/// decoded by is the one gated, so a host method cannot be added ungated.
 fn needed_by(method: &str) -> Option<ClientCapability> {
-    match method {
-        SESSION_ANSWER
-        | SESSION_HOLD
-        | SESSION_SURFACE_ACTION
-        | SYNC_EXPORT
-        | SYNC_COMPARE
-        | CONFIG_TABLE_SET
-        | MCP_CONFIG_SET
-        | BROWSER_INPUT
-        | BROWSER_NAVIGATE
-        | BROWSER_TAB
-        | BROWSER_CONTROL
-        | BROWSER_CLOSE => Some(ClientCapability::Answer),
-        _ => None,
-    }
+    (NEEDS_ANSWER.contains(&method) || HostCall::handles(method))
+        .then_some(ClientCapability::Answer)
 }
+
+/// The methods [`needed_by`] gates behind `answer`, in name order, one per
+/// line, so two changes that each add one do not touch the same line. Each
+/// acts for a person, or could pull a secret out or send it elsewhere, which
+/// a model driving session control must not do through the protocol. A
+/// comment gives the reason for the entries under it, up to the next
+/// comment; an entry whose reason differs from its neighbours' gets its own.
+const NEEDS_ANSWER: &[&str] = &[
+    // An agent definition sets the prompt and tools of every later run of
+    // the agent, and an override picks the model it sends its context to,
+    // so a model must not choose them for itself.
+    AGENTS_FILE_DELETE,
+    AGENTS_FILE_SET,
+    AGENTS_MODEL_SET,
+    // Preview reveals whether a destination has a key; save chooses where turns go.
+    AUTH_CLIPROXYAPI_GET,
+    AUTH_CLIPROXYAPI_SET,
+    // Driving a session's browser acts for the person watching it; watching
+    // stays open.
+    BROWSER_CLOSE,
+    BROWSER_CONTROL,
+    BROWSER_INPUT,
+    BROWSER_NAVIGATE,
+    BROWSER_TAB,
+    BROWSER_VIEWPORT,
+    // A put can point a provider profile's `base_url` somewhere new while
+    // its saved key stays, and the next session sends the key there; a
+    // forge's names a program the daemon runs.
+    CONFIG_TABLE_SET,
+    // A hook runs a command with the user's authority, outside any sandbox,
+    // whenever its event fires, so a model must not add one for itself.
+    HOOKS_CONFIG_SET,
+    HOOKS_FILE_SET,
+    // The global instructions join every later session's system prompt, so a
+    // model must not write them for itself.
+    INSTRUCTIONS_FILE_SET,
+    // Only a local frontend may configure the daemon monitor.
+    LIMITS_CLIPROXYAPI_ENABLE,
+    LIMITS_CLIPROXYAPI_GET,
+    LIMITS_CLIPROXYAPI_VALIDATE,
+    // Only a frontend may refresh quota. Local reads can also run a CLI.
+    LIMITS_READ,
+    // A put may keep a server's secret while pointing the server elsewhere,
+    // and the revision of a put that fills a guessed secret tells whether
+    // the guess was right.
+    MCP_CONFIG_SET,
+    // A sign-in acts for the person whose browser approves it, and its
+    // completion carries the code that signs the server in.
+    MCP_LOGIN,
+    MCP_LOGIN_COMPLETE,
+    // A probe starts a saved server with its stored secrets.
+    MCP_PROBE,
+    // Accepting vouched devices lets a linked machine hand out a device's
+    // full control of this one; only a person decides that.
+    MESH_ACCEPT_VOUCHED,
+    // A link lets another machine start sessions here, with a credential
+    // of its own, and a grant says how far; only a person decides either.
+    // Listening opens this machine to the network, and a new name is what
+    // pairing strings and push alerts show. Linking with every machine a
+    // linked machine is linked with links with each, and removing a machine
+    // everywhere unlinks it on each.
+    MESH_GRANT_SET,
+    MESH_GRANT_UPDATE,
+    MESH_LINK,
+    MESH_LINK_ALL,
+    MESH_LINK_CODE,
+    MESH_LISTEN,
+    MESH_REMOVE_EVERYWHERE,
+    MESH_RENAME,
+    MESH_UNLINK,
+    // A per-model prompt joins the system prompt of the model's later
+    // sessions, so a model must not write one for itself.
+    MODEL_PROMPTS_FILE_DELETE,
+    MODEL_PROMPTS_FILE_SET,
+    // A plugin brings MCP servers, skills and agents to later sessions, so
+    // which ones are installed and enabled is a person's choice.
+    PLUGINS_INSTALL,
+    PLUGINS_REMOVE,
+    PLUGINS_SET_ENABLED,
+    PLUGINS_UPDATE,
+    // A person sends a template's text as their own prompt, so a model must
+    // not choose what it says.
+    PROMPT_TEMPLATES_FILE_DELETE,
+    PROMPT_TEMPLATES_FILE_SET,
+    // The sign-in of a runtime's agent on this machine acts for the person
+    // whose browser approves it, and runs a program for them.
+    RUNTIME_LOGIN,
+    // An approval or a plan approval waits for a person.
+    SESSION_ANSWER,
+    SESSION_EXPORT_BEGIN,
+    SESSION_EXPORT_CLOSE,
+    SESSION_EXPORT_READ,
+    SESSION_HOLD,
+    // Following a starter can loosen the mode of future children.
+    SESSION_STARTED_INHERIT,
+    SESSION_SURFACE_ACTION,
+    // Only a person's client may inspect, follow or change shared settings.
+    SHARED_FOLLOW,
+    SHARED_GET,
+    SHARED_ONLY_HERE,
+    SHARED_SET,
+    SHARED_START,
+    SHARED_STOP,
+    // A skill tells every later session what to do, so a model must not write
+    // one for itself, and deleting one cannot be undone.
+    SKILLS_DELETE,
+    SKILLS_FILE_SET,
+    // Exporting hands saved keys to whoever made the recipient key, and
+    // comparing tells whether a guessed secret is right.
+    SYNC_COMPARE,
+    SYNC_EXPORT,
+    // Reveals activity across the entire home, not just the caller's sessions.
+    USAGE_HISTORY_READ,
+    // A delete takes uncommitted work with it, after a person saw what it
+    // loses; the list is what they see, and hands out what a delete needs.
+    WORKTREE_DELETE,
+    WORKTREE_LIST,
+];
+
+/// The methods a linked machine's connection may call, in name order: session
+/// control, as the `sessions` tool makes it, what it reads, what keeps
+/// the link itself, vouched devices' and machines' codes, the removal of a
+/// machine and a device's revoke, and the settings a person shares. No
+/// terminal, file, secret, pairing of its own choosing or sync, and no
+/// setting but a shared one: a link lets another machine run and talk to
+/// sessions here, vouch for a device or a machine as this machine allows,
+/// take a link or a device away, and pass on what a person set for all
+/// their machines, nothing more. The
+/// calls that start or drive a session run through
+/// [`crate::LinkedService`], which holds each to the link's grant here;
+/// the mints are held to this machine's vouch rules
+/// ([`crate::MeshService::device_mint`], [`crate::MeshService::link_mint`]);
+/// the rest read, or take access away.
+const FOR_LINKED_MACHINES: &[&str] = &[
+    JOB_LIST,
+    // What two linked machines say to each other over their live link,
+    // each about the link to the caller alone.
+    MESH_AWAY,
+    // A device's code for a device the caller vouches for, which this
+    // machine mints only as its own rules allow, to that caller alone.
+    MESH_DEVICE_MINT,
+    // A device the caller revoked everywhere, which this machine revokes
+    // too: taking access away only narrows what any device may do.
+    MESH_DEVICE_REVOKE,
+    // The rest of what two linked machines say over their live link.
+    MESH_GRANT_REPORT,
+    // A link code for a machine the caller vouches for, which this machine
+    // mints only as its own rules allow, to that caller alone.
+    MESH_LINK_MINT,
+    // The rest of what two linked machines say over their live link.
+    MESH_NOTICES,
+    MESH_PING,
+    // The settings a person shares between machines, which this machine
+    // takes only while a person has sharing on here, whom a person asked to
+    // stop, both only by way of machines it lets do all a new link may, and
+    // whether the caller shares, which gives it no rights.
+    MESH_SHARED_EXCHANGE,
+    // A machine the caller removed from every machine, which this one
+    // unlinks: taking access away only narrows what any machine may do.
+    MESH_UNLINK_PEER,
+    // The rest of what two linked machines say over their live link.
+    MESH_UNLINKED,
+    // The link codes the caller asks this machine to get it from the
+    // machines linked with this one, which the caller sends only as a
+    // person there asked, and each of them mints only as it allows.
+    MESH_VOUCH_LINK,
+    // The `sessions` tool picks a new session's model from the list.
+    MODEL_LIST,
+    SESSION_ANSWER_QUESTION,
+    SESSION_ANSWER_QUESTION_BY_AGENT,
+    SESSION_CANCEL,
+    SESSION_DETACH,
+    SESSION_HISTORY,
+    SESSION_LIST,
+    SESSION_NEW,
+    SESSION_OBSERVE,
+    SESSION_PROMPT,
+    SESSION_STEER,
+];
+
+/// The methods only a client on the daemon's own socket may call: what
+/// they may do is what the caller names, which only a process of this
+/// machine may. A linked machine never reaches them either, as none is in
+/// [`FOR_LINKED_MACHINES`].
+const LOCAL_ONLY: &[&str] = &[
+    LIMITS_CLIPROXYAPI_ENABLE,
+    LIMITS_CLIPROXYAPI_GET,
+    LIMITS_CLIPROXYAPI_VALIDATE,
+    SESSION_CONTROL_ACT,
+];
 
 /// `role` as the wire names it.
 fn role_name(role: ClientRole) -> &'static str {
@@ -184,3 +422,7 @@ fn capability_name(capability: ClientCapability) -> &'static str {
         ClientCapability::Answer => "answer",
     }
 }
+
+#[cfg(test)]
+#[path = "declared_tests.rs"]
+mod tests;

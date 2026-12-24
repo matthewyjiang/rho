@@ -3,10 +3,11 @@
 //! session's hooks report never does.
 
 use rho_protocol::{
-    HooksReloadOutcome, RpcError, SessionHooksReloadParams, SessionHooksReloadResponse,
+    HooksReloadOutcome, RpcError, SessionCapability, SessionHooksReloadParams,
+    SessionHooksReloadResponse,
 };
 
-use super::{engine::agent_runs_it, inspect::not_loaded, Sessions};
+use super::{inspect::not_loaded, Sessions};
 
 impl Sessions {
     /// Reloads the session's hooks. Files that do not load leave its hooks
@@ -15,13 +16,14 @@ impl Sessions {
         &self,
         params: SessionHooksReloadParams,
     ) -> Result<SessionHooksReloadResponse, RpcError> {
-        let session = self.between_turns(&params.session).await?;
+        let session = self
+            .between_turns(&params.session, SessionCapability::Hooks)
+            .await?;
         let runtime = session.engine.lock().await;
         let runtime = runtime
             .as_ref()
             .ok_or_else(not_loaded)?
-            .as_rho()
-            .ok_or_else(|| agent_runs_it("hooks"))?;
+            .rho_for(SessionCapability::Hooks)?;
         let outcome = match runtime.reload_hooks() {
             Ok(()) => HooksReloadOutcome::Reloaded,
             Err(error) => HooksReloadOutcome::Refused {

@@ -1,4 +1,6 @@
-# Attachment and artifacts
+---
+title: Attachment and artifacts
+---
 
 Parent: [Agents and delegation](/subagents).
 
@@ -30,7 +32,7 @@ Parentless runs, and runs started by `rho run --no-save`, remain under `~/.rho/s
 
 Each run directory can contain:
 
-- `result.json` - live status, agent ID, runtime (`rho`, `claude-cli`, or `antigravity`; records from older releases may also say `cursor`), provider, model, reasoning level, start/finish timestamps, semantic fingerprint, usage, final result, optional `parent_session_id`, optional `worktree` (`branch`, `path`, and `origin` of the worktree a `worktree: true` run works in), and, for external runtimes, optional `runtime_session_id` and `runtime_model` (the ACP session id and the concrete model the runtime reported; read them according to `runtime`: only `claude-cli` session ids have a resume command). Rho 3 writes these names and still reads the rho 2.x names `claude_session_id` and `claude_model`
+- `result.json` - live status, agent ID, runtime (`rho`, `claude-cli`, `antigravity`, `devin`, or `kiro`; records from older releases may also say `cursor`), provider, model, reasoning level, start/finish timestamps, semantic fingerprint, usage, final result, optional `parent_session_id`, optional `worktree` (`branch`, `path`, and `origin` of the worktree a `worktree: true` run works in), and, for external runtimes, optional `runtime_session_id` and `runtime_model` (the ACP session id and the concrete model the runtime reported; read them according to `runtime`: only `claude-cli` session ids have a resume command). Rho 3 writes these names and still reads the rho 2.x names `claude_session_id` and `claude_model`
 - `events.jsonl` - append-only display history used by attachment replay
 - `tool-previews.json` - replaceable live tool-argument cards, when arguments stream;
   attach combines these with the journal without retaining every growing snapshot
@@ -62,4 +64,4 @@ A direct automation run can persist the same status contract:
 rho run --agent explorer --output-file /tmp/result.json "where is auth handled?"
 ```
 
-Root session metadata stores the selected agent ID and fingerprint. Resume fails explicitly when that identity is missing or when the selected definition changed. Unchanged default Rho definitions still resume when the session stores the pre-runtime-axis v1 fingerprint.
+Root session metadata stores the selected agent ID, its fingerprint, and the agent's instructions. Resume fails explicitly when that identity is missing, or when no agent of that ID exists any more. A session resumes with the agent's current definition, its tools, model and runtime included, and with the instructions its conversation was had under. After you edit an agent's instructions, or Rho ships a new text of a built-in such as `lead`, new sessions get the new ones at once and earlier sessions keep theirs until their [next compaction](/configuration/compaction#updated-instructions). A fork, and an earlier point of the session's tree, has the instructions that point ran on. A session saved before Rho stored instructions reads them back from its saved system prompt when the definition changed since. A file of your own that defines that agent's id makes it the agent its sessions resume as.

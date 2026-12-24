@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{Location, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus};
+use rho_protocol::{
+    Location, SessionCall, SessionRef, SubagentRef, ToolContent, ToolKind, ToolStatus,
+};
 use rho_sdk::tool::{OperationKind, ToolFileChange, ToolMetadata, ToolOutput};
 use serde_json::json;
 
-use super::{finished_locations, kind, saved_session, started_locations, CallLinks};
+use super::{finished_locations, kind, saved_session, started_locations, CallLinks, LinkSources};
 use crate::app::subagent_manager::SubagentManager;
 use crate::tools::process::{ProcessLimits, ProcessManager};
 
@@ -166,8 +168,9 @@ fn finished_edits_point_at_the_first_changed_line() {
 
 // Covers: a finished call links the work it started as a replay of it does:
 // a process start's terminal while the process runs, even when the call
-// itself failed after starting it, but a subagent only for an `agent` call
-// that succeeded, since a failed one started no run of its own.
+// itself failed after starting it, but a subagent, showing as it did when
+// the call finished, only for an `agent` call that succeeded, since a
+// failed one started no run of its own.
 // Owner: session event background-start links
 #[tokio::test]
 async fn a_finished_call_links_what_it_started() {
@@ -189,11 +192,19 @@ async fn a_finished_call_links_what_it_started() {
         /*storage*/ None,
         crate::session::SessionPersistence::Saved,
     );
-    subagents.insert_completed_for_test("run", "session", None);
+    subagents.insert_completed_status_for_test(
+        "run",
+        "session",
+        crate::subagent::RunStatus {
+            state: crate::subagent::RunState::Ok,
+            title: Some("Fix the parser".into()),
+            ..Default::default()
+        },
+    );
     let terminal = ToolContent::Terminal {
         process: process.clone(),
     };
-    let subagent = ToolContent::Subagent(SubagentRef::new("run", None));
+    let subagent = ToolContent::Subagent(SubagentRef::new("run", None).titled("Fix the parser"));
     let start = json!({"action": "start", "command": "sleep 30"});
     let cases = [
         (
@@ -211,27 +222,54 @@ async fn a_finished_call_links_what_it_started() {
         let call = format!("{name}-{status:?}");
         processes.record_starter(&process, &call);
         subagents.record_starter("run", &call);
-        let mut starts = CallLinks::new(Some(processes.clone()), Some(subagents.clone()));
+        let mut starts = CallLinks::new(LinkSources::new(
+            Some(processes.clone()),
+            Some(subagents.clone()),
+        ));
         starts.started(&call, name, arguments);
-        assert_eq!(starts.finished(&call, status, None), expected, "{call}");
+        assert_eq!(
+            starts.finished(&call, &ended(status, "")),
+            expected,
+            "{call}"
+        );
     }
 }
 
 // Covers: a `sessions` call that succeeded names the one session it acted
-// on, whose id its result gives, live and on replay alike, even with the
-// line that follows a control result; a failed call, a `list`, and a
-// history read, whose `session` is a search handle, name none, even under
-// an id an earlier call that would have named one started with.
+// on, whose id its result gives, and whether it started it (a `new`) or
+// found it there, live and on replay alike, even with the line that
+// follows a control result; a failed call, a `list`, and a history read,
+// whose `session` is a search handle, name none, even under an id an
+// earlier call that would have named one started with. A miss leaves a
+// client guessing which call started a session.
 // Owner: session event session links
 #[test]
 fn a_finished_sessions_call_names_its_session() {
-    let named = ToolContent::Session(SessionRef::new(rho_protocol::SessionId::new("s1")));
+    let named = |call| {
+        Some(ToolContent::Session(
+            SessionRef::new(rho_protocol::SessionId::new("s1")).called(call),
+        ))
+    };
     let told = "{\n  \"session\": \"s1\"\n}\nrho tells you when this turn ends or asks a question.";
     let prompt = json!({"action": "prompt", "session": "s1", "prompt": "go", "cursor": null});
+    let new = json!({"action": "new", "workspace": "/work", "prompt": "go"});
     let list = json!({"action": "list"});
     let history = json!({"action": "read", "session": "s1", "anchor": "m1"});
     let cases = [
-        ("prompt", &prompt, ToolStatus::Completed, told, Some(named)),
+        (
+            "new",
+            &new,
+            ToolStatus::Completed,
+            told,
+            named(SessionCall::Started),
+        ),
+        (
+            "prompt",
+            &prompt,
+            ToolStatus::Completed,
+            told,
+            named(SessionCall::Named),
+        ),
         ("failed prompt", &prompt, ToolStatus::Failed, told, None),
         (
             "list",
@@ -249,12 +287,12 @@ fn a_finished_sessions_call_names_its_session() {
         ),
     ];
     for (case, arguments, status, text, expected) in cases {
-        let mut calls = CallLinks::new(/*processes*/ None, /*subagents*/ None);
+        let mut calls = CallLinks::new(LinkSources::default());
         // A provider that reuses an id: the earlier call's link is dropped.
         calls.started(case, "sessions", Some(&prompt));
         calls.started(case, "sessions", Some(arguments));
         assert_eq!(
-            calls.finished(case, status, Some(text)),
+            calls.finished(case, &ended(status, text)),
             expected,
             "live {case}"
         );
@@ -266,4 +304,13 @@ fn a_finished_sessions_call_names_its_session() {
             "replay {case}"
         );
     }
+}
+
+/// A call's result `text`, ended as `status` says.
+fn ended(status: ToolStatus, text: &str) -> rho_sdk::ToolCompletion {
+    let output = rho_sdk::tool::ToolOutput::text(text);
+    rho_sdk::ToolCompletion::Completed(match status {
+        ToolStatus::Completed => output,
+        _ => output.failed(),
+    })
 }

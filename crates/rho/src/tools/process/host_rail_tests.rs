@@ -142,23 +142,27 @@ async fn live_summaries_reports_quiet_seconds_only_after_output() {
         .await
         .unwrap();
 
-    loop {
-        let snapshot = manager
-            .poll(&noisy.process_id, Some(0), Duration::from_secs(2))
-            .await
-            .unwrap();
-        if snapshot
-            .chunks
-            .iter()
-            .any(|chunk| chunk.text.contains("hello"))
-        {
-            break;
+    tokio::time::timeout(EXIT_TRIPWIRE, async {
+        loop {
+            let snapshot = manager
+                .poll(&noisy.process_id, Some(0), Duration::from_secs(2))
+                .await
+                .unwrap();
+            if snapshot
+                .chunks
+                .iter()
+                .any(|chunk| chunk.text.contains("hello"))
+            {
+                break;
+            }
+            assert!(
+                !terminal(snapshot.state),
+                "noisy process exited before producing output"
+            );
         }
-        assert!(
-            !terminal(snapshot.state),
-            "noisy process exited before producing output"
-        );
-    }
+    })
+    .await
+    .expect("noisy process did not produce output");
 
     let summaries = manager.live_summaries();
     pretty_assertions::assert_eq!(
@@ -170,10 +174,11 @@ async fn live_summaries_reports_quiet_seconds_only_after_output() {
     );
     pretty_assertions::assert_eq!(summaries[0].quiet_seconds, None);
     pretty_assertions::assert_eq!(summaries[0].exit_code, None);
-    match summaries[1].quiet_seconds {
-        Some(seconds) => assert!(seconds <= 2, "quiet_seconds={seconds}"),
-        None => panic!("expected quiet_seconds after output"),
-    }
+    // The exact count is wall-clock; manager_tests pins the arithmetic.
+    assert!(
+        summaries[1].quiet_seconds.is_some(),
+        "expected quiet_seconds after output"
+    );
     pretty_assertions::assert_eq!(summaries[1].exit_code, None);
 
     manager

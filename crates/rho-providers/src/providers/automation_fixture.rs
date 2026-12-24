@@ -68,9 +68,24 @@ enum Mode {
     ReadFile,
     ReadPath,
     WritePath,
-    /// A prompt that is a JSON tool call makes that call, then replies with
-    /// its result; a prompt that is not JSON, such as a host follow-up, gets
-    /// the fixed response.
+    /// A prompt that is a JSON tool call, or an array of them, makes those
+    /// calls in one response, then replies with the last result; a prompt
+    /// that is not JSON, such as a host follow-up, gets the fixed response.
+    ///
+    /// A session whose first prompt is a script, `{"script": [step, ...]}`
+    /// where each step is an array of calls, answers its nth input, the
+    /// prompt or a later prompt, follow-up or notice alike, with step n's
+    /// calls, then the last result; an empty step, or an input past the
+    /// script's end, gets the fixed response. A later prompt that is itself
+    /// an array of calls still makes them. In a step's calls, the string
+    /// `$NOTIFIED_SESSION` stands for the first session a session
+    /// notification input names, and `$NOTIFIED_REQUEST` for the first
+    /// input request it names, a number, so a step can act on a session it
+    /// could not know when the script was written. A step's
+    /// `{"hold_reply": path}` is no call: the step's reply, once its calls
+    /// ran, makes the file `path.held`, then waits for a file at `path`, so
+    /// a test can act while the model writes. Its `{"reply": text}` is no
+    /// call either: the step replies with `text`, not the last result.
     ToolCall,
     ProcessThenDelay,
     /// Starts the command in `RHO_AUTOMATION_TEST_COMMAND` as a background
@@ -125,7 +140,7 @@ impl AutomationFixtureProvider {
     /// The response to request `turn`.
     fn respond<'a>(&'a self, request: ModelRequest<'a>, turn: usize) -> ProviderFuture<'a> {
         Box::pin(async move {
-            let messages = super::fixture_message_times::without_times(request.messages);
+            let messages = super::fixture_message_stamps::without_stamps(request.messages);
             let request = ModelRequest {
                 messages: &messages,
                 ..request
@@ -179,37 +194,44 @@ impl AutomationFixtureProvider {
                     }),
                 ),
                 Mode::WritePath => completed(fixed_response()),
-                Mode::ToolCall
-                    if matches!(
-                        request.messages.last(),
-                        Some(rho_sdk::model::Message::User(_))
-                    ) =>
-                {
-                    let text = request
-                        .messages
-                        .iter()
-                        .rev()
-                        .find_map(|message| match message {
-                            rho_sdk::model::Message::User(blocks) => {
-                                blocks.iter().find_map(|block| match block {
-                                    ContentBlock::Text(text) => Some(text),
-                                    _ => None,
-                                })
-                            }
-                            _ => None,
-                        })
-                        .expect("tool-call fixture needs a user message");
+                Mode::ToolCall if awaits_reply(&request) => {
+                    let inputs: Vec<&str> =
+                        request.messages.iter().filter_map(input_text).collect();
+                    let text = inputs.last().expect("tool-call fixture needs an input");
                     // Plain text is a host follow-up; JSON must be a valid call.
-                    match serde_json::from_str::<serde_json::Value>(text) {
-                        Ok(call) => {
-                            let call: ToolCall = serde_json::from_value(call)
-                                .expect("tool-call fixture JSON must be a tool call");
-                            completed_tool_call(&call.id, &call.name, call.arguments)
-                        }
-                        Err(_) => completed(fixed_response()),
+                    match (
+                        serde_json::from_str::<serde_json::Value>(text),
+                        script(&inputs),
+                    ) {
+                        (Ok(serde_json::Value::Array(calls)), _) => completed_tool_calls(calls),
+                        (Ok(call), None) => completed_tool_calls(vec![call]),
+                        (_, Some(steps)) => match steps.get(inputs.len() - 1) {
+                            Some(serde_json::Value::Array(calls)) if !calls.is_empty() => {
+                                let mut calls = calls.clone();
+                                calls.retain(|call| {
+                                    held_reply(call).is_none() && given_reply(call).is_none()
+                                });
+                                calls.iter_mut().for_each(|call| fill_notified(call, text));
+                                completed_tool_calls(calls)
+                            }
+                            _ => completed(fixed_response()),
+                        },
+                        (Err(_), None) => completed(fixed_response()),
                     }
                 }
-                Mode::ToolCall => completed(last_tool_result(&request)?),
+                Mode::ToolCall => {
+                    let inputs: Vec<&str> =
+                        request.messages.iter().filter_map(input_text).collect();
+                    let step = script(&inputs)
+                        .and_then(|steps| steps.get(inputs.len() - 1)?.as_array().cloned());
+                    if let Some(path) = step.iter().flatten().find_map(held_reply) {
+                        hold_until(path).await?;
+                    }
+                    match step.iter().flatten().find_map(given_reply) {
+                        Some(reply) => completed(reply.to_owned()),
+                        None => completed(last_tool_result(&request)?),
+                    }
+                }
                 Mode::ProcessThenDelay | Mode::ProcessThenReply if turn == 0 => {
                     completed_tool_call(
                         "fixture-process",
@@ -281,6 +303,118 @@ fn completed_tool_call(
     Ok(ModelResponse::Assistant(vec![ContentBlock::ToolCall(
         ToolCall::new(id.into(), name.into(), arguments),
     )]))
+}
+
+/// A response making each of `calls`, tool calls as JSON, in order.
+fn completed_tool_calls(calls: Vec<serde_json::Value>) -> Result<ModelResponse, ProviderError> {
+    Ok(ModelResponse::Assistant(
+        calls
+            .into_iter()
+            .map(|call| {
+                let call: ToolCall = serde_json::from_value(call)
+                    .expect("tool-call fixture JSON must be a tool call");
+                ContentBlock::ToolCall(call)
+            })
+            .collect(),
+    ))
+}
+
+/// Whether the request's last message, but request-only context, is an
+/// input the model has yet to answer: a prompt or a host's input.
+fn awaits_reply(request: &ModelRequest<'_>) -> bool {
+    use rho_sdk::model::Message;
+    request
+        .messages
+        .iter()
+        .rev()
+        .find(|message| {
+            !matches!(
+                message,
+                Message::ModelContext(_) | Message::ReasoningShift(_)
+            )
+        })
+        .is_some_and(|message| input_text(message).is_some())
+}
+
+/// The text of an input the model answers, a prompt or a host's input, if
+/// `message` is one.
+fn input_text(message: &rho_sdk::model::Message) -> Option<&str> {
+    use rho_sdk::model::Message;
+    match message {
+        Message::User(blocks) | Message::BoundaryInput(blocks) => {
+            blocks.iter().find_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The steps of the session's script, if its first input is one (see
+/// [`Mode::ToolCall`]).
+fn script(inputs: &[&str]) -> Option<Vec<serde_json::Value>> {
+    let first = serde_json::from_str::<serde_json::Value>(inputs.first()?).ok()?;
+    match first.get("script")? {
+        serde_json::Value::Array(steps) => Some(steps.clone()),
+        _ => panic!("a tool-call fixture script must be an array of steps"),
+    }
+}
+
+/// The file a script step's reply waits for, if `entry` of the step says so
+/// (see [`Mode::ToolCall`]).
+fn held_reply(entry: &serde_json::Value) -> Option<&str> {
+    entry.get("hold_reply")?.as_str()
+}
+
+/// Makes the file `path.held`, then waits for a file at `path`.
+async fn hold_until(path: &str) -> Result<(), ProviderError> {
+    std::fs::write(format!("{path}.held"), "").map_err(|error| {
+        ProviderError::new(
+            ProviderErrorKind::Other,
+            format!("could not hold a fixture reply at {path}: {error}"),
+            Retryability::Permanent,
+        )
+    })?;
+    while !std::path::Path::new(path).exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Ok(())
+}
+
+/// What a script step replies, if `entry` of the step says so (see
+/// [`Mode::ToolCall`]).
+fn given_reply(entry: &serde_json::Value) -> Option<&str> {
+    entry.get("reply")?.as_str()
+}
+
+/// Replaces the placeholders of [`Mode::ToolCall`]'s scripts in `value`
+/// with what the session notification `input` names.
+fn fill_notified(value: &mut serde_json::Value, input: &str) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) if text == "$NOTIFIED_SESSION" => {
+            let session = input
+                .lines()
+                .find_map(|line| line.strip_prefix("session "))
+                .and_then(|rest| rest.split([' ', ':']).next())
+                .expect("a notification naming a session");
+            *value = Value::String(session.to_owned());
+        }
+        Value::String(text) if text == "$NOTIFIED_REQUEST" => {
+            let request: u64 = input
+                .split_once("input request ")
+                .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|digits| digits.parse().ok())
+                .expect("a notification naming an input request");
+            *value = Value::from(request);
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| fill_notified(item, input)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|field| fill_notified(field, input)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }
 
 fn last_tool_result(request: &ModelRequest<'_>) -> Result<String, ProviderError> {

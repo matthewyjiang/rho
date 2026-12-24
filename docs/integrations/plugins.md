@@ -1,4 +1,6 @@
-# Agent Plugins
+---
+title: Agent Plugins
+---
 
 Rho loads [Agent Plugins](https://agent-plugins.org/specification) 1.0.0
 packages from explicit local roots. A plugin is a directory with a

@@ -42,7 +42,7 @@ fn listing_names_each_servers_source_and_keeps_invalid_ones() {
         plugins.servers.insert(format!("demo/{identity}"), server);
     }
 
-    let listing = ConfiguredMcp { config, plugins }.listing();
+    let listing = ConfiguredMcp { config, plugins }.listing(&McpSightings::default());
 
     let broken_error = listing
         .iter()

@@ -1,78 +1,99 @@
-//! Inline shell streaming and cancellation while a model turn is active.
+//! Inline shell commands, idle and while a model turn is active. A FIFO holds
+//! each cancelled command and a release marker holds the turn, so neither ends
+//! before the scenario says so.
 
-use std::time::Duration;
+use anyhow::{Context, Result};
 
-use super::{
-    assert_helpers::{assert_idle_shell_still_streaming, assert_inline_shell_cancelled},
-    DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
-};
+use super::{fifo, fixture_release::release_fixture, DEFAULT_SIZE, STARTUP, STREAM};
 use crate::{
+    env::IsolatedHome,
     keys::Key,
     scenario::{Scenario, Step},
+    PtyHarness,
 };
 
+const GATE: &str = "gate";
+
+/// The empty composer's hint while a turn runs and no inline shell does.
+const ONLY_TURN_RUNS: Step = Step::WaitText {
+    text: "esc abort",
+    timeout: STREAM,
+};
+
+// Covers: Esc cancels a running inline shell, idle or during a model turn,
+// where it leaves the turn running, and during a turn `!!` and `!` commands run to their end.
+// Owner: interactive UX (PTY)
 pub(super) const INLINE_SHELL_DURING_TURN_SCENARIO: Scenario = Scenario::new(
     "inline_shell_during_turn",
-    "Run local and context shell commands during an active turn",
+    "Cancel and run inline shell commands during an active turn",
     DEFAULT_SIZE,
-    INLINE_SHELL_DURING_TURN_STEPS,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::Phase("cancel_idle_shell"),
+        // `%s` keeps each command's text from matching its output.
+        Step::SubmitText("!!printf 'idle-%s' started; cat gate"),
+        Step::WaitText {
+            text: "idle-started",
+            timeout: STREAM,
+        },
+        Step::Custom(cancel_held_shell),
+        Step::Phase("hold_turn"),
+        Step::SubmitText("fixture gated reply"),
+        Step::WaitText {
+            text: "reply waiting for release",
+            timeout: STREAM,
+        },
+        ONLY_TURN_RUNS,
+        Step::Phase("cancel_shell_during_turn"),
+        Step::SubmitText("!!printf 'held-%s' started; cat gate"),
+        Step::WaitText {
+            text: "held-started",
+            timeout: STREAM,
+        },
+        Step::Custom(cancel_held_shell),
+        ONLY_TURN_RUNS,
+        Step::Phase("local_shell"),
+        Step::SubmitText("!!printf 'local-%s' ran"),
+        Step::WaitText {
+            text: "local-ran",
+            timeout: STREAM,
+        },
+        ONLY_TURN_RUNS,
+        Step::Phase("context_shell"),
+        Step::SubmitText("!printf 'context-%s' ran"),
+        Step::WaitText {
+            text: "context-ran",
+            timeout: STREAM,
+        },
+        ONLY_TURN_RUNS,
+        Step::Phase("finish_turn"),
+        Step::Custom(|harness| release_fixture(harness, ".rho-fixture-release-reply")),
+        Step::WaitText {
+            text: "reply completed after release",
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
     /*smoke*/ false,
-);
+)
+.with_setup(create_gate);
 
-const INLINE_SHELL_DURING_TURN_STEPS: &[Step] = &[
-    Step::Phase("startup"),
-    Step::WaitText {
-        text: "gpt-5.5",
-        timeout: STARTUP,
-    },
-    Step::SubmitText("!!printf idle-stream-%s start; sleep 2; printf idle-stream-%s end"),
-    Step::WaitText {
-        text: "idle-stream-start",
-        timeout: STREAM,
-    },
-    Step::Custom(assert_idle_shell_still_streaming),
-    Step::WaitText {
-        text: "idle-stream-end",
-        timeout: STREAM,
-    },
-    Step::SubmitText("!!printf cancel-%s started; sleep 1; printf cancel-%s escaped-output"),
-    Step::WaitText {
-        text: "cancel-started",
-        timeout: STREAM,
-    },
-    Step::Key(Key::Esc),
-    Step::WaitText {
-        text: "cancelled",
-        timeout: STREAM,
-    },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(1_200),
-        timeout: STREAM,
-    },
-    Step::Custom(assert_inline_shell_cancelled),
-    Step::SubmitText("fixture delay"),
-    Step::WaitText {
-        text: "partial assistant before cancellation",
-        timeout: STREAM,
-    },
-    Step::SubmitText("!!printf streamed-%s start; sleep 1; printf streamed-%s end"),
-    Step::WaitText {
-        text: "streamed-start",
-        timeout: STREAM,
-    },
-    Step::WaitText {
-        text: "streamed-end",
-        timeout: STREAM,
-    },
-    Step::SubmitText("!printf context-%s during-turn"),
-    Step::WaitText {
-        text: "context-during-turn",
-        timeout: STREAM,
-    },
-    Step::Key(Key::Esc),
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(250),
-        timeout: SETTLE,
-    },
-    Step::ExitCommand,
-];
+fn create_gate(home: &IsolatedHome) -> Result<()> {
+    fifo::create(&home.workspace.join(GATE))
+}
+
+/// Cancels the shell whose command reads the gate. The gate stays open and
+/// unwritten, so only the cancel can end that command.
+fn cancel_held_shell(harness: &mut PtyHarness) -> Result<()> {
+    let gate = harness
+        .working_directory()
+        .context("pty harness has no working directory")?
+        .join(GATE);
+    let _writer = fifo::open_writer(harness, &gate)?;
+    harness.inject_key(&Key::Esc)?;
+    fifo::wait_for_reader_exit(harness, &gate)
+}

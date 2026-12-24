@@ -1,7 +1,5 @@
 //! `@` workspace file path autocomplete.
 
-use std::time::{Duration, Instant};
-
 use anyhow::Result;
 
 use crate::{
@@ -84,24 +82,12 @@ fn assert_file_palette_filtered_to_alpha(harness: &mut PtyHarness) -> Result<()>
 
 fn assert_file_path_inserted(harness: &mut PtyHarness) -> Result<()> {
     let inserted = format!("@{FILE_ALPHA}");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        harness.poll(Duration::from_millis(30));
-        let screen = harness.screen().contents();
-        if screen.contains(&inserted) {
-            // Palette list rows use a leading marker; require composer insert,
-            // not only a still-open suggestion row.
-            let on_composer = screen.lines().any(|line| {
-                let trimmed = line.trim_start();
-                trimmed.starts_with(&format!("> {inserted}")) || trimmed.starts_with(&inserted)
-            });
-            if on_composer {
-                return Ok(());
-            }
-        }
-    }
-    anyhow::bail!(
-        "composer missing inserted path {inserted}:\n{}",
-        harness.screen().contents()
-    )
+    // Palette list rows use a leading marker; require composer insert,
+    // not only a still-open suggestion row.
+    harness.wait_for_screen(&format!("composer inserted {inserted}"), SETTLE, |screen| {
+        screen.contents().lines().any(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with(&format!("> {inserted}")) || trimmed.starts_with(&inserted)
+        })
+    })
 }

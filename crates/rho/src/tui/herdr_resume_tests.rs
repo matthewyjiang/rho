@@ -328,14 +328,13 @@ fn agent_bound_model_is_not_drift() {
             }),
             reasoning: Some(ReasoningLevel::Low),
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
     let host = crate::config::Config {
-        provider: "anthropic".into(),
-        model: "claude-opus-4-8".into(),
-        auth: "anthropic-api-key".into(),
         reasoning: ReasoningLevel::High,
         permission_mode: PermissionMode::Plan,
-        ..crate::config::Config::default()
+        ..crate::config::Config::with_model("anthropic", "claude-opus-4-8", "anthropic-api-key")
     };
     let baseline = ResumeSelection::from_config(&crate::app::relaunch_config(&definition, &host));
     let live = selection(

@@ -1,6 +1,11 @@
 //! Requests the TUI sends about the session without waiting for its turn:
 //! each goes to the session's request queue, and what it answers with
-//! arrives as a view.
+//! arrives as a view. Telling the daemon the session was seen goes past the
+//! queue, and nothing shows its answer.
+
+use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
+
+use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords};
 
 use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
 
@@ -23,6 +28,23 @@ impl DaemonSession {
             Following::Attached(attachment) if attachment.ended => anyhow::bail!(LOST),
             Following::Attached(_) => Ok(()),
         }
+    }
+
+    /// Tells the daemon the person saw the session, which stops other
+    /// clients from listing it as unread. A failure is not worth showing,
+    /// and a reattach says the session rests again.
+    pub(in crate::tui) fn mark_seen(&self) {
+        let Target::Attached { link, session } = self.target.borrow().clone() else {
+            return;
+        };
+        if !link.names(DaemonFeature::SessionSeen) {
+            return;
+        }
+        tokio::spawn(async move {
+            let _ = link
+                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
+                .await;
+        });
     }
 
     /// Request live inventory without waiting for the active turn.
@@ -69,24 +91,6 @@ impl DaemonSession {
             .reload_hooks()
     }
 
-    /// Reads what of the conversation the session's model cannot be sent,
-    /// now: the send that asks waits on the answer, so it does not go
-    /// through the request queue. The daemon refuses during a turn.
-    pub(in crate::tui) async fn provider_context(
-        &self,
-    ) -> anyhow::Result<crate::app::provider_context_report::ProviderContextReport> {
-        let session = self.opened_id()?;
-        let answer = self
-            .attached_link()
-            .await?
-            .request::<rho_protocol::methods::SessionInspect>(&rho_protocol::SessionInspectParams {
-                session,
-                report: rho_protocol::SessionReport::ProviderContext,
-            })
-            .await?;
-        Ok(serde_json::from_value(answer.report)?)
-    }
-
     /// Ask for the daemon's jobs without waiting for the active turn;
     /// they arrive as `DaemonView::Jobs`.
     pub(in crate::tui) fn request_jobs(&self) -> anyhow::Result<()> {
@@ -97,6 +101,20 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .request_jobs()
+    }
+
+    /// Look again whether the sessions that call the person are still there.
+    pub(in crate::tui) fn recheck_session_calls(&self) {
+        if let Some(recheck) = self.session_calls_recheck() {
+            recheck.ask();
+        }
+    }
+
+    /// What asks for that later, such as once a delete was answered.
+    pub(in crate::tui) fn session_calls_recheck(&self) -> Option<SessionCallsRecheck> {
+        self.requests
+            .as_ref()
+            .map(DaemonRequests::session_calls_recheck)
     }
 
     /// Ask for the session's processes, and one's output from a cursor on,
@@ -113,17 +131,28 @@ impl DaemonSession {
             .request_processes(output)
     }
 
-    /// A blocking delete of saved sessions through the daemon, which can
-    /// let go of one it holds open: one answer per id, in order. For the
-    /// blocking pool only, never a runtime thread.
-    pub(in crate::tui) fn deleter(&self) -> crate::tui::sessions_hub_tasks::DeleteHeld {
-        let deleter = self
-            .requests
+    /// Ask for the session's ended background work without waiting for the
+    /// active turn; it arrives as `BackgroundUpdate::Ended`.
+    pub(in crate::tui) fn request_background_ended(&self) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
             .as_ref()
             .expect("attached session has requests")
-            .deleter();
-        let runtime = tokio::runtime::Handle::current();
-        Box::new(move |sessions| runtime.block_on(deleter.delete(sessions)))
+            .request_background_ended()
+    }
+
+    /// Ask the daemon to stop `item` of the session's background work
+    /// without waiting for the active turn. Its `Background` event says the
+    /// work ended; a refusal arrives as `BackgroundUpdate::NotStopped`.
+    pub(in crate::tui) fn stop_background(
+        &self,
+        item: rho_protocol::BackgroundItem,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .stop_background(item)
     }
 
     /// Rename the session without waiting for the active turn; its
@@ -136,12 +165,13 @@ impl DaemonSession {
             .rename(title)
     }
 
-    /// Writes settings without waiting for the active turn; a refusal
-    /// arrives as a view, and the change itself as `SettingsChanged`.
+    /// Writes settings without waiting for the active turn; how it went
+    /// arrives as a view in `words`, and the change itself as
+    /// `SettingsChanged`.
     pub(in crate::tui) fn set_config(
         &self,
         params: rho_protocol::ConfigSetParams,
-        label: String,
+        words: SettingsWords,
     ) -> anyhow::Result<()> {
         if self.ended() {
             anyhow::bail!(LOST);
@@ -149,7 +179,7 @@ impl DaemonSession {
         self.requests
             .as_ref()
             .expect("attached session has requests")
-            .set_config(params, label)
+            .set_config(params, words)
     }
 
     /// Queue a rewind of `checkpoint` held to `tip`, the node its preview
@@ -166,6 +196,21 @@ impl DaemonSession {
             .rewind(checkpoint, tip)
     }
 
+    /// Queue a preview of the rewind of `checkpoint`, behind the changes
+    /// queued before it, so it plans against what they saved; it arrives
+    /// as `DaemonView::RewindPreview`.
+    pub(in crate::tui) fn preview_rewind(
+        &self,
+        checkpoint: rho_protocol::TreeNodeId,
+        asked: crate::tui::daemon_events::PreviewAsked,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .preview_rewind(checkpoint, asked)
+    }
+
     /// Queue a change without waiting for the active turn to release it.
     /// Before the session opened, the draft takes it. A setting the daemon
     /// takes counts as chosen, so `/new` carries it on.
@@ -180,10 +225,14 @@ impl DaemonSession {
         if self.ended() {
             anyhow::bail!(LOST);
         }
+        let pinned = match change {
+            rho_protocol::SessionChange::PersistentReasoning { .. } => Some(self.live_link()?),
+            _ => None,
+        };
         let made_on = self.launch.made_on(&change);
         self.requests
             .as_ref()
             .expect("attached session has requests")
-            .configure(change, made_on)
+            .configure(change, made_on, pinned)
     }
 }

@@ -60,7 +60,8 @@ fn codex_model_switch_preserves_native_context_on_repeated_sends() {
                         prompt_cache_key: None,
                     },
                 )
-                .unwrap();
+                .unwrap()
+                .json();
                 let input = body["input"].as_array().unwrap();
                 pretty_assertions::assert_eq!(input.first(), Some(&native_item));
                 pretty_assertions::assert_eq!(input.len(), history.len());
@@ -76,6 +77,7 @@ fn codex_model_switch_preserves_native_context_on_repeated_sends() {
 #[tokio::test]
 async fn priority_service_tier_is_sent_only_for_fast_capable_codex_models() {
     for (model, expected) in [
+        ("gpt-6.3-astra", Some("priority")),
         ("gpt-6.2-astra", Some("priority")),
         ("gpt-6.2-sol", Some("priority")),
         ("gpt-6-astra", Some("priority")),
@@ -97,7 +99,8 @@ async fn priority_service_tier_is_sent_only_for_fast_capable_codex_models() {
             Some(ServiceTier::Priority),
             /*hosted_web_search*/ true,
         )
-        .unwrap();
+        .unwrap()
+        .json();
 
         assert_eq!(
             body.get("service_tier").and_then(Value::as_str),
@@ -127,7 +130,8 @@ async fn priority_service_tier_is_limited_to_codex_auth() {
         &BTreeSet::new(),
     )
     .unwrap()
-    .body;
+    .body
+    .json();
 
     assert!(body.get("service_tier").is_none());
 }
@@ -155,7 +159,8 @@ async fn gpt56_codex_models_use_standard_wire_contract() {
                 prompt_cache_key: None,
             },
         )
-        .unwrap();
+        .unwrap()
+        .json();
 
         assert_eq!(
             body["instructions"], "follow the repository instructions",
@@ -204,7 +209,8 @@ async fn standard_requests_keep_hosted_web_search_tool() {
             prompt_cache_key: None,
         },
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert_eq!(
         body["tools"],
@@ -231,7 +237,8 @@ async fn standard_requests_keep_function_web_search_when_hosted_disabled() {
         /* service_tier */ None,
         /*hosted_web_search*/ false,
     )
-    .unwrap();
+    .unwrap()
+    .json();
 
     assert_eq!(
         body["tools"],
@@ -295,7 +302,8 @@ async fn standard_create_wire_contract_is_auth_flavor_specific() {
             &BTreeSet::new(),
         )
         .unwrap()
-        .body;
+        .body
+        .json();
 
         assert_eq!(
             body["tools"][0].get("strict").cloned(),
@@ -342,7 +350,8 @@ async fn compact_body_omits_stream_tools_and_tool_policy_fields() {
         &OpenAiReasoningProfile::unknown(),
         request.clone(),
     )
-    .unwrap();
+    .unwrap()
+    .json();
     assert_compact_body_omits_tool_fields(&standard_body);
     assert!(standard_body["input"]
         .as_array()
@@ -356,7 +365,9 @@ async fn compact_body_omits_stream_tools_and_tool_policy_fields() {
 
     let codex = ResponsesProfile::from_auth(&codex_test_auth(), "gpt-5.6-sol");
     let codex_body =
-        build_responses_compact_body(&codex, &OpenAiReasoningProfile::unknown(), request).unwrap();
+        build_responses_compact_body(&codex, &OpenAiReasoningProfile::unknown(), request)
+            .unwrap()
+            .json();
     assert_compact_body_omits_tool_fields(&codex_body);
     assert!(codex_body.get("instructions").is_some());
     assert!(codex_body
@@ -467,7 +478,8 @@ fn async_tools_are_advertised_only_when_supported_and_declared() {
             &case.async_tools,
         )
         .unwrap()
-        .body;
+        .body
+        .json();
         let tool = &body["tools"][0];
         if case.expect_hosted {
             assert_eq!(tool["type"], "web_search", "{}", case.name);

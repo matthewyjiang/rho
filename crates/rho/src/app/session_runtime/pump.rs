@@ -1,8 +1,7 @@
 //! The event pump for one turn: SDK run events, approval requests, plan
-//! approvals, secret asks, questions for the user, the session's
-//! subagents' questions among them, and applied background results,
-//! reported to the host in arrival order as [`SessionEvent`]s, with the
-//! host's [`TurnControl`] answers routed back to whatever asked.
+//! approvals, secret asks, questions for the user, and applied background
+//! results, reported to the host in arrival order as [`SessionEvent`]s, with
+//! the host's [`TurnControl`] answers routed back to whatever asked.
 //!
 //! The pump never waits on the host. Requests stay pending until the host
 //! answers or the turn withdraws them: a cancel answers open approvals as
@@ -31,17 +30,18 @@ use super::{
         cancelled_approval, ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId,
         SessionEvent, TurnControl,
     },
+    instructions::InstructionSwitch,
     persist::TurnCheckpoint,
+    shown_outputs::CallWatcher,
     turn::TurnIo,
     QuestionSupport,
 };
 use crate::{
-    app::subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},
     diagnostics::RuntimeDiagnostics,
-    display_transcript::DisplayTranscript,
+    display_transcript::{DisplayTranscript, INSTRUCTIONS_UPDATED},
     tools::{
-        mcp::secret_tool::{PendingSecret, SecretOutcome, SecretRequestReceiver},
         plan_exit::{PlanExitDecision, PlanPermissionReceiver, PlanPermissionRequest},
+        request_secret::{PendingSecret, SecretOutcome, SecretRequestReceiver},
     },
 };
 
@@ -116,34 +116,37 @@ pub(super) struct PumpSources<'a> {
     /// Plan approvals from `exit_plan_mode`; `None` when the session has no
     /// plan handoff.
     pub(super) plan_approvals: Option<&'a mut PlanPermissionReceiver>,
-    /// Secret asks from `mcp_request_secret`; `None` when the session's
+    /// Secret asks from `request_secret`; `None` when the session's
     /// host cannot take them.
     pub(super) secret_asks: Option<&'a mut SecretRequestReceiver>,
-    /// Background results offered to the run; tests of the event and
-    /// approval plumbing pass `None`.
-    pub(super) displays: Option<AppliedDisplays<'a>>,
+    /// Records what the turn's saves write; tests of the event and approval
+    /// plumbing pass `None`.
+    pub(super) recorder: Option<TurnRecorder<'a>>,
+    /// Moves the session to its agent's current instructions once the run
+    /// compacted to them; tests of the plumbing pass `None`.
+    pub(super) instructions: Option<InstructionSwitch<'a>>,
     /// The session's hooks, told whenever the turn waits for a person, so a
     /// user away from every client can learn of it (#1660). They are told
     /// after the host has the request, so a hook that reacts by attaching a
     /// client finds it open.
     pub(super) hooks: HookDispatcher,
     pub(super) session: &'a SessionId,
-    /// Questions the session's subagents ask, which wait for the same
-    /// person; `None` when the session runs no subagents of its own.
-    pub(super) child_questions: Option<&'a mut mpsc::Receiver<SubagentHostInputRequest>>,
     /// The session's diagnostics, whose latest compaction counts what
     /// follows its commit.
     pub(super) diagnostics: &'a RuntimeDiagnostics,
 }
 
-/// Background results handed to the model during one turn. Each is shown
-/// where the run applied it and saved with the turn so a reload replays it.
-pub(super) struct AppliedDisplays<'a> {
+/// Records what a turn shows besides its history, so its saves keep it and a
+/// reload replays it: the background results handed to the model, each shown
+/// where the run applied it, and what finished calls showed that the model
+/// did not get.
+pub(super) struct TurnRecorder<'a> {
     pub(super) offered: OfferedDisplays,
+    pub(super) watcher: CallWatcher,
     pub(super) checkpoint: &'a TurnCheckpoint,
 }
 
-impl AppliedDisplays<'_> {
+impl TurnRecorder<'_> {
     /// Records the rows for an applied boundary input and returns them to
     /// show.
     fn record(&mut self, input: &UserInput) -> Option<DisplayTranscript> {
@@ -151,6 +154,20 @@ impl AppliedDisplays<'_> {
         self.checkpoint
             .record_display(input, transcript.display_message());
         Some(transcript)
+    }
+
+    /// Records the call `event` finishes, if any.
+    fn record_finished(&mut self, event: &RunEvent) {
+        if let Some(finished) = self.watcher.finished_by(event) {
+            self.checkpoint.record_finished(finished);
+        }
+    }
+
+    /// Records the scripts the run settled without reporting it.
+    fn record_unfinished(&mut self) {
+        for settled in self.watcher.unfinished() {
+            self.checkpoint.record_finished(settled);
+        }
     }
 }
 
@@ -171,7 +188,6 @@ struct Pending {
     plans: BTreeMap<PlanApprovalId, oneshot::Sender<PlanExitDecision>>,
     secrets: BTreeMap<SecretAskId, oneshot::Sender<SecretOutcome>>,
     questions: BTreeSet<HostInputId>,
-    child_questions: OpenChildQuestions,
     next_approval: u64,
     next_plan: u64,
     next_secret: u64,
@@ -188,10 +204,10 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
         mut approvals,
         mut plan_approvals,
         mut secret_asks,
-        mut displays,
+        mut recorder,
+        mut instructions,
         hooks,
         session,
-        mut child_questions,
         diagnostics,
     } = sources;
     let mut cancelled = cancel.is_cancelled();
@@ -229,16 +245,22 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
             event = events.next(), if events_open => {
                 let Some(event) = event else {
                     events_open = false;
+                    if let Some(recorder) = recorder.as_mut() {
+                        recorder.record_unfinished();
+                    }
                     withdraw_questions(&mut pending, io);
                     io.emit(SessionEvent::RunClosed);
                     continue;
                 };
-                if let (RunEvent::BoundaryInputApplied { input, .. }, Some(displays)) =
-                    (&event, displays.as_mut())
+                if let (RunEvent::BoundaryInputApplied { input, .. }, Some(recorder)) =
+                    (&event, recorder.as_mut())
                 {
-                    if let Some(transcript) = displays.record(input) {
+                    if let Some(transcript) = recorder.record(input) {
                         io.emit(SessionEvent::BoundaryApplied { transcript });
                     }
+                }
+                if let Some(recorder) = recorder.as_mut() {
+                    recorder.record_finished(&event);
                 }
                 diagnostics.observe_run_event(&event);
                 let asked = match &event {
@@ -248,7 +270,18 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                     }
                     _ => None,
                 };
+                let moved = match (&event, instructions.as_mut()) {
+                    (RunEvent::CompactionCompleted { outcome, .. }, Some(instructions)) => outcome
+                        .committed_snapshot()
+                        .is_some_and(|committed| instructions.compacted(committed.history())),
+                    _ => false,
+                };
                 io.emit(SessionEvent::Run(event));
+                if moved {
+                    io.emit(SessionEvent::Notice {
+                        text: INSTRUCTIONS_UPDATED.to_owned(),
+                    });
+                }
                 if let Some((request, call_id)) = asked {
                     match (questions, cancelled) {
                         (QuestionSupport::Available, false) => {
@@ -288,31 +321,6 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 });
                 hooks.approval_requested(session, approval.request());
                 pending.approvals.insert(id, approval);
-            }
-
-            asked = next_child_question(child_questions.as_deref_mut()), if events_open => {
-                let Some(asked) = asked else {
-                    child_questions = None;
-                    continue;
-                };
-                // Dropping the reply tells the subagent nobody will answer:
-                // the turn is ending.
-                if cancelled {
-                    continue;
-                }
-                let (notice, request) = pending.child_questions.open(asked);
-                io.emit(SessionEvent::Notice { text: notice });
-                io.emit(SessionEvent::QuestionAsked {
-                    id: request.id().clone(),
-                    call_id: None,
-                    request: request.clone(),
-                });
-                hooks.question_requested(session, &request);
-            }
-
-            // Its subagent stopped waiting, as one the parent stopped does.
-            id = pending.child_questions.abandoned() => {
-                io.emit(SessionEvent::QuestionWithdrawn { id });
             }
 
             request = next_request(plan_approvals.as_deref_mut()), if events_open => {
@@ -376,8 +384,6 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                 Some(TurnControl::AnswerQuestion { id, answer }) => {
                     if pending.questions.remove(&id) {
                         events.answer(id, answer);
-                    } else if let Some(notice) = pending.child_questions.answer(&id, answer) {
-                        io.emit(SessionEvent::Notice { text: notice });
                     }
                 }
                 Some(TurnControl::HostFailed { message }) => return Err(anyhow::Error::msg(message)),
@@ -403,23 +409,10 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
     }
 }
 
-/// Stops waiting on every open question, the run's and its subagents'.
+/// Stops waiting on every open question of the run.
 fn withdraw_questions(pending: &mut Pending, io: &TurnIo) {
-    let children = pending.child_questions.drop_all();
-    for id in std::mem::take(&mut pending.questions)
-        .into_iter()
-        .chain(children)
-    {
+    for id in std::mem::take(&mut pending.questions) {
         io.emit(SessionEvent::QuestionWithdrawn { id });
-    }
-}
-
-async fn next_child_question(
-    questions: Option<&mut mpsc::Receiver<SubagentHostInputRequest>>,
-) -> Option<SubagentHostInputRequest> {
-    match questions {
-        Some(questions) => questions.recv().await,
-        None => std::future::pending().await,
     }
 }
 

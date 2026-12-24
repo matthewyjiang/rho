@@ -6,12 +6,16 @@
 
 use std::{fs, io, path::Path, str::FromStr};
 
-use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
+use crate::config_writer::{
+    edit_lock::{acquire_edit_lock, EditFileLock},
+    remove_if_unchanged, replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
+};
 
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
-    AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
-    ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability, ToolCapabilitySet, ToolPolicy,
+    AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy,
+    DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel,
+    SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
     BUILTIN_TOOL_CAPABILITIES,
 };
 
@@ -51,7 +55,9 @@ impl AgentDefinition {
     /// Switches runtime, carrying compatible model/reasoning and resetting the rest.
     ///
     /// Switching to Antigravity forces `prompt: extend`
-    /// because ACP cannot replace the system prompt.
+    /// because ACP cannot replace the system prompt. Switching off Rho
+    /// resets `starter_hears` and `session_model`, which only a Rho agent
+    /// sets.
     pub(crate) fn switch_runtime_kind(&mut self, value: &str) -> bool {
         let Ok(next) = value.parse::<AgentRuntime>() else {
             return false;
@@ -62,11 +68,19 @@ impl AgentDefinition {
         let reasoning = self.reasoning();
         let model_policy = self.model_policy().into_owned();
         self.runtime = build_runtime_spec(next, &model_policy, reasoning);
+        // Only a Rho agent reports to its starter or opens on its starter's
+        // model (see the parser).
         match next {
-            AgentRuntime::Antigravity => {
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                 let _ = self.set_prompt_policy_kind("extend");
+                self.starter_hears = StarterHears::TurnEnds;
+                self.session_model = SessionModel::StartedSessions;
             }
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli => {}
+            AgentRuntime::ClaudeCli => {
+                self.starter_hears = StarterHears::TurnEnds;
+                self.session_model = SessionModel::StartedSessions;
+            }
+            AgentRuntime::Rho => {}
         }
         true
     }
@@ -123,7 +137,10 @@ impl AgentDefinition {
                 config.inherit_claude_config = inherit;
                 true
             }
-            AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::Antigravity(_) => false,
+            AgentRuntimeSpec::Rho { .. }
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => false,
         }
     }
 
@@ -142,7 +159,10 @@ impl AgentDefinition {
                 }
                 None => !enabled,
             },
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => !enabled,
+            AgentRuntimeSpec::ClaudeCli(_)
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => !enabled,
         }
     }
 
@@ -289,7 +309,12 @@ impl AgentDefinition {
         self.set_model_policy(policy);
     }
 
+    /// Sets the model policy. A model of the agent's own replaces its
+    /// starter's, so it resets `session_model` (see the parser).
     pub(crate) fn set_model_policy(&mut self, policy: ModelPolicy) {
+        if !matches!(policy, ModelPolicy::Inherit) {
+            self.session_model = SessionModel::StartedSessions;
+        }
         if let Some(model) = self.runtime.pass_through_model_mut() {
             *model = match policy {
                 ModelPolicy::Inherit => None,
@@ -301,13 +326,21 @@ impl AgentDefinition {
         }
         match &mut self.runtime {
             AgentRuntimeSpec::Rho { model, .. } => *model = policy,
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
+            AgentRuntimeSpec::ClaudeCli(_)
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => {
                 unreachable!("external CLI runtimes expose a pass-through model")
             }
         }
     }
 
+    /// Sets the reasoning level. A level of the agent's own replaces its
+    /// starter's, so it resets `session_model` (see the parser).
     pub(crate) fn set_reasoning(&mut self, level: Option<ReasoningLevel>) {
+        if level.is_some() {
+            self.session_model = SessionModel::StartedSessions;
+        }
         match &mut self.runtime {
             AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning = level,
             AgentRuntimeSpec::ClaudeCli(config) => {
@@ -315,7 +348,9 @@ impl AgentDefinition {
                     !matches!(level, ReasoningLevel::Off | ReasoningLevel::Minimal)
                 });
             }
-            AgentRuntimeSpec::Antigravity(_) => {}
+            AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => {}
         }
     }
 
@@ -349,6 +384,10 @@ impl AgentDefinition {
                 config.tools = parse_closed_tools_text(AgentRuntime::Antigravity, trimmed)?;
                 Ok(())
             }
+            AgentRuntimeSpec::Devin(_) if trimmed == "all" => Ok(()),
+            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Kiro(_) if trimmed == "all" => Ok(()),
+            AgentRuntimeSpec::Kiro(_) => Err(crate::kiro_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -392,6 +431,8 @@ impl AgentDefinition {
                 Ok(())
             }
             AgentRuntimeSpec::Antigravity(config) => toggle_closed_tool(&mut config.tools, name),
+            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Kiro(_) => Err(crate::kiro_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -411,9 +452,10 @@ impl AgentDefinition {
                     ToolPolicy::Allow(replaced) => ToolsAllToggle::TurnedOn { replaced },
                 }
             }
-            AgentRuntimeSpec::ClaudeCli(_) | AgentRuntimeSpec::Antigravity(_) => {
-                ToolsAllToggle::Unsupported
-            }
+            AgentRuntimeSpec::ClaudeCli(_)
+            | AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => ToolsAllToggle::Unsupported,
         }
     }
 
@@ -422,7 +464,9 @@ impl AgentDefinition {
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
                 ..
-            } => "all".into(),
+            }
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => "all".into(),
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(tools),
                 ..
@@ -487,11 +531,7 @@ impl AgentDefinition {
         /// Longest name list the badge shows before collapsing to a count.
         /// Three snake_case names fit the picker nav column at default width.
         const BADGE_NAME_LIMIT: usize = 3;
-        if let AgentRuntimeSpec::Rho {
-            tools: ToolPolicy::All,
-            ..
-        } = &self.runtime
-        {
+        if self.runs_every_tool() {
             return "all".into();
         }
         let names = self.tool_names();
@@ -504,11 +544,7 @@ impl AgentDefinition {
 
     /// Full tool list for detail text: `all`, `none`, or every name.
     pub(crate) fn tools_summary(&self) -> String {
-        if let AgentRuntimeSpec::Rho {
-            tools: ToolPolicy::All,
-            ..
-        } = &self.runtime
-        {
+        if self.runs_every_tool() {
             return "all".into();
         }
         let names = self.tool_names();
@@ -519,12 +555,29 @@ impl AgentDefinition {
         }
     }
 
-    fn tool_names(&self) -> Vec<String> {
+    /// Whether the agent runs every tool of its runtime: Rho's `all`, and
+    /// Devin's and Kiro's, whose definitions list none.
+    pub(crate) fn runs_every_tool(&self) -> bool {
+        matches!(
+            self.runtime,
+            AgentRuntimeSpec::Rho {
+                tools: ToolPolicy::All,
+                ..
+            } | AgentRuntimeSpec::Devin(_)
+                | AgentRuntimeSpec::Kiro(_)
+        )
+    }
+
+    /// The tools the definition names; none for Rho's `all`, Devin's or
+    /// Kiro's.
+    pub(crate) fn tool_names(&self) -> Vec<String> {
         match &self.runtime {
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
                 ..
-            } => Vec::new(),
+            }
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => Vec::new(),
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(tools),
                 ..
@@ -577,6 +630,7 @@ impl AgentDefinition {
         }
         let closed_tools_empty = match &self.runtime {
             AgentRuntimeSpec::Antigravity(config) => config.tools.is_empty(),
+            AgentRuntimeSpec::Devin(_) | AgentRuntimeSpec::Kiro(_) => false,
             AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::ClaudeCli(_) => return None,
         };
         let runtime = self.runtime.runtime();
@@ -620,6 +674,8 @@ fn build_runtime_spec(
                 inherit_claude_config: false,
                 model,
                 reasoning,
+                // An agent's options are its runtime's own.
+                options: Default::default(),
             })
         }
         AgentRuntime::Antigravity => {
@@ -629,8 +685,21 @@ fn build_runtime_spec(
             AgentRuntimeSpec::Antigravity(AntigravityAgentConfig {
                 tools: Vec::new(),
                 model,
+                options: Default::default(),
             })
         }
+        AgentRuntime::Devin => AgentRuntimeSpec::Devin(DevinAgentConfig {
+            model: model_policy
+                .selection()
+                .map(|selection| selection.model.clone()),
+            options: Default::default(),
+        }),
+        AgentRuntime::Kiro => AgentRuntimeSpec::Kiro(KiroAgentConfig {
+            model: model_policy
+                .selection()
+                .map(|selection| selection.model.clone()),
+            options: Default::default(),
+        }),
     }
 }
 
@@ -679,13 +748,41 @@ pub(crate) fn save_definition(
     original_contents: &str,
 ) -> Result<String, SaveDefinitionError> {
     let contents = canonical_definition_contents(draft, path)?;
+    replace_agent_file(path, &contents, |current| current == original_contents)?;
+    Ok(contents)
+}
+
+/// Replaces the agent file at `path` with `contents`, under its edit lock,
+/// when `unchanged` accepts what the file holds now (empty when missing).
+/// Refuses a destination that is a symlink or not a regular file.
+pub(super) fn replace_agent_file(
+    path: &Path,
+    contents: &str,
+    unchanged: impl FnOnce(&str) -> bool,
+) -> Result<(), SaveDefinitionError> {
     let _lock = acquire_agent_file_lock(path)?;
-    let current = read_current_agent_file(path)?.unwrap_or_default();
-    if current != original_contents {
+    let current = read_current_agent_file(path)?;
+    if !unchanged(current.as_deref().unwrap_or_default()) {
         return Err(SaveDefinitionError::Conflict);
     }
-    write_agent_file(path, contents.as_bytes())?;
-    Ok(contents)
+    write_agent_file(path, current.as_deref(), contents)
+}
+
+/// Removes the agent file at `path`, under its edit lock, when `unchanged`
+/// accepts what it holds now.
+pub(super) fn remove_agent_file(
+    path: &Path,
+    unchanged: impl FnOnce(&str) -> bool,
+) -> Result<(), SaveDefinitionError> {
+    let _lock = acquire_agent_file_lock(path)?;
+    let current = read_current_agent_file(path)?;
+    if !unchanged(current.as_deref().unwrap_or_default()) {
+        return Err(SaveDefinitionError::Conflict);
+    }
+    saved(remove_if_unchanged(
+        path,
+        current.as_deref().map(str::as_bytes),
+    ))
 }
 
 pub(super) fn canonical_definition_contents(
@@ -701,7 +798,10 @@ pub(super) fn canonical_definition_contents(
 
 /// Share the stable instruction-file sidecar lock with other local editors.
 pub(super) fn acquire_agent_file_lock(path: &Path) -> Result<EditFileLock, SaveDefinitionError> {
-    acquire_edit_lock(path).map_err(|error| SaveDefinitionError::Write(error.to_string()))
+    acquire_edit_lock(path).map_err(|error| match error.kind() {
+        io::ErrorKind::WouldBlock => SaveDefinitionError::Busy,
+        _ => SaveDefinitionError::Write(error.to_string()),
+    })
 }
 
 pub(super) fn read_current_agent_file(path: &Path) -> Result<Option<String>, SaveDefinitionError> {
@@ -712,17 +812,36 @@ pub(super) fn read_current_agent_file(path: &Path) -> Result<Option<String>, Sav
     }
 }
 
-pub(super) fn write_agent_file(path: &Path, contents: &[u8]) -> Result<(), SaveDefinitionError> {
+/// Makes `contents` the text of the agent file at `path` if it still holds
+/// `current`, what was read under its lock, which an editor does not take.
+fn write_agent_file(
+    path: &Path,
+    current: Option<&str>,
+    contents: &str,
+) -> Result<(), SaveDefinitionError> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
-            SaveDefinitionError::Write("destination is not a regular file".into()),
-        ),
-        Ok(_) => crate::config_writer::replace_regular_file_atomically(path, contents)
-            .map_err(|error| SaveDefinitionError::Write(error.to_string())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            crate::config_writer::write_bytes_atomically(path, contents)
-                .map_err(|error| SaveDefinitionError::Write(error.to_string()))
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(SaveDefinitionError::Write(
+                "destination is not a regular file".into(),
+            ))
         }
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            return Err(SaveDefinitionError::Write(error.to_string()))
+        }
+        Ok(_) | Err(_) => {}
+    }
+    saved(replace_regular_if_unchanged(
+        path,
+        current.map(str::as_bytes),
+        contents.as_bytes(),
+        ReplacedAccess::KeptOrPrivate,
+    ))
+}
+
+fn saved(replaced: Result<Replacement, ReplaceError>) -> Result<(), SaveDefinitionError> {
+    match replaced {
+        Ok(Replacement::Done) => Ok(()),
+        Ok(Replacement::Changed) => Err(SaveDefinitionError::Conflict),
         Err(error) => Err(SaveDefinitionError::Write(error.to_string())),
     }
 }
@@ -731,6 +850,8 @@ pub(super) fn write_agent_file(path: &Path, contents: &[u8]) -> Result<(), SaveD
 pub(crate) enum SaveDefinitionError {
     Validation(String),
     Conflict,
+    /// Another rho process holds the file's edit lock.
+    Busy,
     Write(String),
 }
 
@@ -739,7 +860,9 @@ impl std::fmt::Display for SaveDefinitionError {
         match self {
             Self::Validation(message) => write!(formatter, "agent validation failed: {message}"),
             Self::Conflict => write!(formatter, "agent file changed since editing began"),
-            Self::Write(message) => write!(formatter, "could not write agent file: {message}"),
+            // Worded without a verb: a save and a delete both report these.
+            Self::Busy => write!(formatter, "another rho process is editing the agent file"),
+            Self::Write(message) => write!(formatter, "{message}"),
         }
     }
 }

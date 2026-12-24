@@ -14,24 +14,15 @@
 //! run on an external agent runtime, replays what the run showed instead
 //! (see `engine_replay`).
 
-use rho_protocol::{
-    Cursor, DetachReason, ErrorCode, RpcError, SessionAttachResponse, SessionObserveParams,
-    Subscription,
-};
-use rho_sdk::SessionId;
+use rho_protocol::{RpcError, SessionAttachAnswer, SessionObserveQuery, Subscription};
 
 use super::{
-    attach_response,
-    engine::Engine,
-    engine_replay::{self, saved_engine},
-    open::open_to_read,
-    opening::opening_feed,
-    options::available_auths,
-    reopen::{parse_session, saved_to_read, saved_workspace},
-    worktree::{Restore, Restored},
-    writing, Sessions,
+    attach_response, engine_replay,
+    locate::Located,
+    reopen::{parse_session, ReopenGuard},
+    unloaded::Unloaded,
+    ResumeFrom, Sessions,
 };
-use crate::app::daemon_host::jobs::{JobId, JobRecord, SessionJob};
 
 impl Sessions {
     /// Subscribes a client to a session's events without loading it: a
@@ -39,105 +30,74 @@ impl Sessions {
     /// session saved, after which the client is detached.
     pub(in crate::app::daemon_host) async fn observe(
         &self,
-        params: SessionObserveParams,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
+        query: SessionObserveQuery,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         self.refuse_when_stopping()?;
-        let id = parse_session(&params.session)?;
-        let after = params.after.as_ref();
+        let id = parse_session(&query.params.session)?;
+        let after = query.params.after.as_ref();
+        let from = ResumeFrom {
+            after,
+            entry: query.after_entry.as_ref(),
+            window: query.window,
+            deferral: query.defer_tool_output,
+        };
         loop {
-            let loaded = self.loaded().get(&id).cloned();
-            if let Some(session) = loaded {
-                // Under the turn lock and marked in use, as an attach, so
-                // the idle unload cannot take it meanwhile. Taken already:
-                // looked up again, which no longer finds it loaded.
-                let Some(_turn) = session.enter() else {
-                    continue;
-                };
-                return Ok(attach_response(
-                    &session.workspace,
-                    session.feed.attach(after),
-                ));
+            match self.locate(&id).await {
+                Located::Loaded(session) => {
+                    // Under the turn lock and marked in use, as an attach,
+                    // so the idle unload cannot take it meanwhile. Taken
+                    // already: looked up again, which no longer finds it
+                    // loaded.
+                    let Some(_turn) = session.enter() else {
+                        continue;
+                    };
+                    return Ok(attach_response(
+                        &session.workspace,
+                        session.feed.attach(from),
+                    ));
+                }
+                // A subagent run under way writes it: its stream is the run's.
+                Located::Unloaded { run: Some(run), .. } => return Ok(run.attach(from)),
+                Located::Unloaded {
+                    run: None,
+                    reopening,
+                } => return self.observe_unloaded(from, &reopening).await,
             }
-            // A subagent run under way writes it: its stream is the run's.
-            if let Some(observed) = self.subagents.feeds().attach(&id, after) {
-                return Ok(observed);
-            }
-            // Held while reading, so no request loads the session meanwhile
-            // and the read does not find its file held.
-            let _reopening = self.reopening.lock(&id).await;
-            // A request that held the lock first may have loaded it.
-            if self.loaded().contains_key(&id) {
-                continue;
-            }
-            return self.read_unloaded(&id, after).await;
         }
     }
 
-    /// The replay of saved session `id`, which the daemon has not loaded,
-    /// as a client resuming from `after` gets it, then nothing: the
-    /// session is read and shut down again (see [`open_to_read`]). Its
-    /// reopen lock is held.
-    async fn read_unloaded(
+    /// The replay of the saved session whose reopen lock `reopening` holds,
+    /// which the daemon has not loaded, as a client resuming from `from`
+    /// gets it, then nothing: the session is read and shut down again (see
+    /// [`Self::read_unloaded`]).
+    async fn observe_unloaded(
         &self,
-        id: &SessionId,
-        after: Option<&Cursor>,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let mut last = match self.jobs.session_job(id) {
-            SessionJob::Busy(job) => return Err(writing(&job, id)),
-            SessionJob::Last(record) => Some(*record),
-            SessionJob::New => None,
-        };
-        // Read from what its run left, with no worktree to restore.
-        let workspace = saved_workspace(id).await?;
-        if let Some(engine) = saved_engine(workspace.clone(), id).await? {
-            let run = self.jobs.last_writer(id);
-            return engine_replay::read(id, &workspace, engine, after, run.as_ref()).await;
+        from: ResumeFrom<'_>,
+        reopening: &ReopenGuard<'_>,
+    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+        let id = reopening.id();
+        match self.read_unloaded(reopening).await? {
+            Unloaded::Engine {
+                workspace,
+                engine,
+                handed_off,
+                run,
+            } => {
+                let handed_off = handed_off.map(|handed_off| *handed_off);
+                engine_replay::read(
+                    self,
+                    id,
+                    &workspace,
+                    *engine,
+                    handed_off,
+                    from.after,
+                    run.as_deref(),
+                )
+                .await
+            }
+            Unloaded::Saved { workspace, feed } => {
+                Ok(attach_response(&workspace, feed.attach(from)))
+            }
         }
-        let restored = match &mut last {
-            Some(record) => self.restore_worktree(record, Restore::Reading).await?,
-            None => Restored::Nothing,
-        };
-        let observed = self.read_saved(id, after, last.clone()).await;
-        // Removed again however the read went.
-        if let (Restored::ForReading, Some(record)) = (restored, &last) {
-            Self::end_read_checkout(record).await;
-        }
-        observed
-    }
-
-    /// The replay of saved session `id` whose last job is `last`, as
-    /// [`Self::read_unloaded`] answers it once its worktree is on disk.
-    async fn read_saved(
-        &self,
-        id: &SessionId,
-        after: Option<&Cursor>,
-        last: Option<JobRecord>,
-    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let stored = saved_to_read(id).await?;
-        // A session no daemon has run is idle, with no last turn. Its job
-        // is not registered: reading it records nothing.
-        let job = last.unwrap_or_else(|| {
-            JobRecord::new_session(JobId::generate(), stored.cwd().to_path_buf(), id.clone())
-        });
-        let opened = open_to_read(stored, &self.subagents, &self.settings, &job.id).await?;
-        // Read through `engine_replay` before this when an agent ran it.
-        let Engine::Rho(runtime) = opened.engine else {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("session {id} is run by an agent, whose journal shows it"),
-            ));
-        };
-        let (feed, _, _) = opening_feed(
-            &job,
-            &runtime,
-            &opened.config,
-            &available_auths(runtime.credentials()).await,
-        );
-        // Unloaded, so nothing of it runs or wakes it: it is settled.
-        feed.update_activity(|| false);
-        feed.close(DetachReason::NotLoaded);
-        let observed = attach_response(runtime.workspace_root(), feed.attach(after));
-        runtime.shutdown().await;
-        Ok(observed)
     }
 }

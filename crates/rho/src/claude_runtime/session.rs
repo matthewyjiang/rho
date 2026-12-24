@@ -10,13 +10,15 @@ use crate::{
     acp_runtime::{self, AcpSessionRequest},
     agent::PromptPolicy,
     cli_runtime::{
-        parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliSessionOverrides,
+        parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliPrompt,
+        CliSessionOverrides,
     },
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
     subagent::RunStatus,
 };
 
+use super::fence::ClaudeFence;
 use super::policy::{ClaudeAcpPolicy, ClaudeSessionShape, SessionPersistence};
 use crate::acp_runtime::person::Attendance;
 
@@ -42,7 +44,7 @@ pub(crate) struct ClaudeSessionRequest {
     pub(crate) inherit_claude_config: bool,
     /// Exact Claude turn cap, set from the step limit at bind time.
     pub(crate) max_turns: u64,
-    pub(crate) prompt: String,
+    pub(crate) prompt: CliPrompt,
     pub(crate) output_file: PathBuf,
     pub(crate) cwd: PathBuf,
     pub(crate) permission_mode: PermissionMode,
@@ -62,6 +64,21 @@ pub(crate) struct ClaudeSessionRequest {
     /// The environment the agent runs in: its session's when the run
     /// launched (#1659).
     pub(crate) environment: crate::session_environment::Ambient,
+}
+
+impl ClaudeSessionRequest {
+    /// Whether Claude reads the project's AGENTS.md files itself in this
+    /// run: only where its fence loads project settings. A run its fence
+    /// refuses fails before spawn, so its answer there is moot.
+    pub(crate) fn reads_project_instructions(&self) -> bool {
+        ClaudeFence::new(
+            self.permission_mode,
+            &self.tools,
+            self.inherit_claude_config,
+            Attendance::of(self.overrides.person.as_ref()),
+        )
+        .is_ok_and(|fence| fence.loads_project_settings())
+    }
 }
 
 /// Run one Claude session to completion, writing the subagent contract.
@@ -106,8 +123,6 @@ pub(crate) async fn run_session(request: ClaudeSessionRequest) -> anyhow::Result
     let request = AcpSessionRequest {
         identity,
         prompt,
-        // The policy sends the system prompt in `_meta`; nothing to prepend.
-        system_prompt: PromptPolicy::Extend(String::new()),
         output_file,
         cwd,
         cancellation,

@@ -22,10 +22,10 @@ pub(super) const ATTACH_PICKER_STEPS: &[Step] = &[
     Step::Phase("open_attach_picker"),
     Step::SubmitText("/attach"),
     Step::WaitText {
-        text: "attach subagent",
+        text: "attach agent",
         timeout: SETTLE,
     },
-    Step::AssertText("SUBAGENTS"),
+    Step::AssertText("AGENTS"),
     Step::AssertText("worker"),
     // The run card shows what the run was asked, read from its journal.
     Step::Phase("run_card"),
@@ -40,7 +40,7 @@ pub(super) const ATTACH_PICKER_STEPS: &[Step] = &[
     // The running worker keeps the activity spinner animating, so the screen
     // never goes quiet here; wait for the picker itself to close instead.
     Step::WaitTextGone {
-        text: "attach subagent",
+        text: "attach agent",
         timeout: SETTLE,
     },
     Step::ExitCommand,

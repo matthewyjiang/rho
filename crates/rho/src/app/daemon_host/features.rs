@@ -1,0 +1,85 @@
+//! What the daemon names in its hello ([`DaemonFeature`]): what it always
+//! does, and what depends on its state now.
+
+use std::collections::BTreeSet;
+
+use rho_protocol::DaemonFeature;
+
+/// Every [`DaemonFeature`] this daemon does whatever its state, and
+/// [`DaemonFeature::Browser`] only when built with the `browser` feature.
+fn always() -> BTreeSet<DaemonFeature> {
+    let mut features = BTreeSet::from([
+        DaemonFeature::AgentRuntimes,
+        DaemonFeature::AnswerFingerprints,
+        DaemonFeature::ControlAct,
+        DaemonFeature::DaemonUpdate,
+        DaemonFeature::DaemonUpdateCheck,
+        DaemonFeature::DeferredToolOutput,
+        DaemonFeature::Devices,
+        DaemonFeature::EndedBackground,
+        DaemonFeature::DevicesInBridgeStore,
+        DaemonFeature::EntryCursors,
+        DaemonFeature::Forges,
+        DaemonFeature::GrantUpdates,
+        DaemonFeature::GuestHost,
+        DaemonFeature::Host,
+        DaemonFeature::HostForge,
+        DaemonFeature::HostFs,
+        DaemonFeature::HostFsWrite,
+        DaemonFeature::HostGit,
+        DaemonFeature::HostShell,
+        DaemonFeature::HostStreamQueuedReads,
+        DaemonFeature::HostShellForeground,
+        DaemonFeature::JobChanges,
+        DaemonFeature::JoinOnce,
+        DaemonFeature::MachineStarter,
+        DaemonFeature::McpStatus,
+        DaemonFeature::Mesh,
+        DaemonFeature::MessageOrigins,
+        DaemonFeature::NewSessionPermissionMode,
+        DaemonFeature::PersonRuntimeOptions,
+        DaemonFeature::PromptRetries,
+        DaemonFeature::PromptedBy,
+        DaemonFeature::ReplayWindows,
+        DaemonFeature::RuntimeOptions,
+        DaemonFeature::RuntimeSignIn,
+        DaemonFeature::SessionSeen,
+        DaemonFeature::SetupModels,
+        DaemonFeature::SharedSetup,
+        DaemonFeature::StartedSessionReasoning,
+        DaemonFeature::StartedSessionRuntimes,
+        DaemonFeature::StartedSessionsInherit,
+        DaemonFeature::SteerAttachments,
+        DaemonFeature::SteerRetries,
+        DaemonFeature::StoppingNotice,
+        DaemonFeature::SessionExport,
+        DaemonFeature::StoredMcpSecrets,
+        DaemonFeature::SystemPrompts,
+        DaemonFeature::ToldStarter,
+        DaemonFeature::HeldQuestions,
+        DaemonFeature::UniqueInputIds,
+        DaemonFeature::WorktreeDelete,
+    ]);
+    if cfg!(feature = "browser") {
+        features.insert(DaemonFeature::Browser);
+    }
+    features
+}
+
+impl super::DaemonHost {
+    /// Name optional services only when they are ready to take calls.
+    pub(super) fn features_now(&self) -> BTreeSet<DaemonFeature> {
+        let mut features = always();
+        if self.machine.uploads.available() {
+            features.insert(DaemonFeature::SessionUploads);
+        }
+        if self.push.is_on() {
+            features.insert(DaemonFeature::Push);
+        }
+        features
+    }
+}
+
+#[cfg(test)]
+#[path = "features_tests.rs"]
+mod tests;

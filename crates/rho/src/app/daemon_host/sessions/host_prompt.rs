@@ -31,7 +31,7 @@ pub(super) fn apply_when_free(
         let Some(mut turn) = session.enter() else {
             return;
         };
-        let Some(held) = Held::change(session, &mut turn) else {
+        let Ok(held) = Held::change(session, &mut turn) else {
             return;
         };
         (held, Queued::join(&session.engine))

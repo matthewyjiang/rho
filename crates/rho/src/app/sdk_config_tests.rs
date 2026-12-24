@@ -8,12 +8,7 @@ use {crate::config::Config, rho_providers::providers::ProviderBuildOptions};
 // Owner: sdk config bootstrap
 #[test]
 fn passes_configured_ollama_base_to_provider_build_options() {
-    let mut config = Config {
-        provider: "ollama".into(),
-        model: "local-model".into(),
-        auth: "none".into(),
-        ..Config::default()
-    };
+    let mut config = Config::with_model("ollama", "local-model", "none");
     config
         .providers
         .set_endpoint("ollama", "http://ollama.internal:22000/v1")
@@ -69,4 +64,15 @@ fn passes_custom_request_compression_to_provider_build_options() {
 
     assert_eq!(actual.provider, expected);
     rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+}
+
+// Covers: a config nobody chose a conversation model for builds no
+// provider, so even a path that skipped binding's ModelRequired could not
+// send a request for an empty model.
+// Owner: sdk config bootstrap
+#[test]
+fn no_provider_is_built_while_no_model_is_set_up() {
+    let options = SdkBootstrapOptions::from_config(&Config::default(), Path::new("workspace"));
+
+    assert!(options.is_err());
 }

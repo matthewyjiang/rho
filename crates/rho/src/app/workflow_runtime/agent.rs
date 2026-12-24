@@ -108,6 +108,7 @@ impl WorkflowAgentExecutor {
                 self.executor.cwd().to_path_buf(),
                 &handle,
                 followed,
+                crate::title::placeholder(prompt),
             ));
         }
         if let Some(progress) = &request.progress {
@@ -196,7 +197,13 @@ impl WorkflowAgentExecutor {
             },
         )?;
         result.artifacts.answer = Some(answer_artifact);
-        if let Some(schema) = &prepared.output {
+        // What a failed run leaves, as an answer a content filter stopped, is
+        // no output, even if it fits the schema.
+        let schema = prepared
+            .output
+            .as_ref()
+            .filter(|_| outcome != NodeTerminalState::Failure);
+        if let Some(schema) = schema {
             if answer_truncated {
                 result.outcome = NodeTerminalState::Failure;
                 return Ok(result);

@@ -187,7 +187,7 @@ async fn answers_become_results_or_errors() {
             json!({ "result": { "product": 7 } }),
             Err(CdpError::Decode {
                 method: "Browser.getVersion".to_owned(),
-                detail: serde_json::from_value::<Version>(json!({ "product": 7 }))
+                detail: serde_json::from_str::<Version>(r#"{"product":7}"#)
                     .unwrap_err()
                     .to_string(),
             }),
@@ -204,6 +204,31 @@ async fn answers_become_results_or_errors() {
         assert_eq!(within(connection.call(&GetVersion {})).await, expected);
         script.finished().await;
     }
+}
+
+// Covers: half an emoji in an answer, such as in a link's name, failing the
+// call, so that the page could no longer be read.
+// Owner: connection
+#[tokio::test]
+async fn half_a_surrogate_pair_in_an_answer_still_decodes() {
+    let (connection, browser) = connect();
+    let script = play(browser, |browser| {
+        let request = browser.request().unwrap();
+        let answer = format!(
+            r#"{{"id":{},"result":{{"protocolVersion":"1.3","product":"\ud83d","userAgent":""}}}}"#,
+            request["id"]
+        );
+        browser.send_frame(answer.as_bytes());
+    });
+    assert_eq!(
+        within(connection.call(&GetVersion {})).await,
+        Ok(Version {
+            protocol_version: "1.3".to_owned(),
+            product: "\u{fffd}".to_owned(),
+            user_agent: String::new(),
+        })
+    );
+    script.finished().await;
 }
 
 // Covers: a session's events reach only its subscribers, and its stream ends
@@ -294,7 +319,8 @@ async fn a_detached_session_fails_its_calls() {
 }
 
 // Covers: when the pipe ends or carries garbage, waiting calls fail with the
-// reason, later calls fail at once, and event streams end.
+// reason, later calls fail at once, event streams end, and whoever waits
+// for the close learns the reason.
 // Owner: connection
 #[tokio::test]
 async fn a_broken_pipe_fails_waiting_and_later_calls() {
@@ -313,6 +339,8 @@ async fn a_broken_pipe_fails_waiting_and_later_calls() {
     for (frame, reason) in cases {
         let (connection, browser) = connect();
         let mut events = connection.events();
+        let waiting = connection.clone();
+        let waiter = tokio::spawn(async move { waiting.wait_closed().await });
         let script = play(browser, move |browser| {
             browser.request().unwrap();
             if !frame.is_empty() {
@@ -334,6 +362,7 @@ async fn a_broken_pipe_fails_waiting_and_later_calls() {
             Err(closed("Page.later"))
         );
         assert_eq!(within(events.recv()).await, Err(StreamEnd::Closed));
+        assert_eq!(within(waiter).await.unwrap(), reason);
         script.finished().await;
     }
 }
@@ -423,7 +452,7 @@ fn a_watched_pipe_leaves_closing_to_the_watcher() {
             shared.pipe_ended(reason);
         }
 
-        let closed = match shared.register(1, &Scope::Browser) {
+        let closed = match shared.register(1, &Scope::Browser, Answer::ToCaller) {
             Ok(_) => None,
             Err(Reply::Closed(reason)) => Some(reason),
             Err(_) => panic!("{case}: the browser scope is always live"),

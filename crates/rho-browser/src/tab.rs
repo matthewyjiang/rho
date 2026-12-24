@@ -1,5 +1,5 @@
-//! One tab: opened at a fixed viewport, it loads pages and waits until each
-//! is ready to read.
+//! One tab: opened at a viewport it keeps until resized, it loads pages and
+//! waits until each is ready to read.
 //!
 //! A page is ready at its `load` event or once its network is almost idle
 //! (no more than two requests open for 500 ms), whichever comes first, so a
@@ -42,6 +42,10 @@ pub enum LoadError {
     /// `net::ERR_NAME_NOT_RESOLVED`. The tab shows Chrome's error page.
     #[error("the page failed to load: {0}")]
     Failed(String),
+    /// The address is a download, which the browser saves or refuses as its
+    /// context says. The tab stays on the page it showed.
+    #[error("the address is a download, not a page")]
+    Download,
     /// The page was still loading at the caller's limit. Its loading was
     /// stopped, so the tab answers other commands again; it shows what it
     /// had drawn by then.
@@ -139,25 +143,30 @@ impl Tab {
         viewport: Viewport,
     ) -> Result<Self, CdpError> {
         let page = connection.attach(target).await?;
+        let dialogs = Arc::default();
+        answer_dialogs(page.clone(), Arc::clone(&dialogs));
         page.call(&page::Enable {}).await?;
         page.call(&SetLifecycleEventsEnabled { enabled: true })
             .await?;
-        page.call(&SetDeviceMetricsOverride {
-            width: viewport.width,
-            height: viewport.height,
-            device_scale_factor: 1.0,
-            mobile: false,
-        })
-        .await?;
+        render_at(&page, viewport).await?;
         let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
-        let dialogs = Arc::default();
-        answer_dialogs(page.clone(), Arc::clone(&dialogs));
+        // The page answered, so a dialog that opened before `Page` was on
+        // here is closed, and this tab hears of every later one.
+        if let Some(capture) = connection.capture_cell().get() {
+            capture.leave_dialogs(target);
+        }
         Ok(Self {
             connection: connection.clone(),
             page,
             frame,
             dialogs,
         })
+    }
+
+    /// Renders the tab at `viewport` from now on: the page lays itself out
+    /// again, as for a window resized to it.
+    pub async fn resize(&self, viewport: Viewport) -> Result<(), CdpError> {
+        render_at(&self.page, viewport).await
     }
 
     /// The tab's session, for calls this type does not wrap.
@@ -183,6 +192,9 @@ impl Tab {
                     url: url.to_owned(),
                 })
                 .await?;
+            if navigated.is_download {
+                return Err(LoadError::Download);
+            }
             if let Some(error) = navigated.error_text {
                 return Err(LoadError::Failed(error));
             }
@@ -301,11 +313,29 @@ impl Tab {
     }
 }
 
+/// Renders `page` at `viewport`, whatever its window's size, one CSS pixel
+/// to a device pixel. A higher scale factor would not sharpen a watch's
+/// frames: a screencast at 2 and 3 drew JPEGs the same size as at 1
+/// (chrome-headless-shell 158).
+async fn render_at(page: &PageSession, viewport: Viewport) -> Result<(), CdpError> {
+    page.call(&SetDeviceMetricsOverride {
+        width: viewport.width,
+        height: viewport.height,
+        device_scale_factor: 1.0,
+        mobile: false,
+    })
+    .await
+    .map(drop)
+}
+
 /// What an input, such as a click or a key, did to its tab's page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
     /// The page stayed where it was.
     Stayed,
+    /// The tab started a navigation that ended with no new document, as one
+    /// that becomes a download does, so the page stayed where it was.
+    Stopped,
     /// The tab navigated, within its document or to a new one, which is
     /// ready to read.
     Navigated,
@@ -414,7 +444,7 @@ impl Ready {
                 .parse::<FrameStoppedLoading>()
                 .and_then(Result::ok)
                 .is_some_and(|stopped| stopped.frame_id == *frame);
-        stopped.then_some(Effect::Stayed)
+        stopped.then_some(Effect::Stopped)
     }
 
     /// Whether `event` makes `frame`'s page ready. Events of other frames,

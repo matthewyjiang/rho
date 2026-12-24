@@ -18,7 +18,7 @@ use rho_sdk::ReasoningLevel;
 use crate::{
     app::{
         session_commands::{CommandScope, CommandSet},
-        session_runtime::{model_scoped_config, CurrentModel, SessionRuntime},
+        session_runtime::{CurrentModel, SessionRuntime},
     },
     config::Config,
     permission::PermissionMode,
@@ -29,12 +29,14 @@ mod draft;
 mod models;
 mod reasoning;
 
-pub(crate) use commands::{available_commands, drafted_commands};
+pub(crate) use commands::{available_commands, CommandMenu};
 pub(crate) use draft::{
     config_for_new_session, read_config_file, DraftOptions, LaunchFlag, SettingOrigin,
     SettingOrigins,
 };
-pub(crate) use models::{model_choices, resolve_model, AuthPick, ModelIds, OfferedModels};
+pub(crate) use models::{
+    model_choices, resolve_model, AuthPick, ModelIds, ModelRefused, OfferedModels,
+};
 pub(crate) use reasoning::{reasoning_from_wire, reasoning_to_wire};
 
 /// `runtime`'s options now: the choices `process_config` gives it, the
@@ -50,8 +52,23 @@ pub(crate) fn of(
 ) -> wire::SessionOptions {
     let home = crate::paths::home_dir();
     let scope = CommandScope::of(runtime, home.as_deref(), process_config);
+    listing(
+        runtime,
+        process_config,
+        available_auths,
+        available_commands(&scope, commands),
+    )
+}
+
+/// [`of`], listing `commands`, which the host listed itself.
+pub(crate) fn listing(
+    runtime: &SessionRuntime,
+    process_config: &Config,
+    available_auths: &[String],
+    commands: Vec<wire::SessionCommand>,
+) -> wire::SessionOptions {
     let mut options = build(
-        &runtime.current_model(),
+        Some(&runtime.current_model()),
         process_config,
         available_auths,
         runtime.reasoning_level(),
@@ -59,7 +76,7 @@ pub(crate) fn of(
             enabled: runtime.fast_mode(),
         },
         runtime.permission_mode(),
-        available_commands(&scope, commands),
+        commands,
     );
     options.added_dirs = runtime.added_dirs().as_slice().to_vec();
     options
@@ -73,7 +90,7 @@ pub(crate) fn of(
 /// stays on the session across a model switch, like the TUI's `/fast`, so a
 /// switch back to a fast model shows it again.
 fn build(
-    current: &CurrentModel,
+    current: Option<&CurrentModel>,
     process_config: &Config,
     available_auths: &[String],
     reasoning: ReasoningLevel,
@@ -87,50 +104,48 @@ fn build(
             &process_config.favorite_models,
             catalog::available_models_for_auths(available_auths),
         ),
-        reasoning: reasoning::reasoning_options(
-            &model_scoped_config(current, process_config),
-            reasoning,
-        ),
-        fast_mode: supports_fast_mode(&current.provider, &current.model, &current.auth)
+        reasoning: reasoning::reasoning_options(current, reasoning),
+        fast_mode: current
+            .is_some_and(|current| {
+                supports_fast_mode(&current.provider, &current.model, &current.auth)
+            })
             .then_some(fast_mode),
         permission_mode: wire::PermissionModeOptions {
             current: permission_mode.into(),
-            // Auto runs only with a classifier model, so a host offers it
-            // only then, or while the session already runs it.
-            available: PermissionMode::ALL
-                .into_iter()
-                .filter(|mode| {
-                    *mode != PermissionMode::Auto
-                        || permission_mode == PermissionMode::Auto
-                        || process_config
-                            .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
-                            .is_some()
-                })
-                .map(Into::into)
-                .collect(),
+            available: permission_modes(permission_mode, process_config),
         },
         commands,
         added_dirs: Vec::new(),
     }
 }
 
-/// The auths `credentials` can use, whose models a session may switch to,
-/// read off the async workers: a locked OS keyring blocks its reader, as
-/// `daemon_host/auth.rs` notes.
+/// The modes a session in `current` may run in. Auto runs only with a
+/// classifier model, so a host offers it only then, or while the session
+/// already runs it.
+pub(crate) fn permission_modes(
+    current: PermissionMode,
+    process_config: &Config,
+) -> Vec<wire::PermissionMode> {
+    PermissionMode::ALL
+        .into_iter()
+        .filter(|mode| {
+            *mode != PermissionMode::Auto
+                || current == PermissionMode::Auto
+                || crate::permission_classifier::model_configured(process_config)
+        })
+        .map(Into::into)
+        .collect()
+}
+
+/// The auths `credentials` can use, whose models a session may switch to.
 pub(crate) async fn available_auths(
     credentials: std::sync::Arc<dyn rho_providers::credentials::CredentialStore>,
 ) -> Vec<String> {
-    match tokio::task::spawn_blocking(move || {
+    crate::credential_store::read_off_workers(move || {
         rho_providers::credentials::available_auth_modes(credentials.as_ref())
     })
     .await
-    {
-        Ok(auths) => auths,
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        // Cancelled before it ran: the runtime is shutting down, and no
-        // client reads options again.
-        Err(_) => Vec::new(),
-    }
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

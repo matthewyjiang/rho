@@ -36,8 +36,7 @@ on:
         type: boolean
         default: true
 
-  # Build-only on PRs touching packaging (inputs are empty, so publish is
-  # false); packages the release the spec currently names.
+  # Build the PR checkout without publishing. Release PRs precede their tags.
   pull_request:
     paths:
       - crates/rho/rho-coding-agent.spec
@@ -63,15 +62,13 @@ jobs:
         run: |
           dnf -y install --setopt=install_weak_deps=False dnf5-plugins git rpm-build rpmdevtools
 
-      - name: Checkout spec
+      - name: Checkout packaging sources
         uses: actions/checkout@v7
         with:
-          # Use the workflow revision, not the package tag: the spec downloads
-          # the tag's source itself, and tags cut before the spec existed can
-          # still be packaged.
           persist-credentials: false
-          sparse-checkout: |
-            crates/rho/rho-coding-agent.spec
+          # PRs need all blobs for git archive. Tagged builds need only the
+          # workflow revision's spec, even for tags that predate it.
+          sparse-checkout: ${{ github.event_name != 'pull_request' && 'crates/rho/rho-coding-agent.spec' || '' }}
           sparse-checkout-cone-mode: false
 
       - name: Validate app tag
@@ -106,7 +103,15 @@ jobs:
           dnf -y builddep --setopt=install_weak_deps=False "$spec"
           topdir="$GITHUB_WORKSPACE/rpmbuild"
           mkdir -p "$topdir/SOURCES"
-          spectool --get-files --directory "$topdir/SOURCES" "$spec"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # Match the spec's Source0 filename and %autosetup directory.
+            git -c safe.directory="$GITHUB_WORKSPACE" archive --format=tar.gz \
+              --prefix="rho-$APP_TAG/" \
+              --output="$topdir/SOURCES/rho-coding-agent-$version.tar.gz" HEAD
+          else
+            spectool --get-files --directory "$topdir/SOURCES" "$spec"
+          fi
+
           # _binary_payload pins Fedora's default (zstd level 19) so the size
           # budget below stays tied to a known setting. Not yet measured for
           # rho: makepkg's zstd level 3 left 2.19.0 at 26.8 MB and --ultra -20

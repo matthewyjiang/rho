@@ -17,7 +17,8 @@ pub enum TransportFailureKind {
 
 /// HTTP transport failure owned by this crate.
 ///
-/// The display text is the client error as received. Hosts should match
+/// The display text is the client error as received, then the I/O error at
+/// its root, which says why. Hosts should match
 /// [`Self::kind`] rather than parse the message.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{message}")]
@@ -27,9 +28,9 @@ pub struct TransportError {
     /// The status of a response the client turned into an error, such as
     /// `error_for_status` does.
     status: Option<http::StatusCode>,
-    /// The OS error at the root of the failure, such as a refused
-    /// connection or a failed name lookup. Unlike `message`, it never holds
-    /// the request URL.
+    /// The I/O error at the root of the failure, such as a refused
+    /// connection, a failed name lookup or a refused certificate. Unlike
+    /// the client's own text, it never holds the request URL.
     os_cause: Option<String>,
 }
 
@@ -52,7 +53,7 @@ impl TransportError {
         self.status
     }
 
-    /// Why the OS failed the request, when an OS error is at its root.
+    /// The I/O error at the root of the failure, when there is one.
     pub(crate) fn os_cause(&self) -> Option<&str> {
         self.os_cause.as_deref()
     }
@@ -74,7 +75,10 @@ impl TransportError {
                 .map(ToString::to_string);
         Self {
             kind,
-            message: error.to_string(),
+            message: match &os_cause {
+                Some(cause) => format!("{error}: {cause}"),
+                None => error.to_string(),
+            },
             status: error.status(),
             os_cause,
         }

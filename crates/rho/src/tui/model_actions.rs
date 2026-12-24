@@ -22,17 +22,7 @@ impl App {
         } else {
             "no cached provider models. Run /refresh-models."
         };
-        let last_notice =
-            self.streams
-                .pending_notices
-                .last()
-                .or_else(|| match self.history.last() {
-                    Some(Entry::Notice(text)) => Some(text),
-                    _ => None,
-                });
-        if last_notice.is_none_or(|text| text != notice) {
-            self.insert_entry(&Entry::Notice(notice.into()));
-        }
+        self.insert_notice_once(notice);
         self.set_status(notice);
     }
 
@@ -106,7 +96,7 @@ impl App {
             Ok(saved) => saved,
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "could not save pinned models: {err}"
+                    "could not save pinned models: {err:#}"
                 )));
                 self.set_status("config save failed");
                 return Ok(());
@@ -204,7 +194,7 @@ impl App {
             }
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "{subject} now uses {label} for this session, but saving config failed: {err}"
+                    "{subject} now uses {label} for this session, but saving config failed: {err:#}"
                 )));
                 self.set_status("config save failed");
             }
@@ -216,7 +206,8 @@ impl App {
     }
 
     /// Returns to where an internal-agent model picker was opened: the agents
-    /// picker reopens, and the startup classifier picker settles Auto.
+    /// picker reopens, and the classifier and screen pickers of the Auto
+    /// setup settle the mode.
     pub(in crate::tui) fn finish_internal_agent_model_flow(
         &mut self,
         target: super::agent_picker::AgentModelTarget,
@@ -231,6 +222,14 @@ impl App {
             InternalAgentModelPickerOrigin::PermissionModeStartup => {
                 self.internal_agent_model_target = None;
                 self.finish_permission_classifier_startup_selection(selected)?;
+            }
+            InternalAgentModelPickerOrigin::PermissionModeCommand => {
+                self.internal_agent_model_target = None;
+                self.finish_permission_classifier_command_selection(selected)?;
+            }
+            InternalAgentModelPickerOrigin::PermissionScreenSetup => {
+                self.internal_agent_model_target = None;
+                self.finish_permission_screen_setup(selected)?;
             }
         }
         Ok(())

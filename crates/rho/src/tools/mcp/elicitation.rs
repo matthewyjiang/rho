@@ -129,8 +129,7 @@ impl McpElicitationService {
                 // contract, so the request is declined instead.
                 Err(error) => Ok(self.decline(error.reason())),
             },
-            // Dismissing the form cancels the turn, so cancelling the whole
-            // operation is exactly what happened.
+            // The turn was cancelled while the form was open.
             Err(rho_sdk::Error::Cancelled) => Ok(ElicitResult::new(ElicitationAction::Cancel)),
             // A host that answers without answers (ACP) says which of the
             // two the user meant, and MCP has the same pair.

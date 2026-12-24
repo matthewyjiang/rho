@@ -5,9 +5,10 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A protocol version. Major 0 is the unstable protocol: every minor may
-/// change anything. From major 1 on, minors add optional fields, methods,
-/// and error codes, and only majors may change anything.
+/// A protocol version. Within a major, 0 included, each rho release only
+/// adds to the protocol of the one before: optional fields, methods, error
+/// codes, and values of open enums. From major 1 on, additions raise the
+/// minor.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -17,9 +18,9 @@ pub struct ProtocolVersion {
 }
 
 /// The protocol this crate speaks. It stays at major 0 until a frontend
-/// outside this repository has run against it (#1776). Until the beta the
-/// wire changes without raising the minor: nothing is released, and the
-/// version is set once then.
+/// outside this repository has run against it (#1776). Until then an
+/// addition does not raise the minor, since major 0 peers need equal
+/// versions: a new one would part them from every released peer.
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion::new(0, 1);
 
 impl ProtocolVersion {
@@ -28,10 +29,10 @@ impl ProtocolVersion {
     }
 
     /// Two sides can talk iff their majors match and, in major 0, their
-    /// minors do too: an unstable minor may change anything. From major 1
-    /// on, each side ignores fields it does not know and checks
-    /// `capabilities` for optional features, so minors never block a
-    /// connection.
+    /// minors do too, so an addition leaves [`PROTOCOL_VERSION`] as it is
+    /// there. Each side ignores fields it does not know and checks
+    /// `capabilities` for optional features, so from major 1 on minors never
+    /// block a connection.
     pub const fn is_compatible_with(self, other: Self) -> bool {
         self.major == other.major && (self.major > 0 || self.minor == other.minor)
     }
@@ -60,9 +61,8 @@ pub enum VersionFix {
 /// counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct RestartCost {
-    /// How many things the restart would interrupt: jobs in progress
-    /// (queued, running, or waiting for input), logins under way, and
-    /// sessions with work of their own, such as a background process.
+    /// How many things the restart would interrupt, counted as
+    /// [`crate::DaemonStatus::in_progress`] counts them.
     pub in_progress: u64,
     /// How many other clients are connected, which the restart disconnects.
     /// They speak the daemon's protocol, so each needs updating or
@@ -129,8 +129,7 @@ impl fmt::Display for BuildSkew {
 /// actionable message for users.
 ///
 /// Both sides must read this whatever their versions, so it only ever gains
-/// optional fields, also while the protocol is unstable; CI holds it to
-/// that.
+/// optional fields, also in a new major; CI holds it to that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct VersionMismatch {
     pub daemon: ProtocolVersion,
@@ -141,6 +140,87 @@ pub struct VersionMismatch {
     /// restarts it, and can tell a daemon nobody is using.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart: Option<RestartCost>,
+}
+
+/// The `data` of a [`crate::ErrorCode::VersionMismatch`] error:
+/// [`VersionMismatch`], flat, and what that struct cannot take in a protocol
+/// minor. A client that reads only [`VersionMismatch`] ignores the rest.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add connection to VersionMismatch and remove VersionRefusal.
+///
+/// `VersionMismatch` has only public fields and is not `#[non_exhaustive]`,
+/// so a field is a major change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct VersionRefusal {
+    #[serde(flatten)]
+    pub mismatch: VersionMismatch,
+    /// What the refused connection still serves, when the daemon is the
+    /// older side and the hello came from a person's frontend declaring
+    /// [`crate::ClientCapability::Answer`]: so it can update or restart the
+    /// daemon without a console. Absent, the connection serves nothing
+    /// before a hello the daemon accepts, as from a daemon that predates
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<RefusedConnection>,
+}
+
+impl VersionRefusal {
+    /// `mismatch`, on a connection that still serves `connection`.
+    pub fn new(mismatch: VersionMismatch, connection: Option<RefusedConnection>) -> Self {
+        Self {
+            mismatch,
+            connection,
+        }
+    }
+}
+
+impl fmt::Display for VersionRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.mismatch.fmt(formatter)
+    }
+}
+
+/// What a connection whose hello was refused for its version still serves
+/// ([`VersionRefusal::connection`]), besides another hello. A daemon serves
+/// these methods there in shapes that only ever gain optional fields, so a
+/// client of any version can make them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RefusedConnection {
+    /// It serves [`crate::methods::DAEMON_UPDATE`], and the stream reads
+    /// and closes of the progress that opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update: bool,
+    /// It serves [`crate::methods::DAEMON_RESTART`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart: bool,
+    /// It serves [`crate::methods::DAEMON_UPDATE_CHECK`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_check: bool,
+}
+
+impl RefusedConnection {
+    /// A connection that serves [`crate::methods::DAEMON_UPDATE`] if
+    /// `update`, and [`crate::methods::DAEMON_RESTART`] if `restart`.
+    pub fn new(update: bool, restart: bool) -> Self {
+        Self {
+            update,
+            restart,
+            update_check: false,
+        }
+    }
+
+    /// The connection, serving [`crate::methods::DAEMON_UPDATE_CHECK`] if
+    /// `update_check`.
+    pub fn with_update_check(self, update_check: bool) -> Self {
+        Self {
+            update_check,
+            ..self
+        }
+    }
 }
 
 impl VersionMismatch {

@@ -12,6 +12,7 @@ use crate::tui::{
     feed_image::FeedImage,
     inline_shell::InlineShellMode,
     paste_burst::PasteBurst,
+    request_focus::RequestFocus,
     ChatMedia, ComposerAttachment, ComposerMode, InputDraft, InputSubmissionMode, MediaAttachId,
     PasteSegment, PendingAttachmentSource,
 };
@@ -53,6 +54,9 @@ pub(in crate::tui) struct InputUi {
     file_query: Option<String>,
     file_palette_dismissed: bool,
     composer: ComposerMode,
+    /// Where an open request stands with the keyboard, which the composer
+    /// mode alone does not say.
+    request_focus: RequestFocus,
     /// Pointer state scoped to the current composer mode; reset as one value
     /// whenever the mode changes.
     pointer: ComposerPointerState,
@@ -87,6 +91,10 @@ pub(in crate::tui) enum PointerAction {
     /// Step the reasoning effort to the next level, like Shift+Tab, e.g.
     /// from a clicked statusline reasoning field.
     CycleReasoning,
+    /// Attach a child from a clicked agent rail row: open a subagent's run
+    /// in place, or follow a session the followed session started, which
+    /// only the event loop can switch to.
+    AttachChild(crate::tui::agent_rail::ChildTarget),
 }
 
 impl InputUi {
@@ -105,11 +113,15 @@ impl InputUi {
         self.buffer.expanded_text()
     }
 
+    /// Whether the message box holds something, or keys on their way into
+    /// whichever field has the keyboard.
     pub(in crate::tui) fn has_pending_draft(&self) -> bool {
-        !self.buffer.is_empty()
-            || self.shell_mode.is_some()
-            || !self.attachments.is_empty()
-            || self.paste_burst.has_pending()
+        self.message_has_content() || self.paste_burst.has_pending()
+    }
+
+    /// Whether the message box itself holds text, attachments or shell mode.
+    pub(in crate::tui) fn message_has_content(&self) -> bool {
+        !self.buffer.is_empty() || self.shell_mode.is_some() || !self.attachments.is_empty()
     }
 
     pub(in crate::tui) fn reset_history_navigation(&mut self) {
@@ -227,6 +239,14 @@ impl InputUi {
 
     pub(in crate::tui) fn composer_mut(&mut self) -> &mut ComposerMode {
         &mut self.composer
+    }
+
+    pub(in crate::tui) fn request_focus(&self) -> &RequestFocus {
+        &self.request_focus
+    }
+
+    pub(in crate::tui) fn request_focus_mut(&mut self) -> &mut RequestFocus {
+        &mut self.request_focus
     }
 
     pub(in crate::tui) fn set_composer(&mut self, composer: ComposerMode) {
@@ -490,6 +510,11 @@ impl InputUi {
 
     pub(in crate::tui) fn set_history_draft(&mut self, draft: Option<InputDraft>) {
         self.history_draft = draft;
+    }
+
+    /// The text typed before history was recalled over it.
+    pub(in crate::tui) fn history_draft(&self) -> Option<&InputDraft> {
+        self.history_draft.as_ref()
     }
 
     pub(in crate::tui) fn take_history_draft(&mut self) -> Option<InputDraft> {

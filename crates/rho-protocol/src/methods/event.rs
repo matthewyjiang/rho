@@ -51,6 +51,24 @@ string_id! {
 }
 
 string_id! {
+    /// Names one deferred tool output item of a session's conversation
+    /// ([`super::DeferredItem::item`]) for [`super::SESSION_TOOL_OUTPUT`].
+    /// Opaque: the daemon makes it. Equal refs name the same item, and an
+    /// item the session's saved conversation keeps has the same ref on
+    /// every replay, so a client keeps what it fetched across a reattach;
+    /// refs have no order.
+    ///
+    /// A ref to an item the saved conversation keeps stays good while the
+    /// conversation holds its call, a ref a live event carried before the
+    /// call's turn saved included: across the daemon unloading and
+    /// reloading the session, restarting, and an attach resuming after an
+    /// entry. A ref to an item it does not keep, such as a `diff`'s whole
+    /// files, which only live events show, stays good while the session's
+    /// stream still buffers the event that carried it.
+    ToolOutputRef
+}
+
+string_id! {
     /// Identifies one context compaction; every [`SessionEvent::Compaction`]
     /// with the same id reports on it.
     CompactionId
@@ -159,14 +177,16 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<TurnId>,
     },
-    /// A user message, whole.
+    /// A user message, whole. Who wrote it, when the person did not, rides
+    /// beside it ([`super::SessionEventEnvelope::origin`]).
     UserMessage {
         message: MessageId,
         content: Vec<ContentBlock>,
         /// Present when the message is a steer that just applied: it crossed
-        /// into the conversation for the turn's next model request, under
-        /// the id [`super::SESSION_STEER`] answered with. Replayed history
-        /// carries none.
+        /// into the conversation, for the turn's next model request or as
+        /// [`Self::SteeringDelivered`] says, under the id
+        /// [`super::SESSION_STEER`] answered with. Replayed history carries
+        /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<SteerId>,
     },
@@ -198,10 +218,37 @@ pub enum SessionEvent {
     /// A context compaction began or ended. Each live one starts
     /// [`CompactionStatus::Started`] and ends with exactly one other
     /// status, under the same `id` (#1670). A replay sends a saved
-    /// compaction as its [`CompactionStatus::Completed`] alone.
+    /// compaction as its [`CompactionStatus::Completed`] alone, after its
+    /// [`Self::Handoff`] for a handoff.
     Compaction {
         id: CompactionId,
         status: CompactionStatus,
+    },
+    /// What compaction `compaction`, a [`CompactionTrigger::Handoff`],
+    /// moves the session between. It always comes before the compaction's
+    /// status that ends it: live right after its
+    /// [`CompactionStatus::Started`], so a client can say where the
+    /// session goes while the summary is written, and in a replay right
+    /// before a saved handoff's [`CompactionStatus::Completed`], with no
+    /// other event of that compaction before it. A completed live handoff
+    /// sends it again right before its `Completed`, then carrying the
+    /// [summary](super::ContextHandoff::summary), as a replay does. Key it
+    /// by the compaction's id and keep the latest. The session runs
+    /// on `handoff.to` only once the compaction completes: one that is
+    /// cancelled or fails leaves it on `handoff.from`, its mode and its
+    /// history as they were. A daemon that predates it sends none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): carry a handoff as an optional handoff field of CompactionStatus::Started and CompactionStatus::Completed and remove SessionEvent::Handoff.
+    ///
+    /// Those struct variants are not `#[non_exhaustive]`, so a field is a
+    /// major change; until then the handoff rides beside its compaction as
+    /// this event, joined by the compaction's id.
+    Handoff {
+        compaction: CompactionId,
+        // Boxed so the largest event stays small on every queue.
+        handoff: Box<super::ContextHandoff>,
     },
     /// The turn sent the provider a model request and waits for its
     /// response. Says what the turn is doing until its next event.
@@ -216,7 +263,8 @@ pub enum SessionEvent {
     /// output sends [`Self::ResponseDiscarded`] first.
     ProviderRetry {
         reason: RetryReason,
-        /// How long the provider said to wait before the next request.
+        /// How long the turn waits, from this event, before it asks again.
+        /// Absent when no wait is scheduled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
     },
@@ -252,6 +300,15 @@ pub enum SessionEvent {
     /// Input request `id`'s timeout stopped: a client held it with
     /// [`super::SESSION_HOLD`], so it waits for an answer.
     InputHeld { id: InputRequestId },
+    /// Question `id` moved to `held_by`, the session that may answer it
+    /// now, or, absent, to the person ([`super::InputRequest::held_by`],
+    /// which [`super::InputRequest::told_starter`] follows). Sent by a
+    /// daemon with [`super::DaemonFeature::HeldQuestions`].
+    InputHolderChanged {
+        id: InputRequestId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held_by: Option<super::SessionId>,
+    },
     /// Input request `id`'s [`super::InputTimeout::queued`] clock started,
     /// as the older requests before it closed: the daemon answers it at
     /// `deadline_ms`, Unix time in milliseconds, unless a client answers or
@@ -273,12 +330,14 @@ pub enum SessionEvent {
     },
     /// The provider already took steer `id` mid-request: it can no longer
     /// be withdrawn ([`super::SESSION_UNSTEER`]), and still applies, as a
-    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request.
+    /// [`Self::UserMessage`] carrying `id`, at the turn's next model request,
+    /// or before the turn's end when it fails or is cancelled first.
     SteeringDelivered { id: SteerId },
     /// The daemon's keep-warm of the session's provider prompt cache
     /// changed: it started or stopped warming, sent a ping, or a ping
-    /// cost something. Sent only for a session whose `process` tool offers
-    /// `keep_warm`. Why warming stopped early is a [`Self::Notice`].
+    /// cost something. Sent only for a session the daemon can keep warm, also
+    /// after a switch to a model it cannot. Why warming stopped early is a
+    /// [`Self::Notice`].
     CacheWarm {
         /// The pings sent, while the daemon warms the cache: a process
         /// holds it and no turn runs. Absent otherwise.
@@ -336,21 +395,79 @@ pub enum SessionEvent {
     /// change; until then a reset replay carries the agent as this event.
     Agent { id: String },
     /// What a person chose, with
-    /// [`super::SessionChange::StartedSessionPermissionMode`] and
-    /// [`super::SessionChange::StartedSessionModel`], for the sessions this
-    /// session starts through session control (the `sessions` tool's `new`):
-    /// the permission mode and the model they open with, as a flat object
-    /// beside `type`. An absent part was not chosen, and such a session takes
-    /// the config's. Every reset replay sends it right after [`Self::Agent`],
-    /// and every change to the choice sends it again.
+    /// [`super::SessionChange::StartedSessionPermissionMode`],
+    /// [`super::SessionChange::StartedSessionModel`],
+    /// [`super::SessionChange::StartedSessionRuntime`] and
+    /// [`super::SessionChange::StartedSessionReasoning`], for the sessions
+    /// this session starts through session control (the `sessions` tool's
+    /// `new`): the permission mode, runtime, model and reasoning level they
+    /// open with, as a flat object beside `type`. An absent part was not
+    /// chosen, and such a session takes the config's mode, rho's own loop,
+    /// the runtime's default model, and the config's level. Every reset
+    /// replay sends it right after [`Self::Agent`], and every change to the
+    /// choice sends it again.
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): report the started sessions' permission mode and model in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.
+    /// NEXT_MAJOR(rho-protocol): report the started sessions' permission mode, runtime, model and reasoning level in SessionOptions::started_session_defaults and remove SessionEvent::StartedSessionDefaults.
     ///
     /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
     /// change; until then a reset replay carries the choice as this event.
     StartedSessionDefaults(super::StartedSessionDefaults),
+    /// Sent after [`Self::Engine`] on reset when there is a source, and
+    /// with [`Self::StartedSessionDefaults`] whenever either changes.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold StartedSessionsSource into StartedSessionDefaults.
+    ///
+    /// A new field would break Rust struct literals. Read both events until then.
+    StartedSessionsSource(super::StartedSessionsSource),
+    /// Persistent reasoning for new user turns. Sent on reset when supported,
+    /// and whenever availability or the setting changes. No event on reset,
+    /// or `enabled` absent, means unavailable. Never inherited or restored.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): move persistent reasoning into SessionOptions and remove SessionEvent::PersistentReasoning.
+    ///
+    /// Adding a field would break Rust struct literals. Until then read this
+    /// event, not the options in the configure response.
+    PersistentReasoning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enabled: Option<bool>,
+    },
+    /// What runs the session's turns, `engine`, and whether it can do each
+    /// [`super::SessionCapability`] the daemon knows, every one listed, each
+    /// it cannot with why. A client greys out what the session cannot do,
+    /// with that reason, rather than infer it from the engine; a request for
+    /// one is [`crate::ErrorCode::EngineUnsupported`]. Every reset replay of
+    /// a loaded session sends it right after [`Self::StartedSessionDefaults`];
+    /// its engine never changes while the session is loaded, but what it can
+    /// do may, which the daemon sends live as a fresh one. A daemon that predates it sends none,
+    /// and runs every session on rho's own loop, which can do everything.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): report the engine and capabilities in SessionOptions::engine and SessionOptions::capabilities and remove SessionEvent::Engine.
+    ///
+    /// `SessionOptions` is not `#[non_exhaustive]`, so a field is a major
+    /// change; until then a reset replay carries them as this event.
+    Engine {
+        engine: super::AgentRuntime,
+        capabilities: Vec<super::SessionCapabilityStatus>,
+    },
+    /// The options the session's runtime's agent opens it with
+    /// ([`super::SessionNewQuery::runtime_options`]), by option id: every
+    /// one, an option left out keeping the agent's default. Every reset
+    /// replay of a session of another runtime than rho's sends it right
+    /// after [`Self::Engine`], and a
+    /// [`super::SessionChange::RuntimeOptions`] sends it again. A session on
+    /// rho's own loop, or of a daemon that does not name
+    /// [`super::DaemonFeature::RuntimeOptions`], sends none.
+    RuntimeOptions {
+        options: std::collections::BTreeMap<String, String>,
+    },
     /// The session's pull requests changed: one was linked, unlinked,
     /// watched, or read with a change. All of them, replacing what
     /// [`super::SESSION_PULL_REQUEST_LIST`] or the last of these gave. Sent
@@ -530,16 +647,31 @@ pub enum ToolContent {
     Terminal {
         process: String,
     },
-    /// The browser tab the call acted on, by its id, such as `tab-2`, as
-    /// long as the session has it: a client shows it with
+    /// The browser tab a finished call acted on, opened, or switched to, by
+    /// its id, such as `tab-2`: a client shows it with
     /// [`super::BROWSER_WATCH`] while [`super::SessionEvent::Browser`]
-    /// lists it. A call that failed before it reached a tab has none.
+    /// lists it. A call that failed, one about the tab list or one that
+    /// closed a tab, and a replay of a saved call, have none.
     Browser {
         tab: String,
     },
+    /// The element a finished click or hover by ref acted on, and where it
+    /// was in the tab's viewport just before: a client outlines it over the
+    /// tab's frames. It follows the call's [`Self::Browser`]. A call by
+    /// coordinate, one that failed, any other browser call, and a replay of
+    /// a saved call, have none.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold BrowserElement into ToolContent::Browser as an optional `element` field.
+    ///
+    /// `Browser` is a struct variant, so a new field on it is a major
+    /// change; until then the element comes as its own item.
+    BrowserElement(super::BrowserElement),
     /// The subagent a finished `agent` call started, whether it still runs
-    /// or not, as long as the daemon knows the run: a replay after a daemon
-    /// restart leaves it out, and so does a call that failed.
+    /// or not. The reference is saved with the call, so a replay sends it
+    /// after a daemon restart too. A call that failed has none, and neither
+    /// does a replay of a call a daemon before 3.10 saved.
     Subagent(super::SubagentRef),
     /// The session a `sessions` call named or started, such as the one a
     /// `prompt`, `wait`, or `answer` acted on, or the one a `new` opened,
@@ -547,6 +679,11 @@ pub enum ToolContent {
     /// session (a `list`, or a history `search`, `recall`, or anchored
     /// `read`), has none.
     Session(SessionRef),
+    /// An item the daemon left out, in its place, for a client to fetch
+    /// by its ref with [`super::SESSION_TOOL_OUTPUT`]. Only a subscription
+    /// or history page that asked with [`super::ToolOutputDeferral`] gets
+    /// one, so a client that does not know this variant never sees it.
+    Deferred(super::DeferredItem),
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -560,12 +697,45 @@ pub enum ToolContent {
 #[non_exhaustive]
 pub struct SessionRef {
     pub session: super::SessionId,
+    /// What the call did to the session: started it, or named one there
+    /// before it. Absent from a daemon before 3.10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<SessionCall>,
 }
 
 impl SessionRef {
+    /// The session `session`, named by a call that does not say how.
     pub fn new(session: super::SessionId) -> Self {
-        Self { session }
+        Self {
+            session,
+            call: None,
+        }
     }
+
+    /// The session, named by a call that did to it as `call` says.
+    pub fn called(self, call: SessionCall) -> Self {
+        Self {
+            call: Some(call),
+            ..self
+        }
+    }
+}
+
+/// What a `sessions` call did to the session it names, as
+/// [`SessionRef::call`] says. Protocol minors may add kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionCall {
+    /// The call started the session: a `new`.
+    Started,
+    /// The call named a session there before it, which it acted on or
+    /// followed: a `prompt`, `steer`, `wait`, `read`, `answer` or `cancel`.
+    Named,
+    /// A kind a newer daemon sends.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// One piece of a prompt or a user message.
@@ -653,6 +823,12 @@ pub enum CompactionTrigger {
     /// The session, within a model turn: the context reached its threshold,
     /// or a request overflowed the model's window.
     Automatic,
+    /// A handoff: a change of the session's model or runtime that hands
+    /// the conversation over, or a `/handoff` prompt asking to start over
+    /// on the same model. The compaction keeps
+    /// nothing provider-native, and once it completes the session runs on
+    /// what the [`SessionEvent::Handoff`] under the compaction's id names.
+    Handoff,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]

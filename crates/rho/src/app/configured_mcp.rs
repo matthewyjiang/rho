@@ -6,7 +6,9 @@ use std::path::Path;
 use rho_protocol::{ConfiguredMcpServer, McpServerSource, McpTransport};
 
 use crate::{
-    tools::mcp::{config::McpConfig, McpLoadMode, McpSessionReport, McpTransportSummary},
+    tools::mcp::{
+        config::McpConfig, McpLoadMode, McpSessionReport, McpSightings, McpTransportSummary,
+    },
     workspace::ProjectTrusts,
 };
 
@@ -44,10 +46,10 @@ impl ConfiguredMcp {
     }
 
     /// Each server as `rho/mcp/list` lists it, by identity, as `rho mcp
-    /// list` orders them.
-    pub(crate) fn listing(&self) -> Vec<ConfiguredMcpServer> {
-        let mut servers = listed(&self.config, |_| McpServerSource::Config);
-        servers.extend(listed(&self.plugins, |identity| {
+    /// list` orders them, with how its last start in `sightings` ended.
+    pub(crate) fn listing(&self, sightings: &McpSightings) -> Vec<ConfiguredMcpServer> {
+        let mut servers = listed(&self.config, sightings, |_| McpServerSource::Config);
+        servers.extend(listed(&self.plugins, sightings, |identity| {
             // A plugin's servers are named `<plugin>/<server>`
             // (`plugins::discover_components`).
             let plugin = identity
@@ -63,9 +65,11 @@ impl ConfiguredMcp {
 }
 
 /// `config`'s servers as the unstarted inventory reports them, each from
-/// the source `source` names for its identity.
+/// the source `source` names for its identity, with how its last start in
+/// `sightings` ended, when it started as configured now.
 fn listed(
     config: &McpConfig,
+    sightings: &McpSightings,
     source: impl Fn(&str) -> McpServerSource,
 ) -> Vec<ConfiguredMcpServer> {
     McpSessionReport::from_config_unloaded(config, McpLoadMode::Native)
@@ -81,13 +85,18 @@ fn listed(
                     McpTransport::StreamableHttp { url: url.clone() }
                 }
             });
-            ConfiguredMcpServer::new(
+            let mut listed = ConfiguredMcpServer::new(
                 server.identity.clone(),
                 source(&server.identity),
                 server.enabled(),
                 transport,
                 server.error().map(str::to_owned),
-            )
+            );
+            listed.seen = config
+                .servers
+                .get(&server.identity)
+                .and_then(|configured| sightings.seen(&server.identity, configured));
+            listed
         })
         .collect()
 }

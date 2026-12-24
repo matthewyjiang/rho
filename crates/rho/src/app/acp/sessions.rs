@@ -60,7 +60,7 @@ use tokio::{
 
 use super::{
     daemon,
-    inputs::{Asks, InputContext, TurnCancels},
+    inputs::{Asking, Asks, InputContext, QuestionTimeouts, TurnCancels},
     options,
     prompt::{Holds, Place},
     requests, AcpClientPort, Adapter, Foreground,
@@ -444,6 +444,14 @@ pub(super) struct Sessions {
     placeholders: Arc<AtomicU64>,
 }
 
+impl Sessions {
+    /// Numbers the placeholder cards of calls the host never saw, across
+    /// this process's sessions and their children.
+    pub(super) fn placeholders(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.placeholders)
+    }
+}
+
 /// A session the host just opened or resynced, before the host has its
 /// response.
 pub(super) struct Started {
@@ -775,6 +783,8 @@ impl Adapter {
             placeholders: Arc::clone(&self.sessions.placeholders),
             asks: asks.clone(),
             cancels: cancels.clone(),
+            timeouts: QuestionTimeouts::Hold,
+            asking: Asking::now(),
         };
         let (replayed, through) = oneshot::channel();
         let (gate, gate_receiver) = oneshot::channel();

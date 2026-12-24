@@ -28,6 +28,7 @@ use super::{
         SessionOpening, SessionRole, SessionRuntime, Turn, TurnOutcome, UnattendedApprovals,
     },
     shutdown_signal::{ShutdownSignal, ShutdownSignals},
+    tools_prompt::ModelSettles,
 };
 use crate::{
     cli::{Command, OutputFormat},
@@ -39,7 +40,7 @@ use crate::{
 
 mod terminal;
 
-pub(super) use terminal::outcome_exit;
+pub(super) use terminal::{outcome_exit, CUT_OFF};
 
 /// Error returned after an automation run has cleaned up and selected a stable exit code.
 #[derive(Clone, Debug)]
@@ -158,10 +159,13 @@ pub(super) fn prompt_for_command(command: &Option<Command>) -> anyhow::Result<Op
             | Command::Plugins { .. }
             | Command::Workflow { .. }
             | Command::WorkflowPlannerWorker
+            | Command::SessionTools(_)
             | Command::Update { .. }
             | Command::Uninstall { .. }
             | Command::Doctor { .. }
+            | Command::Forge { .. }
             | Command::Worktrees { .. }
+            | Command::Machines { .. }
             | Command::Acp(_)
             | Command::Daemon { .. },
         )
@@ -314,9 +318,10 @@ async fn run_session(
     if let Some(reporter) = reporter {
         view = view.reporting_to(reporter);
     }
-    if let Some(stream) = jsonl {
-        view = view.streaming_jsonl(stream);
-    }
+    view = match jsonl {
+        Some(stream) => view.streaming_jsonl(stream),
+        None => view.telling_notices_on_stderr(),
+    };
     let herdr = &startup.herdr;
     let open = async {
         let runtime = SessionRuntime::open_new(
@@ -324,6 +329,7 @@ async fn run_session(
             rho_sdk::SessionId::new(),
             startup.persistence,
             /*started_by*/ None,
+            ModelSettles::AtOpen,
         )
         .await?;
         let _ = herdr.report_state(HerdrState::Working, None, None).await;
@@ -386,6 +392,7 @@ async fn run_text(
                 display: input,
                 model,
                 calls,
+                origin: None,
             };
             runtime
                 .run_prompt_turn(view, prompt, turn, process_config)
@@ -406,14 +413,17 @@ async fn run_text(
                 display: input,
                 model: task.input,
                 calls: Vec::new(),
+                origin: None,
             };
             runtime
                 .run_prompt_turn(view, prompt, turn, process_config)
                 .await
         }
-        // `RUN_COMMANDS` runs neither `/compact` nor workflows, so the
-        // resolver rejects them first.
-        PromptCommand::Compact { .. } | PromptCommand::StartWorkflow(_) => Err(rejected(
+        // `RUN_COMMANDS` runs neither `/compact`, `/handoff` nor workflows,
+        // so the resolver rejects them first.
+        PromptCommand::Compact { .. }
+        | PromptCommand::Handoff { .. }
+        | PromptCommand::StartWorkflow(_) => Err(rejected(
             "could not run the command: not available in rho run".into(),
         )),
     }
@@ -496,6 +506,9 @@ fn emit_and_exit_terminal(
         RunTerminal::Finished { answer, outcome } => {
             if jsonl.is_none() {
                 write_text_answer(&answer, has_reporter)?;
+            }
+            if answer.stop_reason() == rho_sdk::StopReason::MaxTokens {
+                eprintln!("rho: {CUT_OFF}");
             }
             match terminal::outcome_exit(&outcome) {
                 Ok(()) => (RunEnd::completed(), Ok(())),

@@ -368,3 +368,63 @@ fn a_configured_alias_opens_on_its_listed_row() {
         ]
     );
 }
+
+// Covers: a model of a preview runtime (Devin's) says so in its row's badge,
+// beside pinned and selected, and no other row does.
+// Owner: model catalog picker
+#[test]
+fn a_preview_runtimes_models_are_marked_preview() {
+    let entry = |provider: &str, model: &str| catalog::ModelCatalogEntry {
+        provider: provider.into(),
+        model: model.into(),
+        display_name: model.into(),
+        auth_modes: Vec::new(),
+    };
+    let picker = catalog_picker(
+        "model",
+        CurrentModel {
+            provider: "devin",
+            model: "devin-swe21-low",
+            badge: "current",
+        },
+        &["anthropic/claude-fable-5".to_owned()],
+        vec![
+            entry("anthropic", "claude-fable-5"),
+            entry("anthropic", "claude-opus-5"),
+            entry("devin", "devin-swe21-low"),
+            entry("devin", "devin-2-5"),
+        ],
+        ModelPickerScope::All,
+        default_keybindings(),
+    );
+    let badges = picker
+        .items
+        .iter()
+        .map(|item| {
+            let badge = item.badge.as_ref();
+            (
+                item.value.as_str(),
+                badge.map(|badge| (badge.text.as_str(), badge.tone)),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        badges,
+        vec![
+            (
+                "anthropic/claude-fable-5",
+                Some(("pinned", PickerBadgeTone::Favorite))
+            ),
+            ("anthropic/claude-opus-5", None),
+            (
+                "devin/devin-swe21-low",
+                Some(("current, preview", PickerBadgeTone::Selected))
+            ),
+            (
+                "devin/devin-2-5",
+                Some(("preview", PickerBadgeTone::Warning))
+            ),
+        ]
+    );
+}

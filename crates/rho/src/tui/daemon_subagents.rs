@@ -1,7 +1,8 @@
-//! The subagent rail of a daemon session: the status of each run the
-//! daemon's jobs name (`daemon_jobs`), read from the run's artifact
+//! The subagent rows of a daemon session's agent rail: the status of each
+//! run the daemon's jobs name (`daemon_jobs`), read from the run's artifact
 //! directory, which the daemon writes under the rho home this process
 //! shares. `/attach` then opens a run's artifacts from the same directory.
+//! The sessions the session started have rows too (`daemon_started`).
 //! A finished run's cost there joins the session's subagent cost, as the
 //! in-process subagent manager's does (`app_loop.rs`).
 //!
@@ -17,14 +18,18 @@ use std::{
 
 use rho_protocol::{display::NotificationCard, JobSummary};
 
-use super::{daemon_jobs::ENDED_RETENTION, App};
+use super::{
+    daemon_job::Waits,
+    daemon_jobs::{session_jobs, ENDED_RETENTION},
+    App,
+};
 use crate::{
     session::SessionPersistence,
     subagent::{self, RunStatus},
     tools::agent::SubagentSnapshot,
 };
 
-/// What the subagent rail remembers between job lists.
+/// What the agent rail remembers between job lists.
 #[derive(Default)]
 pub(super) struct SubagentRuns {
     /// Each run's artifact directory, resolved once.
@@ -32,8 +37,6 @@ pub(super) struct SubagentRuns {
     /// The finished runs whose result the transcript shows delivered:
     /// their rows left the rail with it.
     delivered: HashSet<String>,
-    /// The rows the last job list put on the rail.
-    shown: Vec<SubagentSnapshot>,
     /// The finished runs whose cost the session's subagent cost counts.
     costed: HashSet<String>,
 }
@@ -59,11 +62,37 @@ impl SubagentRuns {
     }
 }
 
+/// Who each subagent of `session` with an open question waits on, by its
+/// run: `jobs` has the question among the session's own requests, since the
+/// session's clients answer it, and the run's own status does not say.
+pub(super) fn asking_runs(jobs: &[JobSummary], session: &str) -> HashMap<String, Waits> {
+    let mut asking = HashMap::new();
+    let requests = session_jobs(jobs, session)
+        .filter_map(|job| job.live.as_ref())
+        .flat_map(|live| &live.inputs);
+    for request in requests {
+        let Some(subagent) = &request.subagent else {
+            continue;
+        };
+        if request.for_person() {
+            asking.insert(subagent.run.clone(), Waits::Person);
+        } else {
+            asking.entry(subagent.run.clone()).or_insert(Waits::Session);
+        }
+    }
+    asking
+}
+
 impl App {
     /// Puts `jobs`, the followed session's subagent jobs worth showing at
-    /// `now` (Unix seconds), on the subagent rail. A run whose status
-    /// cannot be read has no row.
-    pub(super) fn show_daemon_subagents(&mut self, jobs: &[&JobSummary], now: u64) {
+    /// `now` (Unix seconds), on the agent rail, those `asking` names as
+    /// waiting for an answer. A run whose status cannot be read has no row.
+    pub(super) fn show_daemon_subagents(
+        &mut self,
+        jobs: &[&JobSummary],
+        asking: &HashMap<String, Waits>,
+        now: u64,
+    ) {
         // One row per run: an ended job and the job following it up read
         // the same artifacts.
         let mut listed = HashSet::new();
@@ -99,8 +128,7 @@ impl App {
                 })
             })
             .collect();
-        self.daemon_rail.subagents.shown.clone_from(&snapshots);
-        if self.subagent_panel.ingest(snapshots) {
+        if self.agent_rail.ingest_runs(snapshots, asking) {
             self.refresh_attach_picker();
         }
     }
@@ -122,9 +150,7 @@ impl App {
         let cost = runs.claim_cost(run, &status);
         self.usage.extra.subagent = self.usage.extra.subagent.saturating_add(cost);
         runs.delivered.insert(run.clone());
-        runs.shown.retain(|shown| &shown.id != run);
-        let shown = runs.shown.clone();
-        if self.subagent_panel.ingest(shown) {
+        if self.agent_rail.remove_run(run) {
             self.refresh_attach_picker();
         }
     }

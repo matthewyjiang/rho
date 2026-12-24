@@ -178,9 +178,11 @@ pub fn wait_until(timeout: Duration, label: &str, mut predicate: impl FnMut() ->
         if predicate() {
             return;
         }
+        // timing-ok: tripwire deadline of the poll helper
         if started.elapsed() >= timeout {
             panic!("timed out waiting for {label} after {timeout:?}");
         }
+        // timing-ok: poll interval of the tripwire helper
         std::thread::sleep(Duration::from_millis(25));
     }
 }

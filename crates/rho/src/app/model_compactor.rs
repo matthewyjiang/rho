@@ -7,6 +7,11 @@
 //! session's own history, tool specs, and prompt cache key, so the provider
 //! serves most of the request from the cache the session's last turn wrote. A configured summarizer model (`[internal_agents.compaction]`)
 //! cannot share that cache and gets a rendered transcript instead.
+//!
+//! A handoff to another model ([`ModelCompactor::hand_off`]) runs only the
+//! text summary, in [`CompactionScope::Handoff`]: elision and the native tier
+//! both keep the outgoing model's own blocks, which the next model may not
+//! read.
 
 use std::sync::Arc;
 
@@ -19,25 +24,31 @@ use rho_sdk::{
     },
     provider::{ModelProvider, ModelRequestOptions},
     CompactionFuture, CompactionOutput, CompactionRequest, Compactor, ContextEstimate, Error,
-    ProviderRequestOutcome, ProviderRequestUsageContext, ProviderRequestUsageEvent,
+    ProviderError, ProviderRequestOutcome, ProviderRequestUsageContext, ProviderRequestUsageEvent,
     ProviderRequestUsageRecording,
 };
 
+use super::next_system_prompt::NextSystemPrompt;
 use crate::{
     agent::ResolvedRhoModel,
     compaction::{
         build_session_summary_request, build_summary_request_messages, elide_tool_results,
-        partition_messages_for_compaction, summary_replacement, summary_reserve_tokens,
-        CompactionConfig, CompactionPartition,
+        summary_replacement, CompactionConfig, CompactionPartition, CompactionScope,
     },
     compaction_metrics::{
-        removed_tool_calls, CompactionRecord, CompactionRunOutcome, CompactionTier, RecordIdentity,
-        SummaryRequestPath,
+        removed_tool_calls, CompactionRecord, CompactionRunOutcome, CompactionTier,
+        CompactionTriggerKind, RecordIdentity, SummaryRequestPath,
     },
     diagnostics::RuntimeDiagnostics,
     session::recall::RecallStore,
     tools::todo::TodoCheckpoint,
 };
+
+/// What a compaction or handoff a content filter stopped says. A session too
+/// full to go on needs one of these ways out, in words that fit any client.
+const SUMMARY_FILTERED: &str = "the provider's content filter stopped the summary of \
+     this conversation; switch to another model, go back to an earlier point, or start a new \
+     session";
 
 pub(crate) struct ModelCompactor {
     pub(super) provider: Arc<dyn ModelProvider>,
@@ -49,7 +60,8 @@ pub(crate) struct ModelCompactor {
     pub(super) diagnostics: RuntimeDiagnostics,
     pub(super) recall: Option<RecallStore>,
     pub(super) todo: Option<crate::tools::todo::TodoState>,
-    pub(super) code_mode: Option<Arc<crate::tools::code_mode::CodeModeSurface>>,
+    /// The system prompt a compaction moves the session to, if any.
+    pub(super) next_prompt: NextSystemPrompt,
     /// Built from `config.summarizer`; `None` summarizes with the session model.
     pub(super) summarizer: Option<Summarizer>,
 }
@@ -115,14 +127,164 @@ impl Summarizer {
     }
 }
 
+/// The model a handoff moves the session to. It writes the summary only when
+/// neither the outgoing model nor the configured summarizer can.
+pub(crate) struct IncomingModel {
+    pub(crate) provider: Arc<dyn ModelProvider>,
+    pub(crate) reasoning: rho_sdk::ReasoningLevel,
+}
+
+/// The compactor a session runs a handoff with: every compaction it runs
+/// hands the conversation off to `incoming`. A host installs it for the one
+/// compaction, then puts `inner` back.
+pub(crate) struct HandoffCompactor {
+    pub(crate) inner: Arc<ModelCompactor>,
+    pub(crate) incoming: IncomingModel,
+    pub(crate) outgoing: Outgoing,
+}
+
+impl Compactor for HandoffCompactor {
+    fn compact<'a>(&'a self, request: CompactionRequest) -> CompactionFuture<'a> {
+        self.inner.hand_off(request, &self.incoming, self.outgoing)
+    }
+
+    fn cancellation_mode(&self) -> rho_sdk::CompactorCancellationMode {
+        self.inner.cancellation_mode()
+    }
+}
+
+/// Who a handoff's outgoing model, the compactor's own, is: whether it
+/// writes the summary first, and with which service tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outgoing {
+    /// The session's model, on its own history and cache: it goes first,
+    /// with the session's service tier.
+    Session,
+    /// The model that wrote the history, though the session runs another
+    /// now: it goes first, without that model's service tier, which it may
+    /// not offer and which would bill it at that model's rate.
+    Writer,
+    /// The model that wrote the history cannot be reached, so the
+    /// configured summarizer, then the incoming model, write it.
+    Unavailable,
+}
+
+/// What a compactor call is for.
+#[derive(Clone, Copy)]
+enum Goal<'a> {
+    /// `/compact` and automatic compaction: the cheapest tier that reaches
+    /// the target.
+    Shrink,
+    /// A handoff to the incoming model: one text summary that keeps nothing
+    /// native.
+    HandOff(&'a IncomingModel, Outgoing),
+}
+
+impl<'a> Goal<'a> {
+    /// Who writes the text summary, in the order [`ModelCompactor::summarize`]
+    /// tries them.
+    fn summary_order(self, request: &CompactionRequest) -> SummaryOrder<'a> {
+        match self {
+            // A configured summarizer is the model the person asked for; the
+            // session model backs it up.
+            Self::Shrink => SummaryOrder {
+                first: &[SummarySource::Configured, SummarySource::SessionHistory],
+                last: TranscriptWriter::Session,
+                service_tier: request.service_tier(),
+            },
+            // The outgoing model is the only one that reads its own signed or
+            // encrypted reasoning, and its cache is warm. The incoming model
+            // comes last so a handoff still works when the outgoing provider
+            // is down, which is often why people switch.
+            Self::HandOff(incoming, Outgoing::Session) => SummaryOrder {
+                first: &[SummarySource::SessionHistory, SummarySource::Configured],
+                last: TranscriptWriter::Incoming(incoming),
+                service_tier: request.service_tier(),
+            },
+            Self::HandOff(incoming, Outgoing::Writer) => SummaryOrder {
+                first: &[SummarySource::SessionHistory, SummarySource::Configured],
+                last: TranscriptWriter::Incoming(incoming),
+                service_tier: None,
+            },
+            Self::HandOff(incoming, Outgoing::Unavailable) => SummaryOrder {
+                first: &[SummarySource::Configured],
+                last: TranscriptWriter::Incoming(incoming),
+                service_tier: None,
+            },
+        }
+    }
+}
+
+/// Who writes a text summary, in order.
+struct SummaryOrder<'a> {
+    /// Tried first, each only when it is available.
+    first: &'static [SummarySource],
+    /// Always available, so every summary has a last plan to try.
+    last: TranscriptWriter<'a>,
+    /// What [`SummarySource::SessionHistory`] sends: the session turn's,
+    /// so its cached prefix matches, unless another model writes on it.
+    service_tier: Option<rho_sdk::model::ServiceTier>,
+}
+
+/// A summary source that may be unavailable.
+#[derive(Clone, Copy)]
+enum SummarySource {
+    /// The session model on the session's own history, tools, reasoning,
+    /// service tier ([`SummaryOrder::service_tier`]), and cache key, so the
+    /// provider serves the prefix from its cache. During a handoff, this is
+    /// the outgoing model. Unavailable when recovering from overflow or
+    /// when it would not fit the window.
+    SessionHistory,
+    /// The configured summarizer on a rendered transcript, when one is
+    /// configured.
+    Configured,
+}
+
+/// The model that writes the last-resort summary, on a rendered transcript.
+#[derive(Clone, Copy)]
+enum TranscriptWriter<'a> {
+    /// The session model.
+    Session,
+    /// A handoff's incoming model.
+    Incoming(&'a IncomingModel),
+}
+
 impl Compactor for ModelCompactor {
     fn compact<'a>(&'a self, request: CompactionRequest) -> CompactionFuture<'a> {
+        self.run(request, Goal::Shrink)
+    }
+
+    fn cancellation_mode(&self) -> rho_sdk::CompactorCancellationMode {
+        rho_sdk::CompactorCancellationMode::Cooperative
+    }
+}
+
+impl ModelCompactor {
+    /// Compacts `request`, the outgoing model's history, for a handoff to
+    /// `incoming`: the replacement keeps only portable messages
+    /// ([`CompactionScope::Handoff`]), so `incoming` reads all of it. The
+    /// outgoing model, this compactor's, writes the summary on its own
+    /// history unless it is [`Outgoing::Unavailable`]; the configured
+    /// summarizer, then `incoming`, take over when it fails. When every
+    /// source fails, so does the handoff. Returns the history unchanged when
+    /// there is nothing to hand off.
+    pub(crate) fn hand_off<'a>(
+        &'a self,
+        request: CompactionRequest,
+        incoming: &'a IncomingModel,
+        outgoing: Outgoing,
+    ) -> CompactionFuture<'a> {
+        self.run(request, Goal::HandOff(incoming, outgoing))
+    }
+
+    /// Runs `goal` on `request`, then moves the replacement to the session's
+    /// next system prompt, restates the checklist, and records the run.
+    fn run<'a>(&'a self, request: CompactionRequest, goal: Goal<'a>) -> CompactionFuture<'a> {
         Box::pin(async move {
             let started = std::time::Instant::now();
             let occurred_at_ms = chrono::Utc::now().timestamp_millis();
             let mut trace = Trace::default();
             let todo = self.todo.as_ref().map(|todo| todo.checkpoint());
-            let loaded_tools = self.code_mode.as_ref().map(|surface| surface.checkpoint());
             let tools = self.tool_specs(&request);
             let context = request.context_estimate().unwrap_or_else(|| {
                 ContextEstimate::from_estimated_tokens(estimate_context_tokens(
@@ -134,34 +296,54 @@ impl Compactor for ModelCompactor {
                 (Some(configured), Some(reported)) => Some(configured.min(reported)),
                 (configured, reported) => configured.or(reported),
             };
-            let result = self
-                .compact_tiers(&request, todo.as_ref(), context, context_window, &mut trace)
-                .await
-                .and_then(|output| match todo {
-                    Some(todo) => {
-                        // Irreducible history can leave no room for the
-                        // restatement; appending it anyway would overflow the
-                        // next request. The list stays in snapshot metadata.
-                        let fits = context_window.is_none_or(|window| {
-                            todo.estimate_retained_tokens(
-                                request.messages(),
-                                output.messages(),
-                                tools,
-                            ) <= context.estimated_budget(window)
-                        });
-                        let todo = if fits {
-                            todo
-                        } else {
-                            todo.without_restatement()
-                        };
-                        todo.retain(request.messages(), output)
-                    }
-                    None => Ok(output),
-                })
-                .map(|output| match loaded_tools {
-                    Some((key, value)) => output.with_metadata(key, value),
-                    None => output,
-                });
+            let result = match goal {
+                Goal::Shrink => {
+                    self.compact_tiers(&request, todo.as_ref(), context, context_window, &mut trace)
+                        .await
+                }
+                Goal::HandOff(incoming, outgoing) => {
+                    self.hand_off_summary(&request, context, incoming, outgoing, &mut trace)
+                        .await
+                }
+            }
+            .and_then(|output| {
+                // A compaction nobody asked for that changed nothing keeps the
+                // prefix its provider still has cached.
+                let unasked = !matches!(request.trigger(), rho_sdk::CompactionTrigger::Manual);
+                if unasked && trace.tier == Some(CompactionTier::Unchanged) {
+                    return Ok(output);
+                }
+                self.next_prompt.lead(output)
+            })
+            .and_then(|output| match todo {
+                Some(todo) => {
+                    // Irreducible history can leave no room for the
+                    // restatement; appending it anyway would overflow the
+                    // next request. The list stays in snapshot metadata.
+                    let fits = context_window.is_none_or(|window| {
+                        todo.estimate_retained_tokens(request.messages(), output.messages(), tools)
+                            <= context.estimated_budget(window)
+                    });
+                    let todo = if fits {
+                        todo
+                    } else {
+                        todo.without_restatement()
+                    };
+                    todo.retain(request.messages(), output)
+                }
+                None => Ok(output),
+            });
+            let result = result.map_err(|error| match error {
+                Error::Provider(error) if crate::usage::is_content_filtered(&error) => {
+                    ProviderError::new(
+                        error.kind(),
+                        SUMMARY_FILTERED,
+                        rho_sdk::Retryability::Permanent,
+                    )
+                    .into()
+                }
+                error => error,
+            });
             let removed = match &result {
                 Ok(output) => removed_tool_calls(request.messages(), output.messages()),
                 Err(_) => Default::default(),
@@ -169,7 +351,10 @@ impl Compactor for ModelCompactor {
             let record = CompactionRecord {
                 identity: record_identity(&request, occurred_at_ms),
                 outcome: CompactionRunOutcome::of(&result),
-                trigger: request.trigger().into(),
+                trigger: match goal {
+                    Goal::Shrink => request.trigger().into(),
+                    Goal::HandOff(..) => CompactionTriggerKind::Handoff,
+                },
                 tier: trace.tier,
                 request_path: trace.request_path,
                 model: trace.model,
@@ -188,10 +373,6 @@ impl Compactor for ModelCompactor {
             result
         })
     }
-
-    fn cancellation_mode(&self) -> rho_sdk::CompactorCancellationMode {
-        rho_sdk::CompactorCancellationMode::Cooperative
-    }
 }
 
 /// What one compactor call did, filled in as tiers run.
@@ -202,6 +383,8 @@ struct Trace {
     model: Option<String>,
     elided_tool_results: usize,
     context_tokens: u64,
+    /// The models whose content filter stopped a summary, not asked again.
+    filtered: Vec<ModelIdentity>,
     /// Usage from every compaction request whose usage came back.
     usage: ModelUsage,
 }
@@ -222,7 +405,9 @@ enum NativeCompactionResult {
     Failed,
     Unavailable,
     SkippedForInstructions,
-    Cancelled,
+    /// Cancelled, or stopped by the provider's content filter: no summary is
+    /// asked for either.
+    Stopped(Error),
 }
 
 /// Context accounting a text summary is sized against.
@@ -230,8 +415,9 @@ enum NativeCompactionResult {
 struct SummaryBudget {
     /// Accounting for the uncompacted request history.
     context: ContextEstimate,
-    /// Post-compaction target, in local-estimator units.
-    target_tokens: u64,
+    /// What stays verbatim, which for a tail carries the post-compaction
+    /// target in local-estimator units.
+    scope: CompactionScope,
 }
 
 struct Summary {
@@ -243,7 +429,7 @@ struct Summary {
 
 /// One way to ask for a text summary. [`ModelCompactor::summarize`] tries
 /// plans in order and falls through to the next on any failure other than
-/// cancellation.
+/// cancellation or, except in a handoff, a content filter's stop.
 struct SummaryPlan<'a> {
     path: SummaryRequestPath,
     /// `None` means the configured summarizer, built on first use.
@@ -260,6 +446,30 @@ struct SummaryPlan<'a> {
     service_tier: Option<rho_sdk::model::ServiceTier>,
     prompt_cache_key: Option<&'a str>,
     from_elided: bool,
+}
+
+impl<'a> SummaryPlan<'a> {
+    /// `provider` (`None` for the configured summarizer) on the rendered
+    /// transcript of `partition`.
+    fn transcript(
+        path: SummaryRequestPath,
+        provider: Option<&'a dyn ModelProvider>,
+        reasoning: rho_sdk::ReasoningLevel,
+        request: &CompactionRequest,
+        partition: &CompactionPartition<'a>,
+    ) -> Self {
+        Self {
+            path,
+            provider,
+            messages: build_summary_request_messages(partition, request.instructions()),
+            partition: partition.clone(),
+            tools: &[],
+            reasoning,
+            service_tier: None,
+            prompt_cache_key: None,
+            from_elided: true,
+        }
+    }
 }
 
 impl ModelCompactor {
@@ -346,9 +556,9 @@ impl ModelCompactor {
                 // restatement is not usable; the summary gets the reduced budget.
                 rejected_native_usage = output.usage().clone();
             }
-            NativeCompactionResult::Cancelled => {
+            NativeCompactionResult::Stopped(error) => {
                 trace.tier = Some(CompactionTier::Native);
-                return Err(Error::Cancelled);
+                return Err(error);
             }
             // Explicit fallback to portable text-summary compaction.
             NativeCompactionResult::Unavailable
@@ -356,8 +566,8 @@ impl ModelCompactor {
             | NativeCompactionResult::SkippedForInstructions => {}
         }
 
-        let Some(partition) = partition_messages_for_compaction(messages, tools, target_tokens)
-        else {
+        let scope = CompactionScope::Tail { target_tokens };
+        let Some(partition) = scope.partition(messages, tools) else {
             trace.tier = Some(match elided {
                 Some(_) => CompactionTier::Elision,
                 None => CompactionTier::Unchanged,
@@ -369,10 +579,8 @@ impl ModelCompactor {
             .summarize(
                 request,
                 &partition,
-                SummaryBudget {
-                    context,
-                    target_tokens,
-                },
+                SummaryBudget { context, scope },
+                Goal::Shrink.summary_order(request),
                 &mut next_attempt_index,
                 trace,
             )
@@ -384,6 +592,36 @@ impl ModelCompactor {
             summary.replacement,
             summary.usage.saturating_add(&rejected_native_usage),
         )
+    }
+
+    /// The text summary for a handoff to `incoming`, on the unelided history.
+    async fn hand_off_summary(
+        &self,
+        request: &CompactionRequest,
+        context: ContextEstimate,
+        incoming: &IncomingModel,
+        outgoing: Outgoing,
+        trace: &mut Trace,
+    ) -> Result<CompactionOutput, Error> {
+        trace.context_tokens = context.tokens();
+        let scope = CompactionScope::Handoff;
+        let Some(partition) = scope.partition(request.messages(), self.tool_specs(request)) else {
+            trace.tier = Some(CompactionTier::Unchanged);
+            return CompactionOutput::new(request.messages().to_vec());
+        };
+        trace.tier = Some(CompactionTier::TextSummary);
+        let mut next_attempt_index = 1;
+        let summary = self
+            .summarize(
+                request,
+                &partition,
+                SummaryBudget { context, scope },
+                Goal::HandOff(incoming, outgoing).summary_order(request),
+                &mut next_attempt_index,
+                trace,
+            )
+            .await?;
+        CompactionOutput::with_usage(summary.replacement, summary.usage)
     }
 
     /// Elides only when the agent can recall, and only after the originals are
@@ -406,79 +644,98 @@ impl ModelCompactor {
     }
 
     /// Writes the text summary around `partition`, which covers the history
-    /// after elision.
+    /// after elision, trying the plans of `order` in turn
+    /// ([`Goal::summary_order`]).
     ///
-    /// Plans, in order:
-    /// - The configured summarizer, if any, on the rendered transcript.
-    /// - The session model on the session's own unelided history, tools,
-    ///   reasoning, service tier, and cache key, so the provider serves the
-    ///   prefix from its cache. Also the fallback when the summarizer fails,
-    ///   so a bad summarizer does not cost more than no summarizer. Skipped
-    ///   when recovering from overflow, or when it would not fit the window.
-    /// - The session model on the rendered transcript, with no service tier.
+    /// Transcript plans render `partition` and send no tools, service tier,
+    /// or cache key: they share no prefix with the session. The
+    /// session-history plan resends the unelided history instead.
     ///
-    /// Any failure except cancellation moves on to the next plan, so a broken
-    /// summarizer or a provider that rejects the cache-shaped request still
-    /// compacts. A tool call in a reply is a failed summary and never runs.
+    /// Any failure except cancellation and a content filter's stop moves on to
+    /// the next plan, so a broken summarizer or a provider that rejects the
+    /// cache-shaped request still compacts. A handoff also moves on after a
+    /// content filter, or no one could switch away from the model it stops, but
+    /// never asks that model again. A tool call in a reply is a failed summary
+    /// and never runs.
     async fn summarize<'a>(
         &'a self,
         request: &'a CompactionRequest,
         partition: &CompactionPartition<'a>,
         budget: SummaryBudget,
+        order: SummaryOrder<'a>,
         next_attempt_index: &mut usize,
         trace: &mut Trace,
     ) -> Result<Summary, Error> {
-        let mut plans = Vec::new();
-        if let Some(summarizer) = &self.summarizer {
-            plans.push(SummaryPlan {
-                path: SummaryRequestPath::Summarizer,
-                provider: None,
-                messages: build_summary_request_messages(partition, request.instructions()),
-                partition: partition.clone(),
-                tools: &[],
-                reasoning: summarizer.model.reasoning,
-                service_tier: None,
-                prompt_cache_key: None,
-                from_elided: true,
-            });
-        }
-        if let Some(plan) = self.session_history_plan(request, budget) {
-            plans.push(plan);
-        }
-        plans.push(SummaryPlan {
-            path: SummaryRequestPath::Transcript,
-            provider: Some(self.provider.as_ref()),
-            messages: build_summary_request_messages(partition, request.instructions()),
-            partition: partition.clone(),
-            tools: &[],
-            reasoning: self.reasoning,
-            service_tier: None,
-            // The rendered transcript shares no prefix with the session.
-            prompt_cache_key: None,
-            from_elided: true,
-        });
-
         let mut spent = ModelUsage::default();
-        let mut plans = plans.into_iter().peekable();
-        while let Some(plan) = plans.next() {
+        for &source in order.first {
+            let Some(plan) =
+                self.summary_plan(source, request, partition, budget, order.service_tier)
+            else {
+                continue;
+            };
             let path = plan.path;
-            trace.request_path = Some(path);
             match self
                 .try_plan(request, plan, &mut spent, next_attempt_index, trace)
                 .await
             {
                 Ok(summary) => return Ok(summary),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(error) if plans.peek().is_none() => return Err(error),
+                Err(error)
+                    if !trace.filtered.is_empty()
+                        && matches!(order.last, TranscriptWriter::Session) =>
+                {
+                    return Err(error);
+                }
                 Err(error) => {
                     tracing::warn!(%error, plan = path.label(), "compaction summary failed; trying the next request");
                 }
             }
         }
-        unreachable!("the session model transcript plan is always present")
+        // Every transcript names the model that wrote it in the record, so
+        // the incoming model's shares the session model's path.
+        let (provider, reasoning) = match order.last {
+            TranscriptWriter::Session => (self.provider.as_ref(), self.reasoning),
+            TranscriptWriter::Incoming(incoming) => {
+                (incoming.provider.as_ref(), incoming.reasoning)
+            }
+        };
+        let plan = SummaryPlan::transcript(
+            SummaryRequestPath::Transcript,
+            Some(provider),
+            reasoning,
+            request,
+            partition,
+        );
+        self.try_plan(request, plan, &mut spent, next_attempt_index, trace)
+            .await
     }
 
-    /// Runs one plan, adding every response's usage to `spent`.
+    /// How `source` asks for a summary of `partition`, or `None` when it is
+    /// unavailable.
+    fn summary_plan<'a>(
+        &'a self,
+        source: SummarySource,
+        request: &'a CompactionRequest,
+        partition: &CompactionPartition<'a>,
+        budget: SummaryBudget,
+        service_tier: Option<rho_sdk::model::ServiceTier>,
+    ) -> Option<SummaryPlan<'a>> {
+        match source {
+            SummarySource::SessionHistory => {
+                self.session_history_plan(request, budget, service_tier)
+            }
+            SummarySource::Configured => Some(SummaryPlan::transcript(
+                SummaryRequestPath::Summarizer,
+                None,
+                self.summarizer.as_ref()?.model.reasoning,
+                request,
+                partition,
+            )),
+        }
+    }
+
+    /// Runs one plan, adding every response's usage to `spent`. A model
+    /// whose content filter stopped an earlier plan is not asked.
     async fn try_plan(
         &self,
         request: &CompactionRequest,
@@ -497,6 +754,11 @@ impl ModelCompactor {
                 .await?
                 .as_ref(),
         };
+        let identity = provider.identity();
+        if trace.filtered.contains(&identity) {
+            return Err(crate::usage::content_filtered().into());
+        }
+        trace.request_path = Some(plan.path);
         let cancellation = request.cancellation().clone();
         let options = match plan.service_tier {
             Some(tier) => ModelRequestOptions::default().with_service_tier(tier),
@@ -514,7 +776,7 @@ impl ModelCompactor {
                     prompt_cache_key: plan.prompt_cache_key,
                 },
                 options,
-                context: usage_context(request, provider.identity()),
+                context: usage_context(request, identity.clone()),
                 recording: self.usage_recording.clone(),
             },
             next_attempt_index,
@@ -524,11 +786,16 @@ impl ModelCompactor {
         .await;
         // Every attempt, including failed ones and internal retries, is
         // compaction cost even when the plan fails.
-        trace.charge(&provider.identity(), &reported);
+        trace.charge(&identity, &reported);
         let (ModelResponse::Assistant(blocks), usage) = match result {
             Ok(result) => result,
             Err(_) if cancellation.is_cancelled() => return Err(Error::Cancelled),
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                if crate::usage::is_content_filtered(&error) {
+                    trace.filtered.push(identity);
+                }
+                return Err(error.into());
+            }
         };
         *spent = spent.saturating_add(&usage);
         Ok(Summary {
@@ -546,19 +813,19 @@ impl ModelCompactor {
         &'a self,
         request: &'a CompactionRequest,
         budget: SummaryBudget,
+        service_tier: Option<rho_sdk::model::ServiceTier>,
     ) -> Option<SummaryPlan<'a>> {
         if request.trigger() == rho_sdk::CompactionTrigger::ContextOverflow {
             return None;
         }
         let tools = self.tool_specs(request);
-        let partition =
-            partition_messages_for_compaction(request.messages(), tools, budget.target_tokens)?;
+        let partition = budget.scope.partition(request.messages(), tools)?;
         let messages =
             build_session_summary_request(request.messages(), &partition, request.instructions());
         let fits = self.context_window.is_none_or(|window| {
             let tokens =
                 calibrated_tokens(estimate_context_tokens(&messages, tools), budget.context);
-            tokens.saturating_add(summary_reserve_tokens(budget.target_tokens)) <= window
+            tokens.saturating_add(budget.scope.summary_reserve_tokens()) <= window
         });
         fits.then_some(SummaryPlan {
             path: SummaryRequestPath::SessionHistory,
@@ -567,7 +834,7 @@ impl ModelCompactor {
             partition,
             tools,
             reasoning: self.reasoning,
-            service_tier: request.service_tier(),
+            service_tier,
             prompt_cache_key: request.prompt_cache_key(),
             from_elided: false,
         })
@@ -634,7 +901,12 @@ impl ModelCompactor {
         *next_attempt_index += 1;
         match result {
             Ok(output) => NativeCompactionResult::Success(output),
-            Err(_) if cancellation.is_cancelled() => NativeCompactionResult::Cancelled,
+            Err(_) if cancellation.is_cancelled() => {
+                NativeCompactionResult::Stopped(Error::Cancelled)
+            }
+            Err(error) if crate::usage::is_content_filtered(&error) => {
+                NativeCompactionResult::Stopped(error.into())
+            }
             Err(_) => NativeCompactionResult::Failed,
         }
     }
@@ -703,5 +975,5 @@ mod session_tests;
 mod todo_tests;
 
 #[cfg(test)]
-#[path = "model_compactor_codemode_tests.rs"]
-mod codemode_tests;
+#[path = "model_compactor_handoff_tests.rs"]
+mod handoff_tests;

@@ -1,9 +1,12 @@
 //! Composes selected SDK tool bundles and shuts them down through one contract.
 
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
+#[path = "sdk_registry_bundle.rs"]
+mod bundle;
 #[path = "sdk_registry_inventory.rs"]
 mod inventory;
+pub(crate) use bundle::{StaticToolBundle, ToolBundle};
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -19,41 +22,6 @@ use super::{
     agent::{DelegationBundleOptions, DelegationToolSelection, SubagentManager},
     code_mode::ContextExposure,
 };
-
-/// A feature-owned group of tools and any resources they need.
-///
-/// Bundles keep lifecycle ownership in the feature that creates each tool. The
-/// boxed future is `Send` so callers can shut bundles down from async runtimes.
-pub(crate) trait ToolBundle: Send + Sync {
-    fn tools(&self) -> &[Arc<dyn Tool>];
-
-    /// How every tool in this bundle reaches model context. Owners of large
-    /// generated catalogs return [`ContextExposure::Hidden`].
-    fn context_exposure(&self) -> ContextExposure {
-        ContextExposure::Direct
-    }
-
-    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(async {})
-    }
-}
-
-/// A bundle for features which need no shutdown work.
-pub(crate) struct StaticToolBundle {
-    tools: Vec<Arc<dyn Tool>>,
-}
-
-impl StaticToolBundle {
-    pub(crate) fn new(tools: Vec<Arc<dyn Tool>>) -> Self {
-        Self { tools }
-    }
-}
-
-impl ToolBundle for StaticToolBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct DelegationConfig {
@@ -82,6 +50,64 @@ impl DelegationConfig {
     }
 }
 
+/// Whose loop calls a tool set's tools, which decides the tools that only
+/// rho's own loop can use.
+///
+/// The two gate `watch_pull_request`, whose news only a turn the daemon
+/// starts delivers, differently: a Rho loop gets it with the pull request
+/// inbox, which its host gives only a session the daemon wakes, so the
+/// inbox's presence is the gate; an external agent gets the inbox, for the
+/// link tools, either way, so its [`IdleDelivery`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ToolCaller {
+    /// Rho's own loop: it gets the orchestration tools (`codemode`,
+    /// `tool_search`), recall of the tool results its compaction elided,
+    /// and `watch_pull_request`, whose news starts the session's turns,
+    /// with the pull request inbox.
+    #[default]
+    RhoLoop,
+    /// An agent on another runtime that rho serves the tools to over MCP:
+    /// it orchestrates and compacts on its own, so it gets neither the
+    /// orchestration tools nor recall. It gets `watch_pull_request` only
+    /// where the daemon wakes it ([`IdleDelivery::WakeTurn`]). The results
+    /// of the background work its tools start reach it as
+    /// [`IdleDelivery::clause`] says.
+    ExternalAgent(IdleDelivery),
+}
+
+/// How the results of the background work a tool starts reach
+/// [`ToolCaller::ExternalAgent`] once its turn ended (see the daemon's
+/// `acp_background`): decided as its session opens, from whether its client
+/// takes the turns the daemon starts (`idle_wake: turn`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdleDelivery {
+    /// The daemon starts a turn that delivers them, as it does for a Rho
+    /// session.
+    WakeTurn,
+    /// They wait for the session's next prompt: nothing wakes it.
+    NextPrompt,
+}
+
+impl IdleDelivery {
+    /// The clause each description and instruction that tells the agent
+    /// how results reach it carries, so they all say it alike.
+    pub(crate) fn clause(self) -> &'static str {
+        match self {
+            Self::WakeTurn => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. Once you are idle, rho wakes you with a new turn that carries them, so you may end your turn to wait for a result.",
+            Self::NextPrompt => "rho delivers results to you by itself: during your turn if they land while you work, or as a follow-up message if they land as your turn ends. rho never wakes you while you are idle; what lands then comes ahead of the user's next message.",
+        }
+    }
+
+    /// What `process` says of a service's exit: a service's exit wakes no
+    /// session, whatever wakes it for a task's.
+    pub(crate) fn service_clause(self) -> &'static str {
+        match self {
+            Self::WakeTurn => "nothing waits on it, and its exit result never wakes you: it comes with a later turn",
+            Self::NextPrompt => "nothing waits on it, and its exit result is delivered the same way",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ToolSetOptions {
     capabilities: AgentCapabilities,
@@ -94,6 +120,8 @@ pub struct ToolSetOptions {
     surfaces: Option<super::ui::SurfaceHost>,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     browser: Option<crate::browser::SessionBrowser>,
+    caller: ToolCaller,
+    result_limit: Option<usize>,
 }
 
 impl Default for ToolSetOptions {
@@ -115,7 +143,23 @@ impl ToolSetOptions {
             surfaces: None,
             pull_requests: None,
             browser: None,
+            caller: ToolCaller::RhoLoop,
+            result_limit: None,
         }
+    }
+
+    /// Whose loop calls the tools: rho's own unless set
+    /// ([`ToolCaller::RhoLoop`]).
+    pub(crate) fn caller(mut self, caller: ToolCaller) -> Self {
+        self.caller = caller;
+        self
+    }
+
+    /// The longest tool result, in bytes, the caller's runtime keeps whole:
+    /// `ui` returns its notation in parts that fit. No limit unless set.
+    pub(crate) fn result_limit(mut self, bytes: usize) -> Self {
+        self.result_limit = Some(bytes);
+        self
     }
 
     /// Supplies the session's surfaces, which the `ui` tool shows the user.
@@ -139,7 +183,9 @@ impl ToolSetOptions {
 
     /// Supplies the session's way to the daemon's browser, which the browser
     /// tools drive. Without it the capability alone registers no tool: only
-    /// a daemon session offers them.
+    /// a daemon session offers them. With it, the tool set keeps the
+    /// session's tabs for a person to drive, even when the capability is
+    /// absent.
     pub(crate) fn browser(mut self, browser: Option<crate::browser::SessionBrowser>) -> Self {
         self.browser = browser;
         self
@@ -260,14 +306,18 @@ pub struct AppToolSet {
     /// The connected MCP servers, apart from `bundles`, shared with the
     /// `mcp_reload` tool so a reload can reconcile them during a turn.
     mcp: super::mcp::McpHost,
-    /// Asks of the `mcp_request_secret` tool for the host to answer, while
-    /// no turn holds them; `None` when the tool is not installed.
-    secret_requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
+    /// Where `request_secret` sends its asks, for the host to answer.
+    secret_asks: super::request_secret::SecretAskChannel,
     openapi_report: super::openapi::report::OpenApiReport,
     session_search: super::sessions::SessionBinding,
+    /// Where `questionnaire` asks without waiting, once the host binds the
+    /// session's own questions (see [`Self::bind_self_questions`]).
+    self_asks: super::questionnaire_tool::SelfAsks,
     /// Present only when the `sessions` tool is installed, since recall is
     /// the only way to read an elided result back.
     recall: Option<crate::session::recall::RecallStore>,
+    /// What the agent saw of each file, which its `write` checks.
+    seen_files: rho_tools::SeenFiles,
     todo: super::todo::TodoState,
     /// The session's A2UI surfaces, when the `ui` tool is installed.
     surfaces: Option<super::ui::SurfaceHost>,
@@ -276,11 +326,14 @@ pub struct AppToolSet {
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     /// The credentials of the session the tools belong to.
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
+    /// What the tools see of the session's secrets, which the runtime and
+    /// processes mask in tool text.
+    secrets: crate::session_environment::SecretsView,
 }
 
 impl AppToolSet {
-    /// No tools, for a session that reads this process's own credentials.
-    #[cfg(test)]
+    /// No tools, for a session that reads this process's own credentials,
+    /// or rows no tool of rho's ran.
     pub(crate) fn disabled() -> Self {
         Self::disabled_for(Arc::new(crate::credential_store::AppCredentialStore))
     }
@@ -306,14 +359,17 @@ impl AppToolSet {
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
-            secret_requests: None,
+            secret_asks: Default::default(),
             openapi_report: super::openapi::report::OpenApiReport::default(),
             session_search: super::sessions::SessionBinding::default(),
+            self_asks: super::questionnaire_tool::SelfAsks::default(),
             recall: None,
+            seen_files: rho_tools::SeenFiles::default(),
             todo: super::todo::TodoState::default(),
             surfaces: None,
             pull_requests: None,
             credentials,
+            secrets: Default::default(),
         }
     }
 
@@ -329,8 +385,11 @@ impl AppToolSet {
             surfaces,
             pull_requests,
             browser,
+            caller,
+            result_limit,
         } = options;
         let mut tool_set = Self::disabled_for(environment.credentials());
+        tool_set.secrets = environment.secrets_view();
         tool_set.workflow_tracker = workflow_tracker;
         tool_set.checkpoint_tracker = Arc::new(
             crate::session::workspace_checkpoint::WorkspaceCheckpointTracker::new(
@@ -348,6 +407,7 @@ impl AppToolSet {
             tool_set.checkpoint_tracker.clone(),
             config.resolved_edit_tool(),
             config.rtk,
+            tool_set.seen_files.clone(),
         ));
         if capabilities.contains(&ToolCapability::Process) {
             let bundle = super::process::sdk_bundle(
@@ -355,6 +415,8 @@ impl AppToolSet {
                 process_environment.clone(),
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
+                caller,
+                Arc::new(tool_set.secrets.filter()),
             );
             tool_set.processes = Some(bundle.manager_handle());
             tool_set.add_bundle(bundle);
@@ -366,14 +428,21 @@ impl AppToolSet {
             ));
         }
         if capabilities.contains(&ToolCapability::Sessions) {
-            let recall = crate::session::recall::RecallStore::default();
-            tool_set.recall = Some(recall.clone());
+            let recall = match caller {
+                ToolCaller::RhoLoop => {
+                    let store = crate::session::recall::RecallStore::default();
+                    tool_set.recall = Some(store.clone());
+                    Some(store)
+                }
+                ToolCaller::ExternalAgent(_) => None,
+            };
             tool_set.add_bundle(super::sessions::sdk_bundle(
                 tool_set.session_search.clone(),
                 recall,
                 config.max_output_bytes,
                 environment.clone(),
                 config.agent_concurrency,
+                config.max_session_depth,
             ));
         }
         if capabilities.contains(&ToolCapability::Rho) {
@@ -387,26 +456,44 @@ impl AppToolSet {
             tool_set.add_bundle(super::todo::sdk_bundle(tool_set.todo.clone()));
         }
         if capabilities.contains(&ToolCapability::Questionnaire) {
-            tool_set.add_bundle(super::sdk_features::questionnaire_bundle(
+            tool_set.add_bundle(super::questionnaire_tool::questionnaire_bundle(
                 config.questionnaire.expiry,
+                tool_set.self_asks.clone(),
             ));
         }
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
-            tool_set.add_bundle(super::ui::UiBundle::new(surfaces.clone()));
+            tool_set.add_bundle(super::ui::UiBundle::new(
+                surfaces.clone(),
+                caller,
+                result_limit,
+            ));
             tool_set.surfaces = Some(surfaces);
         }
         if let (true, Some(inbox)) = (
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
-            tool_set.add_bundle(super::pull_request::PullRequestBundle::watch(&inbox));
-            tool_set.add_bundle(super::pull_request::PullRequestBundle::link(&inbox));
+            // A watch's news needs a turn the daemon starts to deliver it.
+            match caller {
+                ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
+                    tool_set.add_bundle(super::pull_request::watch_bundle(&inbox));
+                }
+                ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => {}
+            }
+            tool_set.add_bundle(super::pull_request::link_bundle(&inbox));
             tool_set.pull_requests = Some(inbox);
         }
-        if let (true, Some(browser)) = (capabilities.contains(&ToolCapability::Browser), browser) {
+        if let Some(browser) = browser {
+            // A person drives the session's tabs from a client whether or
+            // not its agent has the browser tools.
             #[cfg(feature = "browser")]
-            for bundle in super::browser::bundles(browser, config.max_output_bytes) {
-                tool_set.add_bundle(bundle);
+            {
+                let tabs = super::browser::session_tabs(browser);
+                if capabilities.contains(&ToolCapability::Browser) {
+                    tool_set
+                        .add_bundle(tabs.agent_bundle(config.max_output_bytes, &config.browser));
+                }
+                tool_set.add_bundle(tabs);
             }
             #[cfg(not(feature = "browser"))]
             match browser {}
@@ -431,6 +518,7 @@ impl AppToolSet {
             tool_set.add_bundle(super::workflow::sdk_bundle(
                 service,
                 config.max_output_bytes,
+                caller,
             ));
         }
         #[cfg(debug_assertions)]
@@ -460,6 +548,7 @@ impl AppToolSet {
                     catalog: delegation.catalog,
                     environment: environment.clone(),
                     pool: delegation.pool,
+                    caller,
                 },
                 tool_set.checkpoint_tracker.clone(),
             );
@@ -469,12 +558,37 @@ impl AppToolSet {
         }
 
         tool_set.code_mode().set_mode(config.codemode.mode);
-        let orchestration = tool_set.code_mode().orchestration_tools();
-        tool_set
-            .inventory
-            .extend(&orchestration, ContextExposure::Direct);
+        match caller {
+            ToolCaller::RhoLoop => {
+                let orchestration = tool_set.code_mode().orchestration_tools();
+                tool_set
+                    .inventory
+                    .extend(&orchestration, ContextExposure::Direct);
+            }
+            ToolCaller::ExternalAgent(_) => {}
+        }
 
         tool_set
+    }
+
+    /// Keeps the session's tabs for a person to drive from a client, as a
+    /// tool set without tools does, such as a `--no-tools` launch's, when
+    /// the session has a `browser`.
+    pub(crate) fn with_person_browser(
+        self,
+        browser: Option<crate::browser::SessionBrowser>,
+    ) -> Self {
+        let Some(browser) = browser else {
+            return self;
+        };
+        #[cfg(feature = "browser")]
+        {
+            let mut tool_set = self;
+            tool_set.add_bundle(super::browser::session_tabs(browser));
+            tool_set
+        }
+        #[cfg(not(feature = "browser"))]
+        match browser {}
     }
 
     /// Attach MCP inventory and any live tool bundle from session assembly.
@@ -488,8 +602,8 @@ impl AppToolSet {
         self.mcp_report = outcome.report;
         self.mcp_catalog = outcome.catalog;
         self.mcp.attach(outcome.bundle, self.mcp_catalog.clone());
-        // Servers can export hundreds of tools, so none cost context until
-        // `tool_search` loads them.
+        // Servers can export hundreds of tools, so none cost context: the
+        // model calls them through `codemode`.
         self.inventory
             .extend(&self.mcp.tools(), ContextExposure::Hidden);
     }
@@ -498,23 +612,30 @@ impl AppToolSet {
     /// `options`, those the session connected its servers with at start,
     /// once the session says how it finds them in config
     /// ([`super::mcp::McpHost::set_discovery`]). Registers the `mcp_reload`
-    /// tool, which reloads them, and, when the host asks a person for
-    /// secrets (`secret_asks`), `mcp_request_secret`, whose secrets only a
-    /// reload brings to a running server.
+    /// tool, which reloads them and, for a server that waits for a secret,
+    /// says how to get it, by `request_secret` when `secret_asks` gives the
+    /// session that tool.
     pub(crate) fn allow_mcp_reload(
         &mut self,
         options: super::mcp::McpSessionOptions,
-        secret_asks: super::mcp::McpSecretAsks,
+        secret_asks: super::request_secret::SessionSecretAsks,
     ) {
-        self.mcp.allow_reload(options, secret_asks);
-        self.add_bundle(super::mcp::McpReloadBundle::new(self.mcp.clone()));
-        match secret_asks {
-            super::mcp::McpSecretAsks::Available => {
-                let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-                self.secret_requests = Some(receiver);
-                self.add_bundle(super::mcp::McpSecretBundle::new(self.mcp.clone(), sender));
+        self.mcp.allow_reload(options);
+        self.add_bundle(super::mcp::McpReloadBundle::new(
+            self.mcp.clone(),
+            secret_asks,
+        ));
+    }
+
+    /// Registers `request_secret` when the host shows a person a secret ask
+    /// and gives what they type to the session's commands.
+    pub(crate) fn allow_session_secrets(&mut self, asks: super::request_secret::SessionSecretAsks) {
+        match asks {
+            super::request_secret::SessionSecretAsks::Available => {
+                let sender = self.secret_asks.sender();
+                self.add_bundle(super::request_secret::bundle(sender, self.secrets.clone()));
             }
-            super::mcp::McpSecretAsks::Unavailable => {}
+            super::request_secret::SessionSecretAsks::Unavailable => {}
         }
     }
 
@@ -522,17 +643,15 @@ impl AppToolSet {
     /// [`Self::restore_secret_requests`] hands them back.
     pub(crate) fn take_secret_requests(
         &mut self,
-    ) -> Option<super::mcp::secret_tool::SecretRequestReceiver> {
-        self.secret_requests.take()
+    ) -> Option<super::request_secret::SecretRequestReceiver> {
+        self.secret_asks.take()
     }
 
     pub(crate) fn restore_secret_requests(
         &mut self,
-        requests: Option<super::mcp::secret_tool::SecretRequestReceiver>,
+        requests: Option<super::request_secret::SecretRequestReceiver>,
     ) {
-        if requests.is_some() {
-            self.secret_requests = requests;
-        }
+        self.secret_asks.restore(requests);
     }
 
     /// The session's MCP servers, which a reload reconciles.
@@ -578,18 +697,42 @@ impl AppToolSet {
         self.session_search.bind(id);
     }
 
+    /// Has `questionnaire` ask through `questions` and return at once, for
+    /// a session that reports to its starter (see `app::self_questions`).
+    pub(crate) fn bind_self_questions(&self, questions: crate::app::self_questions::SelfQuestions) {
+        self.self_asks.bind(questions);
+    }
+
     /// Gives the `sessions` tool the inbox where the daemon tells this
     /// session of the turns it starts (see `app::peer_sessions`).
     pub(crate) fn bind_peer_sessions(&self, inbox: crate::app::peer_sessions::PeerInbox) {
         self.session_search.bind_peers(inbox);
     }
 
-    /// Binds where elided tool results are saved, for hosts without an
-    /// interactive session controller. No-op when recall is unavailable.
-    pub(crate) fn bind_recall(&self, storage: Option<&crate::session::Session>) {
-        if let Some(recall) = &self.recall {
-            recall.bind(storage.and_then(crate::session::Session::recall_dir));
+    /// Binds what the tools keep beside the session's transcript: the tool
+    /// results compaction elides, when recall is available, and what the
+    /// agent saw of each file.
+    pub(crate) fn bind_storage(&self, storage: Option<&crate::session::Session>) {
+        self.storage_binding()(storage);
+    }
+
+    pub(crate) fn storage_binding(
+        &self,
+    ) -> impl Fn(Option<&crate::session::Session>) + Send + Sync + 'static {
+        let (recall, seen) = (self.recall.clone(), self.seen_files.clone());
+        move |storage| {
+            if let Some(recall) = &recall {
+                recall.bind(storage.and_then(crate::session::Session::recall_dir));
+            }
+            if let Some(session) = storage {
+                crate::session::seen_files::keep(&seen, session);
+            }
         }
+    }
+
+    /// Gives a fork what `parent`'s agent saw of files.
+    pub(crate) fn inherit_seen_files(&self, parent: &crate::session::Session) {
+        crate::session::seen_files::inherit(&self.seen_files, parent);
     }
 
     /// Recall store for the compactor and session sidecars, or `None` when
@@ -609,11 +752,16 @@ impl AppToolSet {
         self.pull_requests.as_ref()
     }
 
-    /// Whether the session offers the `ui` tool, for its system prompt.
-    pub(crate) fn ui_tool(&self) -> crate::prompt::UiTool {
-        match self.surfaces {
-            Some(_) => crate::prompt::UiTool::Offered,
-            None => crate::prompt::UiTool::Absent,
+    /// The built-in tools the session reaches only through `codemode`, for
+    /// its system prompt.
+    pub(crate) fn script_only_tools(&self) -> crate::prompt::ScriptOnlyTools {
+        crate::prompt::ScriptOnlyTools {
+            summaries: self
+                .bundles
+                .iter()
+                .filter_map(|bundle| bundle.script_only_summary())
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
@@ -652,6 +800,13 @@ impl AppToolSet {
     /// Live per-request model advertisement, installed by the runtime builder.
     pub fn tool_visibility(&self) -> Arc<dyn rho_sdk::tool::ToolVisibility> {
         self.code_mode().clone()
+    }
+
+    /// What every tool call's text passes through, installed by the runtime
+    /// builder: it masks the secrets given to the session, whose
+    /// environment delegated agents share, so theirs is masked too.
+    pub(crate) fn tool_text_filter(&self) -> Arc<dyn rho_sdk::tool::ToolTextFilter> {
+        Arc::new(self.secrets.filter())
     }
 
     pub fn specs(&self) -> Vec<rho_sdk::model::ToolSpec> {

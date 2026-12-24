@@ -403,6 +403,24 @@ pub(super) fn agent_field_picker(draft: &AgentDefinition) -> UiPicker {
                 AGENT_FIELD_TOOLS,
             ));
         }
+        // Devin runs its own tools, which a definition does not list.
+        AgentRuntime::Devin => {
+            items.push(field_item(
+                "Model",
+                "Devin model (for example devin-2-5), set as the session's devin_version option. Empty lets Devin choose.",
+                Some(draft.model_badge()),
+                AGENT_FIELD_MODEL,
+            ));
+        }
+        // The permission mode decides Kiro's tools, not a definition.
+        AgentRuntime::Kiro => {
+            items.push(field_item(
+                "Model",
+                "Kiro model, such as claude-opus-5.6. Empty lets Kiro choose.",
+                Some(draft.model_badge()),
+                AGENT_FIELD_MODEL,
+            ));
+        }
     }
 
     items.push(field_item(
@@ -500,7 +518,9 @@ fn agent_choice_picker(
                 PromptPolicy::Replace(_) => "replace",
             };
             let options: &[(&str, &str)] = match draft.runtime.runtime() {
-                AgentRuntime::Antigravity => &[("extend", "Add the body to the system prompt.")],
+                AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
+                    &[("extend", "Add the body to the system prompt.")]
+                }
                 AgentRuntime::Rho | AgentRuntime::ClaudeCli => &[
                     ("extend", "Add the body to the system prompt."),
                     (
@@ -513,6 +533,18 @@ fn agent_choice_picker(
         }
         AgentChoiceField::Runtime => {
             let current = draft.runtime.runtime().as_str();
+            let mut devin = String::from(
+                "Delegate the loop to Devin Cloud, which runs its own tools on its VM.",
+            );
+            if AgentRuntime::Devin.is_preview() {
+                devin.push_str(
+                    " A preview, not yet proven against live Devin Cloud in this release.",
+                );
+            }
+            let mut kiro = String::from("Run on Kiro through your kiro-cli.");
+            if AgentRuntime::Kiro.is_preview() {
+                kiro.push_str(" Preview.");
+            }
             (
                 "runtime",
                 choice_items(
@@ -529,6 +561,8 @@ fn agent_choice_picker(
                             AgentRuntime::Antigravity.as_str(),
                             "Delegate the loop to agy acp with a closed tool allow list.",
                         ),
+                        (AgentRuntime::Devin.as_str(), devin.as_str()),
+                        (AgentRuntime::Kiro.as_str(), kiro.as_str()),
                     ],
                     current,
                     prefix,
@@ -542,9 +576,16 @@ fn agent_choice_picker(
                     ("inherit", "Inherit the runtime's default model."),
                     ("select", "Pin a model name as --model."),
                 ],
-                AgentRuntime::Antigravity => &[
+                AgentRuntime::Antigravity | AgentRuntime::Kiro => &[
                     ("inherit", "Inherit the runtime's default model."),
                     ("select", "Pin a model id as the session's model option."),
+                ],
+                AgentRuntime::Devin => &[
+                    ("inherit", "Inherit the runtime's default model."),
+                    (
+                        "select",
+                        "Pin a model id as the session's devin_version option.",
+                    ),
                 ],
                 AgentRuntime::Rho => &[
                     ("inherit", "Use the conversation model."),
@@ -571,9 +612,10 @@ fn agent_choice_picker(
                     detail: Some(
                         match draft.runtime.runtime() {
                             AgentRuntime::ClaudeCli => "Claude effort level.",
-                            AgentRuntime::Rho | AgentRuntime::Antigravity => {
-                                "Reasoning level for this agent."
-                            }
+                            AgentRuntime::Rho
+                            | AgentRuntime::Antigravity
+                            | AgentRuntime::Devin
+                            | AgentRuntime::Kiro => "Reasoning level for this agent.",
                         }
                         .into(),
                     ),
@@ -588,6 +630,8 @@ fn agent_choice_picker(
                 AgentRuntimeSpec::ClaudeCli(config) if config.inherit_claude_config => "yes",
                 AgentRuntimeSpec::ClaudeCli(_)
                 | AgentRuntimeSpec::Antigravity(_)
+                | AgentRuntimeSpec::Devin(_)
+                | AgentRuntimeSpec::Kiro(_)
                 | AgentRuntimeSpec::Rho { .. } => "no",
             };
             (
@@ -683,14 +727,16 @@ fn selectable_agent_reasoning_levels(
     conversation: ConversationModelView<'_>,
 ) -> Vec<ReasoningLevel> {
     // Claude Code efforts are fixed; Claude model ids are not resolved through
-    // models.dev provider rows in this editor. Antigravity takes no
-    // reasoning setting.
+    // models.dev provider rows in this editor. Antigravity, Devin
+    // and Kiro take no reasoning setting.
     let (capabilities, fallback) = match draft.runtime.runtime() {
         AgentRuntime::ClaudeCli => (
             ReasoningCapabilities::Unknown,
             crate::claude_runtime::fence::CLAUDE_EFFORT_LEVELS.levels(),
         ),
-        AgentRuntime::Antigravity => (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel]),
+        AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
+            (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel])
+        }
         AgentRuntime::Rho => (
             draft_model_reasoning_capabilities(draft, conversation),
             ReasoningLevel::ALL.as_slice(),

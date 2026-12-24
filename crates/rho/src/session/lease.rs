@@ -172,6 +172,17 @@ fn lock_path(session_root: &Path, cwd: &Path, id: &str) -> PathBuf {
     layout::session_dir_in_root(session_root, cwd).join(lock_file_name(id))
 }
 
+/// Recovery may only observe a store that is still present. Never create
+/// the directory or lock whose absence would make a deleted unit ambiguous.
+pub(super) fn lock_existing(session_root: &Path, cwd: &Path, id: &str) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path(session_root, cwd, id))?;
+    fs2::FileExt::try_lock_exclusive(&file)?;
+    Ok(file)
+}
+
 /// Takes the lease on session `id` for `purpose`, or refuses with
 /// [`SessionInUse`] when another open or delete holds the session, in this
 /// process or another.

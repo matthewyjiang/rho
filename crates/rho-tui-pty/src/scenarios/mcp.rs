@@ -1,6 +1,6 @@
 //! `/mcp` shows configured servers and session load status.
 
-use std::{fs, time::Duration};
+use std::fs;
 
 use anyhow::{Context, Result};
 
@@ -61,6 +61,18 @@ pub(super) const MCP_HOLD_TAKE_BACK_SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(setup_slow_mcp);
 
+pub(super) const MCP_HOLD_LEAVE_SCENARIO: Scenario = Scenario::new(
+    "mcp_hold_leave",
+    "Leave a session whose first turn is held during MCP connect",
+    PtySize {
+        rows: 30,
+        cols: 120,
+    },
+    MCP_HOLD_LEAVE_STEPS,
+    /* smoke */ false,
+)
+.with_setup(setup_slow_mcp);
+
 pub(super) const MCP_CONNECT_RELEASE_SCENARIO: Scenario = Scenario::new(
     "mcp_connect_release",
     "Start a turn held during MCP connect once the servers settle",
@@ -71,7 +83,7 @@ pub(super) const MCP_CONNECT_RELEASE_SCENARIO: Scenario = Scenario::new(
     MCP_CONNECT_RELEASE_STEPS,
     /* smoke */ false,
 )
-.with_setup(setup_settling_mcp);
+.with_setup(setup_stalled_mcp);
 
 const MCP_INVENTORY_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -125,13 +137,16 @@ const MCP_RELOAD_STEPS: &[Step] = &[
     },
     Step::Phase("reload"),
     Step::SubmitText("/mcp reload"),
+    // The inventory reopens on where the servers ended up, over the
+    // transcript row that says what the reload did.
+    Step::WaitText {
+        text: "1 problem",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
     // The failed server restarts; the disabled one stays off.
     Step::WaitText {
         text: "reloaded MCP servers: started broken",
-        timeout: SETTLE,
-    },
-    Step::WaitText {
-        text: "1 problem",
         timeout: SETTLE,
     },
     Step::ExitCommand,
@@ -185,6 +200,32 @@ const MCP_HOLD_TAKE_BACK_STEPS: &[Step] = &[
     Step::CtrlCExit,
 ];
 
+const MCP_HOLD_LEAVE_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::Phase("submit_during_connect"),
+    Step::SubmitText("hold-turn-xyz"),
+    Step::WaitText {
+        text: "HOLD",
+        timeout: SETTLE,
+    },
+    // Nothing can open the session again, so the next new one has the message.
+    Step::Phase("leave"),
+    Step::SubmitText("/new"),
+    Step::WaitTextGone {
+        text: "HOLD",
+        timeout: SETTLE,
+    },
+    Step::WaitText {
+        text: "hold-turn-xyz",
+        timeout: SETTLE,
+    },
+    Step::CtrlCExit,
+];
+
 const MCP_CONNECT_RELEASE_STEPS: &[Step] = &[
     Step::Phase("startup"),
     Step::WaitText {
@@ -193,6 +234,14 @@ const MCP_CONNECT_RELEASE_STEPS: &[Step] = &[
     },
     Step::Phase("submit_during_connect"),
     Step::SubmitText("fixture stream"),
+    Step::WaitText {
+        text: "HOLD",
+        timeout: SETTLE,
+    },
+    Step::AssertText("loading external tools"),
+    Step::AssertText("fixture stream"),
+    Step::AssertTextGone("assistant stream part one"),
+    Step::ReleaseListener,
     // No second Enter: the held turn must start on its own once the server
     // settles, and the model's reply is the proof it ran.
     Step::Phase("turn_runs_after_connect"),
@@ -204,10 +253,7 @@ const MCP_CONNECT_RELEASE_STEPS: &[Step] = &[
         text: "part two",
         timeout: STREAM,
     },
-    Step::WaitQuiet {
-        quiet_for: Duration::from_millis(200),
-        timeout: SETTLE,
-    },
+    super::TURN_IDLE,
     Step::ExitCommand,
 ];
 
@@ -234,24 +280,21 @@ command = "rho-mcp-command-that-does-not-exist"
     Ok(())
 }
 
-/// A server that settles shortly after the first frame, so a turn submitted
-/// during connect is released while the scenario is still running. It exits
-/// non-zero: connect finishing is what matters here, not connect succeeding.
-fn setup_settling_mcp(home: &IsolatedHome) -> Result<()> {
+fn setup_stalled_mcp(home: &IsolatedHome) -> Result<()> {
+    let addr = home.stall_listener()?;
     let existing = fs::read_to_string(&home.config_path).context("read isolated config")?;
     fs::write(
         &home.config_path,
         format!(
             r#"{existing}
 
-[mcp.servers.settling-stdio]
-transport = "stdio"
-command = "sh"
-args = ["-c", "sleep 1; exit 1"]
+[mcp.servers.stalled]
+transport = "streamable_http"
+url = "http://{addr}/mcp"
 "#
         ),
     )
-    .context("append settling MCP server to isolated config")?;
+    .context("append stalled MCP server to isolated config")?;
     Ok(())
 }
 

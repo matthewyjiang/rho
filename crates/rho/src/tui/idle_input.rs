@@ -6,9 +6,9 @@ use super::{
     command_palette::{slash_command_args, CommandPaletteKeyOutcome},
     commands,
     composer_buffer::ComposerEditKey,
-    send_confirm::SendSubmission,
-    ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment,
-    PendingLoginFinish, QueuedPrompt, TurnPrompt,
+    daemon_gate::SlashWord,
+    ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
+    TurnPrompt,
 };
 
 /// A turn held until MCP servers and OpenAPI sources finish loading.
@@ -24,21 +24,25 @@ pub(super) struct HeldTurn {
 /// is over and what `esc` does with it meanwhile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HeldOrigin {
-    /// The composer: `esc` hands the prompt back to it.
+    /// The composer, a prompt or a command: `esc` hands it back to it.
     Composer,
-    /// The composer, for a prompt to a daemon session the person confirmed
-    /// for this model before it was held (`send_confirm::daemon`): released,
-    /// it is asked about again only if the session's model changed since.
-    Confirmed(rho_sdk::model::ModelIdentity),
-    /// A command of a daemon session that is no send to confirm, as
-    /// `/compact`: `esc` hands it back to the composer.
-    Command,
     /// The workflow hub of a daemon session, whose launch is a prompt the
     /// person never typed: `esc` cancels it.
     WorkflowHub,
 }
 
 impl App {
+    /// Whether a submission must wait for an attachment still being read,
+    /// which it says. Every submission path asks before taking the
+    /// composer's attachments.
+    pub(super) fn submission_waits_for_attachments(&mut self) -> bool {
+        let waits = self.input_ui.has_pending_attachments();
+        if waits {
+            self.notify_status("wait for document extraction to finish before submitting");
+        }
+        waits
+    }
+
     fn take_command_submission(
         &mut self,
         invocation: super::CommandInvocation,
@@ -73,24 +77,19 @@ impl App {
     ) -> anyhow::Result<bool> {
         match self.input_ui.composer() {
             ComposerMode::Input => Ok(false),
-            ComposerMode::InteractivePending(pending)
-                if matches!(pending.finish, PendingLoginFinish::UserConfirms(_))
-                    && key.code == KeyCode::Enter
-                    && key.modifiers.is_empty() =>
-            {
-                self.record_daemon_login(terminal).await?;
-                Ok(true)
+            ComposerMode::InteractivePending(_) => {
+                self.handle_pending_login_key(key, terminal).await
             }
-            ComposerMode::InteractivePending(_) => self.handle_interactive_pending_key(key),
             ComposerMode::InlineChoice(_) => self.handle_inline_choice_key(key, terminal).await,
             ComposerMode::Questionnaire(_) => self.handle_questionnaire_key(key),
             ComposerMode::SecretInput(_) => self.handle_secret_key(key, terminal).await,
+            ComposerMode::ProxyMonitor(_) => self.monitor_key(key, terminal).await,
             ComposerMode::SecretAsk(_) => Ok(self.handle_secret_ask_key(key)),
             ComposerMode::TextInput(_) => self.handle_text_input_key(key),
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Panel(_) => {
                 let handled = self.handle_panel_overlay_key(key, terminal);
-                self.attach_from_jobs_view(terminal).await;
+                self.open_from_sessions_view(terminal).await;
                 Ok(handled)
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
@@ -105,7 +104,10 @@ impl App {
         key: KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.handle_paste_burst_key(key) {
+        if self.ignores_stale_press(key, std::time::Instant::now())
+            || self.handle_sessions_key(key)
+            || self.handle_paste_burst_key(key)
+        {
             return Ok(());
         }
 
@@ -159,6 +161,10 @@ impl App {
             }
         }
 
+        if self.handle_request_tab(key) {
+            return Ok(());
+        }
+
         if self.handle_file_palette_key(key)? {
             return Ok(());
         }
@@ -184,7 +190,7 @@ impl App {
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
-                    self.notify_status("input cleared; press ctrl-c again to quit");
+                    self.notify_status("input cleared; press Ctrl+C again to quit");
                     self.ctrl_c_streak = 1;
                 } else {
                     self.should_quit = true;
@@ -222,8 +228,7 @@ impl App {
     }
 
     async fn submit_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<()> {
-        if self.input_ui.has_pending_attachments() {
-            self.notify_status("wait for document extraction to finish before submitting");
+        if self.submission_waits_for_attachments() {
             return Ok(());
         }
         let mut turn = TurnPrompt::standard(
@@ -248,14 +253,22 @@ impl App {
 
         match self.parse_input_command() {
             Ok(Some(invocation)) => {
-                // A command the daemon runs as a prompt needs credentials
-                // as any prompt does: held for `/login` the same way.
+                // The composer keeps what is not sent.
+                if self.refuse_command(&invocation) {
+                    return Ok(());
+                }
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
-                    && self.daemon_offers_built_in(invocation.id)
-                    && self.daemon_prompt_needs_login()
                 {
-                    return self.offer_login_instead_of_turn(turn);
+                    if !self.daemon_offers_built_in(invocation.id) {
+                        self.daemon_command_unavailable(&invocation.name);
+                        return Ok(());
+                    }
+                    // It needs credentials as any prompt does: held for
+                    // `/login` the same way.
+                    if self.daemon_prompt_needs_login() {
+                        return self.offer_login_instead_of_turn(turn);
+                    }
                 }
                 let submission = self.take_command_submission(invocation, turn);
                 self.execute_command(submission, terminal).await?;
@@ -263,20 +276,18 @@ impl App {
             }
             Ok(None) => {}
             Err(commands::CommandParseError::Unknown(name)) => {
-                // `/skill:<name>` goes as the daemon's `/$<name>`, which
-                // loads the skill or says why the session cannot.
-                if let Some(skill) = name.strip_prefix("skill:") {
-                    if !self.daemon_may_load_skill(skill) {
-                        self.clear_submitted_input();
-                        self.report_unknown_command(&name);
+                match self.slash_word(&name) {
+                    SlashWord::Unsettled => return Ok(()),
+                    SlashWord::Refused(notice) => {
+                        self.refuse_slash_word(notice);
                         return Ok(());
                     }
-                    turn =
-                        TurnPrompt::command(turn.model, turn.display).with_skill(skill.to_owned());
-                } else if !self.daemon_prompt_command_available(&name) {
-                    self.clear_submitted_input();
-                    self.daemon_command_unavailable(&name);
-                    return Ok(());
+                    // `/skill:<name>` goes as the daemon's `/$<name>`,
+                    // which loads the skill or says why the session cannot.
+                    SlashWord::Skill(skill) => {
+                        turn = TurnPrompt::command(turn.model, turn.display).with_skill(skill);
+                    }
+                    SlashWord::Command | SlashWord::Message => {}
                 }
                 if self.daemon_prompt_needs_login() {
                     // The held text is what Enter sends after login, so a
@@ -339,18 +350,8 @@ impl App {
         let composer_in_use =
             !self.input_ui.text().is_empty() || !self.input_ui.attachments().is_empty();
         match self.held_turns.back().map(|held| &held.origin) {
-            Some(HeldOrigin::Composer | HeldOrigin::Confirmed(_) | HeldOrigin::Command)
-                if composer_in_use =>
-            {
-                return
-            }
-            Some(
-                HeldOrigin::Composer
-                | HeldOrigin::Confirmed(_)
-                | HeldOrigin::Command
-                | HeldOrigin::WorkflowHub,
-            )
-            | None => {}
+            Some(HeldOrigin::Composer) if composer_in_use => return,
+            Some(HeldOrigin::Composer | HeldOrigin::WorkflowHub) | None => {}
         }
         let Some(HeldTurn {
             turn,
@@ -362,13 +363,12 @@ impl App {
             return;
         };
         match origin {
-            HeldOrigin::Composer | HeldOrigin::Confirmed(_) | HeldOrigin::Command => self
-                .restore_pending_prompt(QueuedPrompt {
-                    prompt: turn.model,
-                    display_prompt: turn.display,
-                    paste_segments,
-                    media,
-                }),
+            HeldOrigin::Composer => self.restore_pending_prompt(QueuedPrompt {
+                prompt: turn.model,
+                display_prompt: turn.display,
+                paste_segments,
+                media,
+            }),
             HeldOrigin::WorkflowHub => {}
         }
         if !self.held_turns.is_empty() {
@@ -414,6 +414,7 @@ impl App {
         if self.input_ui.composer().blocks_held_turn_start()
             || self.is_ui_busy()
             || self.tool_sources_pending()
+            || self.launch_switch_waits()
         {
             return Ok(false);
         }
@@ -432,15 +433,6 @@ impl App {
         }
         match origin {
             HeldOrigin::WorkflowHub => self.send_daemon_workflow(turn, terminal).await?,
-            HeldOrigin::Command => {
-                self.send_daemon_command(turn, media, paste_segments, terminal)
-                    .await?;
-            }
-            HeldOrigin::Confirmed(model) => {
-                let submission =
-                    SendSubmission::turn(turn, media, paste_segments).approve_for(model);
-                self.submit_daemon_submission(submission, terminal).await?;
-            }
             HeldOrigin::Composer => {
                 self.submit_daemon_turn(turn, media, paste_segments, terminal)
                     .await?;

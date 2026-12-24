@@ -8,16 +8,19 @@ use ratatui::layout::Rect;
 use super::{
     history_cache::HistoryRenderSettings,
     palette::PaletteFrame,
+    request_band::desired_rows,
     screen_layout::{interactive_chrome, ChromeRails, ScreenLayout},
     view::LiveHistory,
     view_composer::ComposerFrame,
-    App,
+    App, ComposerMode,
 };
 
 /// Chrome, history settings, and layout for one terminal size.
 pub(super) struct FrameContext {
     pub(super) width: usize,
     pub(super) composer: ComposerFrame,
+    /// An open request drawn above the composer, into `layout.request`.
+    pub(super) request: Option<ComposerFrame>,
     /// Palette rows painted into `layout.commands`, with their pointer hits.
     pub(super) palette: PaletteFrame,
     pub(super) settings: HistoryRenderSettings,
@@ -36,18 +39,21 @@ impl App {
         let width = area.width as usize;
         let height = area.height as usize;
         let composer = self.composer_frame(width, height);
+        let request = self.request_band_frame(width, height, composer.lines.len());
         let palette = self.command_suggestion_lines(width);
         let chrome = interactive_chrome(ChromeRails {
             height,
             desired_statusline_height: self.statusline.height(),
             composer_line_count: composer.lines.len(),
             command_line_count: palette.lines.len(),
+            message_rows_kept: usize::from(matches!(self.input_ui.composer(), ComposerMode::Input)),
+            desired_request: desired_rows(request.as_ref()),
             desired_pending: self.pending_input_height(),
-            desired_subagents: self.subagent_panel.desired_height(),
+            desired_agents: self.agent_rail.desired_height(),
             desired_processes: self.process_panel.desired_height(),
             desired_workflows: self.workflow_panel.desired_height(),
             activity_floor: usize::from(
-                self.subagent_panel.is_active()
+                self.agent_rail.is_active()
                     || self.process_panel.is_active()
                     || self.workflow_panel.is_active(),
             ),
@@ -60,11 +66,13 @@ impl App {
         let history_len = self
             .history_static_len(width, settings)
             .saturating_add(live_history.lines.len());
+        self.reveal_surface_focus(&live_history, history_len, content_height, width);
         let layout =
-            self.build_screen_layout(area, history_len, &composer.lines, composer.cursor, chrome);
+            self.build_screen_layout(area, history_len, &composer, request.as_ref(), chrome);
         FrameContext {
             width,
             composer,
+            request,
             palette,
             settings,
             live_history,

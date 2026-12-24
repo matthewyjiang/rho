@@ -52,9 +52,10 @@ async fn a_server_resolves_only_its_own_stored_secrets() {
     );
 }
 
-/// A store whose reads wait until `release` is dropped, as a keyring that
-/// stops answering does.
+/// A store whose reads say they started, then wait until `release` is
+/// dropped, as a keyring that stops answering does.
 struct StuckStore {
+    entered: tokio::sync::mpsc::UnboundedSender<()>,
     released: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
@@ -63,6 +64,7 @@ impl CredentialStore for StuckStore {
         &self,
         _account: &str,
     ) -> rho_providers::credentials::CredentialResult<Option<String>> {
+        let _ = self.entered.send(());
         let _ = self.released.lock().unwrap().recv();
         Ok(None)
     }
@@ -87,18 +89,22 @@ impl CredentialStore for StuckStore {
 #[test]
 fn a_stuck_store_read_does_not_hold_runtime_shutdown() {
     let (release, released) = std::sync::mpsc::channel();
+    let (entered, mut reading) = tokio::sync::mpsc::unbounded_channel();
     let store: Arc<dyn CredentialStore> = Arc::new(StuckStore {
+        entered,
         released: std::sync::Mutex::new(released),
     });
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let waited = runtime.block_on(async {
-        tokio::time::timeout(
-            std::time::Duration::from_millis(50),
-            resolve(store, "exa", &names(&["EXA_API_KEY"])),
-        )
-        .await
+    // Drop the resolve once the read is stuck inside the store.
+    let wanted = names(&["EXA_API_KEY"]);
+    runtime.block_on(async {
+        tokio::select! {
+            answered = resolve(store, "exa", &wanted) => {
+                panic!("the stuck read answered: {answered:?}")
+            }
+            _ = reading.recv() => {}
+        }
     });
-    assert!(waited.is_err(), "the stuck read answered");
 
     let (dropped, done) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

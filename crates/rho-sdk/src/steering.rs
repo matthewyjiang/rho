@@ -3,8 +3,8 @@ use std::{collections::BTreeSet, sync::Arc};
 use crate::{
     model::{ContentBlock, Message},
     provider_steering::{
-        try_retract_claim, ClaimState, ProviderSteeringOutcomes, ProviderSteeringRequest,
-        ProviderSteeringSender,
+        is_accepted, try_retract_claim, ClaimState, ProviderSteeringOutcomes,
+        ProviderSteeringRequest, ProviderSteeringSender,
     },
     SteeringId, UserInput,
 };
@@ -15,7 +15,7 @@ pub enum SteeringRetraction {
     /// The input was still staged and was removed before reaching history.
     Retracted,
     /// The provider already claimed or received the input mid-turn; it still
-    /// reaches history at the next boundary.
+    /// reaches history at the next boundary, or as the run ends.
     Delivered,
     /// The input was already appended to the run's conversation history.
     AlreadyApplied,
@@ -32,12 +32,24 @@ struct StagedSteering {
     id: SteeringId,
     message: Message,
     delivery: Delivery,
+    /// The provider accepted it, or its host was told it can no longer be
+    /// retracted. It then reaches history however the run ends, and stays
+    /// so when a failed request restages it.
+    taken: bool,
 }
 
 enum Delivery {
     Staged,
+    /// Offered to the running request's provider, whose claim says whether
+    /// it accepted the input.
     Offered(Arc<std::sync::Mutex<ClaimState>>),
-    Delivered,
+}
+
+impl StagedSteering {
+    /// Whether the running request's provider accepted it.
+    fn delivered(&self) -> bool {
+        matches!(&self.delivery, Delivery::Offered(claim) if is_accepted(claim))
+    }
 }
 
 impl SteeringQueue {
@@ -54,6 +66,7 @@ impl SteeringQueue {
             id: id.clone(),
             message: Message::User(input.into_blocks().into()),
             delivery: Delivery::Staged,
+            taken: false,
         });
         id
     }
@@ -66,21 +79,23 @@ impl SteeringQueue {
                 SteeringRetraction::NotFound
             };
         };
-        match &self.staged[index].delivery {
-            Delivery::Staged => {
-                self.staged.remove(index);
-                SteeringRetraction::Retracted
-            }
-            Delivery::Offered(claim) => {
-                if try_retract_claim(claim) {
-                    self.staged.remove(index);
-                    SteeringRetraction::Retracted
-                } else {
-                    SteeringRetraction::Delivered
-                }
-            }
-            Delivery::Delivered => SteeringRetraction::Delivered,
+        let entry = &mut self.staged[index];
+        let retracted = !entry.taken
+            && match &entry.delivery {
+                Delivery::Staged => true,
+                Delivery::Offered(claim) => try_retract_claim(claim),
+            };
+        if retracted {
+            self.staged.remove(index);
+            SteeringRetraction::Retracted
+        } else {
+            entry.taken = true;
+            SteeringRetraction::Delivered
         }
+    }
+
+    pub(crate) fn has_applied(&self) -> bool {
+        !self.applied.is_empty()
     }
 
     pub(crate) fn has_staged(&self) -> bool {
@@ -102,9 +117,7 @@ impl SteeringQueue {
     }
 
     pub(crate) fn has_delivered(&self) -> bool {
-        self.staged
-            .iter()
-            .any(|entry| matches!(entry.delivery, Delivery::Delivered))
+        self.staged.iter().any(StagedSteering::delivered)
     }
 
     /// Applies delivered entries when any exist; otherwise applies every staged entry.
@@ -123,6 +136,14 @@ impl SteeringQueue {
         }
         self.staged = kept;
         applied
+    }
+
+    /// Applies the entries the provider took, for a run that ends before its
+    /// next request; the rest are dropped with the run.
+    pub(crate) fn apply_taken(&mut self, history: &mut Vec<Message>) -> Vec<SteeringId> {
+        self.reset_delivery();
+        self.staged.retain(|entry| entry.taken);
+        self.apply(history)
     }
 
     pub(crate) fn offer_unoffered(
@@ -162,34 +183,32 @@ impl SteeringQueue {
         }
     }
 
-    pub(crate) fn mark_delivered(&mut self, id: &SteeringId) {
+    pub(crate) fn mark_released(&mut self, id: &SteeringId) {
         if let Some(entry) = self.staged.iter_mut().find(|entry| &entry.id == id) {
-            entry.delivery = Delivery::Delivered;
+            entry.delivery = Delivery::Staged;
         }
     }
 
-    pub(crate) fn mark_released(&mut self, id: &SteeringId) {
-        if let Some(entry) = self.staged.iter_mut().find(|entry| &entry.id == id) {
-            if matches!(entry.delivery, Delivery::Delivered) {
-                return;
+    /// Restages what a completed request's provider never accepted. An
+    /// acceptance after that has no claim left to change.
+    pub(crate) fn restage_unaccepted(&mut self) {
+        for entry in &mut self.staged {
+            if !entry.delivered() {
+                entry.delivery = Delivery::Staged;
             }
-            entry.delivery = Delivery::Staged;
         }
     }
 
     pub(crate) fn reset_delivery(&mut self) {
         for entry in &mut self.staged {
+            entry.taken |= entry.delivered();
             entry.delivery = Delivery::Staged;
         }
     }
 }
 
 fn should_apply(entry: &StagedSteering, delivered_only: bool) -> bool {
-    if delivered_only {
-        matches!(entry.delivery, Delivery::Delivered)
-    } else {
-        true
-    }
+    !delivered_only || entry.delivered()
 }
 
 fn user_blocks(message: &Message) -> Vec<ContentBlock> {

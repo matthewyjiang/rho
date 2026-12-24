@@ -1,5 +1,10 @@
 use anyhow::Context as _;
-use std::{collections::VecDeque, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use questionnaire::QuestionnaireCancelReason;
 use synced_backend::{repaint_every_row, DefaultTerminal};
@@ -10,6 +15,7 @@ mod advisor_status;
 mod agent_delete;
 mod agent_editor;
 mod agent_picker;
+mod agent_rail;
 mod agent_tools_picker;
 mod app_construct;
 mod app_state;
@@ -18,6 +24,7 @@ mod attach_picker;
 pub(crate) mod attachment;
 mod background_polls;
 mod background_tasks;
+mod background_view;
 mod cache_stats;
 mod cache_warm;
 mod click_sequence;
@@ -27,6 +34,7 @@ mod codemode_command;
 mod command_actions;
 mod command_block;
 mod command_palette;
+mod command_refresh;
 mod compaction_display;
 mod composer;
 mod composer_attachments;
@@ -38,15 +46,18 @@ mod composer_undo;
 mod composer_vim;
 mod config_input;
 mod config_row;
-mod context_handoff;
 mod context_overlay;
 mod copy_interaction;
 // The TUI as a daemon client (#1667).
 mod daemon_answers;
 mod daemon_asks;
+mod daemon_background;
+mod daemon_compaction;
 mod daemon_events;
+mod daemon_failure;
 mod daemon_gate;
 mod daemon_inputs;
+mod daemon_job;
 mod daemon_jobs;
 mod daemon_launch;
 mod daemon_login;
@@ -58,6 +69,7 @@ mod daemon_requests;
 mod daemon_session;
 mod daemon_settings;
 mod daemon_settings_read;
+mod daemon_started;
 mod daemon_subagents;
 mod daemon_switch;
 mod daemon_transcript;
@@ -67,6 +79,7 @@ mod diff_pane;
 mod diff_viewer;
 mod divider;
 mod doctor_overlay;
+mod drafts;
 mod drag_selection;
 mod elapsed;
 pub(crate) mod event_adapter;
@@ -79,6 +92,9 @@ mod file_picker;
 mod first_run;
 mod frame_context;
 mod frame_scheduler;
+mod handled_panic;
+mod handoff_display;
+mod handoff_need;
 mod line_editor;
 mod line_editor_view;
 mod panel_overlay;
@@ -108,6 +124,7 @@ mod claude_login;
 mod composer_layout;
 mod copy_actions;
 mod custom_provider_login;
+mod devin_login;
 mod during_turn;
 mod exclusive_screen;
 mod exit_receipt;
@@ -121,10 +138,18 @@ mod info_command;
 mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
+mod kiro_login;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
+mod proxy_monitor;
+mod request_band;
+mod request_focus;
 pub(crate) use inline_prompt_input::InlinePromptInput;
 mod inline_shell;
 mod inline_shell_config;
-mod jobs_view;
+mod key_hints;
 mod keybindings;
 mod keyboard_modes;
 mod limits_command;
@@ -153,6 +178,7 @@ mod model_names;
 mod model_performance;
 mod model_picker;
 pub(crate) mod model_prompt_picker;
+mod model_switch;
 mod models_dev_actions;
 mod mouse;
 mod mouse_capture;
@@ -168,6 +194,7 @@ mod paste_mode;
 mod path_links;
 mod pending_input;
 mod permission_mode;
+mod persistent_command;
 mod picker;
 mod picker_actions;
 mod pointer_actions;
@@ -179,6 +206,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_requests;
 mod questionnaire;
 mod questionnaire_input;
 mod reasoning_metadata;
@@ -191,13 +219,16 @@ mod screen_model;
 mod scrollback_feed;
 mod scrollbar;
 mod secret_ask;
-mod send_confirm;
+mod sent_message;
 mod session_actions;
-mod session_picker;
+mod session_attach;
+mod session_calls;
+mod session_engine;
+mod session_labels;
+mod session_requests;
+mod session_states;
 mod session_title;
-mod sessions_hub;
-mod sessions_hub_groups;
-mod sessions_hub_tasks;
+mod sessions_view;
 mod setup_screen;
 mod shell_palette;
 mod side_chat;
@@ -219,9 +250,9 @@ mod startup_prompt;
 pub(in crate::tui) mod terminal_graph;
 mod transcript_events;
 mod transcript_search;
+mod turn_end;
 // Always compiled: display_version() is used in release TUI chrome.
 // Matrix/herdr injection paths stay no-ops outside debug builds.
-mod github_pr;
 mod smoke_injection;
 mod status_overlay;
 mod statusline;
@@ -231,7 +262,6 @@ mod stream_pace;
 mod stream_preview;
 mod streaming_mode;
 mod subagent_attach;
-mod subagent_panel;
 mod surface;
 mod synced_backend;
 mod terminal_events;
@@ -244,6 +274,7 @@ mod theme_actions;
 mod theme_picker;
 mod theme_scheme;
 mod theme_terminal;
+mod told_calls;
 mod tool_call_batch;
 mod tool_card_hover;
 mod tool_card_render;
@@ -253,14 +284,17 @@ mod tool_output_ui;
 mod tool_search;
 mod tree_actions;
 mod turn_prompt;
+mod unfollowed_jobs;
 mod usage_cost;
 mod view;
 mod view_composer;
 mod view_scroll;
+mod window_title;
 mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
@@ -270,6 +304,7 @@ mod types;
 use types::*;
 
 use activity::{ActivityPhase, ActivityStatus, BackgroundCounts};
+use agent_rail::AgentRail;
 use app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi};
 use approval::{approval_frame, ApprovalKeyOutcome};
 use chat_media::{
@@ -290,7 +325,7 @@ use login::SecretInput;
 use paste_burst::PasteBurstEnter;
 use picker::{
     sort_items_by_ascii_label, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerCursor,
-    PickerItem, PickerKeyHints, PickerLayout, RowDeleteKeys, TabKey, UiPicker,
+    PickerItem, PickerKeyHints, PickerLayout, TabKey, UiPicker,
 };
 use process_panel::ProcessPanel;
 use questionnaire::{
@@ -303,7 +338,6 @@ use render::{
 };
 use scrollbar::HistoryScrollbar;
 use statusline::StatusLine;
-use subagent_panel::SubagentPanel;
 use terminal_session::TerminalSession;
 use text_selection::{highlight_selection, render_copy_notice, TextSelection};
 use theme::Theme;
@@ -463,7 +497,7 @@ pub struct SessionBootstrap {
     /// Invocation-wide policy, retained when starting a new conversation.
     pub no_save: bool,
     pub session_id: Option<String>,
-    pub open_resume_picker: bool,
+    pub open_sessions_at_start: bool,
     /// Launch options the Herdr resume command repeats.
     pub resume_launch: ResumeLaunchOptions,
     /// Take-once CLI prompt. After the first frame, the TUI submits it as the
@@ -498,15 +532,15 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::translate_run_event;
+pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
-pub(crate) use exit_receipt::{print_exit_receipt, ExitReceipt};
+pub(crate) use exit_receipt::{print_exit_report, ExitReport};
 pub use herdr_resume::ResumeLaunchOptions;
 #[cfg(debug_assertions)]
 pub(crate) use smoke_injection::seed_matrix_model_cache;
 
-pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitReceipt>> {
+pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<ExitReport> {
     let screen = info.services.screen;
     let mut terminal = synced_backend::init(screen);
     let probe = terminal_probe::probe_terminal();
@@ -517,7 +551,10 @@ pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitRec
     );
     // After the probe, before the event reader takes stdin.
     let claimed = match screen {
-        TerminalScreen::Main => synced_backend::claim_main_screen(&mut terminal),
+        TerminalScreen::Main => {
+            let cursor = terminal.get_cursor_position().ok();
+            synced_backend::claim_main_screen(&mut terminal, cursor)
+        }
         TerminalScreen::Alternate => Ok(()),
     };
     Theme::initialize_palette(probe.palette);
@@ -536,12 +573,8 @@ pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitRec
             );
             app.spawn_initial_herdr_report();
             app.terminal_session = Some(TerminalSession::acquire(screen));
-            let (result, mut program_status) = app.run(&mut terminal).await;
-            // Teardown must clear the terminal record even when the loop
-            // exits through an error rather than its clean-return path.
-            if let Some(bytes) = program_status.clear() {
-                notifications::write_to_terminal(&bytes);
-            }
+            let (result, farewell) = app.run(&mut terminal).await;
+            notifications::write_to_terminal(&farewell);
             result
         }
         Err(error) => Err(error),
@@ -555,7 +588,7 @@ struct App {
     info: TuiBootstrap,
     terminal_session: Option<TerminalSession>,
     statusline: StatusLine,
-    subagent_panel: SubagentPanel,
+    agent_rail: AgentRail,
     process_panel: ProcessPanel,
     workflow_panel: WorkflowPanel,
     /// The followed daemon session's input request the TUI shows, and those
@@ -599,24 +632,19 @@ struct App {
     info_tree_deferred: bool,
     /// Last `/spend` reports; outlives the overlay.
     spend: spend_overlay::SpendCache,
-    usage_limits_live: std::collections::BTreeMap<
-        crate::usage_limits::UsageProviderKind,
-        limits_command::LiveUsage,
-    >,
+    pending_limits: Option<limits_command::PendingLimits>,
     /// Open `/diff` popup state; dropped once its picker closes.
     diff_viewer: Option<diff_viewer::DiffViewer>,
-    /// Built on first `/limits` use; constructing a client loads TLS roots,
-    /// which startup should not pay for a feature that may never run.
-    usage_limits_client: std::sync::OnceLock<reqwest::Client>,
     usage: UsageUi,
     model_metadata: Option<ModelMetadata>,
     prompt_history: prompt_history::PromptHistory,
+    drafts: drafts::Drafts,
+    /// The asides of the sessions this TUI left, by session id.
+    left_side_chats: HashMap<String, side_chat::SideChat>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
     /// Set when a settled `/compact` made the queued prompts runnable.
     start_follow_ups: bool,
-    /// "Send for this session" consent; see [`send_confirm::SendOmissions::covers`].
-    acknowledged_send_omissions: Option<send_confirm::SendOmissions>,
     /// Explicit all/pinned choice from the scope-toggle key. `None` means
     /// prefer pinned, falling back to all when no pin has auth.
     model_picker_scope_override: Option<model_picker::ModelPickerScope>,
@@ -626,36 +654,35 @@ struct App {
     /// needs an optional runtime handle on shared picker Esc paths.
     pending_auto_classifier_demote: bool,
     agent_editor_session: Option<agent_editor::AgentEditSession>,
-    sessions_hub_state: sessions_hub::SessionsHubState,
-    /// Session list or delete running off the event loop.
-    pending_sessions_task: Option<sessions_hub_tasks::PendingSessionsTask>,
-    /// The session a `/jobs` that just closed asked to attach to.
-    jobs_view_attach: Option<jobs_view::Attach>,
+    /// What the list of sessions that just closed asked to open.
+    sessions_view_opens: Option<agent_rail::ChildTarget>,
+    sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
-    daemon_option_requests: std::collections::VecDeque<rho_protocol::SessionChange>,
-    /// The model `/login` asked the daemon session to switch to, whose
-    /// status line already names it: the switch itself then says nothing
-    /// over it.
-    daemon_login_selected: Option<rho_protocol::ModelRef>,
-    /// A model switch this TUI asked for whose request finished before the
-    /// options showing it arrived, as after a reattach; the next options
-    /// report says where it landed.
-    daemon_unshown_switch: Option<rho_protocol::ModelRef>,
+    persistent_reasoning: Option<bool>,
+    /// What runs the session's turns, and what it cannot do; see
+    /// `session_engine`.
+    session_engine: Arc<crate::commands::SessionEngine>,
+    daemon_option_requests: daemon_options::OptionRequests,
+    /// The launch's `--model` on a saved session, until the person answers
+    /// whether it may hand the conversation off.
+    launch_switch: Option<model_switch::LaunchSwitch>,
     daemon_title: Option<String>,
     /// Set while the daemon session's turn is a `/compact`; see
     /// `daemon_transcript`.
     daemon_compact_turn: Option<daemon_transcript::DaemonCompactTurn>,
-    /// Whether a "Compact, then continue" waits for the `/compact` it
-    /// started, to say whether the session kept the source model; see
-    /// `context_handoff::daemon`.
-    daemon_compact_handoff: bool,
     /// The open `/info` overlay's read of the daemon session's compaction.
     info_compaction_read: daemon_reports::InfoCompactionRead,
     /// The report the person last asked the daemon for and still waits on;
     /// see `daemon_reports`.
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
-    /// The subagent rail's job-list polling for the daemon session.
+    /// Why the session's hooks did not reload, as the transcript last said.
+    hooks_refusal_shown: Option<String>,
+    /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
+    /// The session's pull requests, and when to ask for them again.
+    pull_requests: pull_requests::PullRequests,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
@@ -684,11 +711,15 @@ struct App {
     /// What the session's MCP servers offer, read from the daemon for palette
     /// matching.
     daemon_mcp_offers: mcp_source::DaemonMcpOffers,
-    /// In-memory `/side` aside. Survives overlay close until `/new` or resume.
+    command_refresh: command_refresh::CommandRefresh,
+    /// In-memory `/side` aside. Survives overlay close, and waits with its
+    /// session while another is followed.
     side_chat: Option<side_chat::SideChat>,
     /// What Herdr last heard about the session, so idle changes are re-sent.
     herdr_sync: herdr_resume::HerdrSync,
     notifier: notifications::TerminalNotifier,
+    session_calls: session_calls::SessionCalls,
+    window_title: window_title::WindowTitle,
     /// OSC 7501 reports; see `program_status`.
     program_status: program_status::ProgramStatusReporter,
     /// Last turn outcome, deferred until the event loop rests on input.

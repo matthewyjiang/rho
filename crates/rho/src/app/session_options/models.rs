@@ -17,23 +17,37 @@ use rho_providers::{
     provider::{model_reference, provider_descriptor},
 };
 
+use super::reasoning::model_reasoning_levels;
 use crate::app::session_runtime::CurrentModel;
 
 /// `current` and the models a session on it may switch to: every model in
 /// `available`, plus `current` when no catalog lists it so it stays
-/// selectable, favorites first in the TUI picker's order.
+/// selectable, favorites first in the TUI picker's order. A draft on a
+/// machine with no model set up has no `current`, which the protocol sends
+/// as an empty model and auth.
 ///
 /// A current alias (`mistral-medium-latest`) takes the place of the row its
-/// model is listed under, keeping that row's label, so `current` is always
-/// one of the choices and never shows twice.
+/// model is listed under, keeping that row's label but listing the alias's
+/// own reasoning levels, so `current` is always one of the choices, never
+/// shows twice, and lists the levels a session on it offers.
 ///
 /// Host pickers are narrow and truncate long labels, so each label is the
 /// short name a person recognizes (see [`model_labels`]).
 pub(super) fn model_options(
-    current: &CurrentModel,
+    current: Option<&CurrentModel>,
     favorite_models: &[String],
     mut available: Vec<ModelCatalogEntry>,
 ) -> wire::ModelOptions {
+    let Some(current) = current else {
+        return wire::ModelOptions {
+            current: wire::ModelRef {
+                provider: String::new(),
+                model: String::new(),
+            },
+            auth: String::new(),
+            available: model_choices(favorite_models, available),
+        };
+    };
     let identity = ModelIds::new(&current.provider, &current.model);
     if !available
         .iter()
@@ -51,7 +65,10 @@ pub(super) fn model_options(
         .iter_mut()
         .filter(|choice| identity.is(&choice.model.provider, &choice.model.model))
     {
-        choice.model.model.clone_from(&current.model);
+        if choice.model.model != current.model {
+            choice.model.model.clone_from(&current.model);
+            choice.reasoning = Some(model_reasoning_levels(&current.provider, &current.model));
+        }
     }
     wire::ModelOptions {
         current: wire::ModelRef {
@@ -64,9 +81,10 @@ pub(super) fn model_options(
 }
 
 /// The models of `available` as a picker offers them: `favorite_models`
-/// first, each with its short label (see [`model_labels`]). A session's
-/// options and the daemon's model list (`rho/model/list`) both build their
-/// choices here, so the two read alike.
+/// first, each with its short label (see [`model_labels`]) and the
+/// reasoning levels a session on it may pick. A session's options and the
+/// daemon's model list (`rho/model/list`) both build their choices here, so
+/// the two read alike.
 pub(crate) fn model_choices(
     favorite_models: &[String],
     available: Vec<ModelCatalogEntry>,
@@ -77,6 +95,7 @@ pub(crate) fn model_choices(
         .into_iter()
         .zip(ordered)
         .map(|(label, entry)| wire::ModelChoice {
+            reasoning: Some(model_reasoning_levels(&entry.provider, &entry.model)),
             model: wire::ModelRef {
                 provider: entry.provider,
                 model: entry.model,
@@ -110,30 +129,47 @@ impl<'a> ModelIds<'a> {
     }
 }
 
-/// Finds the choice in a session's [`wire::ModelOptions`] that a host's
-/// request names. The current model's row also answers to the id a current
-/// alias is listed under, since [`model_options`] puts the alias in that
-/// row's place: `mistral/mistral-small-2603` names a session's
+/// Finds the choice in a session's [`wire::ModelOptions`], or in a list
+/// no session runs on yet (`rho/model/list`), that a host's request names.
+/// A session's current model's row also answers to the id a current alias
+/// is listed under, since [`model_options`] puts the alias in that row's
+/// place: `mistral/mistral-small-2603` names a session's
 /// `mistral-small-latest` rather than a model it no longer offers.
 pub(crate) struct OfferedModels<'a> {
-    options: &'a wire::ModelOptions,
-    current: ModelIds<'a>,
+    available: &'a [wire::ModelChoice],
+    /// The session's current model and the ids it answers to.
+    current: Option<(&'a wire::ModelRef, ModelIds<'a>)>,
 }
 
 impl<'a> OfferedModels<'a> {
     pub(crate) fn new(options: &'a wire::ModelOptions) -> Self {
         Self {
-            options,
-            current: ModelIds::new(&options.current.provider, &options.current.model),
+            available: &options.available,
+            current: Some((
+                &options.current,
+                ModelIds::new(&options.current.provider, &options.current.model),
+            )),
         }
+    }
+
+    /// `available`, which no session runs on, so no row is current.
+    pub(crate) fn listed(available: &'a [wire::ModelChoice]) -> Self {
+        Self {
+            available,
+            current: None,
+        }
+    }
+
+    /// Every choice, in order.
+    pub(crate) fn available(&self) -> &'a [wire::ModelChoice] {
+        self.available
     }
 
     /// The choice `reference` (`provider/model`) names, split on its first
     /// `/` so a model id may itself contain slashes.
     pub(crate) fn by_reference(&self, reference: &str) -> Option<&'a wire::ModelChoice> {
         let (provider, model) = reference.split_once('/')?;
-        self.options
-            .available
+        self.available
             .iter()
             .find(|choice| choice.model.provider == provider && self.answers(choice, model))
     }
@@ -141,8 +177,9 @@ impl<'a> OfferedModels<'a> {
     /// Whether `choice` answers to the bare model id `model`.
     pub(crate) fn answers(&self, choice: &wire::ModelChoice, model: &str) -> bool {
         choice.model.model == model
-            || (choice.model == self.options.current
-                && self.current.is(&choice.model.provider, model))
+            || self.current.as_ref().is_some_and(|(current, ids)| {
+                choice.model == **current && ids.is(&choice.model.provider, model)
+            })
     }
 }
 
@@ -207,12 +244,13 @@ pub(crate) enum AuthPick<'a> {
 pub(crate) fn resolve_model(
     provider: &str,
     model: &str,
-    current: &CurrentModel,
+    current: Option<&CurrentModel>,
     auth: AuthPick<'_>,
 ) -> Result<ModelSelection, ModelRefused> {
     let asked = model_reference(provider, model);
-    let is_current = asked == model_reference(&current.provider, &current.model);
-    let kept = |auth: &str| ModelSelection {
+    let kept_current =
+        current.filter(|current| asked == model_reference(&current.provider, &current.model));
+    let kept = |current: &CurrentModel, auth: &str| ModelSelection {
         provider: current.provider.clone(),
         model: current.model.clone(),
         auth: auth.to_owned(),
@@ -222,24 +260,24 @@ pub(crate) fn resolve_model(
         catalog::resolve_model_selection_for_provider(provider, model, context)
             .map_err(|error| ModelRefused(refusal(error, &asked)))
     };
-    let selection = match auth {
-        AuthPick::AnyOf(_) if is_current => kept(&current.auth),
-        AuthPick::AnyOf(available) => listed(SelectionAuthContext {
-            current: Some(&current.auth),
+    let selection = match (auth, kept_current) {
+        (AuthPick::AnyOf(_), Some(current)) => kept(current, &current.auth),
+        (AuthPick::AnyOf(available), None) => listed(SelectionAuthContext {
+            current: current.map(|current| current.auth.as_str()),
             available,
         })?,
         // No catalog entry says which auths an off-catalog model takes;
         // its provider's do.
-        AuthPick::Named(named) if is_current => {
+        (AuthPick::Named(named), Some(current)) => {
             let takes = provider_descriptor(&current.provider)
                 .is_some_and(|descriptor| descriptor.auth_mode(named).is_some());
             if takes {
-                kept(named)
+                kept(current, named)
             } else {
                 return Err(not_on_auth(&asked, named));
             }
         }
-        AuthPick::Named(named) => {
+        (AuthPick::Named(named), None) => {
             let available = [named.to_owned()];
             // The catalog picks another auth when the model does not take
             // this one.

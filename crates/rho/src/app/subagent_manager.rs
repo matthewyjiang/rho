@@ -19,11 +19,12 @@ use {
             AgentExecutor, AgentLaunchRequest, AgentRunHandle, ChildConversation, DelegatedBinding,
             LaunchWorkspace,
         },
+        runtime_child_host::{Announce, RecordedChildren},
         subagent_host_input::{SubagentHostInputBridge, SubagentHostInputRequest},
         subagent_messaging::{SubagentNotice, SubagentNoticeBridge},
         subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
     },
-    crate::session::SessionPersistence,
+    crate::session::{tree::SubagentLink, SessionPersistence},
     crate::subagent::{self, RunStatus},
 };
 
@@ -69,6 +70,13 @@ pub(crate) struct SubagentTaskIdentity {
     pub session: Option<rho_sdk::SessionId>,
 }
 
+/// The tool call that started a run, and what the run showed as when the
+/// call finished.
+struct Starter {
+    call: String,
+    title: Option<String>,
+}
+
 struct AgentEntry {
     agent_id: String,
     task_fallback: Option<String>,
@@ -81,7 +89,7 @@ struct AgentEntry {
     observed: bool,
     explicitly_observed: bool,
     /// The tool call that started the run, when one did.
-    started_by: Option<String>,
+    started_by: Option<Starter>,
     /// What the run launched with, which a follow-up launches with again;
     /// `None` only for a run a test registers without launching it.
     launch: Option<RunLaunch>,
@@ -99,6 +107,13 @@ struct RunLaunch {
     workspace: LaunchWorkspace,
     /// The workspace the run is listed in: its parent's, or its worktree.
     works_in: PathBuf,
+    /// Where the parent's subagents' runs go, which the children the run's
+    /// agent starts on its own share.
+    placement: subagent::RunPlacement,
+    /// The workspace the run index files those children's runs under
+    /// (`subagent::reserve_run_directory`): the parent's own, as for its
+    /// subagents', even for a run in a worktree.
+    indexed_under: PathBuf,
 }
 
 impl RunLaunch {
@@ -111,6 +126,14 @@ impl RunLaunch {
         events: Option<crate::app::subagent_pool::ChildEventSender>,
         conversation: ChildConversation,
     ) -> AgentLaunchRequest {
+        // Only a run its host follows can tell it of its agent's children.
+        let runtime_children = events.clone().map(|events| RecordedChildren {
+            works_for: self.parent_session_id.clone(),
+            placement: self.placement,
+            workspace: self.works_in,
+            indexed_under: self.indexed_under,
+            announce: Announce::Events(events),
+        });
         AgentLaunchRequest {
             binding: self.binding,
             prompt: prompt.to_owned(),
@@ -120,6 +143,7 @@ impl RunLaunch {
             persistence: self.persistence,
             output_file: self.output_file,
             events,
+            runtime_children,
             workspace: self.workspace,
             conversation,
         }
@@ -130,10 +154,16 @@ impl AgentEntry {
     /// The label shown for the run: its `title`, when it reported one,
     /// else the task it was given.
     fn display_title(&self, title: Option<String>) -> String {
+        self.shown_title(title)
+            .unwrap_or_else(|| "Delegated task".into())
+    }
+
+    /// The run's `title`, when it reported one that is not blank, else the
+    /// task it was given, if any.
+    fn shown_title(&self, title: Option<String>) -> Option<String> {
         title
             .filter(|title| !title.trim().is_empty())
             .or_else(|| self.task_fallback.clone())
-            .unwrap_or_else(|| "Delegated task".into())
     }
 
     fn snapshot(&self, id: &str) -> SubagentSnapshot {
@@ -281,16 +311,7 @@ impl SubagentManager {
         self
     }
 
-    pub(crate) fn bind_host_input(&self) -> tokio::sync::mpsc::Receiver<SubagentHostInputRequest> {
-        self.executor.host_input().bind_parent()
-    }
-
-    pub(crate) fn unbind_host_input(&self) {
-        self.executor.host_input().unbind_parent();
-    }
-
-    /// Sends the questionnaires of this manager's children to `sender`,
-    /// for a host that takes them whether or not a turn runs.
+    /// Sends the questionnaires of this manager's children to `sender`.
     pub(crate) fn bind_host_input_to(
         &self,
         sender: tokio::sync::mpsc::Sender<SubagentHostInputRequest>,
@@ -354,6 +375,11 @@ impl SubagentManager {
     /// Updates the added workspace directories future launches inherit.
     pub(crate) fn update_added_dirs(&self, added_dirs: crate::added_dirs::AddedDirs) {
         self.executor.update_added_dirs(added_dirs);
+    }
+
+    /// Updates the MCP servers of the session's host future launches connect.
+    pub(crate) fn update_host_mcp(&self, host_mcp: crate::tools::mcp::config::McpConfig) {
+        self.executor.update_host_mcp(host_mcp);
     }
 
     /// Binds `definition` for a delegated run, before anything about the run
@@ -438,8 +464,9 @@ impl SubagentManager {
         };
         let agent_id = binding.agent_id();
         let run_cwd = cwd.to_path_buf();
+        let reserving = placement.clone();
         let (id, directory) = tokio::task::spawn_blocking(move || {
-            subagent::reserve_run_directory(&placement, &run_cwd)
+            subagent::reserve_run_directory(&reserving, &run_cwd)
         })
         .await??;
         let launch = RunLaunch {
@@ -450,6 +477,8 @@ impl SubagentManager {
             output_file: directory.join(subagent::RESULT_FILE_NAME),
             workspace,
             works_in,
+            placement,
+            indexed_under: cwd.to_path_buf(),
         };
         let (events, followed) = child_events(self.observer.as_ref());
         let request = launch
@@ -472,12 +501,14 @@ impl SubagentManager {
                 return Err(error);
             }
         };
+        let task = crate::title::placeholder(prompt);
         if let Some(observer) = &self.observer {
             observer.subagent_started(StartedSubagent::of(
                 id.clone(),
                 launch.works_in.clone(),
                 &handle,
                 followed,
+                task.clone(),
             ));
         }
         let ending = handle.clone();
@@ -485,11 +516,7 @@ impl SubagentManager {
             id.clone(),
             AgentEntry {
                 agent_id,
-                task_fallback: prompt
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-                    .map(str::to_owned),
+                task_fallback: task,
                 started: Instant::now(),
                 handle,
                 session_id,
@@ -574,7 +601,8 @@ impl SubagentManager {
         );
     }
 
-    /// Records that tool call `call` started run `id`, which
+    /// Records that tool call `call` started run `id`, as the call
+    /// finishes, with what the run shows as now, which
     /// [`Self::run_started_by`] answers.
     pub(crate) fn record_starter(&self, id: &str, call: &str) {
         if let Some(entry) = self
@@ -583,31 +611,41 @@ impl SubagentManager {
             .expect("delegated registry lock")
             .get_mut(id)
         {
-            entry.started_by = Some(call.to_owned());
+            entry.started_by = Some(Starter {
+                call: call.to_owned(),
+                title: entry.shown_title(entry.handle.status().title),
+            });
         }
     }
 
     /// The run tool call `call` of the bound parent session started,
-    /// running or not, with its own session when it has one.
-    /// `None` when more than one did: a provider may reuse a call id across
-    /// turns, and no run is better than another call's.
-    pub(crate) fn run_started_by(
-        &self,
-        call: &str,
-    ) -> Option<(String, Option<rho_sdk::SessionId>)> {
+    /// running or not, with its own session when it has one and what it
+    /// showed as when the call finished, which a later title does not
+    /// change. `None` when more than one did: a provider may reuse a call
+    /// id across turns, and no run is better than another call's.
+    pub(crate) fn run_started_by(&self, call: &str) -> Option<SubagentLink> {
         let parent = self.parent.lock().expect("delegated session lock").clone();
         let parent = parent.placement.parent_session_id()?;
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut started = entries
             .iter()
             .filter(|(_, entry)| {
-                entry.session_id == parent && entry.started_by.as_deref() == Some(call)
+                entry.session_id == parent
+                    && entry
+                        .started_by
+                        .as_ref()
+                        .is_some_and(|starter| starter.call == call)
             })
-            .map(|(id, entry)| {
-                (
-                    id.clone(),
-                    entry.handle.session().map(|session| session.id().clone()),
-                )
+            .map(|(id, entry)| SubagentLink {
+                run: id.clone(),
+                session: entry
+                    .handle
+                    .session()
+                    .map(|session| session.id().as_str().to_owned()),
+                title: entry
+                    .started_by
+                    .as_ref()
+                    .and_then(|starter| starter.title.clone()),
             });
         let run = started.next()?;
         started.next().is_none().then_some(run)
@@ -728,10 +766,29 @@ impl SubagentManager {
     /// The children of session `session_id` whose result it has yet to be
     /// given: running, or finished and undelivered, oldest first.
     pub(crate) fn background(&self, session_id: &str) -> Vec<BackgroundChild> {
+        let children = self.children(session_id, |entry| !entry.observed);
+        children.into_iter().map(|(_, child)| child).collect()
+    }
+
+    /// Every child of session `session_id` the registry keeps, delivered or
+    /// not, oldest first, each with when its latest run started: a follow-up
+    /// runs a child again under its id. The daemon reads it to record each
+    /// run's end.
+    pub(crate) fn kept_children(&self, session_id: &str) -> Vec<(Instant, BackgroundChild)> {
+        self.children(session_id, |_| true)
+    }
+
+    /// The children of session `session_id` that `wanted` keeps, oldest
+    /// first, each with when its latest run started.
+    fn children(
+        &self,
+        session_id: &str,
+        wanted: impl Fn(&AgentEntry) -> bool,
+    ) -> Vec<(Instant, BackgroundChild)> {
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut children: Vec<_> = entries
             .iter()
-            .filter(|(_, entry)| entry.session_id == session_id && !entry.observed)
+            .filter(|(_, entry)| entry.session_id == session_id && wanted(entry))
             .map(|(id, entry)| {
                 let status = entry.handle.status();
                 let title = entry.display_title(status.title);
@@ -752,7 +809,7 @@ impl SubagentManager {
             })
             .collect();
         children.sort_by(|(left, a), (right, b)| left.cmp(right).then_with(|| a.run.cmp(&b.run)));
-        children.into_iter().map(|(_, child)| child).collect()
+        children
     }
 
     /// Asks running child `id` of session `session_id` to stop, without

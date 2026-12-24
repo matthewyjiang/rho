@@ -10,20 +10,24 @@
 //! Every write goes to the daemon with the revision the TUI last saw
 //! (`DaemonSession::set_config`), which names the TUI as its writer, so a
 //! write sent before `rho/config/changed` for the last one arrives is not
-//! refused for it; nothing changes here until that notification says so. Then an open page re-renders with its
-//! selection kept, and a `tui` client change takes effect live.
+//! refused for it; nothing changes here until that notification says so, nor
+//! reads as saved until the daemon answered. Then an open page re-renders
+//! with its selection kept, and a `tui` client change takes effect live. A
+//! refusal shows on the open page, which may cover the transcript.
 
 use rho_protocol::{
-    Applies, ConfigLayer, ConfigSetParams, SettingChange, SettingKey, SettingKind, SettingSpec,
-    SettingValue,
+    Applies, ConfigLayer, ConfigSetParams, DaemonId, SettingChange, SettingKey, SettingKind,
+    SettingSpec, SettingValue,
 };
 
 use super::{
     config_row::ConfigRow,
+    daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
     text_input::TextInput,
     App, ComposerMode, Entry, PickerItem, TuiSettings, UiPicker,
 };
+use crate::config::SearchBackend;
 
 /// A settings page, rebuilt from the cached settings whenever they change,
 /// so returning to it shows what a child page saved.
@@ -43,6 +47,39 @@ pub(super) enum ConfigPage {
     /// The advisor model page `/advisor on` opens: choosing a model also
     /// turns the advisor on.
     AdvisorOn,
+    /// `/machines`.
+    Machines,
+    /// A machine linked with this one.
+    Machine {
+        id: DaemonId,
+    },
+    /// What that machine may do here.
+    MachineAccess {
+        id: DaemonId,
+    },
+    /// What to link with this machine.
+    LinkMachine,
+    /// How linking a machine goes.
+    Linking,
+}
+
+impl ConfigPage {
+    /// Whether the page is one of `/machines`.
+    pub(super) fn is_about_machines(&self) -> bool {
+        match self {
+            Self::Machines
+            | Self::Machine { .. }
+            | Self::MachineAccess { .. }
+            | Self::LinkMachine
+            | Self::Linking => true,
+            Self::Root
+            | Self::SessionModel
+            | Self::SessionPermissionMode
+            | Self::Category { .. }
+            | Self::Setting { .. }
+            | Self::AdvisorOn => false,
+        }
+    }
 }
 
 /// What a settings view changed, as `daemon_transcript` hands it over.
@@ -66,7 +103,7 @@ impl App {
     /// Builds `page` from the session's options and the cached settings;
     /// `None` until the session's options arrived, or once its setting is
     /// gone.
-    pub(super) fn config_page_picker(&self, page: &ConfigPage) -> Option<UiPicker> {
+    pub(super) fn config_page_picker(&mut self, page: &ConfigPage) -> Option<UiPicker> {
         let mut picker = match page {
             ConfigPage::Root => self.daemon_root_picker()?,
             ConfigPage::SessionModel => self.daemon_model_picker()?,
@@ -84,16 +121,27 @@ impl App {
                 UiPicker::config(label, settings.value_rows(*namespace, key)?)
             }
             ConfigPage::AdvisorOn => self.advisor_on_picker()?,
+            ConfigPage::Machines => self.machines_picker()?,
+            ConfigPage::Machine { id } => self.machine_picker(id)?,
+            ConfigPage::MachineAccess { id } => self.machine_access_picker(id)?,
+            ConfigPage::LinkMachine => self.link_machine_picker()?,
+            ConfigPage::Linking => self.linking_picker()?,
         };
         match page {
             // A page of values opens on the one in force, so Enter keeps it.
             // The session's pages do it themselves, as `/model` and
             // `/permissions` open them too.
-            ConfigPage::Setting { .. } | ConfigPage::AdvisorOn => picker.select_badged(),
+            ConfigPage::Setting { .. }
+            | ConfigPage::AdvisorOn
+            | ConfigPage::MachineAccess { .. } => picker.select_badged(),
             ConfigPage::Root
             | ConfigPage::Category { .. }
             | ConfigPage::SessionModel
-            | ConfigPage::SessionPermissionMode => {}
+            | ConfigPage::SessionPermissionMode
+            | ConfigPage::Machines
+            | ConfigPage::Machine { .. }
+            | ConfigPage::LinkMachine
+            | ConfigPage::Linking => {}
         }
         Some(picker.with_config_page(page.clone()))
     }
@@ -110,6 +158,13 @@ impl App {
         }
         if options.fast_mode.is_some() {
             items.push(session("Fast mode", ConfigRow::SessionFastMode));
+        }
+        if let Some(enabled) = self.persistent_reasoning {
+            let state = if enabled { "on" } else { "off" };
+            items.push(session(
+                &format!("Persistent reasoning (beta): {state}"),
+                ConfigRow::SessionPersistentReasoning,
+            ));
         }
         items.push(session("Permission mode", ConfigRow::SessionPermissionMode));
         if let Some(settings) = &self.daemon_settings {
@@ -148,6 +203,7 @@ impl App {
             .map(|item| item.value.clone())
             .unwrap_or_default();
         Self::restore_picker_position(&mut fresh, &selected, std::mem::take(&mut stale.filter));
+        fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
             None => fresh,
@@ -177,7 +233,15 @@ impl App {
             return;
         };
         if self.config_page_picker(&page).is_none() {
-            self.reopen_config_root("");
+            if page.is_about_machines() {
+                self.close_value_page();
+                // Its parent may be gone with it, as a machine's own page.
+                if self.on_machines_picker() {
+                    self.refresh_open_config_page();
+                }
+            } else {
+                self.reopen_config_root("");
+            }
             return;
         }
         let ComposerMode::Picker(stale) = self.input_ui.take_composer() else {
@@ -192,6 +256,9 @@ impl App {
         let Some(row) = ConfigRow::parse(value) else {
             anyhow::bail!("unknown settings row");
         };
+        if let ComposerMode::Picker(page) = self.input_ui.composer_mut() {
+            page.clear_error();
+        }
         match row {
             // Child pages stack on the page they open from, so Esc returns
             // to it.
@@ -203,7 +270,10 @@ impl App {
                 self.open_config_page(ConfigPage::Category { namespace, id });
             }
             ConfigRow::SessionReasoning => return self.cycle_daemon_reasoning(),
-            ConfigRow::SessionFastMode => return self.set_daemon_fast(""),
+            ConfigRow::SessionFastMode => return self.set_daemon_fast(/*on*/ None),
+            ConfigRow::SessionPersistentReasoning => {
+                return self.set_persistent_reasoning(/*on*/ None);
+            }
             ConfigRow::SetPermissionMode { mode } => {
                 self.close_value_page();
                 self.set_daemon_permission(mode)?;
@@ -216,7 +286,6 @@ impl App {
                 key,
                 value,
             } => {
-                // Closed first, so the write's status is the one left.
                 self.close_value_page();
                 self.write_setting(namespace, SettingChange::Set { key, value });
             }
@@ -224,6 +293,7 @@ impl App {
                 self.close_value_page();
                 self.write_setting(namespace, SettingChange::Reset { key });
             }
+            ConfigRow::Machine(row) => return self.commit_machine_row(row),
             ConfigRow::EnableAdvisor { model } => {
                 self.close_value_page();
                 self.enable_advisor(model);
@@ -233,7 +303,7 @@ impl App {
     }
 
     /// Opens `page` over the open one.
-    fn open_config_page(&mut self, page: ConfigPage) {
+    pub(super) fn open_config_page(&mut self, page: ConfigPage) {
         if let Some(picker) = self.config_page_picker(&page) {
             self.open_child_picker(picker);
         }
@@ -286,12 +356,21 @@ impl App {
                     Some(rho_protocol::IntegerUnit::Bytes) => " bytes",
                     _ => "",
                 };
-                let label = format!("{} ({range}{unit})", status_label(&spec.label));
+                let or_unlimited = if settings.takes_unlimited(namespace, &key) {
+                    format!(" or {}", SettingValue::UNLIMITED)
+                } else {
+                    String::new()
+                };
+                let label = format!(
+                    "{} ({range}{unit}{or_unlimited})",
+                    status_label(&spec.label)
+                );
                 let value = match current {
                     Some(SettingValue::Integer(number)) => number.to_string(),
+                    Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
-                self.open_setting_input(TextInput::setting(namespace, key, label, value));
+                self.open_input_over_page(TextInput::setting(namespace, key, label, value));
             }
             SettingKind::Text => {
                 let label = status_label(&spec.label);
@@ -299,7 +378,7 @@ impl App {
                     Some(SettingValue::Text(text)) => text,
                     _ => String::new(),
                 };
-                self.open_setting_input(TextInput::setting(namespace, key, label, value));
+                self.open_input_over_page(TextInput::setting(namespace, key, label, value));
             }
             _ => self.set_status(format!(
                 "this rho cannot change {}",
@@ -309,7 +388,7 @@ impl App {
     }
 
     /// Opens `input` over the open page, which returns once it closes.
-    fn open_setting_input(&mut self, input: TextInput) {
+    pub(super) fn open_input_over_page(&mut self, input: TextInput) {
         let ComposerMode::Picker(page) = self.input_ui.take_composer() else {
             return;
         };
@@ -325,25 +404,36 @@ impl App {
         key: SettingKey,
         text: &str,
     ) {
-        let Some(spec) = self
-            .daemon_settings
-            .as_ref()
-            .and_then(|settings| settings.spec(namespace, &key))
-        else {
+        let Some(settings) = &self.daemon_settings else {
             return;
         };
+        let Some(spec) = settings.spec(namespace, &key) else {
+            return;
+        };
+        let takes_unlimited = settings.takes_unlimited(namespace, &key);
         let text = text.trim();
         let change = if text.is_empty() {
             Ok(SettingChange::Reset { key })
         } else {
             match &spec.kind {
+                SettingKind::Integer { .. }
+                    if takes_unlimited && text.eq_ignore_ascii_case(SettingValue::UNLIMITED) =>
+                {
+                    Ok(SettingChange::Set {
+                        key,
+                        value: SettingValue::Text(SettingValue::UNLIMITED.into()),
+                    })
+                }
                 SettingKind::Integer { .. } => text
                     .parse()
                     .map(|number| SettingChange::Set {
                         key,
                         value: SettingValue::Integer(number),
                     })
-                    .map_err(|_| "enter a whole number"),
+                    .map_err(|_| match takes_unlimited {
+                        true => "enter a whole number or \"unlimited\"",
+                        false => "enter a whole number",
+                    }),
                 _ => Ok(SettingChange::Set {
                     key,
                     value: SettingValue::Text(text.to_owned()),
@@ -370,9 +460,9 @@ impl App {
         };
         match page {
             Some(page) => {
-                let page = self.refreshed_config_page(page);
                 self.set_status_quiet(page.title.clone());
                 self.input_ui.set_composer(ComposerMode::Picker(page));
+                self.refresh_open_config_page();
             }
             None => self.input_ui.set_composer(ComposerMode::Input),
         }
@@ -406,7 +496,7 @@ impl App {
         self.save_setting(namespace, change);
     }
 
-    /// Sends `change` to the daemon and says what it will do.
+    /// Sends `change` to the daemon, to say what it does once saved.
     pub(super) fn save_setting(&mut self, namespace: SettingsNamespace, change: SettingChange) {
         let Some(settings) = self.daemon_settings.as_ref() else {
             return;
@@ -419,24 +509,61 @@ impl App {
             SettingChange::Set { value, .. } => settings.display_value(spec, Some(value)),
             SettingChange::Reset { .. } => "default".into(),
         };
-        let status = match applies_status(spec.applies) {
+        let saved = match applies_status(spec.applies) {
             Some(when) => format!("{label}: {shown}; {when}"),
             None => format!("{label}: {shown}"),
         };
-        if self.send_settings(namespace, vec![change], &label) {
-            self.set_status(status);
-        }
+        self.send_settings(
+            namespace,
+            vec![change],
+            SettingsWords {
+                label,
+                saved: Some(saved),
+            },
+        );
     }
 
-    /// Sends `changes` as one write; `false` once the TUI cannot.
+    /// Saves `model`, chosen on setup's model step, as the conversation
+    /// model while none is set up, so new sessions and the next launch run
+    /// on it; one setup opened over on demand (`RHO_FIRST_RUN`) stays.
+    pub(super) fn save_setup_model(&mut self, model: &rho_protocol::ModelRef) {
+        let key = SettingKey::new(rho_protocol::methods::CONVERSATION_MODEL);
+        let Some(settings) = &self.daemon_settings else {
+            self.insert_entry(&Entry::Error(
+                "could not save the model: the settings are not loaded; choose it again in /config"
+                    .into(),
+            ));
+            return;
+        };
+        if settings.value(SettingsNamespace::Agent, &key).is_some() {
+            return;
+        }
+        let change = SettingChange::Set {
+            key,
+            value: SettingValue::Model(rho_protocol::ModelSelection::Rho {
+                provider: model.provider.clone(),
+                model: model.model.clone(),
+            }),
+        };
+        self.send_settings(
+            SettingsNamespace::Agent,
+            vec![change],
+            SettingsWords {
+                label: "the model".into(),
+                saved: None,
+            },
+        );
+    }
+
+    /// Sends `changes` as one write, whose end `words` says.
     pub(super) fn send_settings(
         &mut self,
         namespace: SettingsNamespace,
         changes: Vec<SettingChange>,
-        label: &str,
-    ) -> bool {
+        words: SettingsWords,
+    ) {
         let Some(settings) = &self.daemon_settings else {
-            return false;
+            return;
         };
         let params = ConfigSetParams {
             namespace: namespace.wire(),
@@ -446,17 +573,20 @@ impl App {
             writer: None,
             changes,
         };
-        match self
-            .info
-            .session
-            .daemon
-            .set_config(params, label.to_owned())
-        {
-            Ok(()) => true,
-            Err(error) => {
-                self.insert_entry(&Entry::Error(format!("could not save {label}: {error}")));
-                false
+        let failure = format!("could not save {}", words.label);
+        if let Err(error) = self.info.session.daemon.set_config(params, words) {
+            self.show_settings_error(format!("{failure}: {error}"));
+        }
+    }
+
+    /// Says what could not be saved: on the open `/config` page, else in
+    /// the transcript.
+    pub(super) fn show_settings_error(&mut self, message: String) {
+        match self.input_ui.composer_mut() {
+            ComposerMode::Picker(picker) if picker.config_page().is_some() => {
+                picker.show_error(message);
             }
+            _ => self.insert_entry(&Entry::Error(message)),
         }
     }
 
@@ -509,6 +639,10 @@ impl App {
                 else {
                     return;
                 };
+                if applied.namespace == SettingsNamespace::Agent {
+                    // A session not opened yet will open on these.
+                    self.info.session.daemon.config_changed();
+                }
                 (
                     (applied.namespace == SettingsNamespace::Tui).then_some(applied.changed),
                     applied.new_problems,
@@ -550,6 +684,8 @@ impl App {
             max_tool_output_lines,
             prompt_history_limit,
             check_for_updates,
+            // Read on each pass of the event loop.
+            window_title: _,
             // Local to `tui.toml`; the daemon never serves them.
             theme: _,
             keybindings,
@@ -618,10 +754,14 @@ fn lowered_prompt_history_limit(
 }
 
 /// `label` as status text names it: lowercase, unless its first word is a
-/// name such as `OpenAI` or `RTK`.
-pub(super) fn status_label(label: &str) -> String {
+/// name: a search backend, or a word with an inner capital such as `RTK`.
+fn status_label(label: &str) -> String {
     let first = label.split_whitespace().next().unwrap_or_default();
-    if first.chars().skip(1).any(char::is_uppercase) {
+    if first.chars().skip(1).any(char::is_uppercase)
+        || SearchBackend::ALL
+            .iter()
+            .any(|backend| backend.label() == first)
+    {
         return label.to_owned();
     }
     let mut chars = label.chars();

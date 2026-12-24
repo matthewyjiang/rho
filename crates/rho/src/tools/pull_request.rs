@@ -1,4 +1,4 @@
-//! The pull request tools: link GitHub pull requests to the session and
+//! The pull request tools: link pull requests to the session and
 //! watch them, so the daemon wakes the session when one changes.
 //!
 //! Each call goes to the session's [`PullRequestInbox`]; the daemon's PR
@@ -16,7 +16,7 @@ use rho_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
+use super::sdk_registry::StaticToolBundle;
 use crate::app::pull_requests::{
     CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
     PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
@@ -52,7 +52,7 @@ impl Action {
     fn description(self) -> &'static str {
         match self {
             Self::Watch => {
-                "Watch an open GitHub pull request for this session, linking it first. Returns \
+                "Watch an open pull request for this session, linking it first. Returns \
                  its state now: head, checks, conflicts and comment count. That is the baseline, \
                  not news, so handle it before you end your turn. After that rho wakes this \
                  session when checks fail, when the required checks pass (all checks when none \
@@ -78,8 +78,8 @@ impl Action {
             Self::List => {
                 "List this session's linked pull requests: URL, who linked it, whether rho \
                  watches it, its last known state and checks, how old that read is, and any \
-                 trouble reading it. This is rho's last read, not a readiness check; ask `gh` \
-                 for the current state."
+                 trouble reading it. This is rho's last read, not a readiness check; ask the \
+                 forge for the current state."
             }
         }
     }
@@ -164,57 +164,33 @@ impl Tool for PullRequestTool {
     }
 }
 
-/// Some of the pull request tools over one session's inbox. Exposure is per
-/// bundle, so the tools come in two: [`Self::watch`], declared directly,
-/// and [`Self::link`], which `tool_search` loads.
-pub(super) struct PullRequestBundle {
-    tools: Vec<Arc<dyn Tool>>,
-    exposure: ContextExposure,
+/// `watch_pull_request` and `unwatch_pull_request` over one session's
+/// inbox, declared directly: an agent needs them as soon as it opens or
+/// pushes to a pull request.
+pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+    StaticToolBundle::new(tools(inbox, &[Action::Watch, Action::Unwatch]))
 }
 
-impl PullRequestBundle {
-    /// `watch_pull_request` and `unwatch_pull_request`, which an agent
-    /// needs as soon as it opens or pushes to a pull request.
-    pub(super) fn watch(inbox: &PullRequestInbox) -> Self {
-        Self::of(
-            inbox,
-            &[Action::Watch, Action::Unwatch],
-            ContextExposure::Direct,
-        )
-    }
-
-    /// `link_pull_request`, `unlink_pull_request` and
-    /// `list_session_pull_requests`, which the system prompt names.
-    pub(super) fn link(inbox: &PullRequestInbox) -> Self {
-        Self::of(
-            inbox,
-            &[Action::Link, Action::Unlink, Action::List],
-            ContextExposure::Hidden,
-        )
-    }
-
-    fn of(inbox: &PullRequestInbox, actions: &[Action], exposure: ContextExposure) -> Self {
-        let tools = actions
-            .iter()
-            .map(|&action| {
-                Arc::new(PullRequestTool {
-                    inbox: inbox.clone(),
-                    action,
-                }) as Arc<dyn Tool>
-            })
-            .collect();
-        Self { tools, exposure }
-    }
+/// `link_pull_request`, `unlink_pull_request` and
+/// `list_session_pull_requests` over one session's inbox, reached through
+/// `codemode`.
+pub(super) fn link_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+    StaticToolBundle::script_only(
+        tools(inbox, &[Action::Link, Action::Unlink, Action::List]),
+        "`link_pull_request`, `unlink_pull_request` and `list_session_pull_requests`: link this session to a pull request it works on, unlink it, or list its links",
+    )
 }
 
-impl ToolBundle for PullRequestBundle {
-    fn tools(&self) -> &[Arc<dyn Tool>] {
-        &self.tools
-    }
-
-    fn context_exposure(&self) -> ContextExposure {
-        self.exposure
-    }
+fn tools(inbox: &PullRequestInbox, actions: &[Action]) -> Vec<Arc<dyn Tool>> {
+    actions
+        .iter()
+        .map(|&action| {
+            Arc::new(PullRequestTool {
+                inbox: inbox.clone(),
+                action,
+            }) as Arc<dyn Tool>
+        })
+        .collect()
 }
 
 /// The `pull_request` argument, trimmed.
@@ -238,8 +214,9 @@ fn refused(error: PullRequestError) -> ToolError {
     let kind = match &error {
         PullRequestError::InvalidTarget(_) => ToolErrorKind::InvalidArguments,
         PullRequestError::AlreadyEnded { .. }
-        | PullRequestError::NotInstalled
+        | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
+        | PullRequestError::NoForge(_)
         | PullRequestError::Budget { .. }
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)
@@ -256,6 +233,7 @@ fn watched_text(watched: &Watched) -> String {
         state,
         head,
         checks,
+        rollup,
         gate,
         gate_checks,
         mergeable,
@@ -279,8 +257,11 @@ fn watched_text(watched: &Watched) -> String {
         )
     };
     let state = PrState::word(*state);
-    let head = head.get(..7).unwrap_or(head);
-    let checks = checks_text(checks, *gate, *gate_checks);
+    let head = match head.get(..7).unwrap_or(head) {
+        "" => "not given",
+        head => head,
+    };
+    let checks = checks_text(checks, *rollup, *gate, *gate_checks);
     let conflicts = match mergeable {
         Mergeable::Yes => "no conflicts",
         Mergeable::Conflicting => "conflicts with its base branch",
@@ -311,7 +292,7 @@ fn watched_text(watched: &Watched) -> String {
 /// waits on all 14)`,
 /// or `50 of 60 checks read (...)` when the read left some out. A workflow
 /// whose checks are still to come shows after the counts, and as waited on.
-fn checks_text(checks: &CheckCounts, gate: Gate, gate_checks: u32) -> String {
+fn checks_text(checks: &CheckCounts, rollup: Rollup, gate: Gate, gate_checks: u32) -> String {
     let CheckCounts {
         total,
         passed,
@@ -331,7 +312,12 @@ fn checks_text(checks: &CheckCounts, gate: Gate, gate_checks: u32) -> String {
         ),
     };
     if total == 0 {
-        return format!("no checks yet{queued}");
+        return match rollup {
+            Rollup::Unsaid => "checks unknown, as the forge adapter doesn't give them".to_owned(),
+            Rollup::None | Rollup::Pending | Rollup::Passing | Rollup::Failing => {
+                format!("no checks yet{queued}")
+            }
+        };
     }
     // A read lists the first checks and check suites only. With some left
     // out, the watch can't know they passed: it tells failures among those
@@ -406,6 +392,7 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
         let origin = match origin {
             LinkOrigin::User => "linked by the user",
             LinkOrigin::Agent => "linked by the agent",
+            LinkOrigin::Branch => "linked for this session's branch",
         };
         let watched = if *watched { "watched" } else { "not watched" };
         let read = match last_read {
@@ -415,6 +402,7 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
                     Rollup::Pending => "checks running",
                     Rollup::Passing => "checks passing",
                     Rollup::Failing => "checks failing",
+                    Rollup::Unsaid => "checks unknown",
                 };
                 format!(
                     "{}, {checks}, read {} ago",
@@ -431,7 +419,9 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
             "- {pr} ({url}): {origin}, {watched}, {read}{trouble}\n"
         ));
     }
-    text.push_str("This is rho's last read, not a readiness check; ask gh for the current state.");
+    text.push_str(
+        "This is rho's last read, not a readiness check; ask the forge for the current state.",
+    );
     text
 }
 

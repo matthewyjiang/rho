@@ -8,11 +8,12 @@ use std::sync::Arc;
 use rho_protocol as wire;
 
 use super::engine::Engine;
-use super::{turn::DAEMON_COMMANDS, LoadedSession, Sessions};
+use super::{LoadedSession, Sessions};
+use crate::app::daemon_host::jobs::JobAgent;
 pub(super) use crate::app::session_options::available_auths;
 use crate::{
     app::{
-        session_options,
+        session_options::{self, CommandMenu},
         session_runtime::{
             SessionRuntime, StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
         },
@@ -39,14 +40,33 @@ impl LoadedSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             crate::app::session_mcp::SessionMcp::of(runtime);
         self.background.refresh(runtime);
-        // Before the options, so a client knows whose they are.
+        // Before the options, so a client knows whose they are; the job's
+        // record keeps it for a list that names the agent once the session
+        // unloads.
         self.feed.update_agent(runtime.agent_id().as_str());
+        self.jobs.set_agent(
+            &self.job,
+            JobAgent {
+                id: runtime.agent_id().as_str().to_owned(),
+                engine: rho_protocol::AgentRuntime::Rho,
+            },
+        );
+        let config = self.config();
+        // Listed under the lock, so a refresh listed before this does not
+        // replace it (see `commands_refresh`).
+        let mut listing = self
+            .command_menu
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let menu = super::opening::command_menu(runtime, &config);
+        let options = daemon_options(runtime, &config, auths, &menu);
+        if let Some(listing) = listing.as_mut() {
+            listing.relisted(menu);
+        }
+        self.update_options(options);
         self.feed
-            .update_started_session_defaults(started_session_defaults(
-                runtime.started_session_defaults(),
-            ));
-        let options = daemon_options(runtime, &self.config(), auths);
-        self.feed.update_options(options.clone());
+            .update_persistent_reasoning(runtime.persistent_reasoning());
+        drop(listing);
         self.feed.options()
     }
 }
@@ -101,13 +121,14 @@ impl Sessions {
 }
 
 /// `runtime`'s options now, with the choices `process_config` and `auths`
-/// give it.
+/// give it, its commands listed from `menu`.
 pub(super) fn daemon_options(
     runtime: &SessionRuntime,
     process_config: &Config,
     auths: &[String],
+    menu: &CommandMenu,
 ) -> wire::SessionOptions {
-    session_options::of(runtime, process_config, auths, DAEMON_COMMANDS)
+    session_options::listing(runtime, process_config, auths, menu.list(process_config))
 }
 
 /// `started`, what the sessions a session starts open with, on the wire.
@@ -117,13 +138,17 @@ pub(super) fn daemon_options(
 pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::StartedSessionDefaults {
     let StartedSessionDefaults {
         permission_mode,
+        runtime,
         model,
+        reasoning,
     } = match started {
         StartedSessions::Chosen(defaults) => defaults,
         StartedSessions::Unreadable(_) => {
             return wire::StartedSessionDefaults {
                 permission_mode: Some(wire::PermissionMode::Unknown),
+                runtime: None,
                 model: None,
+                reasoning: None,
             }
         }
     };
@@ -132,11 +157,14 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
             StartedMode::Known(mode) => (*mode).into(),
             StartedMode::Unknown(_) => wire::PermissionMode::Unknown,
         }),
+        // Rho's loop is reported as no runtime.
+        runtime: (*runtime != crate::agent::AgentRuntime::Rho).then(|| (*runtime).into()),
         model: model
             .as_ref()
             .map(|StartedModel { provider, model }| wire::ModelRef {
                 provider: provider.clone(),
                 model: model.clone(),
             }),
+        reasoning: reasoning.map(session_options::reasoning_to_wire),
     }
 }

@@ -6,19 +6,26 @@ use super::*;
 // Covers: the disabled gate plans nothing; the live gate plans an endpoint
 // probe only for the active provider or a user-configured host, then the
 // binaries. Unused built-in defaults are not probed, nor is rtk when
-// `[behavior].rtk` is off. The active host is the argument, not
-// `config.provider`, so an unsaved session provider is still planned.
+// `[behavior].rtk` is off. The active host is the argument, not the
+// conversation model's, so an unsaved session provider is still planned.
 // Owner: pure unit
 #[test]
 fn plan_follows_gate_and_selected_or_configured_hosts() {
     let config = Config::default();
 
-    assert!(plan_probes(&config, &config.provider, DoctorProbeGate::Disabled).is_empty());
+    assert!(plan_probes(
+        &config,
+        /*active_provider*/ "",
+        DoctorProbeGate::Disabled
+    )
+    .is_empty());
     assert_eq!(
-        plan_probes(&config, &config.provider, DoctorProbeGate::Live),
+        plan_probes(&config, /*active_provider*/ "", DoctorProbeGate::Live),
         vec![
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
+            DoctorProbeId::Devin,
+            DoctorProbeId::Kiro,
             DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
         ]
@@ -28,26 +35,29 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
         ..Config::default()
     };
     assert_eq!(
-        plan_probes(&rtk_off, &rtk_off.provider, DoctorProbeGate::Live),
+        plan_probes(&rtk_off, /*active_provider*/ "", DoctorProbeGate::Live),
         vec![
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
+            DoctorProbeId::Devin,
+            DoctorProbeId::Kiro,
             DoctorProbeId::Daemon,
         ]
     );
 
-    let active = Config {
-        provider: "ollama".into(),
-        ..Default::default()
-    };
-    assert_endpoint_then_binaries(&active, &active.provider, "ollama");
+    let active = Config::with_model("ollama", "local-model", "none");
+    assert_endpoint_then_binaries(
+        &active,
+        &active.expect_conversation_model().provider,
+        "ollama",
+    );
 
     let mut configured = Config::default();
     configured
         .providers
         .set_endpoint("ollama", rho_providers::provider::OLLAMA_API_BASE)
         .unwrap();
-    assert_endpoint_then_binaries(&configured, &configured.provider, "ollama");
+    assert_endpoint_then_binaries(&configured, /*active_provider*/ "", "ollama");
 
     let unsaved = Config::default();
     assert_endpoint_then_binaries(&unsaved, "ollama", "ollama");
@@ -77,6 +87,8 @@ fn assert_endpoint_then_binaries(config: &Config, active_provider: &str, provide
         &[
             DoctorProbeId::Claude,
             DoctorProbeId::Antigravity,
+            DoctorProbeId::Devin,
+            DoctorProbeId::Kiro,
             DoctorProbeId::Rtk,
             DoctorProbeId::Daemon,
         ]
@@ -204,15 +216,12 @@ async fn hung_rtk_probe_is_killed_within_budget() {
     let mut command = tokio::process::Command::new("sh");
     command.args(["-c", "sleep 30"]);
     // The budget is injected so the test need not wait out the real 2 s one.
-    // Without the kill the probe would wait out the 30 s child. The 5 s bound
-    // is a tripwire between the 50 ms budget and that 30 s child, loose enough
-    // for a loaded runner; locally the probe returns in about 58 ms.
+    // Without the kill the probe would wait out the 30 s child; the 10 s
+    // tripwire fails loud first. Locally the probe returns in about 58 ms.
     let budget = std::time::Duration::from_millis(50);
-    let started = std::time::Instant::now();
-    assert!(!super::probe_rtk_command(command, budget).await);
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
-        "hung probe must not outlive its {budget:?} budget by much, elapsed {:?}",
-        started.elapsed()
-    );
+    let tripwire = std::time::Duration::from_secs(10);
+    let probed = tokio::time::timeout(tripwire, super::probe_rtk_command(command, budget))
+        .await
+        .unwrap_or_else(|_| panic!("hung probe outlived the {tripwire:?} tripwire"));
+    assert!(!probed);
 }

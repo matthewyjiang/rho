@@ -427,7 +427,7 @@ mod unix {
                 true,
                 [false; 3],
                 format!(
-                    "systemctl --user disable --now rho-mcp.service\nlaunchctl bootout gui/{user}/dev.rho.mcp\n"
+                    "systemctl --user disable --now rho-mcp.service\nlaunchctl bootout gui/{user}/dev.rho.mcp\nlaunchctl print gui/{user}/dev.rho.mcp\n"
                 ),
                 false,
             ),

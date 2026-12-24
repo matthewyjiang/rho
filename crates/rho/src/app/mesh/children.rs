@@ -1,0 +1,248 @@
+//! The sessions this daemon's sessions started on linked machines through
+//! session control (remote children), as this daemon last heard of them:
+//! which machine and session, the session here that started it, the
+//! workspace it works in there, and its title and job state as last heard.
+//! `rho/session/list_detailed` lists them
+//! ([`rho_protocol::SessionListDetailedResponse::remote`]), so a client
+//! folds a worker on another machine under the session that started it,
+//! even while that machine sleeps. So does it the sessions an outside agent
+//! holding an MCP server token, and no session here, started, under the
+//! token ([`rho_protocol::SessionListDetailedResponse::remote_by_holder`]).
+//!
+//! They live in one file in the daemon's state directory, rewritten whole
+//! on each change and read once as the daemon starts. A child is recorded
+//! as its `new` answers and refreshed whenever session control hears of it
+//! again: a `wait`, a `list` of its machine, an action's title, and each
+//! notice its machine tells of it (`received.rs`). Once the two machines are
+//! unlinked, it is marked detached ([`RemoteChildren::detach`]): nothing more
+//! is heard of it.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use rho_protocol::{
+    DaemonId, HolderRemoteSession, JobState, RemoteSessionSummary, SessionAddress, SessionId,
+};
+use serde::{Deserialize, Serialize};
+
+use super::state_file;
+
+use crate::app::pull_requests::unix_ms;
+
+/// The file's name in the daemon's state directory.
+const FILE: &str = "remote-children.json";
+
+/// The remote children of this daemon's sessions. Cloning shares them.
+#[derive(Clone)]
+pub(crate) struct RemoteChildren(Arc<Inner>);
+
+struct Inner {
+    path: PathBuf,
+    children: Mutex<Vec<RemoteChild>>,
+}
+
+/// One remote child, as its file keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RemoteChild {
+    /// The session, on its machine.
+    pub(crate) address: SessionAddress,
+    /// What this machine called that machine when it last heard of it.
+    pub(crate) machine: String,
+    /// Whose call here started it.
+    #[serde(flatten)]
+    pub(crate) starter: ChildStarter,
+    /// Its workspace on its machine, as it was started in.
+    pub(crate) cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<JobState>,
+    /// Unix seconds when this daemon last heard of it.
+    pub(crate) updated_at: u64,
+    /// Unix seconds since when nothing more is heard of it, as the two
+    /// machines were unlinked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) detached_since: Option<u64>,
+}
+
+/// Whose call here started a remote child. Kept flat in the child's
+/// record, so a record from before holders reads as a session's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ChildStarter {
+    Session {
+        /// The session here that started it.
+        parent: SessionId,
+        /// The workspace that session works in, which a list naming a
+        /// workspace filters by.
+        parent_workspace: PathBuf,
+    },
+    /// An outside agent with no session here, by the name of the MCP
+    /// server token it called with.
+    Holder { holder: String },
+}
+
+/// What session control heard of a remote child.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Heard {
+    pub(crate) machine: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) state: Option<JobState>,
+}
+
+impl RemoteChildren {
+    /// The remote children kept in `state_dir`, read now. A file that
+    /// cannot be read is logged and starts the list over, rather than stop
+    /// the daemon: the children are a view, which the next actions refresh.
+    pub(crate) fn load(state_dir: &Path) -> Self {
+        let path = state_dir.join(FILE);
+        let children = match state_file::read(&path, "a list of remote sessions") {
+            Ok(children) => children,
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    path = %path.display(),
+                    "could not read the sessions this daemon's sessions started on other machines; listing none"
+                );
+                Vec::new()
+            }
+        };
+        Self(Arc::new(Inner {
+            path,
+            children: Mutex::new(children),
+        }))
+    }
+
+    /// Records `child`, which a session here just started, replacing any
+    /// record of the same session.
+    pub(crate) fn started(&self, child: RemoteChild) {
+        let mut children = self.lock();
+        children.retain(|kept| kept.address != child.address);
+        children.push(child);
+        self.save(&children);
+    }
+
+    /// Whether `parent`, a session here, started the session at `address`.
+    pub(crate) fn started_by(&self, address: &SessionAddress, parent: &SessionId) -> bool {
+        self.lock()
+            .iter()
+            .any(|child| {
+                child.address == *address
+                    && matches!(&child.starter, ChildStarter::Session { parent: started, .. } if started == parent)
+            })
+    }
+
+    /// Records what session control heard of the session at `address`, if
+    /// it is a remote child; what it did not hear stays as it was.
+    pub(crate) fn heard(&self, address: &SessionAddress, heard: Heard) {
+        let mut children = self.lock();
+        let Some(child) = children.iter_mut().find(|child| child.address == *address) else {
+            return;
+        };
+        let before = child.clone();
+        if let Some(machine) = heard.machine {
+            child.machine = machine;
+        }
+        if heard.title.is_some() {
+            child.title = heard.title;
+        }
+        if heard.state.is_some() {
+            child.state = heard.state;
+        }
+        if *child == before {
+            return;
+        }
+        child.updated_at = unix_ms() / 1000;
+        self.save(&children);
+    }
+
+    /// Marks each remote child on machine `machine` detached, as the two
+    /// machines were just unlinked: those newly marked.
+    pub(crate) fn detach(&self, machine: &DaemonId) -> Vec<RemoteChild> {
+        let mut children = self.lock();
+        let now = unix_ms() / 1000;
+        let detached: Vec<RemoteChild> = children
+            .iter_mut()
+            .filter(|child| child.address.machine == *machine && child.detached_since.is_none())
+            .map(|child| {
+                child.detached_since = Some(now);
+                child.clone()
+            })
+            .collect();
+        if !detached.is_empty() {
+            self.save(&children);
+        }
+        detached
+    }
+
+    /// The remote children, as `rho/session/list_detailed` lists them, the
+    /// most recently heard of first: those sessions here started, only
+    /// those whose starting session works in `cwd` when one is given, and
+    /// those holders started, only when none is, as they work in no
+    /// workspace here.
+    pub(crate) fn listed(
+        &self,
+        cwd: Option<&Path>,
+    ) -> (Vec<RemoteSessionSummary>, Vec<HolderRemoteSession>) {
+        let mut children = self.lock().clone();
+        children.sort_by_key(|child| std::cmp::Reverse(child.updated_at));
+        let mut by_session = Vec::new();
+        let mut by_holder = Vec::new();
+        for child in children {
+            match child.starter {
+                ChildStarter::Session {
+                    parent,
+                    parent_workspace,
+                } if cwd.is_none_or(|cwd| parent_workspace == cwd) => by_session.push(
+                    RemoteSessionSummary::new(
+                        child.address,
+                        child.machine,
+                        parent,
+                        child.cwd,
+                        child.updated_at,
+                    )
+                    .heard(child.title, child.state)
+                    .detached_since(child.detached_since),
+                ),
+                ChildStarter::Holder { holder } if cwd.is_none() => by_holder.push(
+                    HolderRemoteSession::new(
+                        child.address,
+                        child.machine,
+                        holder,
+                        child.cwd,
+                        child.updated_at,
+                    )
+                    .heard(child.title, child.state)
+                    .detached_since(child.detached_since),
+                ),
+                ChildStarter::Session { .. } | ChildStarter::Holder { .. } => {}
+            }
+        }
+        (by_session, by_holder)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<RemoteChild>> {
+        self.0
+            .children
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes `children` to the file, under their lock, so writes land in
+    /// order; one that fails is logged and holds in memory only.
+    fn save(&self, children: &[RemoteChild]) {
+        if let Err(error) = state_file::write(&self.0.path, &children) {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                path = %self.0.path.display(),
+                "could not save the sessions this daemon's sessions started on other machines"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "children_tests.rs"]
+mod tests;

@@ -8,6 +8,7 @@ use tokio::time::timeout;
 use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     sessions::{
+        feed::ResumeFrom,
         test_sessions::{load, load_owned, Load},
         Owner, Sessions,
     },
@@ -26,9 +27,17 @@ const TEST_BUDGET: Duration = Duration::from_secs(5);
 // Owner: daemon session delete.
 #[tokio::test]
 async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session() {
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
-    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    use std::{
+        future::{poll_fn, Future},
+        task::Poll,
+    };
+
+    let Some(home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    let root = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
     let session = load(&sessions, &root, Load::Saved).await;
     let ended_turn = session.engine.try_lock().unwrap();
 
@@ -38,15 +47,27 @@ async fn a_client_that_attaches_while_a_sparing_delete_waits_keeps_its_session()
         work: rho_protocol::DeleteWork::Refuse,
     });
     tokio::pin!(delete);
-    // Past its first look for clients, waiting for the runtime.
-    assert!(futures_util::poll!(delete.as_mut()).is_pending());
-    let _client = session.feed.attach(/*after*/ None);
-    drop(ended_turn);
-    let refused = timeout(TEST_BUDGET, delete)
-        .await
-        .expect("the delete answers once the runtime is free")
-        .map(|_| ())
-        .map_err(|error| error.error_code());
+    // The catalog check can yield first. Only take_to_delete clones the
+    // engine mutex in this fixture, to queue its owned lock.
+    let owners = Arc::strong_count(&session.engine);
+    let (refused, _client) = timeout(TEST_BUDGET, async {
+        poll_fn(|cx| {
+            assert!(delete.as_mut().poll(cx).is_pending());
+            if Arc::strong_count(&session.engine) > owners {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        let client = session.feed.attach(ResumeFrom::default());
+        drop(ended_turn);
+        assert!(session.engine.try_lock().is_err(), "delete was not queued");
+        (delete.await, client)
+    })
+    .await
+    .expect("the delete waits for the runtime and answers once it is free");
+    let refused = refused.map(|_| ()).map_err(|error| error.error_code());
 
     let loaded = sessions.loaded().contains_key(&session.id);
     let has_runtime = session.engine.lock().await.is_some();

@@ -1,4 +1,4 @@
-use std::{cell::RefCell, sync::mpsc};
+use std::{cell::RefCell, sync::mpsc, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_providers::model::Message;
@@ -11,6 +11,9 @@ struct MigrationWait {
     blocked: mpsc::Sender<()>,
     resume: mpsc::Receiver<()>,
 }
+
+/// How long either side of the migration rendezvous waits before failing.
+const RENDEZVOUS_TRIPWIRE: Duration = Duration::from_secs(30);
 
 thread_local! {
     static MIGRATION_WAIT: RefCell<Option<MigrationWait>> = const { RefCell::new(None) };
@@ -58,13 +61,10 @@ fn concurrent_migration_preserves_rebuilt_cache() {
                         let Some(wait) = wait.borrow_mut().take() else {
                             return false;
                         };
-                        // Use the store's existing lock budget only as a failure
-                        // bound. Channels, not elapsed time, order the migration.
+                        // The tripwire is only a failure bound. Channels, not
+                        // elapsed time, order the migration.
                         wait.blocked.send(()).is_ok()
-                            && wait
-                                .resume
-                                .recv_timeout(crate::sqlite_support::BUSY_TIMEOUT)
-                                .is_ok()
+                            && wait.resume.recv_timeout(RENDEZVOUS_TRIPWIRE).is_ok()
                     })
                 }))
                 .unwrap();
@@ -79,8 +79,8 @@ fn concurrent_migration_preserves_rebuilt_cache() {
             .unwrap()
         });
         blocked_rx
-            .recv_timeout(crate::sqlite_support::BUSY_TIMEOUT)
-            .unwrap();
+            .recv_timeout(RENDEZVOUS_TRIPWIRE)
+            .expect("the second opener never blocked on the migration lock");
         lock.rollback().unwrap();
         migrate(&mut first).unwrap();
         let rebuilt = refresh(

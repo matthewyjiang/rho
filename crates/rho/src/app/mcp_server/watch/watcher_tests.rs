@@ -29,6 +29,8 @@ fn question(id: u64) -> InputRequest {
         timeout: None,
         asker: rho_protocol::InputAsker::Turn,
         subagent: None,
+        told_starter: false,
+        held_by: None,
     }
 }
 
@@ -46,6 +48,7 @@ enum Step {
 /// News of turn `turn` in `state`, with requests `inputs` open.
 fn news(state: JobState, turn: &str, inputs: &[u64]) -> WaitResult {
     WaitResult {
+        queue: None,
         session: SessionId::new("s"),
         state,
         done: true,
@@ -141,10 +144,11 @@ impl Ports for Fake {
                 .map(|inputs| inputs.iter().map(|input| input["id"].clone()).collect())
                 .unwrap_or_default(),
         );
-        self.posted
-            .lock()
-            .unwrap()
-            .push((body["state"].clone(), inputs));
+        // The news's state, or why the watch ended.
+        let what = body
+            .get("detached")
+            .map_or_else(|| body["state"].clone(), |why| json!({"detached": why}));
+        self.posted.lock().unwrap().push((what, inputs));
         self.answers
             .lock()
             .unwrap()
@@ -161,6 +165,7 @@ impl Ports for Fake {
             Record::Delivered { reported, status } => {
                 format!("delivered {:?} {status}", reported.inputs)
             }
+            Record::Detached { why, status } => format!("detached {why} {status}"),
             Record::Failed { error } => format!("failed {error}"),
         };
         self.recorded.lock().unwrap().push(line);
@@ -193,6 +198,8 @@ struct Case {
 // before it reads anything past its replay but reopens one that read on
 // each time, drops a watch whose session or token is gone without
 // POSTing, as it drops one whose remote refuses the session for good,
+// tells the webhook why before it drops one whose machine is no longer
+// linked,
 // stalls when the daemon stops, a remote stays unreachable, or the
 // receiver refuses, and
 // retries a receiver that may recover until it takes it or the schedule
@@ -380,6 +387,29 @@ async fn a_watcher_delivers_each_piece_of_news_once() {
                 vec![Reconnect::First],
                 0,
                 &[],
+            ),
+        },
+        Case {
+            name: "the session's machine is no longer linked",
+            reported: None,
+            follows: vec![vec![
+                asks("t1", &[3]),
+                Step::Refused(Denied::Detach("no machine called b".into())),
+            ]],
+            denials: Vec::new(),
+            answers: Vec::new(),
+            expected: ran(
+                End::Dropped("no machine called b".into()),
+                vec![
+                    waiting(json!([3])),
+                    (json!({"detached": "no machine called b"}), json!([])),
+                ],
+                vec![Reconnect::First],
+                0,
+                &[
+                    "delivered [InputRequestId(3)] 200",
+                    "detached no machine called b 200",
+                ],
             ),
         },
         Case {

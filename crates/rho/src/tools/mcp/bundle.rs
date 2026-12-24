@@ -13,6 +13,7 @@ use super::{
     config::{McpConfig, McpServerConfig},
     report::{self, LiveServerFacts, McpLiveServerState},
     session::{self, ConnectResult, ConnectedServer, McpLaunch, McpSession, SessionMaintenance},
+    stdio_watch::McpStdio,
     tool::{McpTool, McpToolSlot},
     McpCatalog, McpConnectOutcome, McpLoadMode, McpServerReport, McpSessionOptions,
     McpSessionReport, McpToolReport, McpTransportSummary,
@@ -186,7 +187,7 @@ impl McpBundle {
     }
 
     /// Every server's tools, in identity order. Servers can export hundreds
-    /// of tools, so a registry hides them until `tool_search` loads them.
+    /// of tools, so a registry hides them behind `codemode`.
     pub(crate) fn tools(&self) -> &[Arc<dyn Tool>] {
         &self.tools
     }
@@ -269,8 +270,12 @@ async fn start(
         let server = server.clone();
         async move {
             let transport = McpTransportSummary::from_server(&server);
-            let result = session::connect_server_bounded(&identity, &server, options).await;
-            (identity, server, transport, result)
+            let begun = options.sightings.begin(&identity);
+            let result =
+                session::connect_server_bounded(&identity, &server, options, &McpStdio::Unwatched)
+                    .await;
+            let ended = options.sightings.end(begun);
+            (identity, server, transport, result, ended)
         }
     });
     // BTreeMap iteration order is preserved by join_all input order.
@@ -282,12 +287,23 @@ async fn start(
         catalog,
         kept,
     );
-    for (identity, server, transport, result) in connect_results {
+    let mut started = Vec::with_capacity(connect_results.len());
+    for (identity, server, transport, result, ended) in connect_results {
+        started.push((identity.clone(), server.clone(), ended));
         let connected = match result {
             ConnectResult::Ready(connected) => connected,
             ConnectResult::Failed { error } => {
                 tracing::warn!(server = %identity, error = %error, "MCP server failed to initialize");
                 servers.push(McpServerReport::failed(
+                    identity,
+                    transport,
+                    error.to_string(),
+                ));
+                continue;
+            }
+            ConnectResult::NeedsLogin { error } => {
+                tracing::info!(server = %identity, "MCP server needs a sign-in");
+                servers.push(McpServerReport::needs_login(
                     identity,
                     transport,
                     error.to_string(),
@@ -320,6 +336,15 @@ async fn start(
 
     servers.extend(bundle.servers.values().map(|server| server.report.clone()));
     servers.sort_by(|left, right| left.identity.cmp(&right.identity));
+    for (identity, server, ended) in started {
+        let outcome = servers
+            .iter()
+            .find(|report| report.identity == identity)
+            .and_then(McpServerReport::seen_outcome);
+        if let Some(outcome) = outcome {
+            options.sightings.record(&identity, &server, outcome, ended);
+        }
+    }
     let catalog = bundle.catalog.clone();
     McpConnectOutcome {
         report: McpSessionReport {

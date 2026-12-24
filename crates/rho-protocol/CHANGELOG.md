@@ -1,5 +1,357 @@
 # Changelog
 
+## [1.32.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.31.0...rho-protocol-v1.32.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** run Kiro as a preview runtime ([#2641](https://github.com/matthewyjiang/rho/issues/2641)) ([d6285f7](https://github.com/matthewyjiang/rho/commit/d6285f704ec7ceb2c30b1cec997b932ce33b7a4e))
+* **daemon:** list a session's turns while it works ([#2706](https://github.com/matthewyjiang/rho/issues/2706)) ([88c68db](https://github.com/matthewyjiang/rho/commit/88c68dba57e9eacef052f9d4d0db7730fb534132))
+* **daemon:** list the turns of a session that is not loaded ([#2800](https://github.com/matthewyjiang/rho/issues/2800)) ([71c2f22](https://github.com/matthewyjiang/rho/commit/71c2f221efb0f47b0fa527a21fcc23e5a4f4f437))
+* **daemon:** say in the pull request list what conflicts and what is ready to merge ([#2807](https://github.com/matthewyjiang/rho/issues/2807)) ([5d56f55](https://github.com/matthewyjiang/rho/commit/5d56f5518ed162f3ed829ee07df3dd20f9b834c7))
+* **mesh:** let a machine vouch for an app on its own socket ([#2708](https://github.com/matthewyjiang/rho/issues/2708)) ([d1a1811](https://github.com/matthewyjiang/rho/commit/d1a1811492a41677d116cf264185b29f2cb60269))
+* **protocol:** write a file's text on the daemon's machine ([#2705](https://github.com/matthewyjiang/rho/issues/2705)) ([b21fe29](https://github.com/matthewyjiang/rho/commit/b21fe2929690747cfe0878694449757acd3d1ce7))
+
+
+### Bug Fixes
+
+* **codemode:** keep scripts running past a failed call and keep their images ([#2736](https://github.com/matthewyjiang/rho/issues/2736)) ([6d7a587](https://github.com/matthewyjiang/rho/commit/6d7a5874296176a89da74f612f70b802d3374fbd))
+* **daemon:** leave auto out of rho's listed modes without a classifier ([#2747](https://github.com/matthewyjiang/rho/issues/2747)) ([1e0bbc0](https://github.com/matthewyjiang/rho/commit/1e0bbc00ed7c6c50b7704e1d5983a09f22f2305d))
+
+
+### Performance Improvements
+
+* **browser:** merge wheel events so fast scrolling keeps up ([#2768](https://github.com/matthewyjiang/rho/issues/2768)) ([a96ef4b](https://github.com/matthewyjiang/rho/commit/a96ef4bdcbd06cb15213698976eaa15a594493b5))
+
+## [1.31.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.30.0...rho-protocol-v1.31.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** list skills and manage the user's own from a frontend ([#2686](https://github.com/matthewyjiang/rho/issues/2686)) ([bda41e4](https://github.com/matthewyjiang/rho/commit/bda41e417b78c6de10ec5b90b2c345ae51d42201))
+* **daemon:** list, edit and delete per-model prompts from a frontend ([#2685](https://github.com/matthewyjiang/rho/issues/2685)) ([e2352fd](https://github.com/matthewyjiang/rho/commit/e2352fdfc55349189bb095344d45a7bed77c6dcd))
+* **forge:** let adapters offer custom actions and resolve their own links ([#2691](https://github.com/matthewyjiang/rho/issues/2691)) ([86e868c](https://github.com/matthewyjiang/rho/commit/86e868c32d930f7e3f16bb682608a5cbd305df75))
+* **worktrees:** delete kept worktrees after showing what each loses ([#2676](https://github.com/matthewyjiang/rho/issues/2676)) ([f47b0e5](https://github.com/matthewyjiang/rho/commit/f47b0e5b05e04d2abee4d6fe8d9142c6f1b6dbaf))
+
+
+### Bug Fixes
+
+* **daemon:** open sessions on other runtimes on the model their client names ([#2678](https://github.com/matthewyjiang/rho/issues/2678)) ([fc8454e](https://github.com/matthewyjiang/rho/commit/fc8454e20f12b5e467a50b43c93457a3ad394753))
+* **forge:** link only pull requests, and let no hanging adapter block a session ([#2704](https://github.com/matthewyjiang/rho/issues/2704)) ([86d025a](https://github.com/matthewyjiang/rho/commit/86d025a0581b5686a3f0ee6ef7f31aa813785e46))
+* **worktrees:** keep a worktree from a prune unless nothing in it is lost ([#2703](https://github.com/matthewyjiang/rho/issues/2703)) ([789330a](https://github.com/matthewyjiang/rho/commit/789330a88d564fcbbf300c1658a004c03cdc2fe1))
+
+## [1.30.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.29.0...rho-protocol-v1.30.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** say when Claude Code or Antigravity is signed out ([#2671](https://github.com/matthewyjiang/rho/issues/2671)) ([103dad7](https://github.com/matthewyjiang/rho/commit/103dad7b23a50223dc3ca07f3e635a07cb898c85))
+* **daemon:** sign Claude Code and Antigravity in for a client ([#2672](https://github.com/matthewyjiang/rho/issues/2672)) ([c898028](https://github.com/matthewyjiang/rho/commit/c898028a95e60a74f698fd43ffbe24fadc681b26))
+* **sessions:** let rho's agents on Claude Code report, ask and lead ([#2642](https://github.com/matthewyjiang/rho/issues/2642)) ([d3971b4](https://github.com/matthewyjiang/rho/commit/d3971b4b5e2bf5333df1f55d49e1342d168eb67e))
+* **sessions:** run rho's agents, such as lead, on Claude Code ([#2631](https://github.com/matthewyjiang/rho/issues/2631)) ([1ae95bd](https://github.com/matthewyjiang/rho/commit/1ae95bd5a7824a956c10f7a2c399894142a2027b))
+* **sessions:** switch on rho's agents on Claude Code ([#2645](https://github.com/matthewyjiang/rho/issues/2645)) ([bd72f86](https://github.com/matthewyjiang/rho/commit/bd72f864ebba272656ab51f68ec481772a44be79))
+
+
+### Bug Fixes
+
+* **daemon:** keep request handlers off the dispatcher's stack ([#2644](https://github.com/matthewyjiang/rho/issues/2644)) ([ad29551](https://github.com/matthewyjiang/rho/commit/ad29551d51cfb1e546168fff41d5ecaf275a4347))
+* **protocol:** require `answer` to change plugins ([#2673](https://github.com/matthewyjiang/rho/issues/2673)) ([c58b18d](https://github.com/matthewyjiang/rho/commit/c58b18de0aa33f2cad8dd823cad3d67413705d76))
+
+## [1.29.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.28.0...rho-protocol-v1.29.0) (2026-12-22)
+
+
+### Features
+
+* **agents:** raise the concurrent agent cap to 512 and let it be turned off ([#2635](https://github.com/matthewyjiang/rho/issues/2635)) ([6df99ab](https://github.com/matthewyjiang/rho/commit/6df99ab59afe6ab3db9f974c181be9528c41b33d))
+* **daemon:** act on a pull request by its id alone, on GitHub Enterprise too ([#2627](https://github.com/matthewyjiang/rho/issues/2627)) ([8d28de6](https://github.com/matthewyjiang/rho/commit/8d28de6ebc46898339a84e149083d0a289cde327))
+* **daemon:** connect any source control forge with a small adapter program ([#2638](https://github.com/matthewyjiang/rho/issues/2638)) ([c85b92b](https://github.com/matthewyjiang/rho/commit/c85b92bc0e95fa8e4d80781e93c54a7bbabfeb8b))
+* **daemon:** read and edit global instructions and prompt templates from a frontend ([#2640](https://github.com/matthewyjiang/rho/issues/2640)) ([8e6e1be](https://github.com/matthewyjiang/rho/commit/8e6e1be0e6c06fd39162e68510f64878b49248d4))
+
+## [1.28.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.27.0...rho-protocol-v1.28.0) (2026-12-22)
+
+
+### Features
+
+* **acp:** reopen sessions with session/load ([#2628](https://github.com/matthewyjiang/rho/issues/2628)) ([73bb755](https://github.com/matthewyjiang/rho/commit/73bb755870a8563e17964578eab5b836a4d26192))
+* **daemon:** answer each folder of rho/git/repos separately ([#2623](https://github.com/matthewyjiang/rho/issues/2623)) ([27488dd](https://github.com/matthewyjiang/rho/commit/27488dde25b6ce25be8840661e9a2956c1aeef17))
+* **daemon:** install Claude Code's adapter for a frontend ([#2610](https://github.com/matthewyjiang/rho/issues/2610)) ([69dc503](https://github.com/matthewyjiang/rho/commit/69dc503c39301a3fe911cfac11083179549d7bd8))
+* **daemon:** say who prompted each session's turn ([#2626](https://github.com/matthewyjiang/rho/issues/2626)) ([fa2a1d6](https://github.com/matthewyjiang/rho/commit/fa2a1d660642a69326d95bf3a0e3bd19857b4d09))
+* **sync:** copy an MCP server's stored secrets with it ([#2613](https://github.com/matthewyjiang/rho/issues/2613)) ([89e04d1](https://github.com/matthewyjiang/rho/commit/89e04d1e938704df16a6f604bd0bf65437a06f8e))
+
+## [1.27.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.26.0...rho-protocol-v1.27.0) (2026-12-21)
+
+
+### Features
+
+* **daemon:** keep guest links alive after the owner disconnects ([#2607](https://github.com/matthewyjiang/rho/issues/2607)) ([b5ba0b5](https://github.com/matthewyjiang/rho/commit/b5ba0b5b57ec869b8a882f7dcdf44408f39a71bd))
+
+## [1.26.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.25.0...rho-protocol-v1.26.0) (2026-12-19)
+
+
+### Features
+
+* **limits:** expose local CLIProxyAPI window weights for plan estimates ([#2585](https://github.com/matthewyjiang/rho/issues/2585)) ([9ab9fa1](https://github.com/matthewyjiang/rho/commit/9ab9fa1c72d9d17ba872a332c87ee3aa0ebab73f))
+
+## [1.25.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.24.0...rho-protocol-v1.25.0) (2026-12-18)
+
+
+### Features
+
+* **daemon:** download saved session transcripts ([#2580](https://github.com/matthewyjiang/rho/issues/2580)) ([70d7906](https://github.com/matthewyjiang/rho/commit/70d7906facdd30fcacca64f136d7dffa7530ab86))
+
+## [1.24.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.23.0...rho-protocol-v1.24.0) (2026-12-17)
+
+
+### Features
+
+* **daemon:** let direct frontends read aggregate usage history ([#2571](https://github.com/matthewyjiang/rho/issues/2571)) ([e21e482](https://github.com/matthewyjiang/rho/commit/e21e482513f34a9f41cb1a817f23b299d7dc8050))
+
+## [1.23.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.22.0...rho-protocol-v1.23.0) (2026-12-14)
+
+
+### Features
+
+* **daemon:** let frontends configure CLIProxyAPI inference on the selected machine ([#2562](https://github.com/matthewyjiang/rho/issues/2562)) ([232ece3](https://github.com/matthewyjiang/rho/commit/232ece371bd8b73f2811db4e70810db6f066f736))
+* **limits:** validate CLIProxyAPI monitoring before enabling it ([#2565](https://github.com/matthewyjiang/rho/issues/2565)) ([c436d8f](https://github.com/matthewyjiang/rho/commit/c436d8fa520c679277d9a68b58e76558bc7dc88f))
+
+## [1.22.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.21.0...rho-protocol-v1.22.0) (2026-12-13)
+
+
+### Features
+
+* **daemon:** send session attachments over existing frontend connections ([#2554](https://github.com/matthewyjiang/rho/issues/2554)) ([c0f7562](https://github.com/matthewyjiang/rho/commit/c0f75625bff0748dc90e566d342fb7e070bc6136))
+* **limits:** share monitored CLIProxyAPI quota with paired model users ([#2553](https://github.com/matthewyjiang/rho/issues/2553)) ([799991e](https://github.com/matthewyjiang/rho/commit/799991ec81e1cf2e51cbda35e9753bdd25a834c0))
+* **protocol:** read provider limits through the daemon ([#2542](https://github.com/matthewyjiang/rho/issues/2542)) ([d52fd56](https://github.com/matthewyjiang/rho/commit/d52fd564a7ff3031ad8914267b0dd5f0a85a490a))
+* **protocol:** stream attachment batches to a session ([#2534](https://github.com/matthewyjiang/rho/issues/2534)) ([5980282](https://github.com/matthewyjiang/rho/commit/5980282e4eebfdaa540235e07b602cae2a4cc213))
+* **sessions:** keep delayed steers on the intended turn ([#2521](https://github.com/matthewyjiang/rho/issues/2521)) ([407d231](https://github.com/matthewyjiang/rho/commit/407d231ed2279e48bbb1dbba8f466ce4879f8e25))
+
+
+### Bug Fixes
+
+* **daemon:** keep nested rho commands on the session's daemon ([#2528](https://github.com/matthewyjiang/rho/issues/2528)) ([6278e95](https://github.com/matthewyjiang/rho/commit/6278e959c0ae82b2eb5eadda726cb8bd8c54189b))
+* **protocol:** abort unfinished uploads on invalid request ids ([#2549](https://github.com/matthewyjiang/rho/issues/2549)) ([b62dae3](https://github.com/matthewyjiang/rho/commit/b62dae356f304678dd29003c348958d8219b7b47))
+* **protocol:** gate upload work across connections and preserve budget errors ([#2536](https://github.com/matthewyjiang/rho/issues/2536)) ([e5e4fb4](https://github.com/matthewyjiang/rho/commit/e5e4fb49593bfdbf19447c3776d1b7df986f78cb))
+
+## [1.21.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.20.0...rho-protocol-v1.21.0) (2026-12-12)
+
+
+### Features
+
+* **protocol:** show when Devin needs a sign-in in the runtime list ([#2513](https://github.com/matthewyjiang/rho/issues/2513)) ([84e172a](https://github.com/matthewyjiang/rho/commit/84e172aaba720e2e1cc20e62d086ad77326868d3))
+* **session:** offer persistent reasoning for long GPT-6.3 Astra turns ([#2519](https://github.com/matthewyjiang/rho/issues/2519)) ([3f2ee38](https://github.com/matthewyjiang/rho/commit/3f2ee389b68d822f50fd60ff6372bf34f770fdb3))
+
+## [1.20.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.19.0...rho-protocol-v1.20.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** make a resent steer apply once ([#2507](https://github.com/matthewyjiang/rho/issues/2507)) ([5b0942e](https://github.com/matthewyjiang/rho/commit/5b0942e563e89820df6db2a2e9011078da7a5c96))
+* **protocol:** add check_push_token beside check_push_key ([#2508](https://github.com/matthewyjiang/rho/issues/2508)) ([55ca176](https://github.com/matthewyjiang/rho/commit/55ca17695e2c8d094a4d5ad848aa1c4d2fa0b31a))
+* **protocol:** check a push's fingerprint when answering from the lock screen ([#2505](https://github.com/matthewyjiang/rho/issues/2505)) ([993f878](https://github.com/matthewyjiang/rho/commit/993f878ece3927ad35023c30b233dd769f72fb97))
+* **protocol:** list the permission modes each runtime takes ([#2509](https://github.com/matthewyjiang/rho/issues/2509)) ([35b40be](https://github.com/matthewyjiang/rho/commit/35b40beedec24cb16e4f3f26fc7985655ddf3f9b))
+
+## [1.19.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.18.0...rho-protocol-v1.19.0) (2026-12-11)
+
+
+### Features
+
+* **daemon:** let a linked machine vouch for a device, so it pairs once for all ([#2474](https://github.com/matthewyjiang/rho/issues/2474)) ([9b911ae](https://github.com/matthewyjiang/rho/commit/9b911aef5d44bdb5340cc9d349b93276c6361904))
+* **daemon:** link a new machine with all of them ([#2485](https://github.com/matthewyjiang/rho/issues/2485)) ([00d828b](https://github.com/matthewyjiang/rho/commit/00d828b802cef0f07255f96675339a1cc31d81e9))
+* **daemon:** revoke a device everywhere ([#2489](https://github.com/matthewyjiang/rho/issues/2489)) ([2b20d59](https://github.com/matthewyjiang/rho/commit/2b20d5939c467f34b3c469c4aef054cc27400e6a))
+* **mcp:** sign MCP servers in with OAuth from a client ([#2491](https://github.com/matthewyjiang/rho/issues/2491)) ([41c8745](https://github.com/matthewyjiang/rho/commit/41c87458391b9611510df98152e40789e10548f5))
+* **protocol:** list only the runtime options a person chooses ([#2483](https://github.com/matthewyjiang/rho/issues/2483)) ([3e0ba5e](https://github.com/matthewyjiang/rho/commit/3e0ba5e3e3e05e17a08db06c18a15ccc14b4a179))
+* **protocol:** open a session in the permission mode its new asks for ([#2492](https://github.com/matthewyjiang/rho/issues/2492)) ([a1fb21d](https://github.com/matthewyjiang/rho/commit/a1fb21de15429a31f2358bec9116b63c6726a312))
+* **tui:** pick up prompt templates added while rho runs ([#2488](https://github.com/matthewyjiang/rho/issues/2488)) ([9b84bd5](https://github.com/matthewyjiang/rho/commit/9b84bd56b0d353b8ea577c51e1a2c46bb7269a24))
+
+## [1.18.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.17.0...rho-protocol-v1.18.0) (2026-12-10)
+
+
+### Features
+
+* **daemon:** count every MCP server's sessions in one daemon table ([#2434](https://github.com/matthewyjiang/rho/issues/2434)) ([c73ae07](https://github.com/matthewyjiang/rho/commit/c73ae07423fc227e7517e3d9123656c87f365185))
+* **daemon:** let a linked machine start sessions without a session ([#2433](https://github.com/matthewyjiang/rho/issues/2433)) ([259e0d7](https://github.com/matthewyjiang/rho/commit/259e0d71426cf758525cf98eda9d7bab890190c0))
+* **mcp:** reach linked machines ([#2460](https://github.com/matthewyjiang/rho/issues/2460)) ([4217110](https://github.com/matthewyjiang/rho/commit/42171104c4680826e06fe3055dd3634439f6411e))
+* **mcp:** report the server to its daemon ([#2473](https://github.com/matthewyjiang/rho/issues/2473)) ([958fc2f](https://github.com/matthewyjiang/rho/commit/958fc2f12155d01d23ee97744d615d9a1f6c5bdf))
+* **protocol:** add the devin runtime ([#2437](https://github.com/matthewyjiang/rho/issues/2437)) ([11fca74](https://github.com/matthewyjiang/rho/commit/11fca7441ade8385a1c7c69db6d1a360c332917f))
+* **protocol:** let a person choose the reasoning level of the sessions a session starts ([#2457](https://github.com/matthewyjiang/rho/issues/2457)) ([b27c8b3](https://github.com/matthewyjiang/rho/commit/b27c8b3acae5c747de1af08bedfdb29beeb1ef7f))
+* **protocol:** list each model's reasoning levels ([#2454](https://github.com/matthewyjiang/rho/issues/2454)) ([a5481f2](https://github.com/matthewyjiang/rho/commit/a5481f27ab7f30848a648c5ccf7d6af4647d1ed7))
+* **runtime:** set an external agent's session options from definitions, sessions and the protocol ([#2452](https://github.com/matthewyjiang/rho/issues/2452)) ([9608fae](https://github.com/matthewyjiang/rho/commit/9608faeb77b648c2f420d7051ce78f54776f2483))
+
+
+### Bug Fixes
+
+* **runtime:** let an option value the cache hasn't seen reach the turn's check ([#2455](https://github.com/matthewyjiang/rho/issues/2455)) ([d52b41a](https://github.com/matthewyjiang/rho/commit/d52b41ac0d0d5fff961d6b7b491da9a9cf15225c))
+
+## [1.17.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.16.0...rho-protocol-v1.17.0) (2026-12-09)
+
+
+### Features
+
+* **daemon:** hand a Rho session off to Claude Code or Antigravity ([#2421](https://github.com/matthewyjiang/rho/issues/2421)) ([2cbe1db](https://github.com/matthewyjiang/rho/commit/2cbe1dbe416aa2c0d8f7fcdc4c73e832299d090c))
+* **protocol:** change one part of a link's grant ([#2430](https://github.com/matthewyjiang/rho/issues/2430)) ([8ca0d7e](https://github.com/matthewyjiang/rho/commit/8ca0d7ec91de3ae07b84bb7b056c4cc13878169d))
+
+
+### Bug Fixes
+
+* **daemon:** show asleep on a goodbye and log which machines answered it ([#2420](https://github.com/matthewyjiang/rho/issues/2420)) ([0535d04](https://github.com/matthewyjiang/rho/commit/0535d04ec9ebdc73b6701c2876d3aa5850b1ff77))
+
+## [1.16.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.15.0...rho-protocol-v1.16.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** rho machines, and rho/mesh/listen to turn a machine's bridge on ([#2389](https://github.com/matthewyjiang/rho/issues/2389)) ([8311780](https://github.com/matthewyjiang/rho/commit/83117809b9e267e4472b848782226f759757d15f))
+* **daemon:** a model switch hands off ([#2397](https://github.com/matthewyjiang/rho/issues/2397)) ([6e2f0cf](https://github.com/matthewyjiang/rho/commit/6e2f0cf04abea381904e4d239364afe61ddb60ef))
+* **daemon:** keep a link up ([#2393](https://github.com/matthewyjiang/rho/issues/2393)) ([cbe125a](https://github.com/matthewyjiang/rho/commit/cbe125aa772f26e36f5a70db006235894fd2364b))
+* **daemon:** let linked machines control sessions within their grant ([#2391](https://github.com/matthewyjiang/rho/issues/2391)) ([173f992](https://github.com/matthewyjiang/rho/commit/173f992ddbafeb8b657a37d1a8be58fca717141d))
+* **daemon:** link two machines with a one-time link string ([#2385](https://github.com/matthewyjiang/rho/issues/2385)) ([0f30abc](https://github.com/matthewyjiang/rho/commit/0f30abc5706701e276d983bd4789a7d00f6648ab))
+* **daemon:** no turn starts on history its model can't read ([#2403](https://github.com/matthewyjiang/rho/issues/2403)) ([2cfe404](https://github.com/matthewyjiang/rho/commit/2cfe404c6719f0565f68d615163db201d8852950))
+* **daemon:** say goodbye before sleeping and show a link's path ([#2399](https://github.com/matthewyjiang/rho/issues/2399)) ([e3c3dd3](https://github.com/matthewyjiang/rho/commit/e3c3dd3a6128d67b594ad52c83fdaa43bbe31871))
+* **daemon:** tell starters on linked machines how their turns ended ([#2404](https://github.com/matthewyjiang/rho/issues/2404)) ([e3cf365](https://github.com/matthewyjiang/rho/commit/e3cf36546f998f36806194b150275795a779fad3))
+* **protocol:** ask a person for a secret for a session's commands ([#2416](https://github.com/matthewyjiang/rho/issues/2416)) ([e241f29](https://github.com/matthewyjiang/rho/commit/e241f29ad34f99b081887c07dabc868db22b2551))
+* **protocol:** handoff trigger, SessionEvent::Handoff, TreeRowContent::Handoff ([#2395](https://github.com/matthewyjiang/rho/issues/2395)) ([69af099](https://github.com/matthewyjiang/rho/commit/69af099609016f4b670e675e0fc2b1bf81a20540))
+* **protocol:** name each daemon and add SessionAddress ([#2381](https://github.com/matthewyjiang/rho/issues/2381)) ([e9adf6f](https://github.com/matthewyjiang/rho/commit/e9adf6ff80d17e0b00a1042a6119cd79549aa210))
+* **sessions:** guard peer conversations ([#2390](https://github.com/matthewyjiang/rho/issues/2390)) ([569f19f](https://github.com/matthewyjiang/rho/commit/569f19f300f062f687daded13e63f30f08c5668e))
+* **sessions:** keep prompted sessions at their own depth and make the depth limit a setting ([#2387](https://github.com/matthewyjiang/rho/issues/2387)) ([dbfd651](https://github.com/matthewyjiang/rho/commit/dbfd651f357c73c4147a1d4490a9294274534d98))
+* **sessions:** route session control across linked machines ([#2398](https://github.com/matthewyjiang/rho/issues/2398)) ([7cb2fe2](https://github.com/matthewyjiang/rho/commit/7cb2fe233ae43ad5befdee307c9b6d42c9eb2e55))
+
+## [1.15.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.14.0...rho-protocol-v1.15.0) (2026-12-07)
+
+
+### Features
+
+* **protocol:** list agents and edit agent files over the daemon ([#2379](https://github.com/matthewyjiang/rho/issues/2379)) ([b01a3fd](https://github.com/matthewyjiang/rho/commit/b01a3fd8533504f339098754ad4f7cf97c276355))
+
+## [1.14.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.13.0...rho-protocol-v1.14.0) (2026-12-07)
+
+
+### Features
+
+* **daemon:** keep and list each session's ended background work ([#2372](https://github.com/matthewyjiang/rho/issues/2372)) ([bc6d770](https://github.com/matthewyjiang/rho/commit/bc6d770c3758835c98ca1c59bf8097e52bad7027))
+* **daemon:** keep each session's seen state so Done is the same on every client ([#2373](https://github.com/matthewyjiang/rho/issues/2373)) ([6c435f5](https://github.com/matthewyjiang/rho/commit/6c435f50010babcee828102abb5aa94ff6a7e1df))
+* **daemon:** send push notifications through APNs when a session needs you ([#2324](https://github.com/matthewyjiang/rho/issues/2324)) ([57e5f8b](https://github.com/matthewyjiang/rho/commit/57e5f8b7fc99d5d8afc7d16a957323abacfe0e87))
+* **protocol:** register a device for push, with content sealed to its own key ([#2323](https://github.com/matthewyjiang/rho/issues/2323)) ([7b596c8](https://github.com/matthewyjiang/rho/commit/7b596c87304066383f7d05b6f6be2d147cfd68e9))
+
+
+### Bug Fixes
+
+* **daemon:** harden POST /pair: parse first, save only a take, cap redeems, drain them ([#2353](https://github.com/matthewyjiang/rho/issues/2353)) ([3b023f6](https://github.com/matthewyjiang/rho/commit/3b023f6e91b10378d8452dc1f2ac4337e1cd3919))
+* **daemon:** name Rho UI in the bridge pairing output ([#2375](https://github.com/matthewyjiang/rho/issues/2375)) ([33e105c](https://github.com/matthewyjiang/rho/commit/33e105c8d2bf2c928f612b5716b1a0cd27a682a6))
+* **daemon:** never reuse an input request id within a session ([#2360](https://github.com/matthewyjiang/rho/issues/2360)) ([870b97d](https://github.com/matthewyjiang/rho/commit/870b97de573d7e128334c57ca15fcf46615b91f2))
+* **daemon:** pair, list and revoke devices in the bridge's credential store ([#2352](https://github.com/matthewyjiang/rho/issues/2352)) ([4a6b517](https://github.com/matthewyjiang/rho/commit/4a6b517a5571e92131fe2f239cd8ad0a876a2e29))
+
+## [1.13.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.12.0...rho-protocol-v1.13.0) (2026-12-06)
+
+
+### Features
+
+* **protocol:** mark who wrote a user message the person did not ([#2344](https://github.com/matthewyjiang/rho/issues/2344)) ([2588821](https://github.com/matthewyjiang/rho/commit/25888219deb74507fa81488644f56d3fc78db0d8))
+* **protocol:** name the device API's setters and keep the pairing code out of Debug ([#2341](https://github.com/matthewyjiang/rho/issues/2341)) ([7e66966](https://github.com/matthewyjiang/rho/commit/7e66966cc4e166372789aa109ff4883091ee819a))
+
+## [1.12.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.11.0...rho-protocol-v1.12.0) (2026-12-05)
+
+
+### Features
+
+* **browser:** send the page's cursor under a person's pointer to the tab's watches ([#2312](https://github.com/matthewyjiang/rho/issues/2312)) ([79348b3](https://github.com/matthewyjiang/rho/commit/79348b357e493006e79100b9939095e2e7167216))
+* **daemon:** keep a reporting session's questions across a daemon restart ([#2335](https://github.com/matthewyjiang/rho/issues/2335)) ([9dd9df9](https://github.com/matthewyjiang/rho/commit/9dd9df98a90f4d0c9c5fb55afa975a6564092c62))
+* **daemon:** name the program in a shell's foreground (rho/host/shell/foreground) ([#2310](https://github.com/matthewyjiang/rho/issues/2310)) ([e24e94b](https://github.com/matthewyjiang/rho/commit/e24e94b105584a1948de551818ed9dd4fa2b66d7))
+* **daemon:** pass a question its holder leaves unanswered up to the session it reports to ([#2332](https://github.com/matthewyjiang/rho/issues/2332)) ([a3c5425](https://github.com/matthewyjiang/rho/commit/a3c5425062c0ae96201b4c6085a7153ad7f7e842))
+* **daemon:** redeem a pairing code for a device's own bridge token ([#2321](https://github.com/matthewyjiang/rho/issues/2321)) ([138c325](https://github.com/matthewyjiang/rho/commit/138c3258f07c9606f19a5c1e7a5278a41559aff9))
+* **daemon:** report a reporting session's work to its starter ([#2329](https://github.com/matthewyjiang/rho/issues/2329)) ([7ae6041](https://github.com/matthewyjiang/rho/commit/7ae60417b47cd60f18ce585d5890e95c8cad69e4))
+* **daemon:** show whether a bridge machine has a newer rho (rho/daemon/update/check) ([#2298](https://github.com/matthewyjiang/rho/issues/2298)) ([8a4a1a8](https://github.com/matthewyjiang/rho/commit/8a4a1a8333e27e7a9629ac01f5e6a0ec070aa341))
+* **protocol:** add rho/browser/cursor, the page's cursor under a person's pointer ([#2305](https://github.com/matthewyjiang/rho/issues/2305)) ([3bad62b](https://github.com/matthewyjiang/rho/commit/3bad62b575d32b093aad4ee0ee83bdc368106b9e))
+* **protocol:** add the bridge pairing string ([#2295](https://github.com/matthewyjiang/rho/issues/2295)) ([186c031](https://github.com/matthewyjiang/rho/commit/186c031b91be9df7839602ef6438a96682720a6e))
+* **protocol:** answer a hello with the daemon's machine when it asks ([#2311](https://github.com/matthewyjiang/rho/issues/2311)) ([1ed1ddc](https://github.com/matthewyjiang/rho/commit/1ed1ddc5e9deb513098508507af74867cc988bb6))
+* **protocol:** check for a newer rho over the daemon connection ([#2297](https://github.com/matthewyjiang/rho/issues/2297)) ([ae5e47d](https://github.com/matthewyjiang/rho/commit/ae5e47dbe5b8b10e9c3e012539701962b8d288bb))
+* **protocol:** let a host stream's reads queue behind one another ([#2309](https://github.com/matthewyjiang/rho/issues/2309)) ([d4eb8be](https://github.com/matthewyjiang/rho/commit/d4eb8be59cb4ab77d5e53402c3141b9f561027b6))
+* **protocol:** list and revoke the devices paired with the bridge ([#2322](https://github.com/matthewyjiang/rho/issues/2322)) ([05fc271](https://github.com/matthewyjiang/rho/commit/05fc2718723a48226f051e2dc612ba0d4376fe65))
+* **protocol:** pair a device from a connected client with a one-time code ([#2320](https://github.com/matthewyjiang/rho/issues/2320)) ([4827bd1](https://github.com/matthewyjiang/rho/commit/4827bd172eb53703886e97e40efe1f934a6fa686))
+* **protocol:** run a terminal's shell on the daemon's machine ([#2301](https://github.com/matthewyjiang/rho/issues/2301)) ([348eb49](https://github.com/matthewyjiang/rho/commit/348eb49160b3dc8b67c972e7228301c9d9b0acd0))
+
+
+### Bug Fixes
+
+* **browser:** let a person drive a session's browser when its agent has no browser tools ([#2300](https://github.com/matthewyjiang/rho/issues/2300)) ([9afd9b2](https://github.com/matthewyjiang/rho/commit/9afd9b273f98d4637bd8dd51c87c8beb0ad16b8e))
+* **daemon:** settle a worker whose own pull request merged while no client listed it ([#2316](https://github.com/matthewyjiang/rho/issues/2316)) ([9b43bcf](https://github.com/matthewyjiang/rho/commit/9b43bcfbe8477cc13e211d8bc081111756ab291e))
+
+
+### Performance Improvements
+
+* **browser:** merge a person's mouse moves so input waits behind at most one ([#2303](https://github.com/matthewyjiang/rho/issues/2303)) ([1859ea0](https://github.com/matthewyjiang/rho/commit/1859ea0db47bdba098ab7ef21d7141073f77229a))
+
+## [1.11.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.10.0...rho-protocol-v1.11.0) (2026-12-04)
+
+
+### Features
+
+* **daemon:** mark a question given to the starting session, and give it only to one that may answer ([#2283](https://github.com/matthewyjiang/rho/issues/2283)) ([78f2f3c](https://github.com/matthewyjiang/rho/commit/78f2f3c81c3914802eb1c23cc08a16f5d07e084d))
+* **daemon:** relay the daemon's zstd stream over the WebSocket bridge ([#2287](https://github.com/matthewyjiang/rho/issues/2287)) ([499019f](https://github.com/matthewyjiang/rho/commit/499019f47188f72042a2c26c0b35accf1522aaea))
+* **daemon:** settle a session when its own branch's pull request merges ([#2282](https://github.com/matthewyjiang/rho/issues/2282)) ([53e5ff6](https://github.com/matthewyjiang/rho/commit/53e5ff68ab6ed53b0d35749f27410346825b567e))
+* **daemon:** stamp saved entries and resume an attach after one ([#2237](https://github.com/matthewyjiang/rho/issues/2237)) ([29d72cf](https://github.com/matthewyjiang/rho/commit/29d72cfc8995c1b93bc816eba0442742ce6673d7))
+* **daemon:** start sessions on the runtime a person chose for them ([#2273](https://github.com/matthewyjiang/rho/issues/2273)) ([db0c9a5](https://github.com/matthewyjiang/rho/commit/db0c9a5fc882ca0a73ac17ee6fc9017263aab47d))
+* **daemon:** update rho on the daemon's machine for a person's frontend ([#2250](https://github.com/matthewyjiang/rho/issues/2250)) ([bd48006](https://github.com/matthewyjiang/rho/commit/bd4800679ace26655ee51fb25bd2566c9159da1d))
+* **protocol:** add a child role for children the agent runtime started ([#2231](https://github.com/matthewyjiang/rho/issues/2231)) ([0c363f8](https://github.com/matthewyjiang/rho/commit/0c363f86c48c71307fbc559dedfe033f3fad6db2))
+* **protocol:** compress the daemon's stream with zstd ([#2260](https://github.com/matthewyjiang/rho/issues/2260)) ([9a4c702](https://github.com/matthewyjiang/rho/commit/9a4c7028a807db8180e991fadb0553a30e6648b7))
+* **protocol:** decode the daemon's zstd stream in a browser build ([#2289](https://github.com/matthewyjiang/rho/issues/2289)) ([ffa0bb5](https://github.com/matthewyjiang/rho/commit/ffa0bb5703825ef6a3d6be75a3e19fcaa4b0c5da))
+* **protocol:** fetch tool output on demand ([#2246](https://github.com/matthewyjiang/rho/issues/2246)) ([2a1b74f](https://github.com/matthewyjiang/rho/commit/2a1b74fb86b53964081334b12c9abe8eb4d60881))
+* **protocol:** let a person choose the runtime of the sessions a session starts ([#2264](https://github.com/matthewyjiang/rho/issues/2264)) ([8d0881e](https://github.com/matthewyjiang/rho/commit/8d0881e0e77b7409164844ec8d2740ab748b8a6a))
+* **protocol:** let a person's client size the browser it drives ([#2226](https://github.com/matthewyjiang/rho/issues/2226)) ([4c177be](https://github.com/matthewyjiang/rho/commit/4c177bedc19c5488f66012eb5f16439acec7cbfe))
+* **protocol:** let a steer carry pasted images and files ([#2259](https://github.com/matthewyjiang/rho/issues/2259)) ([cbc6561](https://github.com/matthewyjiang/rho/commit/cbc656175f3264fa876a400d7f9055c0324334b9))
+* **protocol:** name saved entries; resume and window an attach by them ([#2232](https://github.com/matthewyjiang/rho/issues/2232)) ([a8840aa](https://github.com/matthewyjiang/rho/commit/a8840aadcc085f0f0356c147bf67ece26ce52ac3))
+* **protocol:** negotiate zstd compression in the hello ([#2251](https://github.com/matthewyjiang/rho/issues/2251)) ([5f08334](https://github.com/matthewyjiang/rho/commit/5f0833401d3ced06a756ee117dc88a1079dbd963))
+* **protocol:** read and clone git repositories on the daemon's machine ([#2239](https://github.com/matthewyjiang/rho/issues/2239)) ([6976d17](https://github.com/matthewyjiang/rho/commit/6976d176095629027c235be09d83eb187a2bf0f3))
+* **protocol:** read and make files on the daemon's machine ([#2238](https://github.com/matthewyjiang/rho/issues/2238)) ([52265f6](https://github.com/matthewyjiang/rho/commit/52265f69beb3530742cd959aec6d1df95cccbef9))
+* **protocol:** read the daemon's machine through host calls and their streams ([#2233](https://github.com/matthewyjiang/rho/issues/2233)) ([5b1111d](https://github.com/matthewyjiang/rho/commit/5b1111d83d79b5a6648f1b74dc389bb074bef005))
+* **protocol:** update rho on the daemon's machine, also from a refused hello ([#2243](https://github.com/matthewyjiang/rho/issues/2243)) ([7d190c6](https://github.com/matthewyjiang/rho/commit/7d190c62d8572212ea0255f539cfbc1e905f1303))
+* **protocol:** use the forge CLI on the daemon's machine ([#2240](https://github.com/matthewyjiang/rho/issues/2240)) ([d0c2dea](https://github.com/matthewyjiang/rho/commit/d0c2deaef6a1900d5e5df6af0a2851c8b9bf2595))
+* **tui:** show a question the lead will answer as asking it, and give it to the user when it's theirs ([#2285](https://github.com/matthewyjiang/rho/issues/2285)) ([890acac](https://github.com/matthewyjiang/rho/commit/890acac6b17a469ea813a9e2cf711059326799cb))
+
+
+### Bug Fixes
+
+* **acp:** remember what each adapter said: v1-only adapters start once, image-less ones stop offering attachments ([#2276](https://github.com/matthewyjiang/rho/issues/2276)) ([1054c6f](https://github.com/matthewyjiang/rho/commit/1054c6fe8753162d3567ff46797a8f5fc3c8cbc5))
+* **daemon:** start a session's prompts and changes in the order the daemon read them ([#2291](https://github.com/matthewyjiang/rho/issues/2291)) ([d7dc215](https://github.com/matthewyjiang/rho/commit/d7dc2153fb41a332ee0561f808dcb99fff4afbb3))
+* **daemon:** title started sessions and subagents by their prompt's plain first line ([#2270](https://github.com/matthewyjiang/rho/issues/2270)) ([2e7ab47](https://github.com/matthewyjiang/rho/commit/2e7ab47522eb52e328c5b161787fa9f8b29bf309))
+
+## [1.10.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.9.0...rho-protocol-v1.10.0) (2026-12-03)
+
+
+### Features
+
+* **acp-runtime:** follow an external subagent run as a session ([#2140](https://github.com/matthewyjiang/rho/issues/2140)) ([5208d72](https://github.com/matthewyjiang/rho/commit/5208d723ae08ab8839a233cdee54f698f99392f5))
+* **acp-runtime:** save an external subagent run's session and replay it from its journal ([#2143](https://github.com/matthewyjiang/rho/issues/2143)) ([5657dfa](https://github.com/matthewyjiang/rho/commit/5657dfa30eba574bd24de08d102e9514d17bdd61))
+* **daemon:** let a person answer what an agent's session asks ([#2157](https://github.com/matthewyjiang/rho/issues/2157)) ([39bd1e9](https://github.com/matthewyjiang/rho/commit/39bd1e97c32f57dd88b5b120f624c17a76f94f53))
+* **daemon:** let a person follow up a finished subagent ([#2145](https://github.com/matthewyjiang/rho/issues/2145)) ([eccac63](https://github.com/matthewyjiang/rho/commit/eccac6363f40606de89b823167c9452868338a77))
+* **daemon:** let a person take a session's browser over ([#2176](https://github.com/matthewyjiang/rho/issues/2176)) ([a305e33](https://github.com/matthewyjiang/rho/commit/a305e336016d39e2940899fbecd26c5b6515100b))
+* **daemon:** list antigravity's models from its last session and a refresh probe ([#2163](https://github.com/matthewyjiang/rho/issues/2163)) ([5dc8440](https://github.com/matthewyjiang/rho/commit/5dc84409267fbf46ea6e105791abaea77e592a96))
+* **daemon:** name the browser in the hello and start it when a person takes over ([#2220](https://github.com/matthewyjiang/rho/issues/2220)) ([28693db](https://github.com/matthewyjiang/rho/commit/28693db34c35dbafa4c634a12baac13e5bac262c))
+* **daemon:** report a session's browser ([#2161](https://github.com/matthewyjiang/rho/issues/2161)) ([f7902ad](https://github.com/matthewyjiang/rho/commit/f7902ad16a1acedc484cd783d12157031a4bca32))
+* **hooks:** read and write one hook at a time with rho/hooks/config/* ([#2153](https://github.com/matthewyjiang/rho/issues/2153)) ([07950b3](https://github.com/matthewyjiang/rho/commit/07950b340f86fb1d7bb903e8c6831c84e03c83e8))
+* **mcp:** let MCP clients answer a session's questions ([#2120](https://github.com/matthewyjiang/rho/issues/2120)) ([36c7736](https://github.com/matthewyjiang/rho/commit/36c7736993b05aa10ad99a5550059c9991459523))
+* **mcp:** show each server's last status from any session in rho/mcp/list ([#2150](https://github.com/matthewyjiang/rho/issues/2150)) ([a34c66b](https://github.com/matthewyjiang/rho/commit/a34c66be1105b05ba0f4a22b7bbcfa24f24321a2))
+* **mcp:** test an MCP server's connection before saving it with rho/mcp/probe ([#2151](https://github.com/matthewyjiang/rho/issues/2151)) ([d7671ec](https://github.com/matthewyjiang/rho/commit/d7671ec85616ff31555a406befe21617e0ac6097))
+* **protocol:** add the wire shapes for setting up a machine with no conversation model ([#2210](https://github.com/matthewyjiang/rho/issues/2210)) ([647ebf9](https://github.com/matthewyjiang/rho/commit/647ebf934675fee02566dc6e7b52014a8ffcbc8f))
+* **protocol:** describe every child job and list a session's owned sessions ([#2162](https://github.com/matthewyjiang/rho/issues/2162)) ([f96319b](https://github.com/matthewyjiang/rho/commit/f96319b2d715b1d95c003b3afed581a45e0515d4))
+* **protocol:** let additive protocol changes merge cleanly in any order ([#2172](https://github.com/matthewyjiang/rho/issues/2172)) ([1c75dba](https://github.com/matthewyjiang/rho/commit/1c75dba7dd4a6f12332e040f01d8ad6e6b52627d))
+* **protocol:** mark browser tool cards and promise request write order ([#2189](https://github.com/matthewyjiang/rho/issues/2189)) ([4cc8e4c](https://github.com/matthewyjiang/rho/commit/4cc8e4cc6f1a518f39572ace26750bd1c0e65675))
+* **protocol:** name each child job's title and the session call that started a session ([#2174](https://github.com/matthewyjiang/rho/issues/2174)) ([bd8879b](https://github.com/matthewyjiang/rho/commit/bd8879b401a7a6c25fc2ddb94a0248561bd3ae7a))
+* **protocol:** open daemon sessions by runtime and type what each engine can't do ([#2158](https://github.com/matthewyjiang/rho/issues/2158)) ([265a3ce](https://github.com/matthewyjiang/rho/commit/265a3ce67167985df091fccf7056199dfff706b0))
+* **protocol:** push job changes to subscribed connections ([#2130](https://github.com/matthewyjiang/rho/issues/2130)) ([30aa073](https://github.com/matthewyjiang/rho/commit/30aa0732fe575c6fc71ea064470a529ba61df0a8))
+* **protocol:** save a subagent call's reference, with its title, for replay ([#2195](https://github.com/matthewyjiang/rho/issues/2195)) ([e3b7aa3](https://github.com/matthewyjiang/rho/commit/e3b7aa32c6f9401d14b7a8e627aa88e60c11d46c))
+* **protocol:** say where the element a browser click by ref acted on was ([#2184](https://github.com/matthewyjiang/rho/issues/2184)) ([372fa0e](https://github.com/matthewyjiang/rho/commit/372fa0e4bf30f41109b035a2945c56137ce247ef))
+* **protocol:** say which secrets an MCP server is missing ([#2126](https://github.com/matthewyjiang/rho/issues/2126)) ([6aae0bb](https://github.com/matthewyjiang/rho/commit/6aae0bb82591efc7c5c435c33493147a324ae7f6))
+* **protocol:** stream the browser to clients ([#2156](https://github.com/matthewyjiang/rho/issues/2156)) ([0ea3f87](https://github.com/matthewyjiang/rho/commit/0ea3f87d37a42ec84deb88a53cdd94d7b3e42005))
+* **protocol:** tell a service which connection took a browser over ([#2170](https://github.com/matthewyjiang/rho/issues/2170)) ([ed426e3](https://github.com/matthewyjiang/rho/commit/ed426e34542679113f61807c23b078c42851eafe))
+
+
+### Bug Fixes
+
+* **config:** drop self-evident setting help strings ([#2209](https://github.com/matthewyjiang/rho/issues/2209)) ([5df7e1d](https://github.com/matthewyjiang/rho/commit/5df7e1d407430a7a424e4ab31d7b467948b1461e))
+* **daemon:** list a queued subagent by its task ([#2186](https://github.com/matthewyjiang/rho/issues/2186)) ([7fb2297](https://github.com/matthewyjiang/rho/commit/7fb2297f6335b48c380025fdf8b8d362949c3a10))
+* **daemon:** list a worktree subagent's job under its repository ([#2138](https://github.com/matthewyjiang/rho/issues/2138)) ([b20fd51](https://github.com/matthewyjiang/rho/commit/b20fd51d51a7027cf34c2bf8e78341d26ead9fbf))
+* **daemon:** refuse a new session on a runtime the machine cannot run ([#2197](https://github.com/matthewyjiang/rho/issues/2197)) ([cb32d68](https://github.com/matthewyjiang/rho/commit/cb32d680069d26d8d252ca3e9590260824aa9905))
+
 ## [1.9.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.8.0...rho-protocol-v1.9.0) (2026-12-01)
 
 

@@ -1,4 +1,6 @@
-# Codemode
+---
+title: Codemode
+---
 
 Parent: [Tools and workspace](/tools-workspace).
 
@@ -16,10 +18,9 @@ has tools enabled.
 flowchart TD
     Model[Model] --> Codemode[codemode script]
     Model --> Search[tool_search]
+    Search --> Schemas[Names and full schemas]
     Codemode --> Nested[Nested tool calls]
-    Search --> Direct[Direct calls on next request]
     Nested --> Policy[Same permissions, hooks, approvals]
-    Direct --> Policy
     Policy --> Tools[Native and MCP tools]
 ```
 
@@ -31,23 +32,29 @@ what scripts can call.
 | Tools | `on` (default) | `only` |
 | --- | --- | --- |
 | `codemode`, `tool_search` | declared | declared |
-| Native tools | declared | script-only until loaded by `tool_search` |
-| MCP tools | script-only until loaded by `tool_search` | script-only until loaded by `tool_search` |
+| `ui` | declared | declared |
+| Native tools | declared | script-only |
+| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `request_secret`, `mcp_reload` | script-only | script-only |
+| MCP and OpenAPI tools | script-only | script-only |
 
 - `on`: the model can call native tools directly or through a script.
-- `only`: other tools are hidden by default, so the model reaches them through
-  `codemode` unless it explicitly loads them with top-level `tool_search`.
+- `only`: other tools are hidden, so the model reaches them through `codemode`.
   Calling an undeclared tool directly returns an unavailable-tool error.
 
-Top-level `tool_search` finds tools and **loads its returned matches for direct
-calls on the next model request**, in either mode. The search result includes a
-loading notice and compact names, descriptions, and top-level parameter names,
-with optional ones marked `?`. Loaded tools' full argument schemas are declared
-on subsequent requests; other tools stay deferred. Wait for search to finish
-before issuing a direct call, rather than batching search and that call together.
-Loading belongs to the selected conversation branch: `/new` starts unloaded,
-and resume/tree navigation restores the destination's saved loadout. Rebuilding
-the runtime for the same conversation does not clear loaded tools.
+The tools list the model sees changes only when the mode, plan mode, or advisor
+mode changes. Searching, connecting an MCP server later, or reloading one never
+changes it, so the provider's prompt cache, which starts at the tools list,
+survives them. The system prompt names the script-only built-ins a session has
+under "More tools", except `mcp_reload`, which the `rho-config` skill
+describes, and the MCP servers and OpenAPI sources it
+connected.
+
+Top-level `tool_search` finds tools that are not declared and **returns each
+match's name, description and full argument schema**, which the model then
+calls through `codemode`. It changes nothing. It returns 5 matches unless the
+call asks for another `limit`. Sessions saved by an earlier Rho may have loaded
+tools for direct calls; a resumed one no longer declares them, which costs one
+prompt-cache miss.
 
 Both `tool_search` and script `search_tools` rank tools locally with weighted
 BM25, without model or network calls. A match in the tool name counts most,
@@ -61,15 +68,16 @@ prefixes count only as low-weight words, so they do not crowd out the tool's
 own name; MCP descriptions also start with `MCP server <name>`, so `mcp` or a
 server name lists that server's tools.
 
-Use focused queries and small result limits: every returned tool adds its full
-schema to subsequent requests. For broad catalog browsing or large inventories,
-prefer script-side discovery and execution so those schemas stay out of context.
+Script-side `search_tools` and `list_tools` return compact name-and-description
+summaries; `describe_tool` returns complete schemas. Use them for broad catalog
+browsing, so large inventories stay out of context.
 
-Script-side `search_tools`, `list_tools`, and `describe_tool` are **read-only**:
-they never change the direct tool list. Scripts can discover and call MCP tools
-immediately with `call_tool` or `call_tools`, without loading their direct
-schemas into the model's context. `search_tools` and `list_tools` return compact
-name-and-description summaries; `describe_tool` returns complete schemas.
+A nested call's images, such as a browser screenshot, reach the model with the
+`codemode` result, also when the script fails. What it shows besides text, such
+as a browser tab or an MCP image, shows on the `codemode` call in clients. Each
+[surface](/tools-workspace#surfaces) a script's `ui` calls show appears as a
+`ui` call of its own, and comes back with the session. A script may show up to
+4 MiB of surface messages; the `ui` call after that is refused.
 
 Set the mode in [configuration](/configuration#codemode) or with
 `/codemode on|only` in the [interactive TUI](/interactive-tui). The command
@@ -124,26 +132,17 @@ spelling of an MCP tool name, such as T3 Code's `mcp__t3_code__task_status` for
 Each result is a native Starlark dictionary with three string keys. Use bracket
 indexing, not dot access:
 
-- `"is_error"`: `True` for a completed tool failure, such as a shell command that
-  exited nonzero or an MCP `isError` response, and for invocation errors returned
-  by `call_tools`, such as denial or invalid arguments.
+- `"is_error"`: `True` when the call failed. See
+  [Failed calls](#failed-calls).
 - `"content"`: the text the model would have seen from a direct call.
 - `"data"`: the tool's structured result, or `None` when the tool returns text only
   or the value exceeds the tool output limit. See
   [Structured output](/sdk/tools#structured-output) for built-in result shapes.
 
-`call_tool` returns completed failures as values, so the script can branch on
-`response["is_error"]` when the result is named `response`. Invocation errors,
-including denial, invalid arguments, and errors that prevent a completed output,
-raise a script error instead.
-
 `call_tools` runs independent calls concurrently, up to 4 at once. That is the
 same limit Rho applies to a parallel tool batch from the model. A script must
-make dependent calls in order itself. Invocation errors in a batch become
-per-item dictionaries with `"is_error": True`, error text in `"content"`, and
-`"data": None`; sibling calls keep going and results stay in input order.
-Parent cancellation and rejection of
-the whole batch for exceeding the nested-call budget fail the script instead.
+make dependent calls in order itself. Results stay in input order, and a failed
+call does not stop its siblings.
 Check every returned dictionary before using its data, including batch results.
 A non-error result can still have `"data": None` for text-only or oversized
 results.
@@ -165,6 +164,36 @@ if not hits["is_error"] and hits["data"] != None:
 print(f"{len(files)} files with TODOs")
 result = files[:20]
 ```
+
+### Failed calls
+
+A failure the tool itself reports is a value: the script goes on, `"is_error"` is
+`True` and `"content"` says what went wrong. That covers a shell command that
+exited nonzero, an MCP `isError` response, a missing file, a request that timed
+out, a click on an element that is gone, arguments the tool rejects, and an action
+the tool itself refuses, such as `sessions` for a workspace outside the session's
+scope. A script that ignores `"is_error"` therefore runs to its end, so check it
+before a call that depends on the last one. If it also prints and returns
+nothing, the model gets the names of the calls that failed and the first error.
+
+These stop the script instead:
+
+- a permission denial: a call that a person, the permission mode or a hook
+  denied, or that names a file outside the folders the session may use;
+- a call that ends in an error after a person declined or dismissed a question
+  it asked, such as a `questionnaire` (an MCP server that asked may answer with
+  a result of its own, which is a value);
+- a name that is no tool, arguments that are not a dictionary, or a tool that
+  crashed;
+- cancelling the `codemode` call, or going over the nested-call limit;
+- an error in the script itself, such as a missing key or `fail()`.
+
+In `call_tools`, the first three are an `"is_error"` result for that call, and
+its siblings' results survive.
+
+A script that stops keeps its work: the model gets what it printed, then the
+error, and every image its calls returned. A turn that is cancelled or fails
+before the model reads them drops them.
 
 ## Waiting for a process
 
@@ -218,8 +247,8 @@ received so far. Earlier rows remain available rather than being discarded.
 
 The card keeps its source shape during execution and after it finishes, when
 the header gains the nested-call count. Completed and resumed cards use the
-normal collapsed view from the beginning of the script; resumed sessions omit
-the count.
+normal collapsed view from the beginning of the script. Sessions saved by older
+Rho versions resume without the count.
 
 Scripts use Python-style highlighting. Source lines up to 4 KiB keep their colors
 when wrapped across terminal rows. Longer lines remain readable as plain text,

@@ -1,14 +1,15 @@
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_providers::model::{Message, ModelIdentity};
+use rho_providers::model::{Message, ModelIdentity, ToolResult};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
-use super::super::persistence::active_display_from_tree;
+use super::super::loaded_history::active_display_from_tree;
 use super::super::tree::{
-    DisplayKeys, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind, SessionTree,
-    SessionTreeItemContent, StoredStateTransition, TurnEnd,
+    DisplayKeys, DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, RowPrompt, SessionNodeKind,
+    SessionTree, SessionTreeItemContent, ShownOutput, StoredStateTransition, TurnEnd,
 };
 use super::super::Session;
 
@@ -102,7 +103,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let saved = |revision: u64, history: Vec<Message>, shown: usize| {
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[snapshot.history().len() - shown..];
-        session.save_snapshot_node(&snapshot, rows, /*keys*/ &[])
+        session.save_snapshot_node(&snapshot, rows, DisplayMarks::default())
     };
     let user = Message::user_text;
     let reply = Message::assistant_text;
@@ -129,20 +130,14 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let rows = tree
         .turn_items()?
         .into_iter()
-        .map(|item| {
-            (
-                item.content,
-                (item.id, item.parent, item.run),
-                (item.depth, item.active),
-            )
-        })
+        .map(|item| (item.content, (item.id, item.parent, item.run), item.active))
         .collect::<Vec<_>>();
     // A node a turn saved after its prompt still names that prompt.
     assert_eq!(
         [&first_end, &second_end, &branch].map(|node| tree.turn_prompt(node)),
         ["first", "second", "other"].map(|prompt| Some(prompt.to_owned()))
     );
-    let row = |text: &str, run: &[&NodeId], parent: &NodeId, depth, active| {
+    let row = |text: &str, run: &[&NodeId], parent: &NodeId, active| {
         let run = run.iter().map(|&node| node.clone()).collect::<Vec<_>>();
         let id = run.last().unwrap().clone();
         let prompt = RowPrompt {
@@ -159,7 +154,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
                 end: None,
             },
             (id, Some(parent.clone()), run),
-            (depth, active),
+            active,
         )
     };
     assert_eq!(
@@ -168,17 +163,11 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
             (
                 SessionTreeItemContent::SessionStart,
                 (start.clone(), None, vec![start.clone()]),
-                (0, false)
-            ),
-            row("first", &[&first, &first_end], &start, 1, false),
-            row(
-                "second",
-                &[&second_start, &second_end],
-                &first_end,
-                2,
                 false
             ),
-            row("other", &[&branch], &first_end, 2, true),
+            row("first", &[&first, &first_end], &start, false),
+            row("second", &[&second_start, &second_end], &first_end, false),
+            row("other", &[&branch], &first_end, true),
         ]
     );
     Ok(())
@@ -217,7 +206,7 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
     session.save_settled_turn(
         &compacted_snapshot(&session, 4, settled, compacted),
         &[reply("done")],
-        &[],
+        DisplayMarks::default(),
         TurnEnd::Completed,
     )?;
     let last = leaf()?;
@@ -226,7 +215,7 @@ fn a_turn_that_compacts_part_way_ends_on_its_prompts_row() -> anyhow::Result<()>
     session.save_settled_turn(
         &snapshot(&session, 5, branched.to_vec()),
         &branched[1..],
-        &[],
+        DisplayMarks::default(),
         TurnEnd::Cancelled,
     )?;
     let branch = leaf()?;
@@ -368,9 +357,12 @@ fn keyed_display_rows_load_with_their_keys() {
         Message::user_text("prompt"),
         Message::assistant_text("reply"),
     ];
-    let keys = DisplayKeys::from([(1, MessageKey::new("turn-1"))]);
+    let marks = DisplayMarks {
+        keys: DisplayKeys::from([(1, MessageKey::new("turn-1"))]),
+        ..DisplayMarks::default()
+    };
     session
-        .save_snapshot_keyed(&snapshot(&session, 1, rows.to_vec()), &rows, &keys)
+        .save_snapshot_keyed(&snapshot(&session, 1, rows.to_vec()), &rows, marks)
         .unwrap();
 
     let loaded = active_display_from_tree(&SessionTree::load(session.path()).unwrap()).unwrap();
@@ -378,6 +370,74 @@ fn keyed_display_rows_load_with_their_keys() {
         loaded.into_iter().map(|row| row.key).collect::<Vec<_>>(),
         vec![None, Some(MessageKey::new("turn-1"))]
     );
+}
+
+// Covers: what results showed that the model did not get loads on the rows
+// of their own calls, whether saved with the result or by a later node, and
+// though calls after it reused the id, one of them interrupted; no message
+// the model gets holds it.
+// Owner: session persistence
+#[test]
+fn saved_outputs_load_on_their_calls_results() {
+    let (_root, _cwd, session) = create_session();
+    let result = |id: &str, text: &str| Message::ToolResult(ToolResult::succeeded(id, text).into());
+    let output = |call: &str, newer: usize, diff: &str| {
+        Arc::new(ShownOutput {
+            call: call.into(),
+            newer,
+            diff: Some(diff.into()),
+            script_calls: None,
+            surfaces: Vec::new(),
+        })
+    };
+    let mut history = Vec::new();
+    for (revision, (rows, outputs)) in [
+        (
+            vec![result("a", "1"), result("b", "2"), result("a", "3")],
+            vec![output("a", 1, "a1")],
+        ),
+        (
+            vec![Message::assistant_text("next")],
+            vec![output("b", 0, "b1")],
+        ),
+        (
+            vec![
+                result("a", "4"),
+                Message::ToolResult(ToolResult::interrupted("a").into()),
+            ],
+            vec![output("a", 0, "a3")],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        history.extend(rows.clone());
+        let marks = DisplayMarks {
+            outputs,
+            ..DisplayMarks::default()
+        };
+        session
+            .save_snapshot_keyed(
+                &snapshot(&session, revision as u64 + 1, history.clone()),
+                &rows,
+                marks,
+            )
+            .unwrap();
+    }
+
+    let tree = SessionTree::load(session.path()).unwrap();
+    let diffs: Vec<_> = active_display_from_tree(&tree)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.output.and_then(|output| output.diff.clone()))
+        .collect();
+    let diff = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        diffs,
+        vec![diff("a1"), diff("b1"), None, None, diff("a3"), None]
+    );
+    let leaf = tree.active_leaf_id().unwrap();
+    assert_eq!(session.history_for_node(leaf).unwrap(), history);
 }
 
 // Covers: a turn's final save records how the turn ended, and its rows load
@@ -398,7 +458,7 @@ fn a_turns_final_save_records_how_it_ended() {
         .save_settled_turn(
             &snapshot(&session, 2, history.clone()),
             &reply,
-            &[],
+            DisplayMarks::default(),
             TurnEnd::Cancelled,
         )
         .unwrap();
@@ -432,12 +492,23 @@ fn a_turns_final_save_records_how_it_ended() {
 fn saved_message_keys_cover_every_branch() -> anyhow::Result<()> {
     let (_root, _cwd, session) = create_session();
     let system = || Message::System("prompt".into());
-    let start = session.save_snapshot_node(&snapshot(&session, 1, vec![system()]), &[], &[])?;
+    let start = session.save_snapshot_node(
+        &snapshot(&session, 1, vec![system()]),
+        &[],
+        DisplayMarks::default(),
+    )?;
     let keyed = |revision: u64, text: &str, key: &str| {
         let history = vec![system(), Message::user_text(text)];
         let snapshot = snapshot(&session, revision, history);
         let rows = &snapshot.history()[1..];
-        session.save_snapshot_node(&snapshot, rows, &[(0, MessageKey::new(key))])
+        session.save_snapshot_node(
+            &snapshot,
+            rows,
+            DisplayMarks {
+                keys: vec![(0, MessageKey::new(key))],
+                ..DisplayMarks::default()
+            },
+        )
     };
     keyed(2, "first", "prompt-a")?;
     session.set_leaf(&start)?;

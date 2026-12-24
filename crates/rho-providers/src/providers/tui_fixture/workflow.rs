@@ -6,7 +6,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{completed, completed_tool_call, tool_result};
+use super::{completed, completed_codemode_call, tool_result};
 
 const PLAN_CALL: &str = "tui-fixture-workflow-plan";
 const RUN_CALL: &str = "tui-fixture-workflow-run";
@@ -36,7 +36,8 @@ pub(super) fn intercept(
         });
     }
     let Some(result) = tool_result(request, PLAN_CALL) else {
-        return Some(completed_tool_call(
+        // `workflow` is not declared, so a model calls it through `codemode`.
+        return Some(completed_codemode_call(
             PLAN_CALL,
             "workflow",
             json!({"action": "plan", "file": ".rho/workflows/pty-background.star"}),
@@ -56,7 +57,7 @@ pub(super) fn intercept(
     else {
         return Some(completed("workflow fixture plan returned no plan_id"));
     };
-    Some(completed_tool_call(
+    Some(completed_codemode_call(
         RUN_CALL,
         "workflow",
         json!({"action": "run", "plan_id": plan_id}),

@@ -1,4 +1,6 @@
-# Ollama
+---
+title: Ollama
+---
 
 Rho can use models served by Ollama through its OpenAI-compatible API. Ollama runs locally by default. An API key is optional.
 

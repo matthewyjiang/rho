@@ -4,11 +4,12 @@ use crossterm::style::Stylize;
 use rho_providers::model::{ModelMetadata, ModelUsage};
 
 use super::{
-    session_picker::short_session_id,
+    session_labels::{plural, short_session_id},
     usage_cost::{
         cache_hit_percent, display_input_tokens, format_token_count, format_usd,
         resolved_usage_cost_usd_micros, session_total_cost_usd_micros,
     },
+    App,
 };
 
 /// Facts printed to stdout after the interactive TUI restores the terminal.
@@ -43,14 +44,55 @@ impl ExitReceipt {
     }
 }
 
-pub(crate) fn print_exit_receipt(receipt: Option<&ExitReceipt>) -> io::Result<()> {
-    let Some(receipt) = receipt else {
-        return Ok(());
-    };
+/// What rho says on stdout as it leaves.
+pub(crate) struct ExitReport {
+    /// `None` for a session that saved nothing.
+    receipt: Option<ExitReceipt>,
+    /// Messages still queued, which are part of the draft now.
+    queued_as_draft: usize,
+    /// The background work that outlives this TUI, saved session or not:
+    /// the daemon keeps a session loaded while its work runs.
+    still_running: Option<String>,
+}
+
+pub(crate) fn print_exit_report(report: &ExitReport) -> io::Result<()> {
     let styled = io::stdout().is_terminal();
     let mut stdout = io::stdout();
-    writeln!(stdout, "{}", format_exit_receipt(receipt, styled))?;
+    if let Some(receipt) = &report.receipt {
+        writeln!(stdout, "{}", format_exit_receipt(receipt, styled))?;
+    }
+    let indent = if report.receipt.is_some() { "  " } else { "" };
+    if report.queued_as_draft > 0 {
+        let queued = plural(report.queued_as_draft, "queued message");
+        writeln!(stdout, "{indent}{queued} kept as draft")?;
+    }
+    if let Some(still_running) = &report.still_running {
+        writeln!(stdout, "{indent}{still_running}")?;
+    }
     stdout.flush()
+}
+
+impl App {
+    pub(super) fn exit_report(&self, queued_as_draft: usize) -> ExitReport {
+        let receipt = self.current_session_id().map(|session_id| {
+            ExitReceipt::capture(
+                session_id,
+                self.session_title(),
+                self.usage.cumulative_usage.as_ref(),
+                self.model_metadata.as_ref(),
+                self.usage.extra_cost_usd_micros(),
+            )
+        });
+        // A daemon that is gone took the session's work with it.
+        let still_running = (!self.info.session.daemon.ended())
+            .then(|| self.daemon_rail.background.still_running())
+            .flatten();
+        ExitReport {
+            receipt,
+            queued_as_draft,
+            still_running,
+        }
+    }
 }
 
 /// Compact post-TUI session receipt. `styled` dims labels with ANSI.

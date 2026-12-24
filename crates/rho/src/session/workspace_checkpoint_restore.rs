@@ -9,8 +9,6 @@ pub(crate) struct RewoundTurns {
     turns: Vec<NodeId>,
     /// The node before the first turn, which the conversation returns to.
     before: NodeId,
-    /// When the first turn's checkpoint was saved, in unix seconds.
-    finalized_at: u64,
     /// Each path the turns captured, in path order.
     files: Vec<RewoundFile>,
     /// What the turns ran that a rewind does not undo, each once.
@@ -89,7 +87,6 @@ impl RewoundTurns {
         Some(Self {
             turns,
             before,
-            finalized_at: first.finalized_at,
             files: files.into_values().collect(),
             limitations,
             uncaptured,
@@ -102,10 +99,6 @@ impl RewoundTurns {
 
     pub(crate) fn before(&self) -> &NodeId {
         &self.before
-    }
-
-    pub(crate) fn finalized_at(&self) -> u64 {
-        self.finalized_at
     }
 
     /// Each path the turns captured, in path order.

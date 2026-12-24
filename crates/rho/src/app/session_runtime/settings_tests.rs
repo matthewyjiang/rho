@@ -13,15 +13,6 @@ use crate::{
     config::Config,
 };
 
-fn config(provider: &str, model: &str, auth: &str) -> Config {
-    Config {
-        provider: provider.into(),
-        model: model.into(),
-        auth: auth.into(),
-        ..Config::default()
-    }
-}
-
 /// A provider on `provider`/`model` that answers one request.
 fn answers_once(provider: &str, model: &str) -> ScriptedProvider {
     ScriptedProvider::new(
@@ -37,7 +28,7 @@ fn answers_once(provider: &str, model: &str) -> ScriptedProvider {
 #[tokio::test]
 async fn reasoning_level_applies_to_the_next_turn() {
     let root = tempfile::tempdir().unwrap();
-    let config = config("test", "model", "api-key");
+    let config = Config::with_model("test", "model", "api-key");
     let provider = answers_once("test", "model");
     let mut runtime = runtime_on(root.path(), &config, Arc::new(provider.clone())).await;
     runtime
@@ -66,7 +57,7 @@ async fn reasoning_level_applies_to_the_next_turn() {
 #[tokio::test]
 async fn reasoning_level_change_during_a_turn_is_busy() {
     let root = tempfile::tempdir().unwrap();
-    let config = config("test", "model", "api-key");
+    let config = Config::with_model("test", "model", "api-key");
     let mut runtime = runtime_on(root.path(), &config, Arc::new(HangUntilCancel)).await;
     runtime
         .built
@@ -98,7 +89,7 @@ async fn reasoning_level_change_during_a_turn_is_busy() {
 #[tokio::test]
 async fn unsupported_reasoning_level_names_the_supported_ones() {
     let root = tempfile::tempdir().unwrap();
-    let config = config("poolside", "model", "api-key");
+    let config = Config::with_model("poolside", "model", "api-key");
     let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider::new(
         ModelIdentity::new("poolside", "poolside", "model"),
         [],
@@ -127,6 +118,54 @@ async fn unsupported_reasoning_level_names_the_supported_ones() {
     );
 }
 
+// Covers: a level chosen for the sessions a session starts runs at the
+// nearest level the started session's model takes, as a switch keeps the
+// session's level, where an explicit change would be refused; a model whose
+// levels the catalog does not know takes it as chosen, and one whose
+// reasoning is not configurable takes none and stays as it is rather than
+// fail the open.
+// Owner: session runtime settings
+#[tokio::test]
+async fn a_chosen_level_runs_at_the_nearest_the_model_takes() {
+    let cases = [
+        // Takes off and max alone.
+        ("poolside", ReasoningLevel::High, ReasoningLevel::Max, true),
+        // Not in the catalog.
+        ("test", ReasoningLevel::High, ReasoningLevel::High, true),
+        // Its reasoning is not configurable.
+        (
+            "github-copilot",
+            ReasoningLevel::High,
+            ReasoningLevel::Off,
+            false,
+        ),
+    ];
+    let mut ran = Vec::new();
+    let mut expected = Vec::new();
+    for (provider, chosen, runs_at, takes) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let config = Config::with_model(provider, "model", "api-key");
+        let mut runtime = runtime_on(
+            root.path(),
+            &config,
+            Arc::new(answers_once(provider, "model")),
+        )
+        .await;
+        runtime
+            .built
+            .session
+            .set_reasoning_level(ReasoningLevel::Off)
+            .unwrap();
+
+        let took = runtime
+            .set_reasoning_level_nearest(chosen, &config)
+            .unwrap();
+        ran.push((provider, runtime.reasoning_level(), took));
+        expected.push((provider, runs_at, takes));
+    }
+    assert_eq!(ran, expected);
+}
+
 // Covers: a fast mode toggle must reach the next model request's service
 // tier; enabling it on a model without fast mode is refused (even when a
 // tier carried across a model switch already matches), while disabling that
@@ -146,7 +185,7 @@ async fn fast_mode_sets_the_next_request_service_tier() {
     ];
     for ((provider_id, model, auth), start, enabled, expected) in cases {
         let root = tempfile::tempdir().unwrap();
-        let config = config(provider_id, model, auth);
+        let config = Config::with_model(provider_id, model, auth);
         let provider = answers_once(provider_id, model);
         let mut runtime = runtime_on(root.path(), &config, Arc::new(provider.clone())).await;
         runtime.built.session.set_service_tier(start).unwrap();

@@ -8,26 +8,37 @@
 //! | Concern | Items |
 //! |---|---|
 //! | Endpoint | [`Listener`], [`Stream`], [`connect`], [`connect_restarting`], [`remove_endpoint`], [`inspect_endpoint`] |
+//! | Local endpoints | [`LocalListener`], [`LocalConnected`], [`connect_local`] |
 //! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
+//! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`release_freed_memory`] |
-//! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children` |
-//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`] |
+//! | Open files | [`raise_open_file_limit`] |
+//! | Restart | [`relaunch`], [`take_handoff`]; on Unix, for any process re-executing itself: `adopt`, `set_close_on_exec`, `reap_exited_children`; on Windows, for a process started by one that exits to make way for it: `wait_for_exit` |
+//! | Install | [`REPLACEABLE_WHILE_RUNNING`], [`stop_service`], [`start_service`], [`reload_services`], [`keep_user_services_running`], [`current_user_sid`], [`end_process`]; on Windows `process_image` |
 //!
 //! What each must guarantee:
 //!
 //! - **Endpoint.** Only the user who runs the daemon can connect to what
 //!   [`Listener::bind`] listens on, and [`connect`] only ever reaches a
 //!   daemon of that user. `Ok(None)` from [`connect`] means nothing listens.
+//! - **Local endpoints.** Only the user who runs the daemon can connect to
+//!   what [`LocalListener::bind_private`] listens on, at a fresh address
+//!   nobody else made, and the endpoint is gone once the listener drops.
 //! - **Private files.** A directory [`prepare_private_dir`] accepted and a
 //!   file the `open_*` functions created are closed to other users.
 //! - **Process.** A daemon started through [`spawn_detached`] outlives the
 //!   client that started it and its terminal and, where the platform can
 //!   move it, the service manager's unit the client runs in (a unit of the
 //!   user's systemd manager on Linux); one it cannot move stays in that
-//!   unit. [`request_stop`] reaches a daemon
+//!   unit; on macOS, a client outside the user's GUI login starts it in that
+//!   login while the user has one. [`request_stop`] reaches a daemon
 //!   that cannot take a protocol request, and that daemon hears it from
 //!   [`StopRequests`] and shuts down as gracefully as on `rho/daemon/stop`.
+//! - **Login session.** [`login_session`] names the login session this
+//!   process runs in where the OS has more than one kind (macOS), and
+//!   [`session_of_new_daemon`] the one a daemon started from here would run
+//!   in; both are `None` elsewhere.
 //! - **Restart.** [`relaunch`] replaces a daemon that stopped serving with a
 //!   new run of its executable. A platform that can keep the lock and the
 //!   listener across the restart passes them as a handoff token, which the
@@ -37,15 +48,26 @@
 //!   returns the lock file alone, for the new run to lock and bind as any
 //!   daemon does, and [`connect_restarting`] waits for it instead. Either way
 //!   `Listener::hold_for_restart` leaves no connection open to a client
-//!   that nothing will serve.
+//!   that nothing will serve. On Windows `wait_for_exit` returns once the
+//!   process it names is gone, at once if it is already, and fails after
+//!   `PREDECESSOR_EXIT_TIMEOUT`.
 //! - **Memory.** [`release_freed_memory`] returns memory the allocator holds
 //!   free to the system where the allocator keeps it otherwise; it may do
 //!   nothing.
+//! - **Open files.** [`raise_open_file_limit`] lets a process that runs
+//!   agents hold the files and connections of all of them at once, as far as
+//!   the system lets it; it may do nothing where nothing limits them.
 //! - **Install.** [`REPLACEABLE_WHILE_RUNNING`] says whether an installer can put a
 //!   new file at the daemon's path while the daemon runs, which decides
 //!   whether an update restarts the daemon after installing or stops it
 //!   before. [`stop_service`] asks the manager of a saved
-//!   `rho mcp serve --http` service to stop it and not start it again.
+//!   `rho mcp serve --http` service to stop it and not start it again;
+//!   [`start_service`] to start one now and at every login. On Windows,
+//!   where stopping the bridge's task leaves the bridge that took over from
+//!   the task's process running, [`end_process`] ends it.
+//!   [`current_user_sid`] and [`end_process`] serve only Windows, and
+//!   [`keep_user_services_running`] only systemd; each fails as unsupported
+//!   elsewhere.
 
 #[cfg(unix)]
 mod unix;
@@ -56,19 +78,32 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
+pub(crate) use imp::uploads;
 pub(crate) use imp::{
-    account_lock_path, create_private_dir, create_private_file, lock_account_file,
-    prepare_private_dir, release_freed_memory, stderr_is_journal_stream, sync_dir, DaemonPathError,
-    FileIdentity, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    account_lock_path, connect_local, create_private_dir, create_private_file, lock_account_file,
+    login_session, prepare_private_dir, raise_open_file_limit, release_freed_memory,
+    session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError,
+    FileIdentity, LocalConnected, LocalListener, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,
-    relaunch, remove_endpoint, request_stop, running_identity, spawn_detached, stop_service,
-    take_handoff, Listener, MACHINE_VARIABLES,
+    relaunch, reload_services, remove_endpoint, request_stop, running_identity, spawn_detached,
+    start_service, stop_service, take_handoff, Listener, MACHINE_VARIABLES,
 };
 
-// Re-executing in place hands descriptors on only on Unix.
 #[cfg(test)]
 pub(crate) use imp::test_support::StopTarget;
+// Services: keeping systemd's running after logout, which only systemd
+// does; the user a scheduled task runs as, and ending a bridge that took
+// over from the process it started, which only Windows has.
+pub(crate) use imp::{current_user_sid, end_process, keep_user_services_running};
+// The executable a process runs, as Scoop compares it.
+#[cfg(windows)]
+pub(crate) use imp::process_image;
+// Taking over from a process that exits for this one, as an upgraded HTTP
+// server does on Windows.
+#[cfg(windows)]
+pub(crate) use imp::wait_for_exit;
+// Re-executing in place hands descriptors on only on Unix.
 #[cfg(unix)]
-pub(crate) use imp::{adopt, reap_exited_children, set_close_on_exec};
+pub(crate) use imp::{adopt, login_account, reap_exited_children, set_close_on_exec};

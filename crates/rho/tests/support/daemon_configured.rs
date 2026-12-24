@@ -8,7 +8,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{HooksList, McpList},
     ClientEnvironment, ConfiguredMcpServer, HookStatus, HooksFileScope, HooksFileStatus,
-    HooksListParams, McpListParams, McpServerSource, McpTransport,
+    HooksListParams, HooksProjectTrust, McpListParams, McpServerSource, McpTransport,
 };
 
 use super::sessions::{plain_canonical, Sandbox};
@@ -125,7 +125,7 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
                         .into_iter()
                         .map(|hook| (hook.id, hook.status))
                         .collect::<Vec<_>>();
-                    (file.path, file.scope, file.status, hooks)
+                    (file.path, file.scope, file.status, file.trust, hooks)
                 })
                 .collect::<Vec<_>>(),
         );
@@ -136,13 +136,15 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
         user_hooks.clone(),
         HooksFileScope::User,
         HooksFileStatus::Loaded,
+        None,
         vec![("user:log".to_owned(), HookStatus::Active)],
     );
-    let project = |status, hook_status| {
+    let project = |status, trust, hook_status| {
         (
             plain_canonical(&project_hooks),
             HooksFileScope::Project,
             status,
+            Some(trust),
             vec![("project:fmt".to_owned(), hook_status)],
         )
     };
@@ -153,10 +155,18 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
                 user.clone(),
                 project(
                     HooksFileStatus::Untrusted { error: None },
+                    HooksProjectTrust::Untrusted,
                     HookStatus::Untrusted
                 ),
             ],
-            vec![user, project(HooksFileStatus::Loaded, HookStatus::Active)],
+            vec![
+                user,
+                project(
+                    HooksFileStatus::Loaded,
+                    HooksProjectTrust::Trusted,
+                    HookStatus::Active
+                )
+            ],
         ]
     );
 }

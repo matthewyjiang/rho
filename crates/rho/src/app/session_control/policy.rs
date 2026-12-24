@@ -4,33 +4,34 @@
 //! names its budget, its limit, and the value asked for.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     path::{Path, PathBuf},
 };
 
 use rho_protocol::ClientEnvironment;
 
-use super::DaemonUse;
-use crate::{
-    app::agent_concurrency::AgentConcurrency,
-    caller_context::{Access, CallerContext, Scope, Workspaces},
-};
+use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
 
-/// The deepest a session the core starts or prompts may run by default: a
-/// session at depth 3 may, and asking for depth 4 is refused.
-//
-// Tripwire. Depth 1 is a session an outside agent or a person's session
-// starts, depth 2 one that session hands work to; no known flow goes
-// further. One spare level, then a recursion stops within a few starts.
-pub(crate) const DEFAULT_MAX_DEPTH: u32 = 3;
-
-/// How many sessions one caller of `rho mcp serve` may have running unless
+/// How many sessions one holder of `rho mcp serve` may have running unless
 /// `--max-sessions` says otherwise.
 //
 // Matches `behavior.agent_concurrency`'s default, the agent runs the daemon
-// already runs at once (`config::DEFAULT_AGENT_CONCURRENCY`). The `sessions`
-// tool follows the configured value instead ([`MaxSessions::AgentConcurrency`]).
-pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCURRENCY as u32;
+// already runs at once (`config::DEFAULT_AGENT_CONCURRENCY`). The daemon's
+// `sessions` tool queues in that budget instead, under a higher tripwire
+// (`DAEMON_MAX_SESSIONS`).
+pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCURRENCY.get() as u32;
+
+/// How many sessions a daemon session may have running or queued through
+/// its `sessions` tool. Their turns wait `queued` for the daemon's agent
+/// budget; this only stops a runaway loop of starts, each of which opens a
+/// session (and maybe a worktree) before its turn queues.
+//
+// Tripwire: the highest number `behavior.agent_concurrency` takes
+// (`config::MAX_AGENT_CONCURRENCY`), so no budget a person sets is refused
+// before it is queued. With no cap there, there is none here either
+// (`Limits::max_sessions`).
+pub(crate) const DAEMON_MAX_SESSIONS: u32 = crate::config::MAX_AGENT_CONCURRENCY.get() as u32;
 
 /// One session-control action. Each maps one to one onto the protocol:
 /// `rho/job/list`, an attach's replay, `rho/session/new` and `prompt`,
@@ -95,8 +96,11 @@ impl Action {
 /// Who holds a grant, as refusals and the per-holder session count name it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Holder {
-    /// The process's own caller, as on stdio: whoever started it.
-    Local,
+    /// A `rho mcp serve` over stdio, serving whoever started it, by the
+    /// id the process made at startup ([`Grant::local`]): each such server
+    /// is a holder of its own, so one's slow start or full cap never holds
+    /// up another's.
+    Local(String),
     /// The holder of an MCP server token, by its name.
     Token(String),
     /// A session's agent, through the native `sessions` tool.
@@ -106,29 +110,53 @@ pub(crate) enum Holder {
 impl fmt::Display for Holder {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Local => formatter.write_str("this server's caller"),
+            Self::Local(_) => formatter.write_str("this server's caller"),
             Self::Token(name) => write!(formatter, "token {name:?}"),
             Self::Session(session) => write!(formatter, "session {session}"),
         }
     }
 }
 
-/// What one caller may do: whose it is, and its scope.
+/// What one caller may do: whose it is, its scope on this machine, and
+/// the machines linked with this one it reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Grant {
     pub(crate) holder: Holder,
     pub(crate) scope: Scope,
+    pub(crate) machines: MachineReach,
+}
+
+/// The machines linked with this one a grant reaches, and the folders it
+/// reaches on each, which are that machine's paths. Each machine's link
+/// grant holds the call again there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MachineReach {
+    /// Every linked machine, in the grant's own workspaces: a session's
+    /// agent's, and a stdio server's caller's. Those workspaces are this
+    /// machine's paths, so a grant held to folders reaches no other
+    /// machine.
+    Scoped,
+    /// Only the machines named, each by its link's name or its daemon's
+    /// id, in the folders named for it: an MCP server token's (`rho mcp
+    /// token rotate --machine`). Naming none reaches no other machine.
+    Named(BTreeMap<String, Workspaces>),
+}
+
+impl MachineReach {
+    /// None of them: a [`Self::Named`] that names no machine.
+    pub(crate) fn none() -> Self {
+        Self::Named(BTreeMap::new())
+    }
 }
 
 impl Grant {
-    /// Every workspace with `access`, for the local caller.
-    pub(crate) fn local(access: Access) -> Self {
+    /// Every workspace with `access`, for the caller of stdio server
+    /// `server`, the id its process made at startup.
+    pub(crate) fn local(access: Access, server: String) -> Self {
         Self {
-            holder: Holder::Local,
-            scope: Scope {
-                access,
-                workspaces: Workspaces::Any,
-            },
+            holder: Holder::Local(server),
+            scope: Scope::of(access, Workspaces::Any),
+            machines: MachineReach::Scoped,
         }
     }
 
@@ -175,66 +203,67 @@ pub(crate) struct Caller {
     /// sessions it starts or prompts run with; the daemon sets the grant
     /// the core names for them in it.
     pub(crate) environment: ClientEnvironment,
-    /// Which daemon the call asks: as the core reaches it, or, for a call
-    /// on nobody's behalf, as a hub's watch makes, only one running.
-    pub(crate) daemon: DaemonUse,
     /// Where the daemon tells the calling session of the turns its `new`
     /// and `prompt` start, when it has an inbox (see `app::peer_sessions`):
     /// only a daemon session's native tool does.
     pub(crate) told: Option<crate::app::peer_sessions::PeerInbox>,
+    pub(crate) limits: Limits,
 }
 
 impl Caller {
-    /// The caller `grant`'s holder is from `context`, in `environment`: a
-    /// scope the calling session carries can only narrow the grant, never
-    /// widen it.
+    /// The caller `grant`'s holder is from `context`, in `environment`,
+    /// held to `limits`: a scope the calling session carries can only
+    /// narrow the grant, never widen it.
     pub(crate) fn new(
         grant: Grant,
         context: &CallerContext,
         environment: ClientEnvironment,
+        limits: Limits,
     ) -> Self {
+        // A context held to folders names this machine's paths, which name
+        // nothing on another machine: it leaves a token no other machine.
+        let machines = match (&context.scope.workspaces, grant.machines) {
+            (Workspaces::Only(_), MachineReach::Named(_)) => MachineReach::none(),
+            (_, machines) => machines,
+        };
         Self {
             grant: Grant {
                 scope: grant.scope.intersect(&context.scope),
+                machines,
                 ..grant
             },
             depth: context.depth,
             session: None,
             environment,
-            daemon: DaemonUse::Call,
             told: None,
-        }
-    }
-
-    /// This caller, asking only a daemon already running: a hub's watch,
-    /// whose checks are on nobody's call.
-    pub(crate) fn running_only(self) -> Self {
-        Self {
-            daemon: DaemonUse::RunningOnly,
-            ..self
+            limits,
         }
     }
 
     /// The agent of `session`, at the depth and scope of its `context`,
-    /// in the session's `environment`: it holds a full grant of its own,
-    /// which only its context narrows.
+    /// in the session's `environment`, held to `limits`: it holds a full
+    /// grant of its own, which only its context narrows.
     pub(crate) fn session(
         session: rho_protocol::SessionId,
         context: &CallerContext,
         environment: ClientEnvironment,
+        limits: Limits,
     ) -> Self {
         let grant = Grant {
             holder: Holder::Session(session.clone()),
             scope: Scope::FULL,
+            machines: MachineReach::Scoped,
         };
         Self {
             session: Some(session),
-            ..Self::new(grant, context, environment)
+            ..Self::new(grant, context, environment, limits)
         }
     }
 
-    /// The context a session this caller starts or prompts runs with: one
-    /// level deeper, and no more than the caller may do.
+    /// The grant a session this caller starts or prompts runs under: one
+    /// level deeper, and no more than the caller may do. The daemon opens a
+    /// session it starts at that depth; a session it prompts keeps its own
+    /// depth and takes only the scope (see `daemon_host::jobs`).
     pub(crate) fn child_context(&self) -> CallerContext {
         CallerContext {
             depth: self.depth.saturating_add(1),
@@ -243,47 +272,29 @@ impl Caller {
     }
 }
 
-/// The caps the core enforces for one process.
-#[derive(Clone)]
+/// The caps a caller is held to, as its front end sets them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Limits {
-    /// The deepest a session the core starts or prompts may run.
+    /// How many sessions the caller's holder may have running or queued at
+    /// once, counting every call of the holder's the core admits:
+    /// `rho mcp serve --max-sessions`, or for the `sessions` tool
+    /// [`DAEMON_MAX_SESSIONS`] in the daemon and, outside it, the first
+    /// calling session's `agent_concurrency`. `None` for no cap, as either
+    /// has while `agent_concurrency` is `"unlimited"`.
+    pub(crate) max_sessions: Option<u32>,
+    /// The deepest a session the caller starts may run: the calling
+    /// session's `behavior.max_session_depth`, or `rho mcp serve
+    /// --max-depth`, which defaults to it.
     pub(crate) max_depth: u32,
-    /// How many sessions each holder may have running at once.
-    pub(crate) max_sessions: MaxSessions,
 }
 
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            max_depth: DEFAULT_MAX_DEPTH,
-            max_sessions: MaxSessions::Fixed(DEFAULT_MAX_SESSIONS),
-        }
-    }
-}
-
-/// How many sessions each holder may have running at once.
-#[derive(Clone)]
-pub(crate) enum MaxSessions {
-    /// A set number: `rho mcp serve --max-sessions`, or, for the `sessions`
-    /// tool outside the daemon, the first calling session's
-    /// `agent_concurrency`.
-    Fixed(u32),
-    /// `behavior.agent_concurrency`, the limit of this agent budget as it
-    /// stands at each admission: the daemon resizes its shared budget as
-    /// each config is published, so a change applies to the next start.
-    AgentConcurrency(AgentConcurrency),
-}
-
-impl MaxSessions {
-    /// The limit right now.
-    pub(crate) fn limit(&self) -> u32 {
-        match self {
-            Self::Fixed(limit) => *limit,
-            Self::AgentConcurrency(budget) => {
-                u32::try_from(budget.total_limit()).unwrap_or(u32::MAX)
-            }
-        }
-    }
+impl Limits {
+    /// No session at any depth: for a caller that only reads or follows,
+    /// as a watch's check.
+    pub(crate) const NONE: Self = Self {
+        max_sessions: Some(0),
+        max_depth: 0,
+    };
 }
 
 /// Why the core refused an action. Its `Display` is what the caller sees.
@@ -310,8 +321,20 @@ pub(crate) enum Refusal {
         workspace: PathBuf,
         allowed: Vec<PathBuf>,
     },
+    /// A lead that named no workspace, whose folder rho would make in
+    /// `leads`.
     #[error(
-        "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start or prompt another",
+        "{holder} may not reach {}, where rho makes a lead's folder; name a folder it may reach as `workspace`: {}",
+        leads.display(),
+        list_paths(allowed)
+    )]
+    LeadFolder {
+        holder: Holder,
+        leads: PathBuf,
+        allowed: Vec<PathBuf>,
+    },
+    #[error(
+        "session depth budget: limit {limit}, asked {asked}; a session at depth {} may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)",
         asked - 1
     )]
     Depth { limit: u32, asked: u32 },

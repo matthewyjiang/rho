@@ -1,6 +1,5 @@
 use crate::tui::DefaultTerminal;
 
-use super::sessions_hub_tasks::SessionsDelete;
 use super::{app_state::PointerAction, composer_pointer::ChoiceClick, config_row::ConfigRow};
 use super::{App, ComposerMode, InlineChoiceKeyOutcome, InlineChoicePending};
 
@@ -10,6 +9,9 @@ impl App {
         key: crossterm::event::KeyEvent,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
+        if self.retarget_model_switch(key)? {
+            return Ok(true);
+        }
         let outcome = match self.input_ui.composer_mut() {
             ComposerMode::InlineChoice(modal) => modal.choice.handle_key(key),
             _ => return Ok(false),
@@ -26,7 +28,8 @@ impl App {
                     unreachable!("inline choice checked above");
                 };
                 match modal.pending {
-                    InlineChoicePending::CredentialStore { .. } => {
+                    InlineChoicePending::ProxyApi(_)
+                    | InlineChoicePending::CredentialStore { .. } => {
                         if let Some(parent) = modal.parent_picker {
                             self.set_status_quiet(parent.title.clone());
                             self.input_ui.set_composer(ComposerMode::Picker(*parent));
@@ -35,21 +38,11 @@ impl App {
                         }
                     }
                     InlineChoicePending::ClaudeCodeLogin
-                    | InlineChoicePending::ClaudeCodeRelogin
-                    | InlineChoicePending::ClaudeCodeLogout => {
+                    | InlineChoicePending::ClaudeCodeRelogin => {
+                        self.restore_after_cancelled_login();
+                    }
+                    InlineChoicePending::ClaudeCodeLogout => {
                         self.set_status(self.busy_status_label());
-                    }
-                    InlineChoicePending::ContextHandoff(pending) => {
-                        self.resolve_context_handoff(None, *pending, terminal)
-                            .await?;
-                    }
-                    InlineChoicePending::ConfirmSend(pending) => {
-                        self.resolve_send_confirm(None, *pending, terminal).await?;
-                    }
-                    InlineChoicePending::DeleteSession { .. }
-                    | InlineChoicePending::DeleteDirectorySessions { .. }
-                    | InlineChoicePending::CleanupMissingSessionDirectories { .. } => {
-                        self.restore_session_choice_parent(modal.parent_picker);
                     }
                     InlineChoicePending::DeleteAgent(_) => {
                         self.restore_agent_delete_parent(modal.parent_picker);
@@ -61,8 +54,12 @@ impl App {
                     InlineChoicePending::ClearPromptHistory => {
                         self.reopen_config_root(&ConfigRow::ClearPromptHistory.encode());
                     }
-                    InlineChoicePending::LowerPromptHistoryLimit { .. } => {
+                    InlineChoicePending::LowerPromptHistoryLimit { .. }
+                    | InlineChoicePending::Machines(_) => {
                         self.restore_choice_parent_picker(modal.parent_picker);
+                    }
+                    InlineChoicePending::SwitchModel(pending) => {
+                        self.cancel_model_switch(pending, modal.parent_picker)?;
                     }
                 }
             }
@@ -71,6 +68,41 @@ impl App {
         self.input_ui.clear_paste_burst();
         self.ctrl_c_streak = 0;
         Ok(true)
+    }
+
+    /// Whether the open choice is one a running turn doesn't hold up: a
+    /// model switch, which then waits for the turn's end, and `/machines`.
+    fn choice_resolves_during_turn(&self) -> bool {
+        matches!(
+            self.input_ui.composer(),
+            ComposerMode::InlineChoice(modal) if modal.pending.resolves_during_turn()
+        )
+    }
+
+    /// Takes `key` for the open choice while a turn runs. Returns whether
+    /// one that a turn doesn't hold up was open.
+    pub(super) async fn handle_running_choice_key(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        if !self.choice_resolves_during_turn() {
+            return Ok(false);
+        }
+        self.handle_inline_choice_key(key, terminal).await
+    }
+
+    /// Confirms the open choice's focused option while a turn runs, as a
+    /// double click does, unless the turn holds it up.
+    pub(super) async fn confirm_running_choice(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        if self.choice_resolves_during_turn() {
+            let enter = crossterm::event::KeyCode::Enter.into();
+            self.handle_inline_choice_key(enter, terminal).await?;
+        }
+        Ok(())
     }
 
     /// A click focuses an available option. A double click also asks the idle
@@ -93,25 +125,20 @@ impl App {
 
     /// Confirms the open inline choice with `value`, as Enter does, then
     /// closes it and runs its pending action. Keys and pointer double clicks
-    /// share this. `false` when nothing resolved: no inline choice is open, or
-    /// the focused option requires full visibility and the disclosure is
-    /// clipped (the choice stays open with a status explaining why).
+    /// share this. `false` when nothing resolved: no inline choice is open.
     pub(super) async fn resolve_inline_choice(
         &mut self,
         value: String,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<bool> {
-        let requires_full_visibility = match self.input_ui.composer() {
-            ComposerMode::InlineChoice(modal) => modal.choice.selected_requires_full_visibility(),
-            _ => return Ok(false),
-        };
-        if requires_full_visibility && !self.inline_choice_fully_visible(terminal) {
+        if !matches!(self.input_ui.composer(), ComposerMode::InlineChoice(_)) {
             return Ok(false);
         }
         let ComposerMode::InlineChoice(modal) = self.input_ui.take_composer() else {
             unreachable!("inline choice checked above");
         };
         match modal.pending {
+            InlineChoicePending::ProxyApi(setup) => self.select_proxy_api(*setup, &value),
             InlineChoicePending::CredentialStore { next } => {
                 // Resume login with its navigation context, so a subsequent
                 // flow picker can attach to the original provider picker.
@@ -120,14 +147,7 @@ impl App {
                 }
                 self.submit_credential_store_choice(modal.choice, next, terminal)
                     .await?;
-            }
-            InlineChoicePending::ContextHandoff(pending) => {
-                self.resolve_context_handoff(Some(&value), *pending, terminal)
-                    .await?;
-            }
-            InlineChoicePending::ConfirmSend(pending) => {
-                self.resolve_send_confirm(Some(&value), *pending, terminal)
-                    .await?;
+                self.close_ended_setup_choice();
             }
             InlineChoicePending::ClaudeCodeLogin => {
                 self.submit_claude_code_login_choice(modal.choice, terminal)
@@ -139,27 +159,6 @@ impl App {
             }
             InlineChoicePending::ClaudeCodeLogout => {
                 self.submit_claude_code_logout_choice(modal.choice).await?;
-            }
-            InlineChoicePending::DeleteSession { target } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::One(target),
-                    modal.parent_picker,
-                );
-            }
-            InlineChoicePending::DeleteDirectorySessions { cwd, targets } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::Directory { cwd, targets },
-                    modal.parent_picker,
-                );
-            }
-            InlineChoicePending::CleanupMissingSessionDirectories { targets } => {
-                self.submit_sessions_delete_choice(
-                    &value,
-                    SessionsDelete::CleanupMissing(targets),
-                    modal.parent_picker,
-                );
             }
             InlineChoicePending::DeleteAgent(target) => {
                 self.submit_delete_agent_choice(&value, target, modal.parent_picker);
@@ -176,23 +175,13 @@ impl App {
             InlineChoicePending::LowerPromptHistoryLimit { change } => {
                 self.submit_lower_prompt_history_limit(&value, change, modal.parent_picker);
             }
+            InlineChoicePending::Machines(answers) => {
+                self.submit_machines_choice(&value, modal.choice, answers, modal.parent_picker);
+            }
+            InlineChoicePending::SwitchModel(pending) => {
+                self.confirm_model_switch(pending, modal.parent_picker)?;
+            }
         }
         Ok(true)
-    }
-
-    /// Submission must not bypass a disclosure clipped by the terminal viewport.
-    fn inline_choice_fully_visible(&mut self, terminal: &DefaultTerminal) -> bool {
-        let Ok(size) = terminal.size() else {
-            self.set_status("could not check choice visibility; resize the terminal or Esc cancel");
-            return false;
-        };
-        let frame = self.frame_context(ratatui::layout::Rect::new(0, 0, size.width, size.height));
-        let needed = frame.composer.lines.len();
-        let visible = usize::from(frame.layout.composer.height);
-        if frame.layout.composer_start != 0 || visible < needed {
-            self.set_status(format!("enlarge terminal to review choice: disclosure needs {needed} rows, {visible} visible; Esc cancel"));
-            return false;
-        }
-        true
     }
 }

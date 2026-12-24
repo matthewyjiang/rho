@@ -1,19 +1,20 @@
 //! App construction helpers for the interactive TUI.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use rho_providers::credentials::CredentialStore;
 
 use crate::credential_store::AppCredentialStore;
 
 use super::{
+    agent_rail::AgentRail,
     app_state::{HistoryUi, InputUi, PendingWorkUi, TurnUi},
     clipboard::SystemClipboard,
     feed_image::picker_from_environment,
     palette::PaletteCaches,
     process_panel::ProcessPanel,
+    pull_requests::PullRequests,
     statusline::StatusLine,
-    subagent_panel::SubagentPanel,
     workflow_panel::WorkflowPanel,
     App, StatusSource, StreamUi, TuiBootstrap, UsageUi,
 };
@@ -47,6 +48,13 @@ impl App {
             info.services.settings.prompt_history_limit,
             info.services.pending_prompt_history.take(),
         );
+        // A `--no-save` launch writes nothing it would have to forget.
+        let drafts = super::drafts::Drafts::new(
+            (!info.session.no_save)
+                .then(crate::paths::rho_dir)
+                .and_then(Result::ok)
+                .map(|rho_dir| crate::paths::drafts_database_path(&rho_dir)),
+        );
         let notifier = super::notifications::TerminalNotifier::new(
             super::notifications::NotificationChannel::detect(|key| std::env::var(key).ok()),
         );
@@ -63,7 +71,7 @@ impl App {
             info,
             terminal_session: None,
             statusline,
-            subagent_panel: SubagentPanel::default(),
+            agent_rail: AgentRail::default(),
             process_panel: ProcessPanel::default(),
             workflow_panel: WorkflowPanel::default(),
             daemon_answers: Default::default(),
@@ -92,34 +100,36 @@ impl App {
             tasks,
             info_tree_deferred: false,
             spend: Default::default(),
-            usage_limits_live: std::collections::BTreeMap::new(),
+            pending_limits: None,
             diff_viewer: None,
-            usage_limits_client: std::sync::OnceLock::new(),
             usage: UsageUi::default(),
             model_metadata: None,
             prompt_history,
+            drafts,
+            left_side_chats: Default::default(),
             held_turns: std::collections::VecDeque::new(),
             start_follow_ups: false,
-            acknowledged_send_omissions: None,
             model_picker_scope_override: None,
             internal_agent_model_target: None,
             pending_auto_classifier_demote: false,
             agent_editor_session: None,
-            sessions_hub_state: super::sessions_hub::SessionsHubState::default(),
-            pending_sessions_task: None,
-            jobs_view_attach: None,
+            sessions_view_opens: None,
+            sessions_leftovers: Default::default(),
             daemon_options: None,
-            daemon_option_requests: std::collections::VecDeque::new(),
-            daemon_login_selected: None,
-            daemon_unshown_switch: None,
+            persistent_reasoning: None,
+            session_engine: Default::default(),
+            daemon_option_requests: Default::default(),
+            launch_switch: None,
             daemon_title: None,
             daemon_compact_turn: None,
-            daemon_compact_handoff: false,
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
+            hooks_refusal_shown: None,
             daemon_rail: Default::default(),
+            pull_requests: PullRequests::launched(Instant::now()),
             daemon_login: None,
             daemon_settings: None,
+            machines: Default::default(),
             todo_list: None,
             clipboard: Box::new(SystemClipboard::default()),
             media_attach_tasks: Vec::new(),
@@ -134,9 +144,12 @@ impl App {
             mcp_argument_completions:
                 super::mcp_argument_completion::McpArgumentCompletions::default(),
             daemon_mcp_offers: super::mcp_source::DaemonMcpOffers::default(),
+            command_refresh: super::command_refresh::CommandRefresh::default(),
             side_chat: None,
             herdr_sync: Default::default(),
             notifier,
+            session_calls: Default::default(),
+            window_title: super::window_title::WindowTitle::new(|key| std::env::var(key).ok()),
             program_status: super::program_status::ProgramStatusReporter::new(
                 program_status_support,
             ),

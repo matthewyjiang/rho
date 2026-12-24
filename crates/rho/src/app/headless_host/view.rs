@@ -8,7 +8,7 @@
 //! whose parent listens forwards its questions there; any other question
 //! was declined by the turn already.
 
-use std::{collections::HashMap, future::Future, pin::Pin};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use rho_protocol::{SessionEvent as WireEvent, TurnOutcome};
@@ -16,12 +16,17 @@ use rho_sdk::{
     CancellationToken, HostInputId, HostInputRefusal, HostInputRequest, HostInputResponse,
     UserInput,
 };
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::{
+    mpsc::{self, UnboundedReceiver, UnboundedSender},
+    watch,
+};
 
 use super::RunReporter;
 use crate::{
     app::{
+        agent_concurrency::{RunSlot, SlotWait},
         automation_protocol::JsonlStream,
+        retry_wait,
         session_commands::{CommandSet, Hosting},
         session_events::LiveEvents,
         session_options,
@@ -33,7 +38,7 @@ use crate::{
         subagent_pool::{ChildEvent, ChildEventSender},
     },
     config::Config,
-    tools::{mcp::secret_tool::SecretOutcome, plan_exit::PlanExitDecision},
+    tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
 
 /// A child run's prompt is its parent's task, which runs no command.
@@ -51,6 +56,9 @@ const REPORT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10)
 pub(crate) struct HeadlessView<'a> {
     reporter: Option<&'a mut RunReporter>,
     wire: Option<WireView<'a>>,
+    /// Whether the session's notices and long waits to retry the provider
+    /// also go to stderr, for a run whose output shows only its answer.
+    notices_on_stderr: bool,
     /// The parent that answers a delegated child's questions.
     parent: Option<ParentQuestions>,
 }
@@ -61,6 +69,7 @@ impl<'a> HeadlessView<'a> {
         Self {
             reporter: None,
             wire: None,
+            notices_on_stderr: false,
             parent: None,
         }
     }
@@ -68,6 +77,13 @@ impl<'a> HeadlessView<'a> {
     /// Also keeps `reporter`'s status file and event log.
     pub(crate) fn reporting_to(mut self, reporter: &'a mut RunReporter) -> Self {
         self.reporter = Some(reporter);
+        self
+    }
+
+    /// Also writes the session's notices to stderr, and when the run waits
+    /// long to retry its provider.
+    pub(crate) fn telling_notices_on_stderr(mut self) -> Self {
+        self.notices_on_stderr = true;
         self
     }
 
@@ -146,13 +162,25 @@ impl<'a> HeadlessView<'a> {
         let mut heartbeat = tokio::time::interval(REPORT_HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut asked = ParentAsks::default();
+        let mut slot_wait = self.parent.as_ref().map(|parent| parent.slot.wait());
         loop {
             tokio::select! {
                 biased;
                 Some((id, answer)) = asked.pending.next() => {
                     asked.tokens.remove(&id);
+                    if let Some(reporter) = self.reporter.as_deref_mut() {
+                        reporter.question_closed(&id);
+                    }
                     let _ = control.send(TurnControl::AnswerQuestion { id, answer });
                 }
+                changed = next_change(&mut slot_wait) => match changed {
+                    Some(wait) => {
+                        if let Some(reporter) = self.reporter.as_deref_mut() {
+                            reporter.show_slot_wait(wait);
+                        }
+                    }
+                    None => slot_wait = None,
+                },
                 event = events.recv() => {
                     let Some(event) = event else {
                         break;
@@ -184,6 +212,11 @@ impl<'a> HeadlessView<'a> {
         }
         match event {
             SessionEvent::Run(event) => {
+                if self.notices_on_stderr {
+                    if let Some(text) = retry_wait::long_wait_notice(&event) {
+                        eprintln!("rho: {text}");
+                    }
+                }
                 if let Some(reporter) = self.reporter.as_deref_mut() {
                     reporter.on_event(&event);
                 }
@@ -222,6 +255,14 @@ impl<'a> HeadlessView<'a> {
                     token.cancel();
                 }
             }
+            SessionEvent::Notice { text } => {
+                if self.notices_on_stderr {
+                    eprintln!("rho: {text}");
+                }
+                if let Some(reporter) = self.reporter.as_deref_mut() {
+                    reporter.notice(text);
+                }
+            }
             // A headless run is not named: the job is dropped unrun.
             SessionEvent::TitleRequested(_)
             | SessionEvent::MessageInserted(_)
@@ -230,7 +271,6 @@ impl<'a> HeadlessView<'a> {
             | SessionEvent::ApprovalWithdrawn { .. }
             | SessionEvent::PlanApprovalWithdrawn { .. }
             | SessionEvent::SecretWithdrawn { .. }
-            | SessionEvent::Notice { .. }
             | SessionEvent::RunClosed
             | SessionEvent::RunFinished { .. } => {}
         }
@@ -312,6 +352,7 @@ impl<'a> WireView<'a> {
                 let _ = host.send(ChildEvent::Opened {
                     options: Box::new(options),
                     agent: runtime.agent_id().to_string(),
+                    runtime: crate::agent::AgentRuntime::Rho,
                 });
             }
         }
@@ -321,7 +362,7 @@ impl<'a> WireView<'a> {
     /// failed fails at once.
     fn open_turn(&mut self, control: &UnboundedSender<TurnControl>) {
         if let (Some(live), Some(input)) = (&mut self.live, self.prompt.take()) {
-            live.prompt(&input);
+            live.prompt(&input, /*origin*/ None);
         }
         self.fail_turn_if_broken(control);
     }
@@ -375,12 +416,27 @@ impl<'a> TurnView for HeadlessView<'a> {
     }
 }
 
+/// The next value `watched` takes; `None` once its sender is gone, and never
+/// ready without one.
+async fn next_change(watched: &mut Option<watch::Receiver<SlotWait>>) -> Option<SlotWait> {
+    match watched {
+        Some(receiver) => receiver
+            .changed()
+            .await
+            .ok()
+            .map(|()| *receiver.borrow_and_update()),
+        None => std::future::pending().await,
+    }
+}
+
 /// The parent session a delegated child's questions go to, through the
 /// bridge its TUI listens on.
 pub(crate) struct ParentQuestions {
     pub(crate) bridge: SubagentHostInputBridge,
     /// The child, as the parent names who asks.
     pub(crate) asker: ChildAsker,
+    /// The child's slot, given back while its questions are open.
+    pub(crate) slot: Arc<RunSlot>,
 }
 
 type Answer = Result<HostInputResponse, HostInputRefusal>;
@@ -400,8 +456,10 @@ impl ParentAsks {
         self.tokens.insert(id.clone(), token.clone());
         let bridge = parent.bridge.clone();
         let asker = parent.asker.clone();
+        let asking = parent.slot.asking();
         self.pending.push(Box::pin(async move {
             let answered = bridge.request(asker, request, &token).await;
+            drop(asking);
             let answer = answered.map_err(|error| match error {
                 rho_sdk::Error::Cancelled => HostInputRefusal::Dismissed,
                 error => {

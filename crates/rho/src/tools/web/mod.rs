@@ -34,7 +34,10 @@ pub(crate) fn hosted_web_search_active(config: &crate::config::Config) -> bool {
     matches!(
         crate::config::web_search_route(
             &config.web_search,
-            supports_hosted_web_search(&config.provider, &config.model),
+            config
+                .conversation_model
+                .as_ref()
+                .is_some_and(|chosen| supports_hosted_web_search(&chosen.provider, &chosen.model)),
         ),
         crate::config::WebSearchRoute::Native
     )

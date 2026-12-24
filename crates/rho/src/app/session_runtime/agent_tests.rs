@@ -1,14 +1,9 @@
 use std::{path::Path, sync::Mutex};
 
 use pretty_assertions::assert_eq;
-use rho_sdk::{
-    model::{Message, ModelIdentity},
-    UserInput,
-};
+use rho_sdk::{model::Message, UserInput};
 
-use super::{
-    bind_delegated_agent, loaded_agent, loaded_agent_with, AgentTask, MODEL_OVERRIDE_METADATA,
-};
+use super::{bind_delegated_agent, loaded_agent, loaded_agent_with, AgentTask};
 use crate::{
     agent::{
         AgentCapabilities, AgentCatalog, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy,
@@ -28,10 +23,8 @@ use crate::{
 
 fn launch_config() -> Config {
     Config {
-        provider: "test".into(),
-        model: "launch-model".into(),
         permission_mode: PermissionMode::Bypass,
-        ..Config::default()
+        ..Config::with_model("test", "launch-model", "none")
     }
 }
 
@@ -65,10 +58,11 @@ fn mcp_server(name: &str) -> McpConfig {
 // never the root's, even when it shares the launch agent's id; a root session
 // stays the launch agent without looking up a definition, so a reopened
 // workflow node keeps the binding frozen at plan time even when a definition
-// of the same id differs; a changed definition fails a child's load.
+// of the same id differs; a child whose definition changed binds the current
+// one, its tools included, with the instructions it was rebound with.
 // Owner: session runtime load agent selection.
 #[test]
-fn load_restores_the_child_binding_or_fails() {
+fn load_restores_the_child_binding() {
     let cwd = tempfile::tempdir().unwrap();
     let agents = cwd.path().join(".agents/agents");
     std::fs::create_dir_all(&agents).unwrap();
@@ -105,8 +99,13 @@ fn load_restores_the_child_binding_or_fails() {
     let child = session(child_root.path());
     child
         .rebind_fresh_delegated_agent(
-            launch_agent.id().as_str(),
-            &definition.fingerprint().to_string(),
+            &crate::session::SavedAgent {
+                prompt: Some(definition.prompt.clone()),
+                ..crate::session::SavedAgent::named(
+                    definition.id.as_str(),
+                    &definition.fingerprint().to_string(),
+                )
+            },
             /*initial_snapshot*/ None,
         )
         .unwrap();
@@ -139,25 +138,32 @@ fn load_restores_the_child_binding_or_fails() {
 
     std::fs::write(
         &file,
-        "---\ndescription: Loaded child\ntools: [read_file, write_file]\n---\nInspect files\n",
+        "---\ndescription: Loaded child\ntools: [read_file, write]\n---\nInspect everything\n",
     )
     .unwrap();
-    let snapshot = child
-        .snapshot_for_resume(
-            ModelIdentity::new("test", "test", "call-model"),
-            "cache".into(),
-        )
+    let changed = catalog()
         .unwrap()
-        .with_metadata(
-            MODEL_OVERRIDE_METADATA,
-            r#"{"provider":"test","model":"call-model","auth":"test-auth"}"#,
-        );
-    child.save_snapshot(&snapshot, &[]).unwrap();
-    assert!(
-        loaded_agent_with(&launch_agent, &child, config, catalog, |_, _, _, _| panic!(
-            "changed definitions must fail before override binding"
-        ),)
-        .is_err()
+        .find(launch_agent.id().as_str())
+        .unwrap()
+        .definition
+        .clone();
+    let mut bound = None;
+    let _ = loaded_agent_with(
+        &launch_agent,
+        &child,
+        config,
+        catalog,
+        |definition, _, _, _| {
+            bound = Some(definition);
+            anyhow::bail!("only the definition it binds matters here")
+        },
+    );
+    assert_eq!(
+        bound,
+        Some(AgentDefinition {
+            prompt: PromptPolicy::Extend("Inspect files".into()),
+            ..changed
+        })
     );
 }
 
@@ -224,6 +230,8 @@ async fn rebind_keeps_the_host_mcp_servers() {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     };
     let built_with = Mutex::new(None);
     let prompt = runtime.begin_prompt(&config).await.unwrap();
@@ -271,5 +279,67 @@ async fn rebind_keeps_the_host_mcp_servers() {
             .collect::<Vec<_>>(),
         vec!["config-docs", "host-docs"]
     );
+    runtime.shutdown().await;
+}
+
+// Covers: a rejected first /agent: task must not commit a new agent and
+// model before noticing the target cannot honor persistent reasoning.
+// Owner: session runtime rebind transaction, using scripted providers.
+#[tokio::test]
+async fn persistent_rebind_rejects_an_incompatible_agent_before_installing_it() {
+    use rho_sdk::{model::ModelIdentity, provider::ScriptedProvider};
+    let root = tempfile::tempdir().unwrap();
+    let config = launch_config();
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("openai", "openai-responses", "gpt-6.3-astra"),
+        [],
+    );
+    let mut runtime =
+        super::super::test_support::runtime_on(root.path(), &config, std::sync::Arc::new(provider))
+            .await;
+    runtime.set_persistent_reasoning(/*enabled*/ true).unwrap();
+    let before = runtime.agent_id().clone();
+    let launch_agent = runtime.build.launch.agent.clone();
+    let child = AgentDefinition {
+        id: AgentId::new("child").unwrap(),
+        ..launch_agent.definition().clone()
+    };
+    let mut prompt = runtime.begin_prompt(&config).await.unwrap();
+    let admitted = rho_sdk::provider::PersistentReasoningTurn::start();
+    prompt.set_reasoning_turn(runtime.reasoning_turn(Some(admitted)).unwrap());
+    let result = runtime
+        .rebind_agent_with(
+            &prompt,
+            &AgentTask {
+                agent_id: "child".into(),
+                model_override: None,
+                input: UserInput::text("task"),
+            },
+            &config,
+            |base| {
+                bind_delegated_agent(
+                    child,
+                    /*model_override*/ None,
+                    &launch_agent,
+                    base,
+                    &crate::credential_store::AppCredentialStore,
+                )
+            },
+            async |_, config, id| {
+                let permission = SessionPermission {
+                    mode: config.permission_mode,
+                    writes: Default::default(),
+                    workspace_root: root.path().to_path_buf(),
+                };
+                Ok((idle_built(&config, id).await, permission))
+            },
+        )
+        .await;
+    assert_eq!(
+        (runtime.agent_id(), runtime.persistent_reasoning()),
+        (&before, Some(true))
+    );
+    assert!(result.unwrap_err().is::<CommandRejected>());
+    drop(prompt);
     runtime.shutdown().await;
 }

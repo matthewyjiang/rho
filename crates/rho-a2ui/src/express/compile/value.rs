@@ -414,7 +414,7 @@ impl<'e, 'a> Compiler<'e, 'a> {
         Ok(compiled)
     }
 
-    fn resolve_variables(&self, node: &'a Node) -> Result<&'a Node, ExpressError> {
+    pub(super) fn resolve_variables(&self, node: &'a Node) -> Result<&'a Node, ExpressError> {
         let mut node = node;
         let mut seen: Vec<&str> = Vec::new();
         while let NodeKind::Variable(name) = &node.kind {

@@ -1,6 +1,9 @@
-use std::sync::{Arc, RwLock};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, RwLock},
+};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 #[path = "diagnostics_compaction.rs"]
 mod compaction;
@@ -43,12 +46,11 @@ pub(crate) fn unsupported_action_error(action: &str) -> String {
 
 #[cfg(test)]
 pub fn test_diagnostics(provider: &str, model: &str) -> RuntimeDiagnostics {
-    let config = Config {
-        provider: provider.into(),
-        model: model.into(),
-        ..Config::default()
-    };
-    RuntimeDiagnostics::new(&config)
+    RuntimeDiagnostics::new(&Config::with_model(
+        provider,
+        model,
+        crate::config::provider_default_auth(provider),
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -74,6 +76,12 @@ impl RuntimeIdentity {
             agent_fingerprint: None,
         }
     }
+
+    fn run_on(&mut self, provider: &str, model: &str, reasoning: ReasoningLevel) {
+        self.provider = provider.into();
+        self.model = model.into();
+        self.reasoning = reasoning.to_string();
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -87,11 +95,23 @@ pub struct SanitizedConfig {
     pub xai_image_generation: bool,
     pub edit_tool: String,
     pub enable_subagents: bool,
-    pub agent_concurrency: usize,
+    /// `None`, for no cap, serializes as the config file spells it.
+    #[serde(serialize_with = "cap_or_unlimited")]
+    pub agent_concurrency: Option<NonZeroUsize>,
     pub advisor_mode: bool,
     pub codemode_mode: String,
     pub rtk: bool,
     pub source: String,
+}
+
+fn cap_or_unlimited<S: Serializer>(
+    cap: &Option<NonZeroUsize>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match cap {
+        Some(cap) => cap.serialize(serializer),
+        None => serializer.serialize_str(rho_protocol::SettingValue::UNLIMITED),
+    }
 }
 
 impl From<&Config> for SanitizedConfig {
@@ -152,7 +172,14 @@ impl RuntimeDiagnostics {
     pub fn new(config: &Config) -> Self {
         Self {
             state: Arc::new(RwLock::new(RuntimeState {
-                identity: RuntimeIdentity::new(&config.provider, &config.model, config.reasoning),
+                identity: {
+                    // Diagnostics name no model while none is set up.
+                    let (provider, model) = config
+                        .conversation_model
+                        .as_ref()
+                        .map_or(("", ""), |chosen| (&*chosen.provider, &*chosen.model));
+                    RuntimeIdentity::new(provider, model, config.reasoning)
+                },
                 context: None,
                 compaction: None,
                 compaction_metrics: CompactionMetrics::default(),
@@ -168,18 +195,24 @@ impl RuntimeDiagnostics {
         self.read().identity.clone()
     }
 
+    /// Moves `info` to another model and starts its records fresh: drops the
+    /// context and compaction diagnostics and saves an unfinished compaction
+    /// follow-up. [`Self::record_running_on`] keeps them.
     pub fn update_identity(&self, provider: &str, model: &str, reasoning: ReasoningLevel) {
         let mut state = self.write();
-        let agent_id = state.identity.agent_id.clone();
-        let agent_fingerprint = state.identity.agent_fingerprint.clone();
-        state.identity = RuntimeIdentity::new(provider, model, reasoning);
-        state.identity.agent_id = agent_id;
-        state.identity.agent_fingerprint = agent_fingerprint;
+        state.identity.run_on(provider, model, reasoning);
         state.context = None;
         state.compaction = None;
         let unfinished = std::mem::take(&mut state.compaction_metrics).take_unfinished();
         drop(state);
         crate::usage::save_compaction(unfinished);
+    }
+
+    /// Records the model and reasoning level the session's turns run on,
+    /// which `info` reports. A session calls it whenever either changes,
+    /// keeping its context and compaction records.
+    pub(crate) fn record_running_on(&self, provider: &str, model: &str, reasoning: ReasoningLevel) {
+        self.write().identity.run_on(provider, model, reasoning);
     }
 
     pub fn update_agent(&self, id: &str, fingerprint: &str) {

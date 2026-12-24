@@ -155,6 +155,7 @@ pub mod provider;
 mod provider_steering;
 mod reasoning;
 mod request_context;
+mod request_gate;
 mod run;
 mod secret;
 mod session;
@@ -169,7 +170,9 @@ pub use boundary_input::{
     boundary_input_channel, BoundaryInputRequest, BoundaryInputSource, InputBoundary,
 };
 pub use cancellation::CancellationToken;
-pub use client::{Rho, RhoBuilder, SessionOptions, ShutdownOutcome, SystemPrompt};
+pub use client::{
+    Rho, RhoBuilder, SessionOptions, ShutdownOutcome, SystemPrompt, DEFAULT_PROVIDER_MAX_RETRIES,
+};
 pub use compaction::{
     CompactionFuture, CompactionOutcome, CompactionOutput, CompactionPolicy, CompactionRequest,
     CompactionState, CompactionThreshold, CompactionTrigger, Compactor, CompactorCancellationMode,
@@ -200,6 +203,7 @@ pub use persistence::{
 };
 pub use reasoning::{ParseReasoningLevelError, ReasoningLevel};
 pub use request_context::RequestContext;
+pub use request_gate::{ModelRequestGate, ModelRequestGateFuture, ModelRequestPermit};
 pub use run::{Run, SteeringHandle};
 pub use secret::SecretString;
 pub use session::{Session, SessionRequestPrefix, SessionState, UserInput};

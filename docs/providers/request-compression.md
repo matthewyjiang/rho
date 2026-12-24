@@ -1,4 +1,6 @@
-# Request compression
+---
+title: Request compression
+---
 
 Long conversations resend system instructions, tool schemas, source files, and tool results on each turn. Rho gzip-compresses large JSON inference requests where the **receiving endpoint** is known to accept `Content-Encoding: gzip`. Custom hosts can opt in to `zstd` or `gzip` with [`request_compression`](#custom-hosts).
 

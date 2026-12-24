@@ -23,7 +23,7 @@ use rho_protocol as wire;
 use rho_sdk::{hooks::HookDispatcher, CancellationToken, SessionId};
 use tokio::sync::mpsc;
 
-use super::{inputs::Asker, LoadedSession, Sessions};
+use super::{acp_tools::ServedTools, inputs::Asker, LoadedSession, Sessions};
 use crate::app::{
     session_runtime::{SessionEvent, SessionRuntime, TurnControl},
     subagent_host_input::{OpenChildQuestions, SubagentHostInputRequest},
@@ -41,12 +41,24 @@ pub(super) struct ChildQuestions {
 
 impl ChildQuestions {
     /// Takes over the questions of the subagents of the session `runtime`
-    /// runs, when a person can be asked and it starts subagents.
+    /// runs, now and after any rebind, when a person can be asked.
     pub(super) fn of(runtime: &mut SessionRuntime) -> Option<Self> {
         let asked = runtime.host_takes_child_questions()?;
         Some(Self {
             asked: Mutex::new(Some(asked)),
             hooks: runtime.hooks(),
+            dropped: CancellationToken::new(),
+        })
+    }
+
+    /// Takes over the questions of the subagents of the tools a session
+    /// serves the agent of another runtime that runs it, `served`, when its
+    /// clients show questions.
+    pub(super) fn served(served: &mut ServedTools) -> Option<Self> {
+        let asked = served.take_child_questions()?;
+        Some(Self {
+            asked: Mutex::new(Some(asked)),
+            hooks: served.hook_dispatcher(),
             dropped: CancellationToken::new(),
         })
     }

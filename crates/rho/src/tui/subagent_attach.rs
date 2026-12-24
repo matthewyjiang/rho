@@ -5,9 +5,9 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 
 use super::{
+    agent_rail::SubagentAttachTarget,
     attachment::{AttachInput, AttachmentApp, AttachmentDisplaySettings, ParentNotice},
     exclusive_screen::ExclusiveOccupant,
-    subagent_panel::SubagentAttachTarget,
     App, ComposerMode,
 };
 
@@ -92,7 +92,7 @@ impl App {
             return false;
         };
         let notice = parent_notice(
-            composer_wait(self.input_ui.composer()),
+            composer_wait(self.input_ui.request_or_composer()),
             parent_turn_armed,
             self.is_ui_busy(),
         );
@@ -164,8 +164,7 @@ impl App {
             AttachInput::Leave => self.leave_attach_view(),
             AttachInput::Quit => {
                 self.leave_attach_view();
-                self.notify_status("left attach view; press ctrl-c again to quit");
-                self.ctrl_c_streak = 1;
+                self.left_view_by_ctrl_c("attach view");
             }
             AttachInput::Stay => {}
         }
@@ -174,7 +173,7 @@ impl App {
 
     fn cycle_attachment_view(&mut self, delta: isize) {
         let targets = self
-            .subagent_panel
+            .agent_rail
             .candidates()
             .into_iter()
             .map(|candidate| SubagentAttachTarget {

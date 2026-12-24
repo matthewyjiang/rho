@@ -1,0 +1,63 @@
+{
+  "modes": [
+    "default",
+    "accept-edits",
+    "plan"
+  ],
+  "config_options": [
+    {
+      "id": "model",
+      "name": "Model",
+      "type": "select",
+      "currentValue": "gemini-4-argon",
+      "options": [
+        {
+          "value": "gemini-4-argon",
+          "name": "Gemini 4 Argon"
+        },
+        {
+          "value": "gemini-3.8-flash",
+          "name": "Gemini 3.8 Flash"
+        }
+      ]
+    },
+    {
+      "id": "thought_level",
+      "name": "Thinking Level",
+      "type": "select",
+      "currentValue": "medium",
+      "options": [
+        {
+          "value": "low",
+          "name": "Low"
+        },
+        {
+          "value": "medium",
+          "name": "Medium"
+        },
+        {
+          "value": "high",
+          "name": "High"
+        }
+      ]
+    }
+  ],
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-antigravity-session-first"
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

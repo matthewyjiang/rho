@@ -148,7 +148,9 @@ fn wait_for_pid(path: &Path) -> libc::pid_t {
         {
             return pid;
         }
+        // timing-ok: EXIT_TIMEOUT tripwire on the pid poll
         assert!(Instant::now() < deadline, "the process never wrote its pid");
+        // timing-ok: poll interval under the EXIT_TIMEOUT tripwire
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -221,6 +223,7 @@ fn v2_close_cancels_the_turn_and_stops_background_work_before_answering() {
         .map_or(close.len(), |at| at + 1);
     let deadline = Instant::now() + EXIT_TIMEOUT;
     while running(pid) && Instant::now() < deadline {
+        // timing-ok: poll interval under the EXIT_TIMEOUT tripwire
         std::thread::sleep(Duration::from_millis(20));
     }
 
@@ -290,6 +293,7 @@ fn v2_delete_cancels_a_turn_another_connection_runs() {
     });
     let deadline = Instant::now() + EXIT_TIMEOUT;
     while running(pid) && Instant::now() < deadline {
+        // timing-ok: poll interval under the EXIT_TIMEOUT tripwire
         std::thread::sleep(Duration::from_millis(20));
     }
     let resume = json!({"sessionId": session_id, "cwd": workspace.project, "mcpServers": []});

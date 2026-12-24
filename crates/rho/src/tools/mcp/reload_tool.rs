@@ -17,13 +17,18 @@ use rho_sdk::{
 };
 use serde_json::json;
 
-use super::{McpHost, McpReloadChanges, McpSecretAsks, McpServerStatus, McpSessionReport};
-use crate::tools::{code_mode::ContextExposure, sdk_registry::ToolBundle};
+use super::{McpHost, McpReloadChanges, McpServerStatus, McpSessionReport};
+use crate::tools::{
+    code_mode::ContextExposure, request_secret::SessionSecretAsks, sdk_registry::ToolBundle,
+};
 
 pub(crate) const TOOL_NAME: &str = "mcp_reload";
 
 struct McpReloadTool {
     host: McpHost,
+    /// Whether the session has `request_secret`, which decides how a
+    /// server waiting for a secret gets it.
+    secret_asks: SessionSecretAsks,
 }
 
 impl Tool for McpReloadTool {
@@ -60,7 +65,7 @@ impl Tool for McpReloadTool {
             Ok(ToolOutput::text(reloaded_text(
                 &changes,
                 &report,
-                self.host.secret_asks(),
+                self.secret_asks,
             )))
         })
     }
@@ -71,7 +76,7 @@ impl Tool for McpReloadTool {
 fn reloaded_text(
     changes: &McpReloadChanges,
     report: &McpSessionReport,
-    secret_asks: McpSecretAsks,
+    secret_asks: SessionSecretAsks,
 ) -> String {
     let McpReloadChanges {
         kept,
@@ -104,8 +109,8 @@ fn reloaded_text(
             .is_some_and(|server| server.status() == McpServerStatus::Connected)
     }) {
         lines.push(
-            "The started servers' tools are callable from the session's next turn; find them \
-             with tool_search then."
+            "The started servers' tools are callable through codemode from the session's next \
+             turn; find them with tool_search then."
                 .to_owned(),
         );
     }
@@ -116,17 +121,31 @@ fn reloaded_text(
     }) {
         lines.push(
             match secret_asks {
-                McpSecretAsks::Available => {
+                SessionSecretAsks::Available => {
                     "A server that needs a secret starts once it is stored: ask the user for it \
-                     with mcp_request_secret (find it with tool_search), then call mcp_reload \
-                     again."
+                     with request_secret (call it through codemode) as any variable VAR, giving \
+                     a reason that names the server and says the value will be stored for it; in \
+                     the same turn, store it under the server's secret name with \
+                     `printf %s \"$VAR\" | rho mcp secret set <server> <NAME>`; then call \
+                     mcp_reload again."
                 }
-                McpSecretAsks::Unavailable => {
+                SessionSecretAsks::Unavailable => {
                     "A server that needs a secret starts once it is stored: have the user run \
                      `rho mcp secret set <server> <NAME>`, then call mcp_reload again."
                 }
             }
             .to_owned(),
+        );
+    }
+    if started.iter().any(|identity| {
+        report
+            .find(identity)
+            .is_some_and(|server| server.status() == McpServerStatus::NeedsLogin)
+    }) {
+        lines.push(
+            "A server that needs a sign-in starts once the user signs in to it in their browser, \
+             which only they can start, as the server's error says; then call mcp_reload again."
+                .to_owned(),
         );
     }
     lines.join("\n")
@@ -143,16 +162,16 @@ fn started_line(identity: &str, server: &super::McpServerReport) -> String {
     }
 }
 
-/// The `mcp_reload` tool, which `tool_search` loads: reloading is rare, so
+/// The `mcp_reload` tool, called through `codemode`: reloading is rare, so
 /// it costs no context until an agent configures a server.
 pub(crate) struct McpReloadBundle {
     tools: Vec<Arc<dyn Tool>>,
 }
 
 impl McpReloadBundle {
-    pub(crate) fn new(host: McpHost) -> Self {
+    pub(crate) fn new(host: McpHost, secret_asks: SessionSecretAsks) -> Self {
         Self {
-            tools: vec![Arc::new(McpReloadTool { host })],
+            tools: vec![Arc::new(McpReloadTool { host, secret_asks })],
         }
     }
 }

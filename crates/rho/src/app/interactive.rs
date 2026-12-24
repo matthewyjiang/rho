@@ -38,7 +38,8 @@ mod daemon;
 /// Session an interactive launch starts in, chosen from `--resume` / `--continue`.
 enum StartupSession<'a> {
     Fresh,
-    Picker,
+    /// `--resume`: a new session under the list of sessions.
+    List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
     /// `--continue`: the newest session in the current workspace.
@@ -56,7 +57,7 @@ impl<'a> StartupSession<'a> {
         }
         Ok(match &cli.resume {
             Some(Some(id)) => Self::ById(id),
-            Some(None) => Self::Picker,
+            Some(None) => Self::List,
             None => Self::Fresh,
         })
     }
@@ -122,12 +123,19 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     let config_upgrade_note = crate::paths::rho_dir()
         .ok()
         .and_then(|rho_dir| crate::config::take_upgrade_note(&rho_dir));
-    let prompt_cache_ttl = config.providers.resolved_prompt_cache_ttl(&config.provider);
+    // The TUI names no model, with empty strings, until its setup or the
+    // daemon's session names one.
+    let (provider, model, auth) = config
+        .conversation_model
+        .map_or_else(Default::default, |chosen| {
+            (chosen.provider, chosen.model, chosen.auth)
+        });
+    let prompt_cache_ttl = config.providers.resolved_prompt_cache_ttl(&provider);
     let result = tui::run(TuiBootstrap {
         runtime: RuntimeModelView {
             cwd,
-            provider: config.provider,
-            model: config.model,
+            provider,
+            model,
             model_aliases: config.model_aliases,
             reasoning: config.reasoning,
             service_tier: config
@@ -143,7 +151,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             prompt_cache_ttl,
             show_header_hints: settings.show_header_hints,
             notifications: settings.notifications,
-            auth: config.auth,
+            auth,
             internal_agents: config.internal_agents,
             favorite_models: config.favorite_models,
             max_tool_output_lines: settings.max_tool_output_lines,
@@ -157,7 +165,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         session: SessionBootstrap {
             no_save: cli.no_save,
             session_id: daemon.saved_id().map(str::to_owned),
-            open_resume_picker: matches!(startup_session, StartupSession::Picker),
+            open_sessions_at_start: matches!(startup_session, StartupSession::List),
             resume_launch,
             startup_prompt: cli.prompt.clone(),
             daemon,
@@ -183,10 +191,6 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
         },
     })
     .await;
-    tui::print_exit_receipt(result?.as_ref())?;
+    tui::print_exit_report(&result?)?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "interactive_tests.rs"]
-mod tests;

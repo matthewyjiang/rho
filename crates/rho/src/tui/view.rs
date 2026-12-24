@@ -21,6 +21,7 @@ use super::{
     picker::picker_overlay_frame,
     render::{pad_display_line, padded_content_width, truncate_one_line},
     render_copy_notice,
+    request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
     session_header_lines, styled_line, tool_card_hover,
     view_composer::ComposerFrame,
@@ -48,10 +49,12 @@ fn paint_rail_highlight(
 }
 
 /// Live history paint output: lines plus toggleable card spans in that walk.
+#[derive(Default)]
 pub(super) struct LiveHistory {
     pub(super) lines: Vec<Line<'static>>,
     /// Ranges are relative to the start of `lines`.
     cards: Vec<(ToolCardTarget, Range<usize>)>,
+    pub(super) surface_focus: Option<Range<usize>>,
 }
 
 impl LiveHistory {
@@ -78,9 +81,9 @@ struct DrawSurface<'a> {
     width: usize,
     now: Instant,
     layout: &'a super::screen_layout::ScreenLayout,
-    /// Composer cursor computed once for this frame; layout and cursor paint
-    /// must agree without re-wrapping the composer text.
-    composer_cursor: Position,
+    /// Computed once for this frame: layout and cursor paint must agree
+    /// without re-wrapping the text.
+    caret: TextCaret,
 }
 
 fn draw_terminal_too_small(frame: &mut Frame<'_>, area: Rect) {
@@ -123,9 +126,11 @@ impl App {
             self.feed_scrollback(terminal, feed_rows)?;
         }
         self.sync_path_workspace();
+        self.settle_draft();
         self.draw_frame(terminal)?;
         // Rendering queued the path mentions it met; check them off the UI thread.
         self.start_path_check();
+        self.keep_draft();
         Ok(())
     }
 
@@ -166,7 +171,7 @@ impl App {
             width: ctx.width,
             now,
             layout: &ctx.layout,
-            composer_cursor: ctx.composer.cursor,
+            caret: self.text_caret(&ctx),
         };
         self.draw_history(
             frame,
@@ -179,10 +184,14 @@ impl App {
             &ctx.live_history,
         );
         self.draw_panels(frame, surface);
+        if let Some(request) = ctx.request {
+            self.draw_request_band(frame, surface.layout, &ctx.palette, request);
+        }
         self.draw_composer(frame, surface, ctx.composer, ctx.palette);
         self.draw_cursor(frame, surface);
+        self.input_ui.mark_request_drawn(now);
         if let Some(selection) = self.screen_selection {
-            highlight_selection(frame.buffer_mut(), area, 0, selection);
+            highlight_selection(frame.buffer_mut(), area, 0, selection, &[]);
         }
     }
 
@@ -210,6 +219,13 @@ impl App {
         );
         let visible_images =
             self.visible_history_image_placements(width, settings, history_start, history_count);
+        let selection = self.history.text_selection().map(|selection| {
+            let gutters: Vec<_> = history_visible
+                .iter()
+                .map(|line| selection.row_gutter(line))
+                .collect();
+            (selection, gutters)
+        });
         frame.render_widget(
             Paragraph::new(history_visible).style(Style::default()),
             layout.history_content,
@@ -242,12 +258,13 @@ impl App {
                 lines,
             );
         }
-        if let Some(selection) = self.history.text_selection() {
+        if let Some((selection, gutters)) = selection {
             highlight_selection(
                 frame.buffer_mut(),
                 layout.history_content,
                 history_start,
                 selection,
+                &gutters,
             );
         }
         self.paint_transcript_search_hits(
@@ -297,7 +314,7 @@ impl App {
             return Vec::new();
         }
         match band {
-            StackedBand::Subagents => self.subagent_panel.lines(
+            StackedBand::Agents => self.agent_rail.lines(
                 width,
                 height,
                 super::subagent_attach::ACTION_HINT,
@@ -326,7 +343,7 @@ impl App {
         height: usize,
     ) -> Option<(usize, super::activity::RailRowState)> {
         match band {
-            StackedBand::Subagents => self.subagent_panel.highlighted_row(height),
+            StackedBand::Agents => self.agent_rail.highlighted_row(height),
             StackedBand::Processes => self.process_panel.highlighted_row(height),
             StackedBand::Workflows => self.workflow_panel.highlighted_row(height),
             StackedBand::PendingInput => None,
@@ -352,6 +369,7 @@ impl App {
                             .expect("activity rail implies leftover spinner width"),
                         self.activity_status()
                             .expect("activity layout requires active status"),
+                        self.background_hint().as_deref(),
                     ),
                 )
                 .style(Theme::activity_rail()),
@@ -394,7 +412,7 @@ impl App {
         &mut self,
         frame: &mut Frame<'_>,
         surface: DrawSurface<'_>,
-        composer: ComposerFrame,
+        mut composer: ComposerFrame,
         palette: PaletteFrame,
     ) {
         let DrawSurface {
@@ -404,9 +422,11 @@ impl App {
             layout,
             ..
         } = surface;
-        if layout.composer.height > 0 {
-            self.retain_composer_window(&composer);
-        }
+        let start = layout.composer_start;
+        self.retain_composer_window(
+            &mut composer,
+            start..start + usize::from(layout.composer.height),
+        );
         let composer_visible = composer
             .lines
             .into_iter()
@@ -493,11 +513,7 @@ impl App {
 
     fn draw_cursor(&mut self, frame: &mut Frame<'_>, surface: DrawSurface<'_>) {
         let DrawSurface {
-            area,
-            width,
-            layout,
-            now,
-            composer_cursor: full_cursor,
+            area, now, caret, ..
         } = surface;
         // Outer None: no overlay, fall through to the composer caret.
         // Inner None: the active surface has no text field; hide the caret.
@@ -545,23 +561,7 @@ impl App {
             None => {}
         }
 
-        // A zero-high composer owns no row; do not park the cursor on foreign chrome.
-        if layout.composer.height == 0 {
-            return;
-        }
-
-        let max_cursor_x = width.max(1).saturating_sub(1) as u16;
-        let cursor_y = full_cursor
-            .y
-            .saturating_sub(layout.composer_start as u16)
-            .min(layout.composer.height.saturating_sub(1));
-        frame.set_cursor_position(Position {
-            x: layout
-                .composer
-                .x
-                .saturating_add(full_cursor.x.min(max_cursor_x)),
-            y: layout.composer.y.saturating_add(cursor_y),
-        });
+        caret.place(frame);
     }
 
     #[cfg(test)]
@@ -599,7 +599,7 @@ impl App {
             history_count,
             &ctx.live_history.lines,
         );
-        let command_lines = ctx.palette.lines;
+        let palette = ctx.palette;
         let composer = ctx.composer;
         lines.resize(layout.history.height as usize, Line::default());
         if let Some(activity_rail) = layout.activity_rail {
@@ -611,6 +611,7 @@ impl App {
                         .expect("activity rail implies leftover spinner width"),
                     self.activity_status()
                         .expect("activity layout requires active status"),
+                    self.background_hint().as_deref(),
                 );
         }
         if let Some(button) = layout.jump_to_bottom {
@@ -620,11 +621,25 @@ impl App {
         for band in StackedBand::ORDER {
             lines.extend(self.stacked_band_lines(band, width, &layout));
         }
+        if let Some(request) = ctx.request.filter(|_| layout.request.height > 0) {
+            if layout.request_divider.height > 0 {
+                lines.push(self.request_divider_line(width, &palette));
+            }
+            let height = layout.request.height as usize;
+            lines.extend(
+                request
+                    .lines
+                    .into_iter()
+                    .skip(layout.request_start)
+                    .take(height),
+            );
+        }
         if layout.top_divider.height > 0 {
             lines.push(self.divider_line(width, ComposerDividerSlot::Top));
         }
         lines.extend(
-            command_lines
+            palette
+                .lines
                 .into_iter()
                 .take(layout.commands.height as usize),
         );
@@ -827,8 +842,7 @@ impl App {
         width: usize,
         max_image_height: u16,
     ) -> LiveHistory {
-        let mut lines = Vec::new();
-        let mut cards = Vec::new();
+        let mut live = LiveHistory::default();
         let show_tools = self.info.runtime.shows_work_chrome();
         let max_tool_output_lines = self.info.runtime.max_tool_output_lines;
         let shell_count = if show_tools {
@@ -841,33 +855,31 @@ impl App {
         // Open stream tails omit the history trailing blank so previews can abut
         // committed text. Live tools still need one row of separation above them.
         if has_pending_tools && self.open_stream_tail_active(/*require_work_chrome*/ false) {
-            lines.push(Line::raw(""));
+            live.lines.push(Line::raw(""));
         }
         if show_tools {
             // Each cached render owns the trailing spacer under its card.
             for task in &mut self.pending_inline_shells {
                 let rendered = task.rendered_lines(width, max_tool_output_lines, max_image_height);
-                lines.extend(rendered.iter().cloned());
+                live.lines.extend(rendered.iter().cloned());
             }
             self.turn
                 .tool_calls_mut()
                 .for_each_live_mut(|key, pending| {
-                    let start = lines.len();
-                    lines.extend(
+                    let start = live.lines.len();
+                    live.lines.extend(
                         pending
                             .rendered_lines(width, max_tool_output_lines, max_image_height)
                             .iter()
                             .cloned(),
                     );
-                    let end = lines.len();
+                    let end = live.lines.len();
                     if tool_output_toggleable(pending, max_tool_output_lines, width) {
-                        cards.push((ToolCardTarget::from(key), start..end));
+                        live.cards.push((ToolCardTarget::from(key), start..end));
                     }
                 });
         }
-        // After the cards and outside `show_tools`: a surface waits for the
-        // user, so zen mode shows it too.
-        lines.extend(self.surfaces.live_lines(width));
+        self.surfaces.append_live(&mut live, width);
         if let Some(kind) = self
             .streams
             .live_stream_preview
@@ -879,7 +891,8 @@ impl App {
                 StreamKind::Reasoning => self.info.runtime.displays_reasoning_output(),
             };
             if show_preview {
-                lines.extend(self.streams.cached_preview_lines(width).iter().cloned());
+                live.lines
+                    .extend(self.streams.cached_preview_lines(width).iter().cloned());
             }
         }
         if self.turn.reasoning_phase().is_open()
@@ -890,14 +903,14 @@ impl App {
         {
             // Prior entries already own the separator blank. A live leading
             // blank here sits Thinking... one row below where Thought for lands.
-            lines.push(pad_display_line(styled_line(
+            live.lines.push(pad_display_line(styled_line(
                 "Thinking...".into(),
                 padded_content_width(width),
                 StreamKind::Reasoning.style(),
                 LineFill::Natural,
             )));
         }
-        LiveHistory { lines, cards }
+        live
     }
 
     fn open_stream_tail_active(&self, require_work_chrome: bool) -> bool {
@@ -942,6 +955,7 @@ impl App {
             self.statusline.update_model_controls(
                 &self.info.runtime,
                 super::statusline::ModelControls {
+                    persistent_reasoning: self.persistent_reasoning == Some(true),
                     fast_mode_active: options.fast_mode.as_ref().is_some_and(|fast| fast.enabled),
                     reasoning_configurable: options
                         .reasoning
@@ -966,6 +980,8 @@ impl App {
             self.usage.current_context.as_ref(),
             self.usage.extra_cost_usd_micros(),
         );
+        self.statusline
+            .update_cache_warm(self.usage.daemon_cache_warm);
         let performance = self
             .usage
             .model_performance

@@ -1,12 +1,12 @@
 //! The daemon's PR service, [`PullRequests`]: every session's record, the
 //! snapshot of each pull request read (shared by all sessions that link
-//! it), what clients look at and the branch lookups that serves, the forge
-//! behind its read lock, and the channel that asks the daemon to wake
+//! it), what clients look at and the branch lookups that serves, the forges
+//! behind their read lock, and the channel that asks the daemon to wake
 //! sessions with news.
 //!
 //! Locks, each taken before the next and never after it:
-//! - `reader`, the async lock every forge read takes (see
-//!   [`super::poller::Reader`]), held until what the read learned is kept
+//! - a host's turn to read, the async lock every read of it takes (see
+//!   [`super::reader::Readers`]), held until what the read learned is kept
 //!   in `state`, so a read that started later is never overwritten by an
 //!   older one; a tick tells sessions their news only once it is released;
 //! - a session's feed lock in the daemon, under which its reporter reads
@@ -28,18 +28,21 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_sdk::SessionId;
 use tokio::sync::{mpsc, Notify};
 
 use super::{
     checkout::Checkout,
     due::{self, ShowOf},
-    gh::{Forge, ReadError},
+    gh::ReadError,
     inbox::{PullRequestError, PullRequestInbox},
     interest::{Interest, Lease, Shown},
-    model::{BranchId, Found, PrDetail, PrId, PrSummary, RepoId},
-    poller::{Budgets, Reader},
+    model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
+    poller::Budgets,
+    reader::Readers,
     record::SessionRecord,
+    registry::ForgeRegistry,
     state::News,
     store::PullRequestStore,
     wire,
@@ -56,9 +59,12 @@ pub(super) struct Shared {
     /// operation fails with that cause.
     store: Result<PullRequestStore, String>,
     state: Mutex<State>,
-    pub(super) reader: tokio::sync::Mutex<Reader>,
-    /// Each host's budget as `reader` last kept it, readable without
-    /// waiting on a read in flight. `reader` is its one writer.
+    /// Shared with `readers`, which alone can read through them; the rest
+    /// ask which hosts they serve.
+    pub(super) forges: Arc<ForgeRegistry>,
+    pub(super) readers: Readers,
+    /// Each host's budget as `readers` last kept it, readable without
+    /// waiting on a read in flight. `readers` is its one writer.
     pub(super) budgets: Arc<Budgets>,
     /// Told after every [`Self::update`]: a session's view may differ.
     changed: Arc<Notify>,
@@ -76,7 +82,9 @@ pub(super) struct Shared {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AllMerged {
     pub(crate) session: SessionId,
-    /// When rho found the merge, in unix milliseconds.
+    /// When rho found the merge, or, for a pull request of the session's
+    /// own branch first found already merged, when it merged; in unix
+    /// milliseconds.
     pub(crate) at: u64,
 }
 
@@ -138,20 +146,52 @@ impl State {
         }
     }
 
+    /// The PR `checkout` shows: the one its lookup last found, or, while
+    /// that finds none, the one [`Self::kept`] keeps.
+    pub(super) fn found_for(&self, checkout: &Checkout) -> Option<&PrId> {
+        let branch = checkout.branch()?;
+        self.found(branch)
+            .or_else(|| self.found(self.kept(checkout)?))
+    }
+
+    /// The lookup whose PR `checkout` keeps while its own finds none: of
+    /// the commits below HEAD it builds on ([`Checkout::builds_on`]), the
+    /// nearest one whose lookup, in the same repository, found a PR. After
+    /// another local commit, the review cut from the one before stays the
+    /// checkout's while HEAD still builds on it, until a lookup of HEAD
+    /// finds one.
+    pub(super) fn kept(&self, checkout: &Checkout) -> Option<&BranchId> {
+        let repo = &checkout.branch()?.repo;
+        let below = checkout.builds_on();
+        self.branches
+            .iter()
+            .filter(|(kept, read)| kept.repo == *repo && matches!(read.found, Some(Found::Pr(_))))
+            .filter_map(|(kept, _)| {
+                let oid = kept.head.oid()?;
+                let at = below.iter().position(|below| below == oid)?;
+                Some((at, kept))
+            })
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, kept)| kept)
+    }
+
     /// Makes `session`'s branch lookup due again when `pr`, just linked or
     /// watched, is in its repository and the last lookup did not find it:
     /// it may be the PR the session's agent has just opened for its branch.
     /// Otherwise clients would show it beside a branch that says it has
     /// none until the lookup's next period.
     pub(super) fn recheck_branch(&mut self, session: &SessionId, pr: &PrId) {
-        let Some(branch) = self
+        let Some(checkout) = self
             .interest
             .session(session)
-            .and_then(|interest| interest.checkout().branch())
+            .map(|interest| interest.checkout())
         else {
             return;
         };
-        if branch.repo != pr.repo || self.found(branch) == Some(pr) {
+        let Some(branch) = checkout.branch() else {
+            return;
+        };
+        if branch.repo != pr.repo || self.found_for(checkout) == Some(pr) {
             return;
         }
         if let Some(read) = self.branches.get_mut(branch) {
@@ -168,8 +208,13 @@ impl State {
     /// When the last read in `branch`'s repository saw it as the default
     /// branch, in unix milliseconds; `None` when it did not.
     pub(super) fn default_seen_at(&self, branch: &BranchId) -> Option<u64> {
+        // A lookup by commit is asked even of the default branch, when it
+        // has commits of its own.
+        let Head::Branch(name) = &branch.head else {
+            return None;
+        };
         let default = self.default_branches.get(&branch.repo)?;
-        (default.name.as_deref() == Some(branch.branch.as_str())).then_some(default.at)
+        (default.name.as_deref() == Some(name.as_str())).then_some(default.at)
     }
 
     /// Whether any session watches `pr`.
@@ -314,7 +359,7 @@ pub(crate) enum ShowRead {
 pub(crate) enum ShowTarget {
     /// The pull request of the branch its workspace has checked out.
     Branch,
-    /// A pull request linked to it, as `inbox::resolve_pull_request`
+    /// A pull request linked to it, as [`PullRequestInbox::resolve`]
     /// resolved the client's text.
     Linked(PrId),
 }
@@ -452,9 +497,11 @@ impl Shared {
 
 impl PullRequests {
     /// The service over the records in the daemon's `state_dir`, reading
-    /// through `forge`. A store that cannot open is logged, and yields a
-    /// service whose tool operations fail with that cause.
-    pub(crate) fn open(state_dir: &Path, forge: Arc<dyn Forge>) -> Self {
+    /// through `forges`; tests give one scripted forge, as `gh`. A store
+    /// that cannot open is logged, and yields a service whose tool
+    /// operations fail with that cause.
+    pub(crate) fn open(state_dir: &Path, forges: impl Into<ForgeRegistry>) -> Self {
+        let forges = Arc::new(forges.into());
         let (store, records) = match PullRequestStore::open(state_dir) {
             Ok(store) => {
                 let records = store.load_all();
@@ -480,7 +527,8 @@ impl PullRequests {
                 sessions,
                 ..State::default()
             }),
-            reader: tokio::sync::Mutex::new(Reader::new(forge, Arc::clone(&budgets))),
+            readers: Readers::new(Arc::clone(&forges), Arc::clone(&budgets)),
+            forges,
             budgets,
             changed: Arc::new(Notify::new()),
             poke: Notify::new(),
@@ -491,6 +539,11 @@ impl PullRequests {
         }))
     }
 
+    /// Which forge serves a host.
+    pub(crate) fn forges(&self) -> &Arc<ForgeRegistry> {
+        &self.0.forges
+    }
+
     /// `session`'s handle. `cwd` resolves `#N` against its `origin`. The
     /// daemon builds one only for a session it can wake with news.
     pub(crate) fn inbox(&self, session: &SessionId, cwd: &Path) -> PullRequestInbox {
@@ -498,20 +551,25 @@ impl PullRequests {
     }
 
     /// Polls every [`due::tick_period`], or sooner when a new lease pokes
-    /// it, until `stopping` resolves; a tick under way stops with it.
+    /// it, until `stopping` resolves; the ticks under way stop with it. A
+    /// tick waits on the slowest host it reads, so the next starts without
+    /// waiting for it.
     pub(crate) async fn run(&self, stopping: impl Future<Output = ()>) {
         tokio::pin!(stopping);
+        let mut ticks = FuturesUnordered::new();
         loop {
             let period = due::tick_period(&self.0.state(), unix_ms());
-            tokio::select! {
-                () = &mut stopping => return,
-                () = tokio::time::sleep(period) => {}
-                () = self.0.poke.notified() => {}
+            let period = tokio::time::sleep(period);
+            tokio::pin!(period);
+            loop {
+                tokio::select! {
+                    () = &mut stopping => return,
+                    () = &mut period => break,
+                    () = self.0.poke.notified() => break,
+                    Some(()) = ticks.next() => {}
+                }
             }
-            tokio::select! {
-                () = &mut stopping => return,
-                () = self.tick(unix_ms()) => {}
-            }
+            ticks.push(self.tick(unix_ms()));
         }
     }
 
@@ -534,7 +592,9 @@ impl PullRequests {
     /// Each session a tick found the last unmerged linked pull request of
     /// merged, watched or not, once, as that tick ends. A merge that leaves
     /// another of the session's linked pull requests unmerged is not told,
-    /// nor a pull request first read after it merged. `Some` only the
+    /// nor a pull request first read after it merged, but for one of the
+    /// branch of the session's own worktree that opened after the worktree
+    /// was added (see `poller::link_branch_pull_requests`). `Some` only the
     /// first time.
     pub(crate) fn take_all_merged(&self) -> Option<mpsc::UnboundedReceiver<AllMerged>> {
         self.0
@@ -577,6 +637,23 @@ impl PullRequests {
             .is_some_and(|entry| entry.record.watching().next().is_some())
     }
 
+    /// The URLs of the pull requests `session` watches that no read has
+    /// found merged or closed, in the order they were linked.
+    pub(crate) fn watched_unmerged(&self, session: &SessionId) -> Vec<String> {
+        self.0
+            .state()
+            .sessions
+            .get(session)
+            .map(|entry| {
+                let watched = entry.record.watching().map(|(link, _)| link);
+                watched
+                    .filter(|link| link.awaits_merge())
+                    .map(|link| link.url.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Whether `session` has news no turn has taken.
     pub(crate) fn has_news(&self, session: &SessionId) -> bool {
         self.0
@@ -606,7 +683,7 @@ impl PullRequests {
     /// [`super::interest::SHOWN_POLL`]: after the read, so the tick a new
     /// lease wakes finds the target just asked rather than reading it again.
     ///
-    /// It reads the forge first, through the poller's lock and budget
+    /// It reads the forge first, in the host's turn and through its budget
     /// guard, when [`due::show_reads`] says so: when `read` is
     /// [`ShowRead::Fresh`], or there is no detail to answer with and the
     /// last attempt did not fail within the shown cadence. A read that
@@ -645,7 +722,8 @@ impl PullRequests {
         let of = match (&shown, checkout.branch()) {
             (Shown::Linked(pr), _) => Some(ShowOf::Linked(pr)),
             (Shown::Branch, Some(branch)) => Some(ShowOf::Branch(branch)),
-            // On no branch of a github.com repository: nothing to look up.
+            // On no branch of a repository on a served host: nothing to
+            // look up.
             (Shown::Branch, None) => None,
         };
         let reads = of.is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
@@ -661,7 +739,7 @@ impl PullRequests {
         };
         let detail = match (fresh, of) {
             (Some(fresh), _) => Some(fresh),
-            (None, Some(of)) => kept_detail(&self.0.state(), of),
+            (None, Some(of)) => kept_detail(&self.0.state(), of, &checkout),
             (None, None) => None,
         };
         let lease = self
@@ -701,11 +779,11 @@ impl PullRequests {
 }
 
 /// The detail kept of what `of` names: the linked PR's, or that of the PR
-/// the branch's last lookup found.
-fn kept_detail(state: &State, of: ShowOf<'_>) -> Option<Detailed> {
+/// `checkout` shows ([`State::found_for`]).
+fn kept_detail(state: &State, of: ShowOf<'_>, checkout: &Checkout) -> Option<Detailed> {
     let pr = match of {
         ShowOf::Linked(pr) => pr,
-        ShowOf::Branch(branch) => state.found(branch)?,
+        ShowOf::Branch(_) => state.found_for(checkout)?,
     };
     state.snapshots.get(pr)?.answer().cloned()
 }

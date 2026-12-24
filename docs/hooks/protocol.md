@@ -1,4 +1,6 @@
-# Hook protocol
+---
+title: Hook protocol
+---
 
 Parent: [Hooks](/hooks).
 
@@ -252,8 +254,15 @@ This is the same family as `RHO_TRUST_PROJECT_AGENTS` and
 Before you grant trust, read the spawn contract with `/hooks` or
 `rho(action="hooks")`. Rho parses valid project definitions for inspection but
 keeps them inactive. Diagnostics show the resolved argv, working directory,
-timeout, and exact environment for every hook, with `active: false` on project
-hooks that have not been trusted.
+timeout, and exact environment for every hook, with `status: "untrusted"` on
+project hooks that have not been trusted. A hook whose file sets
+`enabled = false` is listed with `status: "off"`. The file's status wins over
+the hook's own: an off hook in an untrusted project file is listed as
+`untrusted`. Only `rho/hooks/list`, which lists each hooks file on its own,
+reports `disabled`: the hooks of a file that would load while another hooks
+file is invalid, since a session then runs none. `/hooks` and
+`rho(action="hooks")` name the invalid file under `invalid` and list only
+the hooks the session runs.
 
 Project hooks must name their program by path (`./relative` or absolute), never
 a bare `PATH` name, so trusting a workspace cannot silently bind whatever `PATH`
@@ -333,7 +342,7 @@ skipped, the resolved spawn contract for each hook, and recent activity:
   "files": ["/home/you/.rho/hooks.toml"],
   "hooks": [
     {
-      "active": true,
+      "status": "active",
       "id": "user:deny-force-push",
       "event": "before_tool_use",
       "tools": "bash, powershell",
@@ -356,12 +365,19 @@ skipped, the resolved spawn contract for each hook, and recent activity:
 }
 ```
 
-`/hooks` opens a single-pane overlay with the resolved spawn contract and
-reloads the hooks files first. `rho(action="hooks")` also includes recent
-activity. Reload is atomic: a blocking decision already in flight keeps the
-hook set it started with. A session that started with no hooks, or without a
-whole class of hooks (blocking vs observational), needs a restart to pick new
-ones up, because installing a gate or worker rebuilds the runtime.
+Each hook's `status` says whether the session runs it: `active`; `untrusted`
+or `off` as above; `pending`, defined by its file but not loaded yet;
+`needs_reopen`, defined by its file but of a kind the session started without,
+so it loads only once the session is opened again; or `stale`, still run by the
+session though its file no longer defines it so.
+
+`/hooks` opens a single-pane overlay with the resolved spawn contract and each
+observing hook's latest failure, and reloads the hooks files first. `rho(action="hooks")`
+includes all recent activity. Reload is atomic: a blocking decision already in
+flight keeps the hook set it started with. A session that started with no
+hooks, or without a whole class of hooks (blocking vs observational), needs a
+restart to pick new ones up, because installing a gate or worker rebuilds the
+runtime.
 
 ## Not in this release
 

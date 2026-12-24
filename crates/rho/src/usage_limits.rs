@@ -1,4 +1,9 @@
-use std::{future::Future, marker::PhantomData, pin::Pin, time::SystemTime};
+pub(crate) mod cliproxyapi;
+mod collector;
+pub(crate) mod probe;
+pub(crate) use collector::{Credentials, Limits, Profiles};
+
+use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -7,7 +12,8 @@ use {
     rho_providers::auth::{kimi_oauth::refresh_kimi_tokens, xai_token::refresh_xai_tokens},
     rho_providers::credentials::{
         load_codex_tokens, load_kimi_tokens, load_provider_api_key, load_xai_tokens,
-        save_kimi_tokens, save_xai_tokens, CodexTokens, CredentialStore, KimiTokens, XaiTokens,
+        save_refreshed_kimi_tokens, save_refreshed_xai_tokens, CodexTokens, CredentialStore,
+        KimiTokens, XaiTokens,
     },
     rho_providers::providers::openai::auth::{refresh_codex_token, CodexAuthSource},
 };
@@ -20,10 +26,25 @@ const XAI_TOKEN_AUTH_HEADER: &str = "xai-grok-cli";
 const XAI_CLIENT_VERSION: &str = "0.2.93";
 const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderUsageLimits {
-    pub provider: String,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ProviderUsageLimits {
     pub windows: Vec<UsageLimitWindow>,
+    pub partial: bool,
+}
+
+impl ProviderUsageLimits {
+    /// Only reported meters belong here. A missing optional meter isn't an
+    /// error, but a meter we could not read must not erase the last good set.
+    fn reported(meters: impl IntoIterator<Item = Option<UsageLimitWindow>>) -> Self {
+        let mut report = Self::default();
+        for meter in meters {
+            match meter {
+                Some(window) => report.windows.push(window),
+                None => report.partial = true,
+            }
+        }
+        report
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -44,12 +65,10 @@ pub enum UsageProviderKind {
     KimiCode,
     OpenCodeGo,
     Xai,
+    /// `agy usage --json`, when `agy` is on the user's `PATH`.
+    Antigravity,
+    ClaudeCode,
 }
-
-/// Boxed future returned by [`UsageLimitsSource::fetch`].
-type UsageLimitsFuture<'a> = Pin<
-    Box<dyn Future<Output = Result<Option<ProviderUsageLimits>, UsageLimitsError>> + Send + 'a>,
->;
 
 /// Why a live usage read did not return percentages. Surfaced in `/limits`
 /// headings so a throttled read is not mistaken for a broken one.
@@ -63,6 +82,10 @@ pub enum UsageFailure {
 
 #[derive(Debug, Error)]
 pub enum UsageLimitsError {
+    #[error("could not select the credential store")]
+    StoreUnavailable,
+    #[error("unusable usage report")]
+    InvalidReport,
     #[error("could not load credentials: {0}")]
     Credentials(#[from] rho_providers::credentials::CredentialError),
     #[error("{provider} usage request failed: {source}")]
@@ -73,6 +96,11 @@ pub enum UsageLimitsError {
     },
     #[error("could not refresh {provider} OAuth credentials: {detail}")]
     Refresh {
+        provider: &'static str,
+        detail: String,
+    },
+    #[error("{provider} usage command failed: {detail}")]
+    Command {
         provider: &'static str,
         detail: String,
     },
@@ -93,8 +121,11 @@ impl UsageLimitsError {
                 UsageFailure::RateLimited
             }
             Self::Request { .. }
+            | Self::StoreUnavailable
+            | Self::InvalidReport
             | Self::Credentials(_)
             | Self::Refresh { .. }
+            | Self::Command { .. }
             | Self::Unauthorized { .. } => UsageFailure::Other,
         }
     }
@@ -110,12 +141,26 @@ async fn decode_usage_payload<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
     provider: &'static str,
 ) -> Result<T, UsageLimitsError> {
-    response
+    let mut response = response
         .error_for_status()
-        .map_err(UsageLimitsError::request(provider))?
-        .json::<T>()
+        .map_err(UsageLimitsError::request(provider))?;
+    if !response.status().is_success() {
+        return Err(UsageLimitsError::InvalidReport);
+    }
+    // Use the existing CLI report budget for HTTP reports too. The largest
+    // token provider fixture in usage_limits_tests.rs is under 1 KiB.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(UsageLimitsError::request(provider))
+        .map_err(UsageLimitsError::request(provider))?
+    {
+        if bytes.len() + chunk.len() > crate::cli_runtime::PROBE_OUTPUT_CAP_BYTES {
+            return Err(UsageLimitsError::InvalidReport);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| UsageLimitsError::InvalidReport)
 }
 
 /// Finishes the request/refresh/retry ladder shared by every usage source.
@@ -184,18 +229,13 @@ impl UsageEndpoint {
     }
 }
 
-/// Normalized usage windows for one connected provider. Missing windows must not be synthesized.
-pub trait UsageLimitsSource {
-    fn fetch<'a>(&'a self, store: &'a dyn CredentialStore) -> UsageLimitsFuture<'a>;
-}
-
 /// Credentials a provider resolved, paired with where they came from.
 /// `Ok(None)` means the provider is not connected.
 type ConfiguredTokens<T, S> = Result<Option<(T, S)>, UsageLimitsError>;
 
 /// Where an env-or-store provider found its active credentials. Only stored
 /// credentials may be refreshed and persisted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 enum TokenAuthSource {
     Env,
     Store,
@@ -207,9 +247,7 @@ type RefreshFuture<'a, T> =
 
 /// Token-authenticated usage endpoint. [`TokenUsageSource`] owns the shared ladder.
 trait UsageProvider: Send + Sync + 'static {
-    type Tokens: Send + Sync;
-    /// Whether a refresh may replace stored tokens.
-    type Source: Copy + Send + Sync;
+    type Tokens: Clone + Serialize + Send + Sync + 'static;
     type Payload: serde::de::DeserializeOwned + Send;
 
     /// Name shown to the user and carried on [`UsageLimitsError`].
@@ -227,7 +265,7 @@ trait UsageProvider: Send + Sync + 'static {
     /// `Ok(None)` means the provider is not connected, not that it failed.
     fn configured_tokens(
         store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<Self::Tokens, Self::Source>;
+    ) -> ConfiguredTokens<Self::Tokens, TokenAuthSource>;
 
     /// Applies provider authentication and headers to a prepared request.
     fn authorize(
@@ -240,11 +278,11 @@ trait UsageProvider: Send + Sync + 'static {
         client: &'a reqwest::Client,
         store: &'a dyn CredentialStore,
         tokens: &'a Self::Tokens,
-        source: Self::Source,
+        source: TokenAuthSource,
     ) -> RefreshFuture<'a, Self::Tokens>;
 
     /// Decoded payload → reported windows.
-    fn windows(payload: Self::Payload) -> Vec<UsageLimitWindow>;
+    fn windows(payload: Self::Payload) -> ProviderUsageLimits;
 }
 
 /// Queries one [`UsageProvider`] endpoint, refreshing credentials once when
@@ -276,23 +314,36 @@ impl<P: UsageProvider> TokenUsageSource<P> {
 
     async fn fetch_with_tokens(
         &self,
-        store: &dyn CredentialStore,
-        mut tokens: P::Tokens,
-        source: P::Source,
+        store: Arc<dyn CredentialStore>,
+        tokens: &mut P::Tokens,
+        source: TokenAuthSource,
     ) -> Result<ProviderUsageLimits, UsageLimitsError> {
         let response = finish_auth_retry(
             P::PROVIDER,
             P::LOGIN,
             P::is_auth_failure,
-            self.request(&tokens).await,
+            self.request(tokens).await,
             || async {
-                let Some(refreshed) =
-                    P::refresh(self.endpoint.client(), store, &tokens, source).await?
-                else {
+                // The provider refresh includes a synchronous, fenced keyring
+                // read and conditional write. Keep the entire operation off
+                // the executor, including Codex's internal persistence.
+                let client = self.endpoint.client().clone();
+                let previous = tokens.clone();
+                let rotated = tokio::task::spawn_blocking(move || {
+                    tokio::runtime::Handle::current().block_on(P::refresh(
+                        &client,
+                        store.as_ref(),
+                        &previous,
+                        source,
+                    ))
+                })
+                .await
+                .map_err(|_| UsageLimitsError::InvalidReport)??;
+                let Some(refreshed) = rotated else {
                     return Ok(None);
                 };
-                tokens = refreshed;
-                self.request(&tokens)
+                *tokens = refreshed;
+                self.request(tokens)
                     .await
                     .map(Some)
                     .map_err(UsageLimitsError::request(P::PROVIDER))
@@ -300,36 +351,14 @@ impl<P: UsageProvider> TokenUsageSource<P> {
         )
         .await?;
         let payload: P::Payload = decode_usage_payload(response, P::PROVIDER).await?;
-        Ok(ProviderUsageLimits {
-            provider: P::PROVIDER.into(),
-            windows: P::windows(payload),
-        })
+        Ok(P::windows(payload))
     }
 }
-
-impl<P: UsageProvider> UsageLimitsSource for TokenUsageSource<P> {
-    fn fetch<'a>(&'a self, store: &'a dyn CredentialStore) -> UsageLimitsFuture<'a> {
-        Box::pin(async move {
-            let Some((tokens, source)) = P::configured_tokens(store)? else {
-                return Ok(None);
-            };
-            self.fetch_with_tokens(store, tokens, source)
-                .await
-                .map(Some)
-        })
-    }
-}
-
-type CodexUsageLimitsSource = TokenUsageSource<CodexUsage>;
-type KimiUsageLimitsSource = TokenUsageSource<KimiUsage>;
-type XaiUsageLimitsSource = TokenUsageSource<XaiUsage>;
-type OpenCodeGoUsageLimitsSource = TokenUsageSource<OpenCodeGoUsage>;
 
 struct CodexUsage;
 
 impl UsageProvider for CodexUsage {
     type Tokens = CodexTokens;
-    type Source = CodexAuthSource;
     type Payload = CodexUsagePayload;
 
     const PROVIDER: &'static str = "Codex";
@@ -338,7 +367,7 @@ impl UsageProvider for CodexUsage {
 
     fn configured_tokens(
         store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<CodexTokens, CodexAuthSource> {
+    ) -> ConfiguredTokens<CodexTokens, TokenAuthSource> {
         if let Some(access_token) = store.environment_variable("CODEX_ACCESS_TOKEN") {
             return Ok(Some((
                 CodexTokens {
@@ -347,10 +376,10 @@ impl UsageProvider for CodexUsage {
                     id_token: None,
                     account_id: store.environment_variable("CODEX_ACCOUNT_ID"),
                 },
-                CodexAuthSource::Env,
+                TokenAuthSource::Env,
             )));
         }
-        Ok(load_codex_tokens(store)?.map(|tokens| (tokens, CodexAuthSource::Store)))
+        Ok(load_codex_tokens(store)?.map(|tokens| (tokens, TokenAuthSource::Store)))
     }
 
     fn authorize(
@@ -370,13 +399,15 @@ impl UsageProvider for CodexUsage {
         client: &'a reqwest::Client,
         store: &'a dyn CredentialStore,
         tokens: &'a CodexTokens,
-        source: CodexAuthSource,
+        source: TokenAuthSource,
     ) -> RefreshFuture<'a, CodexTokens> {
         Box::pin(async move {
-            let Some(refresh_token) = tokens.refresh_token.clone() else {
+            let (TokenAuthSource::Store, Some(refresh_token)) =
+                (source, tokens.refresh_token.as_deref())
+            else {
                 return Ok(None);
             };
-            refresh_codex_token(client, store, &refresh_token, source, tokens)
+            refresh_codex_token(client, store, refresh_token, CodexAuthSource::Store, tokens)
                 .await
                 .map(Some)
                 .map_err(|error| UsageLimitsError::Refresh {
@@ -386,7 +417,7 @@ impl UsageProvider for CodexUsage {
         })
     }
 
-    fn windows(payload: CodexUsagePayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: CodexUsagePayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
@@ -417,7 +448,6 @@ impl KimiUsage {
 
 impl UsageProvider for KimiUsage {
     type Tokens = KimiTokens;
-    type Source = TokenAuthSource;
     type Payload = KimiUsagePayload;
 
     const PROVIDER: &'static str = "Kimi Code";
@@ -454,12 +484,12 @@ impl UsageProvider for KimiUsage {
                     provider: Self::PROVIDER,
                     detail: error.to_string(),
                 })?;
-            save_kimi_tokens(store, &refreshed)?;
+            save_refreshed_kimi_tokens(store, tokens, &refreshed)?;
             Ok(Some(refreshed))
         })
     }
 
-    fn windows(payload: KimiUsagePayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: KimiUsagePayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
@@ -488,10 +518,9 @@ impl XaiUsage {
 
 impl UsageProvider for XaiUsage {
     type Tokens = XaiTokens;
-    type Source = TokenAuthSource;
     type Payload = XaiBillingPayload;
 
-    const PROVIDER: &'static str = "SpaceXAI";
+    const PROVIDER: &'static str = "SpaceXSI";
     const LOGIN: &'static str = "/login xai-oauth";
     const URL: &'static str = XAI_BILLING_URL;
 
@@ -542,14 +571,14 @@ impl UsageProvider for XaiUsage {
         })
     }
 
-    fn windows(payload: XaiBillingPayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: XaiBillingPayload) -> ProviderUsageLimits {
         payload.windows()
     }
 }
 
 struct OpenCodeGoUsage;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 struct OpenCodeGoKey(String);
 
 /// Redacted so assertion and log output never print the secret; credential
@@ -576,7 +605,6 @@ impl OpenCodeGoUsage {
 
 impl UsageProvider for OpenCodeGoUsage {
     type Tokens = OpenCodeGoKey;
-    type Source = TokenAuthSource;
     type Payload = OpenCodeGoUsagePayload;
 
     const PROVIDER: &'static str = "OpenCode Go";
@@ -607,54 +635,8 @@ impl UsageProvider for OpenCodeGoUsage {
         Box::pin(async move { Ok(None) })
     }
 
-    fn windows(payload: OpenCodeGoUsagePayload) -> Vec<UsageLimitWindow> {
+    fn windows(payload: OpenCodeGoUsagePayload) -> ProviderUsageLimits {
         payload.windows()
-    }
-}
-
-impl UsageProviderKind {
-    pub const ALL: [Self; 4] = [Self::Codex, Self::KimiCode, Self::OpenCodeGo, Self::Xai];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Codex => CodexUsage::PROVIDER,
-            Self::KimiCode => KimiUsage::PROVIDER,
-            Self::OpenCodeGo => OpenCodeGoUsage::PROVIDER,
-            Self::Xai => XaiUsage::PROVIDER,
-        }
-    }
-}
-
-pub fn usage_provider_is_connected(
-    kind: UsageProviderKind,
-    store: &dyn CredentialStore,
-) -> Result<bool, UsageLimitsError> {
-    match kind {
-        UsageProviderKind::Codex => {
-            CodexUsage::configured_tokens(store).map(|tokens| tokens.is_some())
-        }
-        UsageProviderKind::KimiCode => {
-            KimiUsage::configured_tokens(store).map(|tokens| tokens.is_some())
-        }
-        UsageProviderKind::OpenCodeGo => {
-            OpenCodeGoUsage::configured_tokens(store).map(|tokens| tokens.is_some())
-        }
-        UsageProviderKind::Xai => XaiUsage::configured_tokens(store).map(|tokens| tokens.is_some()),
-    }
-}
-
-pub async fn fetch_usage_provider(
-    kind: UsageProviderKind,
-    store: &dyn CredentialStore,
-    client: reqwest::Client,
-) -> Result<Option<ProviderUsageLimits>, UsageLimitsError> {
-    match kind {
-        UsageProviderKind::Codex => CodexUsageLimitsSource::new(client).fetch(store).await,
-        UsageProviderKind::KimiCode => KimiUsageLimitsSource::new(client).fetch(store).await,
-        UsageProviderKind::OpenCodeGo => {
-            OpenCodeGoUsageLimitsSource::new(client).fetch(store).await
-        }
-        UsageProviderKind::Xai => XaiUsageLimitsSource::new(client).fetch(store).await,
     }
 }
 
@@ -677,13 +659,18 @@ struct CodexLimitWindow {
 }
 
 impl CodexUsagePayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
-        self.rate_limit
+    fn windows(self) -> ProviderUsageLimits {
+        let windows = self
+            .rate_limit
             .into_iter()
             .flat_map(|limits| [limits.primary_window, limits.secondary_window])
             .flatten()
             .map(UsageLimitWindow::from)
-            .collect()
+            .collect();
+        ProviderUsageLimits {
+            windows,
+            partial: false,
+        }
     }
 }
 
@@ -738,29 +725,30 @@ impl KimiNumber {
     fn value(&self) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
-            Self::String(value) => value.parse().ok(),
+            Self::String(value) => value.parse::<f64>().ok().filter(|n| n.is_finite()),
         }
     }
 }
 
 impl KimiUsagePayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
-        self.limits
-            .into_iter()
-            .filter_map(|limit| {
-                let label = limit
-                    .window
-                    .as_ref()
-                    .and_then(KimiUsageWindow::label)
-                    .unwrap_or_else(|| "Usage".into());
-                limit.detail.into_window(label)
-            })
-            .chain(
-                self.usage
-                    .into_iter()
-                    .filter_map(|detail| detail.into_window("Weekly".into())),
-            )
-            .collect()
+    fn windows(self) -> ProviderUsageLimits {
+        ProviderUsageLimits::reported(
+            self.limits
+                .into_iter()
+                .map(|limit| {
+                    let label = limit
+                        .window
+                        .as_ref()
+                        .and_then(KimiUsageWindow::label)
+                        .unwrap_or_else(|| "Usage".into());
+                    limit.detail.into_window(label)
+                })
+                .chain(
+                    self.usage
+                        .into_iter()
+                        .map(|detail| detail.into_window("Weekly".into())),
+                ),
+        )
     }
 }
 
@@ -828,10 +816,10 @@ struct XaiBillingPeriod {
 }
 
 impl XaiBillingPayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
+    fn windows(self) -> ProviderUsageLimits {
         let config = self.config.unwrap_or(self.root);
         let Some(used_percent) = config.credit_usage_percent else {
-            return Vec::new();
+            return ProviderUsageLimits::default();
         };
         let period = config.current_period;
         let label = period
@@ -844,14 +832,14 @@ impl XaiBillingPayload {
             .or(config.billing_period_end)
             .and_then(|value| parse_unix_timestamp(&value))
         else {
-            return Vec::new();
+            return ProviderUsageLimits::reported([None]);
         };
-        vec![UsageLimitWindow {
+        ProviderUsageLimits::reported([Some(UsageLimitWindow {
             label: label.into(),
             remaining_percent: Some((100.0 - used_percent).clamp(0.0, 100.0)),
             resets_at_unix: Some(resets_at_unix),
             note: None,
-        }]
+        })])
     }
 }
 
@@ -876,18 +864,19 @@ struct OpenCodeGoUsageWindow {
 }
 
 impl OpenCodeGoUsagePayload {
-    fn windows(self) -> Vec<UsageLimitWindow> {
+    fn windows(self) -> ProviderUsageLimits {
         let Some(usage) = self.usage else {
-            return Vec::new();
+            return ProviderUsageLimits::default();
         };
-        [
-            ("5-hour", usage.rolling),
-            ("Weekly", usage.weekly),
-            ("Monthly", usage.monthly),
-        ]
-        .into_iter()
-        .filter_map(|(label, window)| window.and_then(|window| window.into_window(label)))
-        .collect()
+        ProviderUsageLimits::reported(
+            [
+                ("5-hour", usage.rolling),
+                ("Weekly", usage.weekly),
+                ("Monthly", usage.monthly),
+            ]
+            .into_iter()
+            .filter_map(|(label, window)| window.map(|window| window.into_window(label))),
+        )
     }
 }
 
@@ -924,7 +913,7 @@ async fn refresh_xai_token(
     let refreshed = refresh_xai_tokens(client, refresh_token, previous)
         .await
         .map_err(|err| err.to_string())?;
-    save_xai_tokens(store, &refreshed).map_err(|err| err.to_string())?;
+    save_refreshed_xai_tokens(store, previous, &refreshed).map_err(|err| err.to_string())?;
     Ok(refreshed)
 }
 

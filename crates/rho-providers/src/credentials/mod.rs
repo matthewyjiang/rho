@@ -25,6 +25,11 @@ mod file_windows;
 #[cfg(any(test, debug_assertions))]
 mod memory;
 mod os;
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+mod secret_service;
 
 #[cfg(test)]
 #[path = "../credentials_openrouter_tests.rs"]
@@ -473,6 +478,21 @@ pub fn load_kimi_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<
     })
 }
 
+/// Persist an OAuth rotation only if the sign-in it refreshed is still current.
+/// A logout or a replacement login wins over a late refresh.
+pub fn save_refreshed_kimi_tokens(
+    store: &dyn CredentialStore,
+    previous: &KimiTokens,
+    refreshed: &KimiTokens,
+) -> CredentialResult<()> {
+    save_refreshed_tokens(
+        store,
+        crate::provider::KIMI_TOKENS_ACCOUNT,
+        previous,
+        refreshed,
+    )
+}
+
 pub fn save_kimi_tokens(store: &dyn CredentialStore, tokens: &KimiTokens) -> CredentialResult<()> {
     let secret = serde_json::to_string(tokens)
         .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
@@ -501,8 +521,18 @@ pub fn load_xai_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<X
         return Ok(None);
     };
     serde_json::from_str(&secret).map(Some).map_err(|err| {
-        CredentialError::InvalidData(format!("invalid stored SpaceXAI token JSON: {err}"))
+        CredentialError::InvalidData(format!("invalid stored SpaceXSI token JSON: {err}"))
     })
+}
+
+/// Persist an OAuth rotation only if the sign-in it refreshed is still current.
+/// A logout or a replacement login wins over a late refresh.
+pub fn save_refreshed_xai_tokens(
+    store: &dyn CredentialStore,
+    previous: &XaiTokens,
+    refreshed: &XaiTokens,
+) -> CredentialResult<()> {
+    save_refreshed_tokens(store, XAI_TOKENS_ACCOUNT, previous, refreshed)
 }
 
 pub fn save_xai_tokens(store: &dyn CredentialStore, tokens: &XaiTokens) -> CredentialResult<()> {
@@ -692,6 +722,8 @@ fn auth_mode_has_credentials(
                 || credential_value_is_usable(&tokens.identity_token)
         })),
         ProviderAuthKind::OllamaDeviceKey { .. } => ollama_device_signed_in(store),
+        // The command is the credential, run when a request needs it.
+        ProviderAuthKind::Command { .. } => Ok(true),
     }
 }
 

@@ -65,8 +65,8 @@ fn model_alias_resolves_session_model_at_load() {
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "anthropic");
-    assert_eq!(config.model, "claude-opus-4-8");
+    assert_eq!(config.expect_conversation_model().provider, "anthropic");
+    assert_eq!(config.expect_conversation_model().model, "claude-opus-4-8");
     assert_eq!(config.current_model_alias(), Some("deep"));
 }
 
@@ -78,9 +78,9 @@ fn bare_model_alias_keeps_configured_provider_and_auth() {
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "openai");
-    assert_eq!(config.model, "gpt-5.5-mini");
-    assert_eq!(config.auth, Config::default().auth);
+    assert_eq!(config.expect_conversation_model().provider, "openai");
+    assert_eq!(config.expect_conversation_model().model, "gpt-5.5-mini");
+    assert_eq!(config.expect_conversation_model().auth, "api-key");
     assert_eq!(config.current_model_alias(), Some("fast"));
 }
 
@@ -103,8 +103,8 @@ model = "gpt-5.5"
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "openai");
-    assert_eq!(config.model, "gpt-5.5");
+    assert_eq!(config.expect_conversation_model().provider, "openai");
+    assert_eq!(config.expect_conversation_model().model, "gpt-5.5");
     assert_eq!(config.current_model_alias(), None);
 }
 
@@ -127,7 +127,7 @@ fn model_alias_targeting_unknown_provider_is_a_config_error() {
 
         assert!(
             format!("{error:#}").contains(&format!(
-                "model alias '{alias}' targets unknown provider 'nonexistent'"
+                "`model.aliases.{alias}`: names a provider rho does not have (line 5, column "
             )),
             "{case}: {error:#}"
         );
@@ -139,10 +139,10 @@ fn model_alias_targeting_unknown_provider_is_a_config_error() {
 #[test]
 fn undefined_model_alias_names_reference_site() {
     for (config, site) in [
-        ("[model]\nmodel = \"@missing\"\n", "session model"),
+        ("[model]\nmodel = \"@missing\"\n", "model.model"),
         (
-            "[model]\nmodel = \"gpt-5.5\"\n\n[internal_agents.session-title]\nmodel = \"@missing\"\n",
-            "internal agent 'session-title' model",
+            "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[internal_agents.session-title]\nmodel = \"@missing\"\n",
+            "internal_agents.session-title.model",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -154,7 +154,7 @@ fn undefined_model_alias_names_reference_site() {
 
         assert!(
             format!("{error:#}").contains(&format!(
-                "{site}: model alias '@missing' is not defined; define it in [model.aliases] or use a concrete model reference"
+                "`{site}`: names an alias that [model.aliases] does not define (line "
             )),
             "{error:#}"
         );
@@ -235,7 +235,7 @@ fn stale_title_model_alias_saves_the_concrete_model() {
 
 #[test]
 fn effective_internal_agent_models_are_independent() {
-    let mut config = Config::default();
+    let mut config = Config::with_test_model();
     config.set_internal_agent_model(
         "session-title",
         "anthropic".into(),
@@ -249,9 +249,9 @@ fn effective_internal_agent_models_are_independent() {
     assert_eq!(title.provider, "anthropic");
     assert_eq!(title.model, "claude-haiku-4-5");
     assert_eq!(title.source, EffectiveModelSource::Override);
-    assert_eq!(judge.provider, config.provider);
-    assert_eq!(judge.model, config.model);
-    assert_eq!(judge.auth, config.auth);
+    assert_eq!(judge.provider, config.expect_conversation_model().provider);
+    assert_eq!(judge.model, config.expect_conversation_model().model);
+    assert_eq!(judge.auth, config.expect_conversation_model().auth);
     assert_eq!(judge.source, EffectiveModelSource::Conversation);
 }
 
@@ -268,8 +268,11 @@ fn model_alias_round_trips_through_save() {
     assert!(saved.contains("model = \"@deep\""), "{saved}");
     assert!(saved.contains("[model.aliases]"), "{saved}");
     let reloaded = Config::load(Some(path)).unwrap();
-    assert_eq!(reloaded.provider, "anthropic");
-    assert_eq!(reloaded.model, "claude-opus-4-8");
+    assert_eq!(reloaded.expect_conversation_model().provider, "anthropic");
+    assert_eq!(
+        reloaded.expect_conversation_model().model,
+        "claude-opus-4-8"
+    );
     assert_eq!(reloaded.current_model_alias(), Some("deep"));
 }
 
@@ -280,17 +283,21 @@ fn stale_model_alias_saves_the_concrete_model() {
     alias_config(&path, "@deep");
 
     let mut config = Config::load(Some(path.clone())).unwrap();
-    config.model = "claude-haiku-4-5".into();
+    config.conversation_model.as_mut().unwrap().model = "claude-haiku-4-5".into();
     assert_eq!(config.current_model_alias(), None);
     config.save(Some(path.clone())).unwrap();
 
     let reloaded = Config::load(Some(path)).unwrap();
-    assert_eq!(reloaded.model, "claude-haiku-4-5");
+    assert_eq!(
+        reloaded.expect_conversation_model().model,
+        "claude-haiku-4-5"
+    );
     assert_eq!(reloaded.current_model_alias(), None);
 }
 
 #[test]
 fn provider_base_url_rejects_invalid_or_unsupported_urls() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     for (section, field) in [
         ("[providers.ollama]", "providers.ollama.base_url"),
         (
@@ -343,8 +350,8 @@ model = "title-model"
 
     let config = Config::load(Some(path)).unwrap();
 
-    assert_eq!(config.provider, "ollama");
-    assert_eq!(config.auth, "none");
+    assert_eq!(config.expect_conversation_model().provider, "ollama");
+    assert_eq!(config.expect_conversation_model().auth, "none");
     assert_eq!(
         config
             .internal_agent_model("compaction")
@@ -447,6 +454,7 @@ fn a_claude_cli_advisor_round_trips_through_save() {
 // Owner: config to compaction wiring
 #[test]
 fn compaction_internal_agent_selects_the_summarizer_model() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     use crate::{agent::ResolvedRhoModel, compaction::CompactionConfig};
     use rho_sdk::ReasoningLevel;
 
@@ -606,5 +614,34 @@ fn next_turn_settings_take_only_what_changed_globally() {
             ((true, 60), changed(false, false)),
             ((true, 80), changed(false, true)),
         ]
+    );
+}
+
+// Covers: a save from the CLI or the TUI goes through the merge of
+// `config_save.rs`, so what an editor saves meanwhile stays.
+// Owner: config
+#[test]
+fn an_edit_saved_during_rhos_own_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "output.max_output_bytes = 10000\ncompaction.compact_threshold_percent = 80\n",
+    )
+    .unwrap();
+
+    Config::edit(&path, |config| {
+        std::fs::write(
+            &path,
+            "output.max_output_bytes = 20000 # mine\ncompaction.compact_threshold_percent = 80\n",
+        )
+        .unwrap();
+        config.compact_threshold_percent = 90;
+    })
+    .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "output.max_output_bytes = 20000 # mine\ncompaction.compact_threshold_percent = 90\n"
     );
 }

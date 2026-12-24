@@ -74,7 +74,7 @@ pub fn provider_models_are_fresh(provider: &str) -> bool {
     with_provider_models_cache(|connection| {
         let Ok(updated_at) = connection.query_row(
             "select updated_at from provider_model_refresh where provider = ?1",
-            params![provider],
+            params![super::cache_key(provider)],
             |row| row.get::<_, i64>(0),
         ) else {
             return false;

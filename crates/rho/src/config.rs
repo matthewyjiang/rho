@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fmt,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -20,7 +21,12 @@ pub(crate) use provider_config::ensure_serves_chat;
 
 #[path = "config_auth.rs"]
 mod auth;
-pub(crate) use auth::{provider_auth_with_credentials, AuthOrigin};
+pub(crate) use auth::{provider_auth_with_credentials, settled_inferred_auth, AuthOrigin};
+
+#[path = "config_conversation_model.rs"]
+mod conversation_model;
+pub use conversation_model::ConversationModel;
+pub(crate) use conversation_model::ModelRequired;
 
 #[path = "config_streaming.rs"]
 mod streaming;
@@ -38,16 +44,24 @@ pub use internal_agent::{
 
 #[path = "config_document.rs"]
 mod document;
-pub(crate) use document::ConfigDocument;
+pub(crate) use document::{ConfigDocument, SaveError, SavedChange};
 
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
 
+#[path = "config_file_mode.rs"]
+mod file_mode;
+pub(crate) use file_mode::{permission_mode_in, FileMode};
+
+#[path = "config_forges.rs"]
+mod forges;
+pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+
 #[path = "config_mcp_servers.rs"]
 mod mcp_servers;
 pub(crate) use mcp_servers::{
-    apply_mcp_changes, mcp_secret, mcp_server, mcp_server_entries, mcp_servers_revision,
-    restore_mcp_servers, SealedValues,
+    apply_mcp_changes, mcp_secret, mcp_server, mcp_server_entries, mcp_server_from_json,
+    mcp_servers_revision, restore_mcp_servers, SealedValues,
 };
 
 #[path = "config_tables.rs"]
@@ -59,7 +73,7 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 mod setting;
 pub(crate) use setting::{
     any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
@@ -70,8 +84,9 @@ mod wire;
 #[cfg(test)]
 pub(crate) use wire::default_fits_kind;
 pub(crate) use wire::{
-    agent_revision, agent_schema, agent_values, apply_agent_changes, client_specs_problem,
-    spec_values, write_changes,
+    agent_revision, agent_schema, agent_values, apply_agent_changes, apply_config_edit,
+    client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
+    write_changes,
 };
 
 #[path = "config_migrate_2x.rs"]
@@ -89,11 +104,6 @@ pub(crate) use upgrade_2x_note::take_upgrade_note;
 /// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
 pub(crate) const CLAUDE_CLI_RUNTIME_KEY: &str = "claude-cli";
 pub(crate) const RHO_RUNTIME_KEY: &str = "rho";
-
-/// The conversation model a fresh install starts on.
-pub(crate) const DEFAULT_PROVIDER: &str = "openai";
-pub(crate) const DEFAULT_MODEL: &str = "gpt-5.5";
-pub(crate) const DEFAULT_AUTH: &str = "api-key";
 
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +126,7 @@ pub enum EffectiveModelSource {
 pub(crate) enum ConfigWarning {
     Normalized {
         key: &'static str,
+        /// Whose value it was, never the value: a log gets this too.
         from: String,
         to: String,
     },
@@ -150,9 +161,9 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::resolve as resolve_document;
+pub(crate) use load::{check_loads, resolve as resolve_document};
 
-pub(crate) use provider_config::ProviderConfigs;
+pub(crate) use provider_config::{ProviderConfigs, ProviderEndpointConfig, ProxySetup};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
@@ -161,12 +172,41 @@ pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT
 /// Receipt: 4 serialized a 6-way background fan-out behind a permit queue.
 /// 10 is the asked default; each slot is a full child agent, so this stays a
 /// tripwire rather than a hardware measurement.
-pub const DEFAULT_AGENT_CONCURRENCY: usize = 10;
-/// Named ceiling for `behavior.agent_concurrency`.
+pub const DEFAULT_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+/// The highest number `behavior.agent_concurrency` takes; `"unlimited"`
+/// turns the cap off instead.
 ///
-/// Receipt: generous versus the default of 10. A typo like 100000 must fail at
-/// check time instead of spawning. Raise this if a real workload hits it.
-pub const MAX_AGENT_CONCURRENCY: usize = 64;
+/// Receipt (2026-12-22): one daemon ran 512 subagents at once in under
+/// 500 MiB. A typo like 100000 still fails at check time instead of
+/// spawning.
+pub const MAX_AGENT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(512).unwrap();
+
+/// Default for `behavior.max_session_depth`, the deepest a session started
+/// through session control may run.
+///
+/// Receipt (2026-12-07, one heavy user's 1,454 recorded daemon jobs, 453 of
+/// them sessions): the deepest any session opened at was 3, and 13 sessions
+/// ran turns deeper than they opened at because a prompt deepened them, the
+/// bug that made a lead's starts hit the old limit of 3. The deepest flow in
+/// use is a lead, its orchestrators, and their PR workers, at depth 3 when
+/// another session starts the lead; subagents and workflow nodes add none,
+/// and a session started on another machine adds one per hop. 10 leaves that
+/// flow room for another layer of orchestration and two machine hops, and
+/// still stops a runaway recursion within a few starts.
+pub const DEFAULT_MAX_SESSION_DEPTH: u32 = 10;
+
+/// Default for `behavior.max_peer_conversation_hops`, the most prompts two
+/// sessions, neither of which started the other, may send each other from
+/// turns that heard from the other, since a person last prompted either.
+///
+/// Receipt (2026-12-07, the 38 session files of one heavy user that took a
+/// session notification): the most prompts one session sent another from
+/// turns that took that session's notice, between two messages a person
+/// sent it, was 7, a lead and a worker it started, which this budget does
+/// not count; no two peers had talked yet. 20 leaves a real exchange
+/// between two leads three times that room and still stops two sessions
+/// replying to each other's replies within minutes.
+pub const DEFAULT_MAX_PEER_CONVERSATION_HOPS: u32 = 20;
 
 /// Persisted application configuration owned by `rho-coding-agent`.
 ///
@@ -182,22 +222,12 @@ pub const MAX_AGENT_CONCURRENCY: usize = 64;
 pub struct Config {
     pub questionnaire: QuestionnaireConfig,
     pub codemode: CodemodeConfig,
-    pub provider: String,
-    pub model: String,
+    /// The model sessions run on unless their request or agent names one;
+    /// `None` until someone chooses it.
+    pub conversation_model: Option<ConversationModel>,
     /// User-defined short names for concrete models; see `ModelAliases`.
     pub model_aliases: ModelAliases,
-    /// Alias the current `provider`/`model` was resolved from, if any.
-    /// Consult it through `current_model_alias`, which drops it once the
-    /// selection no longer matches the alias table.
-    pub model_alias: Option<String>,
     pub max_output_bytes: usize,
-    /// The conversation model's auth profile. A change that decides
-    /// whether someone chose it goes through [`Config::choose_auth`] or
-    /// [`Config::infer_auth`], which set [`Self::auth_origin`] with it.
-    pub auth: String,
-    /// Whether someone chose [`Self::auth`] or it was filled in, which
-    /// decides whether a session starts on it as it is.
-    pub(crate) auth_origin: AuthOrigin,
     pub reasoning: ReasoningLevel,
     /// Faster serving for models that support `/fast`.
     ///
@@ -209,6 +239,10 @@ pub struct Config {
     pub compact_target_percent: u8,
     /// Optional model selections for reserved internal agents, keyed by stable agent ID.
     pub internal_agents: BTreeMap<String, InternalAgentModelConfig>,
+    /// Internal agent entries that fill in from the conversation model,
+    /// held as the file writes them while none is set up, so a write keeps
+    /// them; the next load after a model is chosen fills them in.
+    pub(crate) waiting_internal_agents: BTreeMap<String, load::PartialInternalAgent>,
     pub favorite_models: Vec<String>,
     /// Web-search mode, selected backend, and per-backend endpoints.
     pub web_search: WebSearchSettings,
@@ -219,8 +253,20 @@ pub struct Config {
     /// [`EditTool::Auto`] resolves a concrete format from the active provider.
     pub edit_tool: EditTool,
     pub enable_subagents: bool,
-    /// Maximum delegated agents that may execute at once, including background.
-    pub agent_concurrency: usize,
+    /// Maximum delegated agents that may execute at once, including
+    /// background. `None` means no cap, which the file always spells out
+    /// as `"unlimited"`; a file that leaves the key out gets
+    /// [`DEFAULT_AGENT_CONCURRENCY`].
+    pub agent_concurrency: Option<NonZeroUsize>,
+    /// The deepest a session started through session control may run (see
+    /// [`DEFAULT_MAX_SESSION_DEPTH`]).
+    pub max_session_depth: u32,
+    /// The most hops a peer conversation may take between a person's
+    /// prompts (see [`DEFAULT_MAX_PEER_CONVERSATION_HOPS`]).
+    pub max_peer_conversation_hops: u32,
+    /// The most times one model turn asks the provider again after its first
+    /// request (see [`rho_sdk::RhoBuilder::provider_max_retries`]).
+    pub provider_max_retries: u32,
     /// Offer the `advisor` tool, which reviews the session with the model
     /// configured for the `advisor` internal agent.
     pub advisor_mode: bool,
@@ -233,6 +279,10 @@ pub struct Config {
     /// branch, fetched first, instead of the checkout's `HEAD` (on by
     /// default). See [`crate::worktree::Start`].
     pub worktree_from_remote: bool,
+    /// How long a request a person must answer waits before its push
+    /// notification goes, in case it is answered at the desk first
+    /// (`app/push/trigger.rs`).
+    pub push_grace_secs: u64,
     pub permission_mode: PermissionMode,
     /// Explicit credential backend. `None` means unset; runtime defaults to OS.
     pub credential_store: Option<CredentialStoreBackend>,
@@ -243,6 +293,7 @@ pub struct Config {
     pub(crate) mcp: McpConfig,
     pub(crate) openapi: crate::tools::openapi::config::OpenApiConfig,
     pub(crate) browser: crate::browser::config::BrowserConfig,
+    pub(crate) forges: ForgesConfig,
 }
 
 pub(crate) fn default_inline_shell() -> String {
@@ -250,26 +301,33 @@ pub(crate) fn default_inline_shell() -> String {
 }
 
 /// The auth `provider` runs on when nothing chose one: its default, or
-/// the placeholder loading resolves for a provider rho does not describe,
-/// such as a custom host.
+/// keyless for a provider rho does not describe, such as a custom host,
+/// whose stored key loading promotes it to.
 pub(super) fn provider_default_auth(provider: &str) -> String {
     provider::provider_descriptor(provider).map_or_else(
-        || DEFAULT_AUTH.into(),
+        || provider::KEYLESS_AUTH.into(),
         |descriptor| descriptor.default_auth().id.into(),
     )
 }
 
+/// The auth an internal agent on `provider` runs on when its entry names
+/// none: the conversation model's when it is on the same provider, else
+/// the provider's default, else, for a provider rho does not describe, the
+/// conversation model's.
 pub(super) fn inferred_provider_auth(
     provider: &str,
-    current_provider: &str,
-    current_auth: &str,
+    current: Option<&ConversationModel>,
 ) -> String {
-    if provider == current_provider {
-        return current_auth.into();
+    if let Some(current) = current.filter(|current| current.provider == provider) {
+        return current.auth.clone();
     }
     provider::provider_descriptor(provider)
         .map(|descriptor| descriptor.default_auth().id.into())
-        .unwrap_or_else(|| current_auth.into())
+        .unwrap_or_else(|| {
+            current
+                .map(|current| current.auth.clone())
+                .unwrap_or_default()
+        })
 }
 
 impl Default for Config {
@@ -278,29 +336,30 @@ impl Default for Config {
         Self {
             questionnaire: QuestionnaireConfig::default(),
             codemode: CodemodeConfig::default(),
-            provider: DEFAULT_PROVIDER.into(),
-            model: DEFAULT_MODEL.into(),
+            conversation_model: None,
             model_aliases: ModelAliases::default(),
-            model_alias: None,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
-            auth: DEFAULT_AUTH.into(),
-            auth_origin: AuthOrigin::Inferred,
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
             auto_compact: compaction.auto_compact,
             compact_threshold_percent: compaction.threshold_percent,
             compact_target_percent: compaction.target_percent,
             internal_agents: BTreeMap::new(),
+            waiting_internal_agents: BTreeMap::new(),
             favorite_models: Vec::new(),
             web_search: WebSearchSettings::default(),
             xai_image_generation: true,
             edit_tool: EditTool::default(),
             enable_subagents: true,
-            agent_concurrency: DEFAULT_AGENT_CONCURRENCY,
+            agent_concurrency: Some(DEFAULT_AGENT_CONCURRENCY),
+            max_session_depth: DEFAULT_MAX_SESSION_DEPTH,
+            max_peer_conversation_hops: DEFAULT_MAX_PEER_CONVERSATION_HOPS,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             advisor_mode: false,
             workspace_rewind: true,
             keep_cache_warm: true,
             worktree_from_remote: true,
+            push_grace_secs: crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
             permission_mode: PermissionMode::Bypass,
             credential_store: None,
             rtk: true,
@@ -310,6 +369,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             openapi: Default::default(),
             browser: Default::default(),
+            forges: ForgesConfig::default(),
         }
     }
 }
@@ -331,8 +391,8 @@ pub enum CodemodeMode {
     /// Direct tools stay declared next to `codemode`; the model may use either.
     #[default]
     On,
-    /// Direct tools are hidden by default and reached through `codemode`, unless
-    /// top-level `tool_search` explicitly loads them for direct calls.
+    /// Direct tools are hidden and reached through `codemode`; top-level
+    /// `tool_search` gives their schemas.
     Only,
 }
 
@@ -467,21 +527,17 @@ impl EditTool {
 }
 
 impl Config {
-    /// Resolves the edit preference for the configured provider.
+    /// Resolves the edit preference for the conversation model's provider,
+    /// including its custom `auto` override.
     pub(crate) fn resolved_edit_tool(&self) -> rho_tools::EditFormat {
-        self.resolved_edit_tool_for_provider(&self.provider)
-    }
-
-    /// Resolves the configured edit preference for a provider, including its
-    /// custom `auto` override. This explicit form supports a live provider that
-    /// differs from the last config saved to disk.
-    pub(crate) fn resolved_edit_tool_for_provider(&self, provider: &str) -> rho_tools::EditFormat {
-        match self.edit_tool {
-            EditTool::Auto => self
+        match (self.edit_tool, &self.conversation_model) {
+            (EditTool::Pinned(format), _) => format,
+            (EditTool::Auto, Some(chosen)) => self
                 .providers
-                .auto_edit_format(provider)
-                .unwrap_or_else(|| preferred_edit_format_for_provider(provider)),
-            EditTool::Pinned(format) => format,
+                .auto_edit_format(&chosen.provider)
+                .unwrap_or_else(|| preferred_edit_format_for_provider(&chosen.provider)),
+            // No provider to prefer a format: the most reliable surface.
+            (EditTool::Auto, None) => rho_tools::EditFormat::StrReplace,
         }
     }
 }
@@ -551,6 +607,9 @@ impl<'de> Deserialize<'de> for EditTool {
     }
 }
 
+/// Why a model's `@alias` does not load.
+const UNDEFINED_ALIAS: &str = "names an alias that [model.aliases] does not define";
+
 impl Config {
     pub fn default_path() -> anyhow::Result<PathBuf> {
         Ok(paths::rho_dir()?.join("config.toml"))
@@ -589,24 +648,23 @@ impl Config {
     ///
     /// Holds the file's edit lock throughout and fails without waiting when
     /// another writer holds it. Nothing is written when the file does not
-    /// load before the edit, or would not load after it.
+    /// load before the edit, or would not load after it. What an editor
+    /// saves meanwhile, which takes no lock, stays beside the change.
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
+        // Waits out a save under way before the lock, which refuses others.
+        ConfigDocument::read(path)?;
         let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
-        let original = doc.text();
-        let invalid = |errors: Vec<ConfigError>| {
-            load::errors_error(&errors).context(format!("invalid config file {}", path.display()))
-        };
-        let (before, _) = load::resolve(&doc).map_err(invalid)?;
-        let mut after = before.clone();
-        let value = edit(&mut after);
-        load::save_diff(&before, &after, &mut doc)?;
-        load::resolve(&doc)
-            .map_err(|errors| load::errors_error(&errors).context("the change was not saved"))?;
-        if doc.text() != original {
-            doc.write(path)?;
-        }
+        let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {
+            ChangeError::FileInvalid(errors) => load::errors_error(&errors)
+                .context(format!("invalid config file {}", path.display())),
+            ChangeError::Refused(errors) => {
+                load::errors_error(&errors).context("the change was not saved")
+            }
+        })?;
+        doc.save(path, check_loads)
+            .with_context(|| format!("could not write config file {}", path.display()))?;
         Ok(value)
     }
 
@@ -619,16 +677,18 @@ impl Config {
         Self::edit(&path, |saved| *saved = self.clone())
     }
 
-    fn validate_model_aliases(&self) -> anyhow::Result<()> {
+    fn validate_model_aliases(&self) -> Result<(), ConfigError> {
         let implemented_providers = catalog::implemented_providers();
         for (name, target) in self.model_aliases.iter() {
             let Some(provider) = target.provider.as_deref() else {
                 continue;
             };
-            if !implemented_providers.contains(&provider)
-                && !self.providers.custom.contains_key(provider)
+            if !implemented_providers.contains(&provider) && self.providers.host(provider).is_none()
             {
-                anyhow::bail!("model alias '{name}' targets unknown provider '{provider}'");
+                return Err(ConfigError::at(
+                    format!("model.aliases.{name}"),
+                    "names a provider rho does not have",
+                ));
             }
         }
         Ok(())
@@ -638,25 +698,35 @@ impl Config {
     ///
     /// Runs once at load time, before any model-specific behavior, so every
     /// downstream consumer sees only concrete model ids.
-    fn resolve_model_alias(&mut self) -> anyhow::Result<()> {
+    ///
+    /// A `[model]` table may leave `provider` empty for an `@alias` to name;
+    /// one whose alias names none chooses nothing, so this leaves the
+    /// conversation model unset.
+    fn resolve_model_alias(&mut self) -> Result<(), ConfigError> {
+        let Some(chosen) = &mut self.conversation_model else {
+            return Ok(());
+        };
         let resolved = self
             .model_aliases
-            .resolve(&self.model)
-            .map_err(|error| anyhow::anyhow!("session model: {error}"))?;
-        self.model_alias = resolved.alias;
+            .resolve(&chosen.model)
+            .map_err(|_| ConfigError::at("model.model", UNDEFINED_ALIAS))?;
+        chosen.alias = resolved.alias;
         if let Some(provider) = resolved
             .provider
             .as_deref()
-            .filter(|provider| *provider != self.provider)
+            .filter(|provider| *provider != chosen.provider)
         {
             // An auth chosen for the provider the alias replaces cannot
             // run it.
             if let Some(descriptor) = provider::provider_descriptor(provider) {
-                self.infer_auth(descriptor.default_auth().id);
+                chosen.infer_auth(descriptor.default_auth().id);
             }
-            self.provider = provider.to_string();
+            chosen.provider = provider.to_string();
         }
-        self.model = resolved.model;
+        chosen.model = resolved.model;
+        if chosen.provider.is_empty() || chosen.model.is_empty() {
+            self.conversation_model = None;
+        }
         Ok(())
     }
 
@@ -665,14 +735,13 @@ impl Config {
     /// Only Rho selections take part: the Claude Code runtime passes its model
     /// straight to `--model` and never resolves a Rho alias, the same rule the
     /// agent parser applies to `runtime: claude-cli` definitions.
-    fn resolve_internal_agent_model_aliases(&mut self) -> anyhow::Result<()> {
+    fn resolve_internal_agent_model_aliases(&mut self) -> Result<(), ConfigError> {
         for (id, selection) in &mut self.internal_agents {
             match &mut selection.target {
                 InternalAgentTarget::Rho(rho) => {
-                    let resolved = self
-                        .model_aliases
-                        .resolve(&rho.model)
-                        .map_err(|error| anyhow::anyhow!("internal agent '{id}' model: {error}"))?;
+                    let resolved = self.model_aliases.resolve(&rho.model).map_err(|_| {
+                        ConfigError::at(format!("internal_agents.{id}.model"), UNDEFINED_ALIAS)
+                    })?;
                     rho.model_alias = resolved.alias;
                     if let Some(provider) = resolved.provider {
                         if rho.provider != provider {
@@ -702,12 +771,18 @@ impl Config {
                     source: EffectiveModelSource::Override,
                 }
             }
-            None => EffectiveModelConfig {
-                provider: self.provider.clone(),
-                model: self.model.clone(),
-                auth: self.auth.clone(),
-                source: EffectiveModelSource::Conversation,
-            },
+            None => {
+                let chosen = self
+                    .conversation_model
+                    .as_ref()
+                    .expect("no conversation model to fall back on");
+                EffectiveModelConfig {
+                    provider: chosen.provider.clone(),
+                    model: chosen.model.clone(),
+                    auth: chosen.auth.clone(),
+                    source: EffectiveModelSource::Conversation,
+                }
+            }
         }
     }
 
@@ -755,10 +830,11 @@ impl Config {
     /// The alias behind the current model selection, provided the alias table
     /// still maps it there; stale aliases silently drop out.
     pub fn current_model_alias(&self) -> Option<&str> {
-        let name = self.model_alias.as_deref()?;
+        let chosen = self.conversation_model.as_ref()?;
+        let name = chosen.alias.as_deref()?;
         let target = self.model_aliases.get(name)?;
-        (target.model == self.model
-            && target.provider.as_deref().unwrap_or(&self.provider) == self.provider)
+        (target.model == chosen.model
+            && target.provider.as_deref().unwrap_or(&chosen.provider) == chosen.provider)
             .then_some(name)
     }
 }
@@ -835,6 +911,12 @@ impl Config {
         self.take_internal_agent(from, crate::agent::ADVISOR_AGENT_ID);
     }
 
+    /// Gives this config `from`'s permission classifier and screen models,
+    /// which a permission-mode change reads as they are now.
+    pub(crate) fn take_permission_classifier_models(&mut self, from: &Config) {
+        take_permission_classifier_models(&mut self.internal_agents, from);
+    }
+
     /// Gives this config `from`'s automatic compaction settings and
     /// compaction model.
     pub(crate) fn take_compaction_settings(&mut self, from: &Config) {
@@ -853,6 +935,27 @@ impl Config {
             }
             None => {
                 self.internal_agents.remove(id);
+            }
+        }
+    }
+}
+
+/// Gives `agents`, a config's `[internal_agents]`, `from`'s permission
+/// classifier and screen models, or none where `from` has none.
+pub(crate) fn take_permission_classifier_models(
+    agents: &mut BTreeMap<String, InternalAgentModelConfig>,
+    from: &Config,
+) {
+    for id in [
+        crate::agent::PERMISSION_CLASSIFIER_AGENT_ID,
+        crate::permission_classifier::DECISION_SCREEN_ID,
+    ] {
+        match from.internal_agents.get(id) {
+            Some(selection) => {
+                agents.insert(id.into(), selection.clone());
+            }
+            None => {
+                agents.remove(id);
             }
         }
     }

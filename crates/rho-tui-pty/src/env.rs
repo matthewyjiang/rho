@@ -5,8 +5,10 @@ use std::{
     env,
     ffi::OsStr,
     fs,
+    net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
 };
 
 use anyhow::{bail, Context, Result};
@@ -93,7 +95,15 @@ pub struct HostProfile {
 /// can start a new daemon in a home that is about to be deleted. Declare
 /// such a process before the sandbox in a struct (fields drop in order),
 /// or after it in a function (locals drop in reverse).
+///
+/// A test process that dies without unwinding, killed or timed out, never
+/// drops its sandbox. For it, the sandbox holds `owner.lock` under its root
+/// for as long as it lives and names it to the daemon in
+/// `RHO_TEST_OWNER_LOCK` ([`Self::env`]): a debug build's daemon stops
+/// once the lock is free, which the kernel makes it however the process
+/// ends. The directory then stays behind.
 pub struct IsolatedHome {
+    pub(crate) stalled_listener: OnceLock<TcpListener>,
     pub home: PathBuf,
     pub workspace: PathBuf,
     pub config_path: PathBuf,
@@ -101,12 +111,25 @@ pub struct IsolatedHome {
     pub client_settings_path: PathBuf,
     /// TUI theme and keybindings (`tui.toml`); not written until a test does.
     pub tui_path: PathBuf,
+    /// `owner.lock`, locked exclusively for the sandbox's life. Closed
+    /// before `temp` is deleted, which Windows needs.
+    _owner: fs::File,
     /// Deleted once [`Drop`] stopped the daemon running from it: a struct's
     /// fields drop after its `drop` returns.
     temp: TempDir,
 }
 
 impl IsolatedHome {
+    /// Leave requests pending until `Step::ReleaseListener` or scenario teardown.
+    pub(crate) fn stall_listener(&self) -> Result<SocketAddr> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        self.stalled_listener
+            .set(listener)
+            .map_err(|_| anyhow::anyhow!("listener already configured"))?;
+        Ok(addr)
+    }
+
     pub fn new() -> Result<Self> {
         let temp = TempDir::new().context("failed to create isolated HOME")?;
         let home = temp.path().join("home");
@@ -135,6 +158,8 @@ auth = "api-key"
 # Keep matrix runs on the isolated file store so /login never prompts and
 # never touches the developer OS keyring.
 credential_store = "file"
+# Named, so that no start waits for a mode the file may not hold yet.
+permission_mode = "bypass"
 "#,
         )
         .context("failed to write isolated config.toml")?;
@@ -142,12 +167,18 @@ credential_store = "file"
         fs::create_dir_all(rho_dir.join("clients"))?;
         fs::write(&client_settings_path, "check_for_updates = false\n")
             .context("failed to write isolated clients/tui.toml")?;
+        let owner = fs::File::create(owner_lock(temp.path()))
+            .context("failed to create the isolated owner lock")?;
+        fs2::FileExt::try_lock_exclusive(&owner)
+            .context("failed to lock the isolated owner lock")?;
         Ok(Self {
+            stalled_listener: OnceLock::new(),
             home,
             workspace,
             config_path,
             client_settings_path,
             tui_path: rho_dir.join("tui.toml"),
+            _owner: owner,
             temp,
         })
     }
@@ -177,6 +208,9 @@ credential_store = "file"
             // the developer's keyring and block. Removing it instead would
             // let D-Bus clients fall back to the user's default bus.
             ("XDG_RUNTIME_DIR".into(), text(self.path().join("run"))),
+            // The daemon stops once this test is gone (see the type's docs).
+            // rho's `daemon::test_owner::VARIABLE`.
+            ("RHO_TEST_OWNER_LOCK".into(), text(owner_lock(self.path()))),
         ];
         // Windows home/config discovery must not fall back to the real profile.
         #[cfg(windows)]
@@ -244,6 +278,11 @@ impl Drop for IsolatedHome {
     fn drop(&mut self) {
         self.stop_daemon();
     }
+}
+
+/// The lock a sandbox rooted at `root` holds while its test runs.
+fn owner_lock(root: &Path) -> PathBuf {
+    root.join("owner.lock")
 }
 
 /// Launch plan for a Rho binary under the fixture matrix.

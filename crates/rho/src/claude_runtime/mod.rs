@@ -28,16 +28,16 @@
 pub(crate) mod auth;
 pub(crate) mod executable;
 pub(crate) mod fence;
+pub(crate) mod install;
 pub(crate) mod models;
 pub(crate) mod one_shot;
 mod policy;
+pub(crate) use policy::MCP_TOOL_NAMING;
 pub(crate) mod rate_limit;
 pub(crate) mod rate_limit_display;
 pub(crate) mod session;
 pub(crate) mod tools;
-#[cfg(any(unix, test))]
-pub(crate) mod usage_parse;
+mod unattended;
 pub(crate) mod usage_probe;
-#[cfg(unix)]
-pub(crate) mod usage_pty;
+mod usage_report;
 pub(crate) mod window_kind;

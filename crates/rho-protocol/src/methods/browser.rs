@@ -3,11 +3,20 @@
 //! take the browser over from the agent, drive it, and hand it back.
 //!
 //! The session reports its browser with [`super::SessionEvent::Browser`]
-//! and the tab a tool call acted on with [`super::ToolContent::Browser`].
+//! and the tab a tool call acted on with [`super::ToolContent::Browser`],
+//! and the element it acted on by ref with
+//! [`super::ToolContent::BrowserElement`].
 //! Frames do not travel in the session's event stream, which a client
 //! replays: [`BROWSER_WATCH`] starts a stream of [`BROWSER_FRAME`]
 //! notifications of its own, which the daemon paces by the client's
-//! [`BROWSER_FRAME_ACK`]s.
+//! [`BROWSER_FRAME_ACK`]s, and [`BROWSER_CURSOR`] notifications while a
+//! person drives.
+//!
+//! While a person drives, the session's tabs render at the size the client
+//! they view them in reports ([`BROWSER_VIEWPORT`]); while the agent
+//! drives, at the daemon's own size (1280 by 800 CSS pixels in rho's), so
+//! its screenshots and coordinates stay the same from call to call. Each frame
+//! carries the viewport it shows ([`BrowserFrameParams::viewport`]).
 //!
 //! A daemon built without a browser, or from before these methods, answers
 //! each with [`crate::ErrorCode::MethodNotFound`]: the client shows no
@@ -18,7 +27,7 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::SessionId;
+use super::{is_zero, SessionId};
 
 /// Watch one of a session's tabs: the response names the watch and the
 /// viewport frames are drawn at, then [`BROWSER_FRAME`] notifications
@@ -36,6 +45,18 @@ pub const BROWSER_WATCH: &str = "rho/browser/watch";
 /// a client that attaches late sees the next frame.
 pub const BROWSER_FRAME: &str = "rho/browser/frame";
 
+/// The pointer's cursor over a watched tab, while a person drives: the
+/// page's CSS `cursor` under the pointer, which the client shows over the
+/// frame. The daemon works it out from the page after the person's mouse
+/// input, frame or not (a link without hover styles redraws nothing), so
+/// it approximates a browser's own: see [`BrowserCursor`]. It
+/// goes outside the frames' pacing, with no ack. The page has one pointer,
+/// so every watch of the tab gets the cursor under whichever client's
+/// pointer moved last. A client shows its default cursor before the first
+/// and while the agent drives, ignoring one that arrives then: it was sent
+/// before the hand-back. A daemon from before it never sends it.
+pub const BROWSER_CURSOR: &str = "rho/browser/cursor";
+
 /// Ack a frame of a watch, so the daemon sends the next. Acking a frame
 /// acks those before it. An unknown watch is
 /// [`crate::ErrorCode::InvalidParams`].
@@ -49,11 +70,28 @@ pub const BROWSER_UNWATCH: &str = "rho/browser/unwatch";
 /// drives the browser ([`BROWSER_CONTROL`]); while the agent does, it is
 /// [`crate::ErrorCode::NotDriver`].
 ///
-/// A connection runs its input, navigate, tab, control and close requests
-/// one at a time, in the order it sent them, each once the one before has
+/// A connection runs its input, navigate, tab, control, viewport and close
+/// requests one at a time, in the order it sent them, each once the one before has
 /// answered. So a client may send input without waiting for answers, and a
-/// key's release never lands before its press. Requests from different
-/// connections have no order between them.
+/// key's release never lands before its press.
+///
+/// A mouse move and a wheel event are answered as soon as the daemon takes
+/// them, before the page has them. A tab the session does not have is still
+/// refused, but a failure after the answer goes unreported. While the
+/// session's tabs are still taking earlier input, those that come are
+/// merged: the newest move replaces the one waiting, and wheel events of
+/// one scroll (in one tab, close together, with the same modifiers and
+/// neither direction reversed) reach the page as one, with the sum of their
+/// `dx` and `dy`. A move sent between two such wheel events may reach the
+/// page after both. A wheel event that cannot join the one waiting goes
+/// after it, and is answered once the page has it.
+///
+/// Any other input, a [`BROWSER_NAVIGATE`] and a [`BROWSER_TAB`] send what
+/// still waits first. A hand-back, another take-over, a [`BROWSER_CLOSE`]
+/// and the end of the connection that drives drop it, and a
+/// [`BROWSER_VIEWPORT`] may resize the tab before it.
+///
+/// Requests from different connections have no order between them.
 pub const BROWSER_INPUT: &str = "rho/browser/input";
 
 /// Load a URL in one of a session's tabs, or go back, forward or reload,
@@ -69,9 +107,44 @@ pub const BROWSER_NAVIGATE: &str = "rho/browser/navigate";
 pub const BROWSER_TAB: &str = "rho/browser/tab";
 
 /// Take the session's browser over from the agent, or hand it back. While
-/// a person drives it, the agent's browser tools wait. The change shows in
-/// the next [`super::SessionEvent::Browser`].
+/// a person drives it, the agent's browser tools wait; a call already
+/// running finishes first. The browser goes back to the agent when the
+/// connection that took it closes. The change shows in the next
+/// [`super::SessionEvent::Browser`].
+///
+/// Taking over a browser that is not running, as one that never started,
+/// unloaded or crashed, starts it as an agent's call would, and answers
+/// once it runs. A person may take over the browser of any session rho's
+/// own loop runs, whether or not its agent has the browser tools. A take-over
+/// that cannot give the person a browser changes nothing: a session that is
+/// closing is [`crate::ErrorCode::InvalidParams`], and a browser that
+/// cannot start
+/// [`crate::ErrorCode::InternalError`], saying why.
+///
+/// A take-over may name the size the person views the browser at
+/// ([`BrowserControlParams::viewport`]), which the session's tabs then
+/// render at, as with [`BROWSER_VIEWPORT`]; a browser the take-over starts
+/// opens its tabs at it. Handing the browser back puts the tabs back at
+/// the agent's size.
 pub const BROWSER_CONTROL: &str = "rho/browser/control";
+
+/// Set the viewport the session's tabs render at while a person drives:
+/// the content area of the client they view the browser in, in whole CSS
+/// pixels, rounded down so the page fits the view. Every tab the session
+/// has takes it, and tabs opened while the person drives open at it. Each
+/// side is clamped to 320 by 256 at least and 4096 by 4096 at most
+/// ([`BrowserViewportParams::clamp`]); the
+/// answer is the viewport applied, which frames show from then on
+/// ([`BrowserFrameParams::viewport`]).
+///
+/// Any client attached to the session may set it while a person drives,
+/// as with [`BROWSER_INPUT`], so the size follows the client the person
+/// uses; the last one set wins. A client sets it when it takes the
+/// browser over and when its view of the browser resizes, not
+/// otherwise, so two open clients do not take turns resizing the tabs.
+/// While the agent drives, it is [`crate::ErrorCode::NotDriver`]: the
+/// agent's tabs keep the daemon's size.
+pub const BROWSER_VIEWPORT: &str = "rho/browser/viewport";
 
 /// Close the session's browser: its tabs and the browser context they live
 /// in. The agent's next browser call opens a new one, and learns that the
@@ -242,8 +315,10 @@ impl BrowserWatchParams {
 #[non_exhaustive]
 pub struct BrowserWatchResponse {
     pub watch: BrowserWatchId,
-    /// The tab's viewport in CSS pixels, which [`BROWSER_INPUT`]'s
-    /// coordinates are in: a frame shows all of it, at its own size.
+    /// The tab's viewport in CSS pixels as the watch starts, which
+    /// [`BROWSER_INPUT`]'s coordinates are in until a frame names another
+    /// ([`BrowserFrameParams::viewport`]): a frame shows all of it, at its
+    /// own size.
     pub viewport: BrowserViewport,
 }
 
@@ -268,6 +343,64 @@ impl BrowserViewport {
     }
 }
 
+/// The element a finished browser call acted on by ref, as
+/// [`super::ToolContent::BrowserElement`] carries it: where it was in the
+/// tab's viewport just before the call acted, for a client to outline it
+/// over the tab's frames.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserElement {
+    /// The tab, such as `tab-2`, which the call's
+    /// [`super::ToolContent::Browser`] names too.
+    pub tab: String,
+    /// The ref the call named, such as `ref_12`.
+    pub element: String,
+    /// The part of the element's box inside the viewport, rounded out to
+    /// whole CSS pixels.
+    pub rect: BrowserRect,
+    /// The viewport `rect` was measured in, which a watch's frames show
+    /// whole when they show the same one ([`BrowserFrameParams::viewport`]).
+    pub viewport: BrowserViewport,
+}
+
+impl BrowserElement {
+    /// Builds it from each of its fields.
+    pub fn new(
+        tab: impl Into<String>,
+        element: impl Into<String>,
+        rect: BrowserRect,
+        viewport: BrowserViewport,
+    ) -> Self {
+        Self {
+            tab: tab.into(),
+            element: element.into(),
+            rect,
+            viewport,
+        }
+    }
+}
+
+/// A rectangle in CSS pixels, from the viewport's top left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl BrowserRect {
+    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
 /// Params of the [`BROWSER_FRAME`] notification.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -284,10 +417,18 @@ pub struct BrowserFrameParams {
     pub height: u32,
     /// When the browser drew the frame, in Unix milliseconds.
     pub at: u64,
+    /// The tab's viewport in CSS pixels as this frame shows it, which
+    /// [`BROWSER_INPUT`]'s coordinates are in from this frame on: it
+    /// changes as [`BROWSER_VIEWPORT`] resizes the tab, or when the agent
+    /// gets it back. Absent from a daemon from before it, whose tabs keep
+    /// the viewport [`BROWSER_WATCH`] answered with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<BrowserViewport>,
 }
 
 impl BrowserFrameParams {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but `viewport`, which
+    /// [`Self::with_viewport`] sets.
     pub fn new(
         watch: BrowserWatchId,
         seq: u64,
@@ -305,8 +446,82 @@ impl BrowserFrameParams {
             width,
             height,
             at,
+            viewport: None,
         }
     }
+
+    /// The frame, showing `viewport`.
+    pub fn with_viewport(self, viewport: BrowserViewport) -> Self {
+        Self {
+            viewport: Some(viewport),
+            ..self
+        }
+    }
+}
+
+/// Params of the [`BROWSER_CURSOR`] notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserCursorParams {
+    pub watch: BrowserWatchId,
+    pub cursor: BrowserCursor,
+}
+
+impl BrowserCursorParams {
+    pub fn new(watch: BrowserWatchId, cursor: BrowserCursor) -> Self {
+        Self { watch, cursor }
+    }
+}
+
+/// A CSS `cursor` keyword, as the page under the pointer computes it. The
+/// daemon resolves `auto` as a browser does for the common cases, `text`
+/// over text and editable fields and `default` elsewhere, and an image
+/// cursor (`url(...)`) to the keyword it falls back to. Under an iframe,
+/// it is the iframe's own `cursor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum BrowserCursor {
+    Default,
+    None,
+    ContextMenu,
+    Help,
+    Pointer,
+    Progress,
+    Wait,
+    Cell,
+    Crosshair,
+    Text,
+    VerticalText,
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    EResize,
+    NResize,
+    NeResize,
+    NwResize,
+    SResize,
+    SeResize,
+    SwResize,
+    WResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    ColResize,
+    RowResize,
+    AllScroll,
+    ZoomIn,
+    ZoomOut,
+    /// A value a newer daemon sends that this crate does not know; daemons
+    /// never send it. Show the default cursor.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Params of [`BROWSER_FRAME_ACK`].
@@ -493,10 +708,6 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-fn is_zero(value: &u32) -> bool {
-    *value == 0
-}
-
 /// Result of [`BROWSER_INPUT`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -594,11 +805,32 @@ impl BrowserTabResponse {
 pub struct BrowserControlParams {
     pub session: SessionId,
     pub driver: BrowserControlDriver,
+    /// For [`BrowserControlDriver::User`], the size the person views the
+    /// browser at, as [`BrowserViewportParams::viewport`]. Without it, the
+    /// tabs keep the size they have. Handing the browser back with one is
+    /// [`crate::ErrorCode::InvalidParams`]: the agent's tabs keep the
+    /// daemon's size.
+    ///
+    /// NEXT_MAJOR(rho-protocol): carry the viewport on BrowserControlDriver::User so a hand-back cannot name one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<BrowserViewport>,
 }
 
 impl BrowserControlParams {
     pub fn new(session: SessionId, driver: BrowserControlDriver) -> Self {
-        Self { session, driver }
+        Self {
+            session,
+            driver,
+            viewport: None,
+        }
+    }
+
+    /// The take-over, for a person viewing the browser at `viewport`.
+    pub fn with_viewport(self, viewport: BrowserViewport) -> Self {
+        Self {
+            viewport: Some(viewport),
+            ..self
+        }
     }
 }
 
@@ -619,7 +851,83 @@ pub enum BrowserControlDriver {
 /// Result of [`BROWSER_CONTROL`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BrowserControlResponse {}
+pub struct BrowserControlResponse {
+    /// The viewport the session's tabs render at now: the take-over's
+    /// [`BrowserControlParams::viewport`] as clamped, the size they kept
+    /// without one, or the agent's once handed back. Absent from a daemon
+    /// from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<BrowserViewport>,
+}
+
+impl BrowserControlResponse {
+    pub fn new(viewport: BrowserViewport) -> Self {
+        Self {
+            viewport: Some(viewport),
+        }
+    }
+}
+
+/// Params of [`BROWSER_VIEWPORT`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserViewportParams {
+    pub session: SessionId,
+    /// The content area of the client the person views the browser in, in
+    /// whole CSS pixels, rounded down so the page fits the view. Each side
+    /// is clamped to 320 by 256 at least and 4096 by 4096 at most.
+    pub viewport: BrowserViewport,
+}
+
+impl BrowserViewportParams {
+    /// The smallest viewport a person's tabs render at: 320 by 256 CSS
+    /// pixels, the size WCAG 2.1's reflow criterion (1.4.10) asks pages to
+    /// work at. A smaller view shows the tab scaled down.
+    pub const MIN: BrowserViewport = BrowserViewport {
+        width: 320,
+        height: 256,
+    };
+
+    /// The largest viewport a person's tabs render at: 4096 by 4096 CSS
+    /// pixels, past a 4K (3840 by 2160) view. A tripwire for a client
+    /// that sends a size in device pixels, or a runaway one: a 4096-square
+    /// tab drew its first frame of a busy page in 190 ms, 2.1 MiB at
+    /// JPEG q60, an 8192-square one in 500 ms, and a 16384-square one in
+    /// 2.5 s (chrome-headless-shell 158, Linux).
+    pub const MAX: BrowserViewport = BrowserViewport {
+        width: 4096,
+        height: 4096,
+    };
+
+    pub fn new(session: SessionId, viewport: BrowserViewport) -> Self {
+        Self { session, viewport }
+    }
+
+    /// The viewport a person's tabs render at for `asked`: each side
+    /// clamped to [`Self::MIN`] and [`Self::MAX`]. [`BROWSER_VIEWPORT`] and
+    /// a take-over's [`BrowserControlParams::viewport`] both apply it.
+    pub fn clamp(asked: BrowserViewport) -> BrowserViewport {
+        BrowserViewport {
+            width: asked.width.clamp(Self::MIN.width, Self::MAX.width),
+            height: asked.height.clamp(Self::MIN.height, Self::MAX.height),
+        }
+    }
+}
+
+/// Result of [`BROWSER_VIEWPORT`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BrowserViewportResponse {
+    /// The viewport applied: the one asked for, each side clamped to 320 by
+    /// 256 at least and 4096 by 4096 at most ([`BrowserViewportParams::clamp`]).
+    pub viewport: BrowserViewport,
+}
+
+impl BrowserViewportResponse {
+    pub fn new(viewport: BrowserViewport) -> Self {
+        Self { viewport }
+    }
+}
 
 /// Params of [`BROWSER_CLOSE`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

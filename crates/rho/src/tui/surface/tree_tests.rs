@@ -67,7 +67,16 @@ fn keyboard_reaches_bound_controls_in_drawing_order() {
             ),
             ("plan".to_owned(), choice("free")),
             ("plan".to_owned(), choice("pro")),
-            ("go".to_owned(), Control::Button { action: Some(go) }),
+            (
+                "go".to_owned(),
+                Control::Button(Button::Ready {
+                    action: Box::new(go),
+                    group: Target {
+                        component: "root".to_owned(),
+                        scope: Scope::root()
+                    },
+                })
+            ),
         ]
     );
 }

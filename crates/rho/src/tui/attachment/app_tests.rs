@@ -765,8 +765,12 @@ fn scrollbar_drag_release_does_not_toggle() {
         });
     }
     sync_view(&mut app, 80, 8);
-    app.scroll
-        .reveal(std::time::Instant::now(), HISTORY_SCROLLBAR_REVEAL_DURATION);
+    // Far longer than the real reveal so a stalled runner cannot hide the
+    // scrollbar before the drag reads the live clock.
+    app.scroll.reveal(
+        std::time::Instant::now(),
+        std::time::Duration::from_secs(60),
+    );
 
     app.handle_event(mouse(MouseEventKind::Down(MouseButton::Left), 79, 4));
     assert!(app.scroll.drag().is_some());
@@ -1023,5 +1027,44 @@ fn refresh_follows_the_run_status_to_completion() {
             "turn 1 · 1m 05s",
             "complete",
         ]
+    );
+}
+
+// Covers: a journal that spans an upgrade (its plan once a card keyed
+// `acp-plan`, then recorded as a plan) shows one plan card, the latest.
+// Owner: attach view replay of external agents' plans.
+#[test]
+fn an_agents_plan_replaces_its_card_from_an_older_journal() {
+    use rho_protocol::{
+        display::{ToolCard, ToolCardStatus, ToolFamily, ToolHeader},
+        PlanEntry, PlanStatus,
+    };
+
+    let (_directory, mut app) = test_app();
+    let entries = vec![PlanEntry {
+        content: "Lint".into(),
+        status: PlanStatus::InProgress,
+    }];
+    app.apply_event(AttachmentEvent::ToolStarted {
+        key: Some("acp-plan".into()),
+        card: ToolCard::new(
+            ToolCardStatus::Running,
+            ToolFamily::Form,
+            ToolHeader::call("Plan", None),
+        ),
+    });
+    app.apply_event(AttachmentEvent::Plan(entries.clone()));
+
+    assert_eq!(
+        (
+            app.pending_order.clone(),
+            app.pending_tools
+                .get("acp-plan")
+                .map(|entry| entry.presentation.clone()),
+        ),
+        (
+            vec!["acp-plan".to_owned()],
+            Some(crate::presentation::checklist::plan_card(&entries).into()),
+        ),
     );
 }

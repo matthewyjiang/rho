@@ -106,7 +106,17 @@ fn session_auth(agent: Option<&str>) -> anyhow::Result<String> {
         },
         &config,
     )?;
-    Ok(bound.rho_config().unwrap_or(&config).auth.clone())
+    // An interactive bind leaves a Rho agent's model to the TUI's setup;
+    // a logout needs one.
+    match bound.rho_config() {
+        Some(rho) => Ok(rho.require_conversation_model()?.auth.to_owned()),
+        // An agent on another runtime logs out of the conversation
+        // model's auth, which names none while no model is set up.
+        None => Ok(config
+            .conversation_model
+            .map(|chosen| chosen.auth)
+            .unwrap_or_default()),
+    }
 }
 
 impl Adapter {

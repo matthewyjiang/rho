@@ -245,7 +245,7 @@ pub(crate) fn rewind_audit_text(
 }
 
 /// The warning that `turns` later turns took no checkpoint, when any did.
-pub(crate) fn uncaptured_line(turns: usize) -> Option<String> {
+fn uncaptured_line(turns: usize) -> Option<String> {
     (turns > 0).then(|| {
         format!(
             "warning  {turns} later turn(s) took no workspace checkpoint; their file changes stay"
@@ -253,7 +253,8 @@ pub(crate) fn uncaptured_line(turns: usize) -> Option<String> {
     })
 }
 
-pub(crate) fn classification_label(classification: RestoreClassification) -> &'static str {
+/// Names what a rewind does to a path in its notice.
+fn classification_label(classification: RestoreClassification) -> &'static str {
     match classification {
         RestoreClassification::Create => "create",
         RestoreClassification::Modify => "modify",
@@ -264,7 +265,7 @@ pub(crate) fn classification_label(classification: RestoreClassification) -> &'s
     }
 }
 
-pub(crate) fn limitation_label(kind: &UntrackedEffectKind) -> &'static str {
+fn limitation_label(kind: &UntrackedEffectKind) -> &'static str {
     match kind {
         UntrackedEffectKind::ShellCommand => "shell",
         UntrackedEffectKind::UntrackedMutatingTool => "process",

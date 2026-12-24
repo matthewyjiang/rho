@@ -8,13 +8,15 @@ use {
     crate::config::Config,
     crate::session::SessionPersistence,
     crate::subagent::{self, RunState, RunStatus},
+    crate::tools::mcp::config::McpConfig,
     rho_tools::cancellation::RunCancellation,
 };
 
 use super::{
-    agent_binding::{AgentBinder, AgentInvocation, AgentRole, Launch},
-    agent_concurrency::{AgentConcurrency, QueueWatch},
+    agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalLaunch, Launch},
+    agent_concurrency::{AgentConcurrency, QueueWatch, RunSlot},
     headless_host::{self, ChildRun, ChildSession, ParentQuestions},
+    runtime_child_host::RecordedChildren,
     session_runtime::{SessionRole, UnattendedApprovals},
     subagent_host_input::{ChildAsker, SubagentHostInputBridge},
     subagent_messaging::{
@@ -24,6 +26,10 @@ use super::{
     subagent_pool::{ChildEventSender, ExternalRun, RunSession},
     title_agent::{generate_title, TitleRequest},
 };
+
+#[path = "agent_executor_frozen.rs"]
+mod frozen;
+use frozen::{apply_frozen, frozen_cli_launch, FrozenCliLaunch};
 
 #[derive(Clone)]
 pub(crate) struct AgentExecutor {
@@ -39,6 +45,9 @@ pub(crate) struct AgentExecutor {
     /// The parent session's added workspace directories, inherited by future
     /// Rho runtime launches.
     added_dirs: Arc<std::sync::RwLock<crate::added_dirs::AddedDirs>>,
+    /// The MCP servers of the parent session's host, which a Rho child
+    /// connects on top of those config names when it starts.
+    host_mcp: Arc<std::sync::RwLock<McpConfig>>,
     /// The parent's environment, shared by Rho runtime launches. CLI runtime
     /// launches take it as it is when they start (#1659); a workflow run's
     /// handle is its own and never changes.
@@ -60,6 +69,10 @@ pub(crate) struct AgentLaunchRequest {
     /// Where the child sends its session's events, when its host follows
     /// them.
     pub(crate) events: Option<ChildEventSender>,
+    /// Where the children its agent starts on its own are recorded: set
+    /// when its host follows the run, and kept only for a Claude Code
+    /// definition that declares Claude's subagent tools.
+    pub(crate) runtime_children: Option<RecordedChildren>,
     /// Where the run works.
     pub(crate) workspace: LaunchWorkspace,
     /// The conversation the run holds.
@@ -150,7 +163,9 @@ impl MessagingSupport {
     fn for_runtime(runtime: &super::agent_binding::BoundRuntime) -> RuntimeMessagingPorts {
         match runtime {
             super::agent_binding::BoundRuntime::ClaudeCli { .. }
-            | super::agent_binding::BoundRuntime::Antigravity { .. } => {
+            | super::agent_binding::BoundRuntime::Antigravity { .. }
+            | super::agent_binding::BoundRuntime::Devin { .. }
+            | super::agent_binding::BoundRuntime::Kiro { .. } => {
                 let (handle, inbox) = crate::cli_runtime::parent_messages::message_channel();
                 RuntimeMessagingPorts {
                     messaging: Self::Queued { messages: handle },
@@ -316,6 +331,7 @@ impl AgentExecutor {
             notices,
             approvals: UnattendedApprovals::Alone,
             added_dirs: Arc::default(),
+            host_mcp: Arc::default(),
             environment: Default::default(),
         }
     }
@@ -358,16 +374,21 @@ impl AgentExecutor {
         auth: &str,
     ) {
         let mut config = self.config.write().expect("delegated config lock");
-        config.provider = provider.to_string();
-        config.model = model.to_string();
+        config
+            .run_conversation_on(provider.into(), model.into(), auth.into())
+            .choose_auth(auth);
         config.reasoning = reasoning;
-        config.choose_auth(auth);
     }
 
     /// Updates the added directories future launches inherit. Already-spawned
     /// agents keep the scope they started with.
     pub(crate) fn update_added_dirs(&self, added_dirs: crate::added_dirs::AddedDirs) {
         *self.added_dirs.write().expect("delegated added dirs lock") = added_dirs;
+    }
+
+    /// Updates the host's MCP servers future launches connect.
+    pub(crate) fn update_host_mcp(&self, host_mcp: McpConfig) {
+        *self.host_mcp.write().expect("delegated host MCP lock") = host_mcp;
     }
 
     pub(crate) fn update_permission_mode(&self, mode: crate::permission::PermissionMode) {
@@ -467,6 +488,7 @@ impl AgentExecutor {
             session,
             title,
             events: request.events,
+            runtime_children: request.runtime_children,
         })
     }
 
@@ -496,6 +518,8 @@ impl AgentExecutor {
             // refused a retired runtime.
             crate::workflow::AgentRuntime::ClaudeCli
             | crate::workflow::AgentRuntime::Antigravity
+            | crate::workflow::AgentRuntime::Devin
+            | crate::workflow::AgentRuntime::Kiro
             | crate::workflow::AgentRuntime::RetiredCursor => (
                 // Checked now to fail the node early; `apply_frozen` checks
                 // again just before spawn, on the launch's own `PATH`.
@@ -524,6 +548,7 @@ impl AgentExecutor {
             session,
             title: RunTitle::Generate,
             events: request.events,
+            runtime_children: None,
         })
     }
 
@@ -543,6 +568,7 @@ impl AgentExecutor {
             session,
             title,
             events,
+            runtime_children,
         } = request;
         let (cwd, worktree) = match workspace {
             LaunchWorkspace::Executor => (self.cwd.clone(), None),
@@ -608,6 +634,11 @@ impl AgentExecutor {
             .read()
             .expect("delegated added dirs lock")
             .clone();
+        let host_mcp = self
+            .host_mcp
+            .read()
+            .expect("delegated host MCP lock")
+            .clone();
         let config_path = self.config_path.clone();
         let environment = self.environment.clone();
         let host_input = self.host_input.clone();
@@ -615,6 +646,8 @@ impl AgentExecutor {
         let persisted_output = output_file.clone();
         let approvals = self.approvals.clone();
         let task_steering_slot = steering_slot.clone();
+        let task_concurrency = self.concurrency.clone();
+        let task_queue = queue.clone();
 
         let task_status_tx = status_tx.clone();
         let title_output = output_file.clone();
@@ -626,7 +659,7 @@ impl AgentExecutor {
             // take Claude capacity first so queued Claude work cannot occupy
             // global permits while waiting on the nested pool; Rho takes only
             // the global pool. Dropping the guard returns every held permit.
-            let Some(_runtime_permits) = queued.acquire(&task_cancellation).await else {
+            let Some(runtime_permits) = queued.acquire(&task_cancellation).await else {
                 let mut stopped = task_status_tx.borrow().clone();
                 stopped.state = RunState::Stopped;
                 stopped.last_activity = Some("cancelled before execution".into());
@@ -659,7 +692,7 @@ impl AgentExecutor {
 
             let started_status = task_status_tx.borrow().clone();
             match bound.into_launch(super::agent_binding::CliRunInputs {
-                prompt: prompt.clone(),
+                prompt: crate::cli_runtime::CliPrompt::text(prompt.clone()),
                 output_file: output_file.clone(),
                 cwd: cwd.clone(),
                 cancellation: task_cancellation.clone(),
@@ -670,31 +703,38 @@ impl AgentExecutor {
                 // through `environment` (#1659).
                 environment: environment.current(),
             }) {
-                Launch::ClaudeCli(mut session) => {
-                    append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer = external
-                        .map(|run| run.observer(&session.identity, session.permission_mode));
-                    session.parent_messages = parent_rx;
-                    session.persistence = persistence;
-                    session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
+                Launch::External(launch) => {
+                    let mut launch = *launch;
+                    append_child_communication_contract(launch.system_prompt_mut());
+                    let observer = external
+                        .map(|run| run.observer(launch.identity(), launch.permission_mode()));
+                    let search_path = launch.environment().path();
+                    *launch.parent_messages_mut() = parent_rx;
+                    let overrides = launch.overrides_mut();
+                    overrides.observer = observer;
+                    overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
                     if let Some(frozen) = frozen_cli {
-                        apply_frozen(&mut session.overrides, frozen, session.environment.path());
+                        apply_frozen(overrides, frozen, search_path);
                     }
-                    crate::claude_runtime::session::run_session(session).await
-                }
-                Launch::Antigravity(mut session) => {
-                    append_child_communication_contract(&mut session.system_prompt);
-                    session.overrides.observer = external
-                        .map(|run| run.observer(&session.identity, session.permission_mode));
-                    session.parent_messages = parent_rx;
-                    session.overrides.live_title = Some(std::sync::Arc::clone(&task_live_title));
-                    if let Some(frozen) = frozen_cli {
-                        apply_frozen(&mut session.overrides, frozen, session.environment.path());
+                    if let ExternalLaunch::ClaudeCli(session) = &mut launch {
+                        session.persistence = persistence;
+                        // Only a definition that declares Claude's subagent
+                        // tools has the subagents they start recorded, which
+                        // turns them on, as the fence allows.
+                        session.overrides.runtime_children = runtime_children
+                            .filter(|_| {
+                                crate::claude_runtime::fence::declares_nested_agents(&session.tools)
+                            })
+                            .map(|children| {
+                                children.host(&session.identity, session.permission_mode)
+                            });
                     }
-                    crate::antigravity_runtime::session::run_session(session).await
+                    launch.run().await
                 }
                 Launch::Rho(bound) => {
                     let agent_id = bound.id().to_string();
+                    let slot =
+                        Arc::new(RunSlot::new(runtime_permits, &task_concurrency, task_queue));
                     let questions = parent_answers_questions.then(|| ParentQuestions {
                         bridge: host_input,
                         asker: ChildAsker {
@@ -702,6 +742,7 @@ impl AgentExecutor {
                             agent_id: agent_id.clone(),
                             session: Some(session.id().clone()),
                         },
+                        slot: Arc::clone(&slot),
                     });
                     let notices = notice_target.map(|parent_session_id| {
                         Arc::new(DelegatedNoticePoster {
@@ -711,7 +752,7 @@ impl AgentExecutor {
                             notices,
                         }) as Arc<dyn NoticePoster>
                     });
-                    headless_host::run_child(ChildRun {
+                    let ran = headless_host::run_child(ChildRun {
                         bound,
                         config_path,
                         cwd,
@@ -720,6 +761,7 @@ impl AgentExecutor {
                         role,
                         persistence,
                         questions,
+                        slot: Arc::clone(&slot),
                         notices,
                         steering_slot: task_steering_slot,
                         cancellation: task_cancellation,
@@ -729,15 +771,19 @@ impl AgentExecutor {
                         approvals,
                         session,
                         added_dirs,
+                        host_mcp,
                         environment,
                         events,
                     })
-                    .await
+                    .await;
+                    // Explicitly: the runtime's tasks may hold the slot past
+                    // the run's end.
+                    slot.release();
+                    ran
                 }
             }
         });
 
-        let failure_status = status.clone();
         tokio::spawn(async move {
             let failure = match task.await {
                 Ok(Ok(())) => None,
@@ -748,14 +794,22 @@ impl AgentExecutor {
             // Completion must imply a terminal status, even if a successful
             // runtime forgot to finalize its status sink. Parent waiters rely
             // on that invariant to drain this handle rather than wake forever.
-            let mut finished = failure_status.borrow().clone();
-            if !finished.state.is_terminal() {
-                finished.state = RunState::Error;
-                finished.error = Some(failure.unwrap_or_else(|| {
+            // Edited in place, under the channel's lock, so a title the
+            // title task lands meanwhile is kept.
+            let mut finished = None;
+            status_tx.send_if_modified(|status| {
+                if status.state.is_terminal() {
+                    return false;
+                }
+                status.state = RunState::Error;
+                status.error = Some(failure.unwrap_or_else(|| {
                     "delegated agent finished without a terminal status".into()
                 }));
-                finished.mark_finished_now();
-                status_tx.send_replace(finished.clone());
+                status.mark_finished_now();
+                finished = Some(status.clone());
+                true
+            });
+            if let Some(finished) = finished {
                 let _ = subagent::write_status(&persisted_output, &finished);
             }
             // Close the live window so late parent messages fail closed.
@@ -803,6 +857,9 @@ struct BoundLaunchRequest {
     title: RunTitle,
     /// Where the child sends its session's events.
     events: Option<ChildEventSender>,
+    /// Where the children its agent starts on its own are recorded, if
+    /// anywhere (see [`AgentLaunchRequest::runtime_children`]).
+    runtime_children: Option<RecordedChildren>,
 }
 
 /// Where a run's title comes from.
@@ -811,75 +868,6 @@ enum RunTitle {
     Generate,
     /// The title the run it follows up had.
     Keep(String),
-}
-
-struct FrozenCliLaunch {
-    /// Frozen image, wrapped in its interpreter when the binary is a script.
-    executable: crate::cli_runtime::CliExecutable,
-    executable_identity: crate::workflow::ExecutableIdentity,
-    // Keep descriptor-backed paths alive until the child has exited.
-    _verified_executable: crate::workflow::VerifiedExecutable,
-}
-
-/// `agent`'s frozen executable, verified with interpreters found on
-/// `search_path`.
-fn frozen_cli_launch(
-    agent: crate::workflow::ResolvedAgent,
-    search_path: Option<&std::ffi::OsStr>,
-) -> anyhow::Result<FrozenCliLaunch> {
-    crate::workflow::HandleLaunch::CURRENT.ensure()?;
-    let identity = agent
-        .executable_identity
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("frozen CLI launch has no executable identity"))?;
-    let verified_executable = crate::workflow::verify_executable_identity(identity, search_path)?;
-    let script_path = crate::workflow::verified_handle_path(
-        &verified_executable.executable.file,
-        std::path::Path::new(&identity.file.canonical_path),
-    )?;
-    let executable = if let Some(interpreter) = &verified_executable.interpreter {
-        let interpreter_path = crate::workflow::verified_handle_path(
-            &interpreter.file,
-            std::path::Path::new(&interpreter.identity.canonical_path),
-        )?;
-        let leading_args = verified_executable
-            .interpreter_arguments
-            .iter()
-            .map(std::ffi::OsString::from)
-            .chain([script_path.into_os_string()])
-            .collect();
-        crate::cli_runtime::CliExecutable::interpreted(interpreter_path, leading_args)
-    } else {
-        crate::cli_runtime::CliExecutable::from_path(script_path)
-    };
-    Ok(FrozenCliLaunch {
-        executable,
-        executable_identity: identity.clone(),
-        _verified_executable: verified_executable,
-    })
-}
-
-/// Launches `frozen` in place of the runtime's own executable, verifying
-/// it just before spawn with any `#!/usr/bin/env` interpreter found on
-/// `search_path`, the `PATH` of the environment the agent runs in (#1659).
-fn apply_frozen(
-    overrides: &mut crate::cli_runtime::CliSessionOverrides,
-    frozen: FrozenCliLaunch,
-    search_path: Option<std::ffi::OsString>,
-) {
-    let expected_identity = frozen.executable_identity;
-    let verified_executable = frozen._verified_executable;
-    overrides.executable = Some(frozen.executable);
-    overrides.before_spawn = Some(Box::new(move |command| {
-        crate::workflow::verify_executable_identity(&expected_identity, search_path.as_deref())
-            .map_err(std::io::Error::other)?;
-        let mut files = vec![&verified_executable.executable.file];
-        if let Some(interpreter) = &verified_executable.interpreter {
-            files.push(&interpreter.file);
-        }
-        crate::workflow::configure_handle_inheritance(command, &files)
-            .map_err(std::io::Error::other)
-    }));
 }
 
 /// External runtimes receive the same child contract as delegated Rho sessions.

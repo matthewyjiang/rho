@@ -6,10 +6,13 @@
 //! read-only server refuses the tools that write, and the HTTP transport
 //! refuses requests its tokens and origin rules do not allow. How a
 //! session's caller context carries depth and scope through the server
-//! into the sessions it starts is in [`caller`]; a token driving a session
-//! a person opened is in [`reach`]; webhook watches are in
+//! into the sessions it starts is in [`caller`]; how every call goes
+//! through the daemon, which counts each holder's sessions in one table, is
+//! in [`act`]; a token driving a session a person opened is in [`reach`];
+//! webhook watches are in
 //! [`webhooks`]; a hub driving another machine's server is in [`remotes`];
-//! an HTTP server upgrading in place is in [`upgrade`].
+//! an HTTP server upgrading in place is in [`upgrade`]; the HTTP server
+//! saying the requests it refuses is in [`refusals`].
 
 use std::{path::PathBuf, process::Stdio};
 
@@ -27,7 +30,10 @@ use rmcp::{
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::sessions::{Follower, Sandbox, DEADLINE};
+use super::sessions::{Follower, Sandbox, DEADLINE, UNLOAD_SOON};
+
+#[path = "daemon_mcp_act.rs"]
+mod act;
 
 #[path = "daemon_mcp_answer.rs"]
 mod answer;
@@ -40,6 +46,9 @@ mod native;
 
 #[path = "daemon_mcp_reach.rs"]
 mod reach;
+
+#[path = "daemon_mcp_refusals.rs"]
+mod refusals;
 
 #[path = "daemon_mcp_remotes.rs"]
 mod remotes;
@@ -129,7 +138,11 @@ async fn stopped(host: &McpClient, session: &SessionId) -> Value {
         if waited["done"] == json!(true) {
             return waited;
         }
-        assert!(started.elapsed() < DEADLINE, "{session} still runs");
+        // timing-ok: the DEADLINE tripwire of a loop of 50 s `wait` calls.
+        assert!(
+            started.elapsed() < DEADLINE,
+            "{session} still runs after {DEADLINE:?}"
+        );
         cursor = waited["cursor"].clone();
     }
 }
@@ -307,9 +320,7 @@ async fn reading_an_unloaded_session_starts_nothing_of_it() {
         ),
     )
     .unwrap();
-    let _daemon = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let _daemon = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let workspace = elsewhere(&sandbox);
     let nested = stdio_server(&sandbox, "tool-call", &[], &[("RHO_SESSION_DEPTH", "2")]).await;
     let outer = stdio_server(&sandbox, "tool-call", &[], &[]).await;
@@ -505,14 +516,15 @@ async fn no_mcp_tool_answers_a_sessions_approval() {
     );
 }
 
-// Covers: the nesting-depth and concurrent-session caps refuse a start past
-// them, each naming its budget, its limit, and the value asked for; a
-// running session takes steering, and cancelling it frees its slot (#1672).
+// Covers: the nesting-depth cap `behavior.max_session_depth` sets and the
+// concurrent-session cap refuse a start past them, each naming its budget,
+// its limit, and the value asked for; a running session takes steering,
+// and cancelling it frees its slot (#1672).
 // Owner: session-control core caps, through rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_caps_refuse_starts_past_their_limits() {
     let sandbox = Sandbox::new();
-    sandbox.set_permission_mode("bypass");
+    sandbox.set_config("bypass", "max_session_depth = 3\n");
     let deep = stdio_server(&sandbox, "tool-call", &[], &[("RHO_SESSION_DEPTH", "3")]).await;
     let busy = stdio_server(&sandbox, "tool-call", &["--max-sessions", "1"], &[]).await;
     let new = |prompt: String| json!({"workspace": sandbox.workspace, "prompt": prompt});
@@ -561,7 +573,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
             freed.map(|_| ()),
         ),
         (
-            Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start or prompt another".into()),
+            Err("session depth budget: limit 3, asked 4; a session at depth 3 may not start another (the limit is `behavior.max_session_depth` in config.toml, or `rho mcp serve --max-depth`)".into()),
             Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
             Ok(true),
             Ok(json!(session)),
@@ -667,7 +679,8 @@ type Stderr = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
 
 /// `command` run as `rho mcp serve --http` on a free loopback port, with
 /// `args`: the process, its stderr after the line saying where it listens,
-/// and its endpoint URL.
+/// and its endpoint URL. Lines before that one, such as a hub's note that
+/// remotes are deprecated, are skipped, and shown if it never comes.
 async fn listening(
     command: std::process::Command,
     args: &[&str],
@@ -680,11 +693,18 @@ async fn listening(
         .kill_on_drop(true);
     let mut server = command.spawn().unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
-    let line = next_line(&mut stderr).await;
-    let url = line
-        .strip_prefix(LISTENING)
-        .unwrap_or_else(|| panic!("unexpected first line: {line}"))
-        .to_owned();
+    let mut skipped = Vec::new();
+    let url = loop {
+        let line = tokio::time::timeout(DEADLINE, stderr.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("the server says where it listens; it printed {skipped:?}"))
+            .unwrap()
+            .unwrap_or_else(|| panic!("the server says where it listens; it printed {skipped:?}"));
+        match line.strip_prefix(LISTENING) {
+            Some(url) => break url.to_owned(),
+            None => skipped.push(line),
+        }
+    };
     (server, stderr, url)
 }
 
@@ -762,7 +782,7 @@ async fn initialize(url: &str, headers: &[(&str, &str)]) -> reqwest::Response {
 async fn http_sessions_belong_to_the_token_that_initialized_them() {
     use reqwest::Method;
 
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let owner = format!(
@@ -866,7 +886,7 @@ async fn http_client(url: &str, token: &str) -> McpClient {
 // Owner: rho mcp serve --http auth.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_refuses_what_its_tokens_do_not_allow() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_providers::ensure_rustls_ring_provider();
     let sandbox = Sandbox::new();
     let allowed = sandbox.workspace.display().to_string();
     let reader = rotate(&sandbox, "reader", &["--workspace", &allowed]);

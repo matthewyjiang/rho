@@ -45,23 +45,26 @@ impl App {
                 }
             }
             PointerAction::CycleReasoning => self.cycle_daemon_reasoning()?,
+            PointerAction::AttachChild(child) => {
+                self.attach_child(child, terminal).await;
+            }
         }
         Ok(())
     }
 
-    /// Runs a pointer action from the running-turn loop. Inline choices only
-    /// resolve while idle, so that request is dropped here; commands take the
-    /// during-turn dispatch, which reports the ones a turn blocks.
+    /// Runs a pointer action from the running-turn loop. A choice a
+    /// turn holds up stays open; commands take the during-turn dispatch,
+    /// which reports the ones a turn blocks.
     pub(super) async fn run_running_pointer_action(
         &mut self,
         action: PointerAction,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         match action {
-            PointerAction::ConfirmInlineChoice => {}
+            PointerAction::ConfirmInlineChoice => self.confirm_running_choice(terminal).await?,
             PointerAction::SubmitPicker => {
                 if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
-                    self.submit_picker_selection_during_turn().await?;
+                    self.submit_picker_selection_during_turn(terminal).await?;
                 }
             }
             PointerAction::RunCommand(text) => {
@@ -72,6 +75,9 @@ impl App {
             }
             // The daemon queues the change behind the turn.
             PointerAction::CycleReasoning => self.cycle_daemon_reasoning()?,
+            PointerAction::AttachChild(child) => {
+                self.attach_child(child, terminal).await;
+            }
         }
         Ok(())
     }

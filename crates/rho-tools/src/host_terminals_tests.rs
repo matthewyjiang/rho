@@ -54,6 +54,7 @@ impl HostTerminal for FakeTerminal {
                     signal: None,
                 }),
                 Ending::ExitsAfter(code, after) => {
+                    // timing-ok: callers run under start_paused, so this advances virtual time
                     tokio::time::sleep(after).await;
                     Ok(HostExitStatus {
                         exit_code: Some(code),

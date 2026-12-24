@@ -1,5 +1,70 @@
 # Changelog
 
+## [6.10.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.9.1...rho-sdk-v6.10.0) (2026-12-24)
+
+
+### Features
+
+* **sdk:** report a compaction's whole context so the meter reads right ([#2737](https://github.com/matthewyjiang/rho/issues/2737)) ([2780cd5](https://github.com/matthewyjiang/rho/commit/2780cd542b3b930ee87679f0739998d9a1435041))
+
+
+### Bug Fixes
+
+* **codemode:** keep scripts running past a failed call and keep their images ([#2736](https://github.com/matthewyjiang/rho/issues/2736)) ([6d7a587](https://github.com/matthewyjiang/rho/commit/6d7a5874296176a89da74f612f70b802d3374fbd))
+
+## [6.9.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.9.0...rho-sdk-v6.9.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **sdk:** retry a compaction the provider refuses ([#2697](https://github.com/matthewyjiang/rho/issues/2697)) ([75bb1fe](https://github.com/matthewyjiang/rho/commit/75bb1fe2e4ef9943625d02d76e67bb78a3bbeead))
+
+## [6.9.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.8.0...rho-sdk-v6.9.0) (2026-12-23)
+
+
+### Features
+
+* **sessions:** let rho's agents on Claude Code report, ask and lead ([#2642](https://github.com/matthewyjiang/rho/issues/2642)) ([d3971b4](https://github.com/matthewyjiang/rho/commit/d3971b4b5e2bf5333df1f55d49e1342d168eb67e))
+
+## [6.8.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.7.0...rho-sdk-v6.8.0) (2026-12-22)
+
+
+### Features
+
+* wait out provider outages with a configurable retry limit ([#2637](https://github.com/matthewyjiang/rho/issues/2637)) ([992a09f](https://github.com/matthewyjiang/rho/commit/992a09fe21ddf3a2102176a6c28c2557f9715f5e))
+
+## [6.7.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.6.0...rho-sdk-v6.7.0) (2026-12-14)
+
+
+### Features
+
+* **lead:** hand back recoverable blockers without a public reply ([#2559](https://github.com/matthewyjiang/rho/issues/2559)) ([5b90fdb](https://github.com/matthewyjiang/rho/commit/5b90fdb43ff12289e22706b2cadffb6e8e6e2504))
+
+## [6.6.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.5.0...rho-sdk-v6.6.0) (2026-12-12)
+
+
+### Features
+
+* **providers:** support persistent reasoning for up to 24 hours on GPT-6.3 Astra ([#2518](https://github.com/matthewyjiang/rho/issues/2518)) ([6096b5d](https://github.com/matthewyjiang/rho/commit/6096b5d1c9b6cf3d8ea755ce20832a3199185949))
+
+## [6.5.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.4.0...rho-sdk-v6.5.0) (2026-12-09)
+
+
+### Features
+
+* **sessions:** route session control across linked machines ([#2398](https://github.com/matthewyjiang/rho/issues/2398)) ([7cb2fe2](https://github.com/matthewyjiang/rho/commit/7cb2fe233ae43ad5befdee307c9b6d42c9eb2e55))
+* **tools:** request_secret gives commands a secret the agent never sees ([#2418](https://github.com/matthewyjiang/rho/issues/2418)) ([d47ad2d](https://github.com/matthewyjiang/rho/commit/d47ad2d8fbc40e46cb7bdfe4e9d139b0da84ef96))
+
+## [6.4.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.3.0...rho-sdk-v6.4.0) (2026-12-03)
+
+
+### Features
+
+* **daemon:** make a started session's turn take a slot before each model request ([#2181](https://github.com/matthewyjiang/rho/issues/2181)) ([c588fc9](https://github.com/matthewyjiang/rho/commit/c588fc96a2efbbe0790461241c3fcf0a85cbafbc))
+* **daemon:** serve rho's tools to Claude Code sessions as the session's own calls ([#2173](https://github.com/matthewyjiang/rho/issues/2173)) ([4889b2e](https://github.com/matthewyjiang/rho/commit/4889b2ebdf1c1cc418d6256aa39507955ae45cf8))
+* **mcp:** let MCP clients answer a session's questions ([#2120](https://github.com/matthewyjiang/rho/issues/2120)) ([36c7736](https://github.com/matthewyjiang/rho/commit/36c7736993b05aa10ad99a5550059c9991459523))
+* **tools:** add browser page actions ([#2152](https://github.com/matthewyjiang/rho/issues/2152)) ([f11ef0c](https://github.com/matthewyjiang/rho/commit/f11ef0c28f2e3c5e172c7a52de40a8371c693263))
+
 ## [6.3.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.2.0...rho-sdk-v6.3.0) (2026-11-29)
 
 

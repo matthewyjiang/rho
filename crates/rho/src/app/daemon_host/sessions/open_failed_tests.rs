@@ -3,10 +3,13 @@ use rho_protocol::{ErrorCode, RpcError};
 use rho_providers::model::ModelError;
 
 use super::open_failed;
+use crate::config::ModelRequired;
 
 // Covers: a session that cannot open for want of credentials must answer
 // SignInRequired in Rho's words, never with the provider's response body,
-// which can quote the request's key; any other failure keeps its causes.
+// which can quote the request's key; one for want of a model must answer
+// ModelRequired, however deep the cause; any other failure keeps its
+// causes.
 // Owner: daemon session-open error mapping
 #[test]
 fn open_failures_say_why_without_quoting_the_provider() {
@@ -25,6 +28,11 @@ fn open_failures_say_why_without_quoting_the_provider() {
             anyhow::Error::new(refused).context("could not build the provider"),
             ErrorCode::SignInRequired,
             "could not open session: could not authenticate with the provider; sign in again or check the account's access",
+        ),
+        (
+            anyhow::Error::new(ModelRequired).context("could not bind agent default"),
+            ErrorCode::ModelRequired,
+            &format!("could not open session: {ModelRequired}"),
         ),
         (
             anyhow::anyhow!("agent archivist changed"),

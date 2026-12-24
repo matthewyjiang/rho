@@ -21,7 +21,7 @@ use rho_protocol::{JobListResponse, JobWatch};
 use tokio::sync::watch;
 
 use super::{
-    jobs::{self, JobRegistry, JobSubject},
+    jobs::{self, JobRegistry, JobState, JobSubject},
     sessions::{worktree_stale, Sessions},
     wire,
 };
@@ -42,14 +42,26 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
     // A drive marks its run finished before its job ends, so a job read
     // first that has ended is already in the tracker read second.
     let records = registry.list();
+    let parents = wire::ParentJob::of(&records);
     let undelivered = sessions.undelivered_workflow_runs();
     let in_use = sessions.worktrees_in_use(&records);
     let now = jobs::unix_now();
     JobListResponse {
         jobs: records
             .into_iter()
-            .map(|record| {
-                let queue = sessions.subagents().queue_place(&record.id);
+            .zip(parents)
+            .map(|(record, parent)| {
+                // Only a job clients see queued is in line: a requeued
+                // turn whose background tool asked shows waiting for input.
+                let queue = match record.state {
+                    JobState::Queued | JobState::Requeued => {
+                        sessions.subagents().queue_place(&record.id)
+                    }
+                    JobState::Idle
+                    | JobState::Running
+                    | JobState::WaitingForInput
+                    | JobState::Ended(_) => None,
+                };
                 let live = match &record.subject {
                     JobSubject::Session { session } => sessions.session_live(session),
                     // Only the run under way: an ended run of the same
@@ -59,11 +71,12 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
                         session: Some(session),
                         run: _,
                         worktree: _,
+                        started_by: _,
                     } if record.state.in_progress() => sessions.subagents().feeds().live(session),
                     JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
                 };
                 let worktree_stale = worktree_stale(&record, &in_use, now);
-                wire::job_summary(record, queue, &undelivered, live, worktree_stale)
+                wire::job_summary(record, parent, queue, &undelivered, live, worktree_stale)
             })
             .collect(),
     }

@@ -10,6 +10,7 @@
 //! model selection keep their own flows; this module owns only where the user
 //! is in the sequence and how the screen is laid out.
 
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
 use ratatui::{
     layout::Rect,
     style::Style,
@@ -19,16 +20,79 @@ use ratatui::{
 };
 
 use super::{
-    exclusive_screen::ExclusiveOccupant, first_run::SetupEntry, render::truncate_one_line,
-    theme::Theme, view_composer::ComposerFrame, App, ComposerMode,
+    exclusive_screen::ExclusiveOccupant,
+    first_run::SetupEntry,
+    render::{truncate_one_line, wrap_text_lines},
+    status_overlay::should_toast,
+    theme::Theme,
+    view_composer::ComposerFrame,
+    App, ComposerMode,
 };
 
 /// Widest content column the screen uses. Wider terminals centre this rather
 /// than stretching the copy across the full width.
 const CONTENT_WIDTH: u16 = 88;
 
-/// Rows of empty space above the welcome block.
+/// Rows of empty space above the welcome block, on a roomy screen.
 const TOP_PADDING: u16 = 2;
+
+/// Rows from which the screen has its padding and welcome. They take 4, so
+/// below this the picker would have fewer rows than on a 24-row terminal
+/// without them.
+const ROOMY_ROWS: u16 = 28;
+
+/// What Esc does on a step's own picker, for its footer.
+pub(super) const SETUP_ESCAPE_VERB: &str = "skip setup";
+
+/// The setup screen: its step, and what the last sign-in had to say. The
+/// transcript, where a session says it, is not on screen.
+pub(super) struct SetupScreen {
+    step: SetupStep,
+    notice: Option<SetupNotice>,
+}
+
+impl SetupScreen {
+    pub(super) fn at(step: SetupStep) -> Self {
+        Self { step, notice: None }
+    }
+
+    pub(super) fn step(&self) -> SetupStep {
+        self.step
+    }
+
+    /// Drops the notice once the person moves on from it: with Enter or
+    /// Esc, the keys that leave the picker or form it was shown over.
+    pub(super) fn observe(&mut self, event: &Event) {
+        if let Event::Key(KeyEvent {
+            code: KeyCode::Enter | KeyCode::Esc,
+            kind: KeyEventKind::Press,
+            ..
+        }) = event
+        {
+            self.notice = None;
+        }
+    }
+}
+
+struct SetupNotice {
+    tone: NoticeTone,
+    text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoticeTone {
+    Info,
+    Error,
+}
+
+impl NoticeTone {
+    fn style(self) -> Style {
+        match self {
+            Self::Info => Theme::text(),
+            Self::Error => Theme::error(),
+        }
+    }
+}
 
 /// Where the user is in the first-launch sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,16 +140,13 @@ impl StepState {
 
 const STEP_LABELS: [&str; 2] = ["Sign in to a provider", "Choose a model"];
 
-/// Shown when Esc backs out of setup. Hidden while a login overlay owns Esc.
-const SETUP_SKIP_HINT: &str = "Esc to skip setup";
-
 impl App {
     pub(super) fn setup_step(&self) -> Option<SetupStep> {
         self.exclusive.setup_step()
     }
 
     fn enter_setup(&mut self, step: SetupStep) {
-        self.exclusive = ExclusiveOccupant::Setup(step);
+        self.exclusive = ExclusiveOccupant::Setup(SetupScreen::at(step));
     }
 
     fn leave_setup(&mut self) {
@@ -95,6 +156,11 @@ impl App {
     }
 
     /// Open the setup screen at the step this launch asked for.
+    ///
+    /// [`SetupEntry::NoLaunchModel`] opens it only over a session that needs
+    /// it: over one that runs on its own model, setup would hide the
+    /// conversation and any question it asks. While `--resume`'s list is
+    /// yet to open, which session that is isn't known.
     ///
     /// [`SetupEntry::Auto`] picks the first step that can do anything: models
     /// come from the credentials available to the session, stored or from the
@@ -106,16 +172,86 @@ impl App {
             return;
         };
         let step = match entry {
+            SetupEntry::NoLaunchModel
+                if self.info.session.open_sessions_at_start
+                    || self.daemon_session_names_model() =>
+            {
+                return
+            }
             SetupEntry::SignIn => SetupStep::SignIn,
             SetupEntry::ChooseModel => SetupStep::ChooseModel,
-            SetupEntry::Auto if self.daemon_setup_can_choose_model() => SetupStep::ChooseModel,
-            SetupEntry::Auto => SetupStep::SignIn,
+            SetupEntry::NoLaunchModel | SetupEntry::Auto => {
+                if self.daemon_setup_can_choose_model() {
+                    SetupStep::ChooseModel
+                } else {
+                    SetupStep::SignIn
+                }
+            }
         };
         self.enter_setup(step);
         match step {
-            SetupStep::SignIn => self.open_login_picker(),
+            SetupStep::SignIn => self.open_setup_step(step),
             SetupStep::ChooseModel => self.open_setup_model_picker(terminal),
         }
+    }
+
+    /// Opens `step`'s picker.
+    pub(super) fn open_setup_step(&mut self, step: SetupStep) {
+        match step {
+            SetupStep::SignIn => {
+                self.open_login_picker(super::provider_picker::LoginPurpose::RhoModels)
+            }
+            SetupStep::ChooseModel => self.show_setup_model_picker(),
+        }
+    }
+
+    /// Says `text` on the setup screen, if it is open.
+    pub(super) fn note_in_setup(&mut self, tone: NoticeTone, text: impl Into<String>) {
+        if let ExclusiveOccupant::Setup(screen) = &mut self.exclusive {
+            screen.notice = Some(SetupNotice {
+                tone,
+                text: text.into(),
+            });
+        }
+    }
+
+    /// Closes a login method picker whose choice ended with something to
+    /// say, so that setup goes back to its provider list. Such a picker
+    /// stays open while its choice runs, and the Enter that made the choice
+    /// cleared any earlier notice.
+    pub(super) fn close_ended_setup_choice(&mut self) {
+        let ExclusiveOccupant::Setup(SetupScreen {
+            notice: Some(_), ..
+        }) = &self.exclusive
+        else {
+            return;
+        };
+        if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
+            self.input_ui.set_composer(ComposerMode::Input);
+        }
+    }
+
+    /// Brings the step's picker back when a sign-in ended without opening
+    /// anything: setup has no use for the plain composer, which would take
+    /// no key there. Runs on every loop pass, so no way a sign-in ends has
+    /// to remember to. Returns whether anything changed.
+    pub(super) fn keep_setup_usable(&mut self) -> bool {
+        let ExclusiveOccupant::Setup(screen) = &self.exclusive else {
+            return false;
+        };
+        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+            return false;
+        }
+        let (step, silent) = (screen.step, screen.notice.is_none());
+        if self.show_hidden_daemon_login() {
+            return true;
+        }
+        if silent && should_toast(self.status()) {
+            let status = self.status().to_owned();
+            self.note_in_setup(NoticeTone::Info, status);
+        }
+        self.open_setup_step(step);
+        true
     }
 
     /// Move from sign-in to the model step once a login succeeds.
@@ -123,14 +259,18 @@ impl App {
         &mut self,
         terminal: &mut super::DefaultTerminal,
     ) {
-        match self.setup_step() {
-            Some(SetupStep::SignIn) => {
-                self.enter_setup(SetupStep::ChooseModel);
-                self.open_setup_model_picker(terminal);
-            }
-            // A login from the model step or from a normal session changes
-            // credentials, not which step the user is on.
-            Some(SetupStep::ChooseModel) | None => {}
+        // A login from the model step or from a normal session changes
+        // credentials, not which step the user is on.
+        if let ExclusiveOccupant::Setup(
+            screen @ SetupScreen {
+                step: SetupStep::SignIn,
+                ..
+            },
+        ) = &mut self.exclusive
+        {
+            // The notice stays: it says when a key was saved unchecked.
+            screen.step = SetupStep::ChooseModel;
+            self.open_setup_model_picker(terminal);
         }
     }
 
@@ -167,11 +307,19 @@ impl App {
     /// `/login` (no setup step) still returns to the plain composer.
     pub(super) fn restore_after_cancelled_login(&mut self) {
         match self.setup_step() {
-            Some(SetupStep::SignIn) => self.open_login_picker(),
-            Some(SetupStep::ChooseModel) => self.show_setup_model_picker(),
+            Some(step) => {
+                self.note_in_setup(NoticeTone::Info, "login cancelled");
+                self.open_setup_step(step);
+            }
             None => {
                 self.input_ui.set_composer(ComposerMode::Input);
-                self.set_status("login cancelled");
+                // A daemon's login is cancelled once the daemon says so
+                // (see `daemon_login.rs`); a new one is refused until then.
+                self.set_status(if self.daemon_login_cancelling() {
+                    "cancelling login"
+                } else {
+                    "login cancelled"
+                });
             }
         }
     }
@@ -180,6 +328,12 @@ impl App {
     /// credentials offer no models to choose between.
     fn setup_model_picker(&mut self) -> Option<super::UiPicker> {
         self.refresh_available_auths();
+        // A session not opened yet lists the models of a login's
+        // credentials once its options show; show them now, so the step
+        // after a login does not offer the list from before it.
+        if let Some(options) = self.info.session.daemon.draft_options() {
+            self.show_daemon_options(options);
+        }
         let picker = self.conversation_model_picker();
         (!picker.items.is_empty()).then_some(picker)
     }
@@ -205,24 +359,28 @@ impl App {
         self.set_status("select model");
     }
 
-    pub(super) fn draw_setup_screen(&mut self, frame: &mut Frame<'_>, area: Rect, step: SetupStep) {
+    pub(super) fn draw_setup_screen(&mut self, frame: &mut Frame<'_>, area: Rect) {
+        let now = std::time::Instant::now();
+        let Some(SetupLayout {
+            column,
+            header,
+            body: origin,
+        }) = self.setup_layout(area)
+        else {
+            return;
+        };
         frame.render_widget(Clear, area);
-        frame.render_widget(
-            ratatui::widgets::Paragraph::new("").style(Theme::surface()),
-            area,
-        );
-        let column = content_column(area);
+        frame.render_widget(Paragraph::new("").style(Theme::surface()), area);
         if column.height == 0 {
             return;
         }
-        let width = column.width as usize;
 
-        let origin = setup_composer_origin(area, step);
-        let body = self.setup_body_frame(width, origin.height);
-        self.retain_composer_window(&body);
+        let mut body = self.setup_body_frame(origin.width as usize, origin.height);
+        self.retain_composer_window(&mut body, 0..usize::from(origin.height));
         let cursor = match self.input_ui.composer() {
             ComposerMode::Picker(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_) => Some(body.cursor),
             ComposerMode::Input
@@ -235,19 +393,13 @@ impl App {
             | ComposerMode::Side => None,
         }
         .filter(|cursor| cursor.x < origin.width && cursor.y < origin.height);
-        let mut lines = welcome_lines(width);
-        lines.extend(step_lines(step, width));
-        lines.push(Line::raw(""));
-        lines.extend(body.lines);
-        if let Some(hint) = setup_skip_hint(self.input_ui.composer()) {
-            lines.push(Line::raw(""));
-            lines.push(Line::from(Span::styled(
-                truncate_one_line(hint, width),
-                Theme::dim(),
-            )));
-        }
 
-        frame.render_widget(Paragraph::new(lines).style(Theme::surface()), column);
+        frame.render_widget(Paragraph::new(header).style(Theme::surface()), column);
+        frame.render_widget(Paragraph::new(body.lines).style(Theme::surface()), origin);
+        // Setup draws only what has the keyboard, never a request beside it.
+        if self.input_ui.composer().is_request() {
+            self.input_ui.mark_request_drawn(now);
+        }
         if let Some(cursor) = cursor {
             frame.set_cursor_position(ratatui::layout::Position {
                 x: origin.x.saturating_add(cursor.x),
@@ -259,8 +411,8 @@ impl App {
     /// The active composer, or a progress line while a login is in flight.
     fn setup_body_frame(&mut self, width: usize, height: u16) -> ComposerFrame {
         match self.input_ui.composer() {
-            // Between two pickers the composer is briefly plain. Report what
-            // the session is doing instead of the "type a message" prompt.
+            // While a sign-in is checked the composer is briefly plain. Report
+            // what the session is doing instead of the "type a message" prompt.
             ComposerMode::Input => ComposerFrame::new(
                 vec![Line::from(Span::styled(
                     truncate_one_line(self.status(), width),
@@ -271,53 +423,82 @@ impl App {
             _ => self.composer_frame(width, height as usize),
         }
     }
-}
 
-/// Skip-setup footer, or none while a login overlay owns Esc.
-pub(super) fn setup_skip_hint(composer: &ComposerMode) -> Option<&'static str> {
-    composer
-        .setup_escape_leaves_setup()
-        .then_some(SETUP_SKIP_HINT)
-}
-
-/// Where the composer body is painted on the setup screen.
-pub(super) fn setup_composer_origin(area: Rect, step: SetupStep) -> Rect {
-    let column = content_column(area);
-    let width = column.width as usize;
-    let body_row = (welcome_lines(width).len() + step_lines(step, width).len() + 1) as u16;
-    Rect {
-        x: column.x,
-        y: column.y.saturating_add(body_row),
-        width: column.width,
-        height: column.height.saturating_sub(body_row),
+    /// Where the setup screen paints its parts in `area`, if it is open.
+    pub(super) fn setup_layout(&self, area: Rect) -> Option<SetupLayout> {
+        let ExclusiveOccupant::Setup(screen) = &self.exclusive else {
+            return None;
+        };
+        let roomy = area.height >= ROOMY_ROWS;
+        let column = content_column(area, if roomy { TOP_PADDING } else { 0 });
+        let width = column.width as usize;
+        let mut header = title_lines(roomy, width);
+        header.extend(step_lines(screen.step, width));
+        header.push(Line::raw(""));
+        if let Some(notice) = &screen.notice {
+            header.extend(notice_lines(notice, width, usize::from(column.height / 3)));
+            header.push(Line::raw(""));
+        }
+        let body_row = header.len() as u16;
+        Some(SetupLayout {
+            column,
+            header,
+            body: Rect {
+                y: column.y.saturating_add(body_row),
+                height: column.height.saturating_sub(body_row),
+                ..column
+            },
+        })
     }
+}
+
+/// The setup screen's parts: the header at the top of `column`, and the
+/// composer in `body` below it.
+pub(super) struct SetupLayout {
+    column: Rect,
+    header: Vec<Line<'static>>,
+    pub(super) body: Rect,
 }
 
 /// Centre the content column so wide terminals do not stretch the copy.
-fn content_column(area: Rect) -> Rect {
+fn content_column(area: Rect, top_padding: u16) -> Rect {
     let width = area.width.min(CONTENT_WIDTH);
     Rect {
         x: area.x.saturating_add(area.width.saturating_sub(width) / 2),
-        y: area.y.saturating_add(TOP_PADDING),
+        y: area.y.saturating_add(top_padding),
         width,
-        height: area.height.saturating_sub(TOP_PADDING),
+        height: area.height.saturating_sub(top_padding),
     }
 }
 
-fn welcome_lines(width: usize) -> Vec<Line<'static>> {
-    vec![
+fn title_lines(roomy: bool, width: usize) -> Vec<Line<'static>> {
+    let mut lines = vec![
         Line::from(vec![
             Span::styled("rho", Theme::brand()),
             Span::styled("  v", Theme::dim()),
             Span::styled(super::smoke_injection::display_version(), Theme::success()),
         ]),
         Line::raw(""),
-        Line::from(Span::styled(
+    ];
+    if roomy {
+        lines.push(Line::from(Span::styled(
             truncate_one_line("Welcome. Two steps and you are ready to work.", width),
             Theme::text_strong(),
-        )),
-        Line::raw(""),
-    ]
+        )));
+        lines.push(Line::raw(""));
+    }
+    lines
+}
+
+/// `notice` in at most `max_rows` rows, so that a long one leaves room for
+/// the picker; an ellipsis marks the cut.
+fn notice_lines(notice: &SetupNotice, width: usize, max_rows: usize) -> Vec<Line<'static>> {
+    let mut lines = wrap_text_lines(&notice.text, width, notice.tone.style());
+    if lines.len() > max_rows.max(1) {
+        lines.truncate(max_rows.saturating_sub(1));
+        lines.push(Line::from(Span::styled("…", notice.tone.style())));
+    }
+    lines
 }
 
 fn step_lines(step: SetupStep, width: usize) -> Vec<Line<'static>> {

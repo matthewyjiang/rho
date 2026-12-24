@@ -1,11 +1,89 @@
 //! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
-//! `rho/hooks/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
+//! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
+//! `rho/skills/*`, `rho/agents/*`, `rho/plugins/*`, and `rho/sync/*`: each method hands its
 //! request to the module that owns it.
 
 use super::*;
+use rho_protocol::methods::{
+    SharedFollowParams, SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetParams,
+    SharedSetup, SharedStartParams, SharedStopParams, SharedStopResponse,
+};
 
 impl SettingsService for DaemonHost {
-    async fn config_schema(&self) -> Result<ConfigSchema, RpcError> {
+    async fn inherit_started_sessions(
+        &self,
+        params: SessionStartedInheritParams,
+    ) -> Result<SessionStartedInheritResponse, RpcError> {
+        self.sessions.inherit_started_sessions(params).await
+    }
+
+    async fn shared_get(
+        &self,
+        _: SharedGetParams,
+    ) -> Result<(SharedSetup, tokio::sync::watch::Receiver<()>), RpcError> {
+        let changes = self.shared_setup.changed();
+        Ok((self.shared_setup.get().await?, changes))
+    }
+
+    async fn shared_start(&self, _: SharedStartParams) -> Result<SharedSetup, RpcError> {
+        self.shared_setup.start().await
+    }
+
+    async fn shared_stop(&self, params: SharedStopParams) -> Result<SharedStopResponse, RpcError> {
+        self.shared_setup.stop(params).await
+    }
+
+    async fn shared_set(&self, params: SharedSetParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.set(params).await
+    }
+
+    async fn shared_only_here(&self, params: SharedOnlyHereParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.only_here(params).await
+    }
+
+    async fn shared_follow(&self, params: SharedFollowParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.follow(params).await
+    }
+
+    async fn get_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorGetParams,
+    ) -> Result<MonitorGetResponse, RpcError> {
+        self.monitor.get(owner, params).await
+    }
+
+    async fn validate_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorValidateParams,
+    ) -> Result<MonitorValidateResponse, RpcError> {
+        self.monitor.validate(owner, params).await
+    }
+
+    async fn enable_monitor(
+        &self,
+        owner: rho_protocol::ConnectionId,
+        params: MonitorEnableParams,
+    ) -> Result<MonitorEnableResponse, RpcError> {
+        self.monitor.enable(owner, params).await
+    }
+
+    async fn get_cliproxyapi(
+        &self,
+        params: CliProxyApiGetParams,
+    ) -> Result<CliProxyApiGetResponse, RpcError> {
+        cliproxyapi::get(params, self.store_environment).await
+    }
+
+    async fn set_cliproxyapi(
+        &self,
+        params: CliProxyApiSetParams,
+    ) -> Result<CliProxyApiSetResponse, RpcError> {
+        cliproxyapi::set(params, self.store_environment, &self.sessions).await
+    }
+
+    async fn answer_config_schema(&self) -> Result<ConfigSchemaAnswer, RpcError> {
         Ok(self.sessions.settings().schema())
     }
 
@@ -38,6 +116,58 @@ impl SettingsService for DaemonHost {
         self.sessions.settings().set_table(params).await
     }
 
+    fn limits_environment(&self, models: &ClientEnvironment) -> Option<ClientEnvironment> {
+        limits::project(models)
+    }
+
+    async fn read_usage_history(
+        &self,
+        params: rho_protocol::UsageHistoryReadParams,
+    ) -> Result<rho_protocol::UsageHistoryReadResponse, RpcError> {
+        let permit = Arc::clone(&self.history_reads)
+            .try_acquire_owned()
+            .map_err(|_| {
+                RpcError::new(
+                    rho_protocol::ErrorCode::InternalError,
+                    format!(
+                        "usage history busy: requested 1 scan, all {HISTORY_READS} slots in use"
+                    ),
+                )
+            })?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            crate::usage::report::load_usage_history(
+                &crate::paths::usage_database_path()?,
+                params.period,
+                chrono::Utc::now().timestamp_millis(),
+            )
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            RpcError::new(
+                rho_protocol::ErrorCode::InternalError,
+                "usage history unavailable",
+            )
+        })
+    }
+
+    async fn read_limits(
+        &self,
+        params: LimitsReadParams,
+        models: Option<ClientEnvironment>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        limits::read(&self.limits, params, models).await
+    }
+
+    async fn read_device_limits(
+        &self,
+        refresh: Option<rho_protocol::LimitsSectionId>,
+    ) -> Result<LimitsReadResponse, RpcError> {
+        self.limits.read_device(refresh).await
+    }
+
     async fn list_models(&self, params: ModelListParams) -> Result<ModelWatch, RpcError> {
         models::watch(params, &self.sessions).await
     }
@@ -61,14 +191,143 @@ impl SettingsService for DaemonHost {
         &self,
         _params: HooksFileGetParams,
     ) -> Result<HooksFileGetResponse, RpcError> {
-        self.hooks_file.get()
+        hooks_file::get(&self.hooks_store)
     }
 
     async fn write_hooks_file(
         &self,
         params: HooksFileSetParams,
     ) -> Result<HooksFileSetResponse, RpcError> {
-        self.hooks_file.set(params).await
+        hooks_file::set(&self.hooks_store, params).await
+    }
+
+    async fn read_hooks_config(
+        &self,
+        params: HooksConfigGetParams,
+    ) -> Result<HooksConfigGetResponse, RpcError> {
+        hooks_config::get(&self.hooks_store, params)
+    }
+
+    async fn write_hooks_config(
+        &self,
+        params: HooksConfigSetParams,
+    ) -> Result<HooksConfigSetResponse, RpcError> {
+        hooks_config::set(&self.hooks_store, params).await
+    }
+
+    async fn read_instructions_file(
+        &self,
+        _params: InstructionsFileGetParams,
+    ) -> Result<InstructionsFileGetResponse, RpcError> {
+        self.global_files.read_instructions().await
+    }
+
+    async fn write_instructions_file(
+        &self,
+        params: InstructionsFileSetParams,
+    ) -> Result<InstructionsFileSetResponse, RpcError> {
+        self.global_files.write_instructions(params).await
+    }
+
+    async fn list_prompt_templates(
+        &self,
+        params: PromptTemplatesListParams,
+    ) -> Result<PromptTemplatesListResponse, RpcError> {
+        self.global_files
+            .list_templates(params, self.sessions.settings())
+            .await
+    }
+
+    async fn write_prompt_template_file(
+        &self,
+        params: PromptTemplatesFileSetParams,
+    ) -> Result<PromptTemplatesFileSetResponse, RpcError> {
+        self.global_files.write_template(params).await
+    }
+
+    async fn delete_prompt_template_file(
+        &self,
+        params: PromptTemplatesFileDeleteParams,
+    ) -> Result<PromptTemplatesFileDeleteResponse, RpcError> {
+        self.global_files.delete_template(params).await
+    }
+
+    async fn list_model_prompts(
+        &self,
+        _params: ModelPromptsListParams,
+    ) -> Result<ModelPromptsListResponse, RpcError> {
+        self.global_files.list_model_prompts().await
+    }
+
+    async fn write_model_prompt_file(
+        &self,
+        params: ModelPromptsFileSetParams,
+    ) -> Result<ModelPromptsFileSetResponse, RpcError> {
+        self.global_files.write_model_prompt(params).await
+    }
+
+    async fn delete_model_prompt_file(
+        &self,
+        params: ModelPromptsFileDeleteParams,
+    ) -> Result<ModelPromptsFileDeleteResponse, RpcError> {
+        self.global_files.delete_model_prompt(params).await
+    }
+
+    async fn list_skills(&self, params: SkillsListParams) -> Result<SkillsListResponse, RpcError> {
+        skills::Skills::list(params).await
+    }
+
+    async fn read_skill_file(
+        &self,
+        params: SkillsFileGetParams,
+    ) -> Result<SkillsFileGetResponse, RpcError> {
+        skills::Skills::read(params).await
+    }
+
+    async fn write_skill_file(
+        &self,
+        params: SkillsFileSetParams,
+    ) -> Result<SkillsFileSetResponse, RpcError> {
+        self.skills.write(params).await
+    }
+
+    async fn delete_skill(
+        &self,
+        params: SkillsDeleteParams,
+    ) -> Result<SkillsDeleteResponse, RpcError> {
+        self.skills.delete(params).await
+    }
+
+    async fn list_agents(&self, params: AgentsListParams) -> Result<AgentsListResponse, RpcError> {
+        agents::list(params, self.sessions.settings()).await
+    }
+
+    async fn set_agent_model(
+        &self,
+        params: AgentsModelSetParams,
+    ) -> Result<AgentsModelSetResponse, RpcError> {
+        agents::set_model(params, self.sessions.settings()).await
+    }
+
+    async fn read_agent_file(
+        &self,
+        params: AgentsFileGetParams,
+    ) -> Result<AgentsFileGetResponse, RpcError> {
+        agents_file::get(params).await
+    }
+
+    async fn write_agent_file(
+        &self,
+        params: AgentsFileSetParams,
+    ) -> Result<AgentsFileSetResponse, RpcError> {
+        agents_file::set(params, &self.sessions).await
+    }
+
+    async fn delete_agent_file(
+        &self,
+        params: AgentsFileDeleteParams,
+    ) -> Result<AgentsFileDeleteResponse, RpcError> {
+        agents_file::delete(params, &self.sessions).await
     }
 
     async fn list_plugins(
@@ -168,13 +427,39 @@ impl SettingsService for DaemonHost {
         &self,
         params: McpSecretSetParams,
     ) -> Result<McpSecretSetResponse, RpcError> {
-        mcp_secrets::set(params).await
+        let _held = self.sync.hold_stored_secrets().await;
+        mcp_secrets::set(params, self.sessions.settings()).await
+    }
+
+    async fn mcp_probe(&self, params: McpProbeParams) -> Result<McpProbeResponse, RpcError> {
+        mcp_probe::probe(params, self.sessions.settings()).await
+    }
+
+    async fn mcp_login(
+        &self,
+        params: McpLoginParams,
+    ) -> Result<(McpLoginResponse, LoginStream), RpcError> {
+        mcp_logins::start(
+            &self.logins,
+            params,
+            self.sessions.settings(),
+            Arc::clone(&self.sessions),
+        )
+        .await
+    }
+
+    async fn complete_mcp_login(
+        &self,
+        params: McpLoginCompleteParams,
+    ) -> Result<McpLoginCompleteResponse, RpcError> {
+        self.logins.complete(params)
     }
 
     async fn mcp_secret_delete(
         &self,
         params: McpSecretDeleteParams,
     ) -> Result<McpSecretDeleteResponse, RpcError> {
+        let _held = self.sync.hold_stored_secrets().await;
         mcp_secrets::delete(params).await
     }
 }

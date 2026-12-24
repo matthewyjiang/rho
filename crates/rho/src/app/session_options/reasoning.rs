@@ -8,17 +8,19 @@ use rho_providers::{
     reasoning::ReasoningLevel,
 };
 
-use crate::config::Config;
+use crate::app::session_runtime::CurrentModel;
 
-/// The reasoning choices of `config`'s model, at `current`: every level
-/// the catalog lists for it (all of them when the catalog does not know),
-/// lowest first, or `None` when its reasoning is not configurable, so hosts
-/// do not render a one-entry picker that can never change.
+/// The reasoning choices of `model`, at `current`: every level the catalog
+/// lists for it (all of them when the catalog does not know, or no model is
+/// set up), lowest first, or `None` when its reasoning is not configurable,
+/// so hosts do not render a one-entry picker that can never change.
 pub(super) fn reasoning_options(
-    config: &Config,
+    model: Option<&CurrentModel>,
     current: ReasoningLevel,
 ) -> Option<wire::ReasoningOptions> {
-    let capabilities = cached_reasoning_capabilities(&config.provider, &config.model);
+    let capabilities = model.map_or_else(ReasoningCapabilities::default, |model| {
+        cached_reasoning_capabilities(&model.provider, &model.model)
+    });
     match capabilities {
         ReasoningCapabilities::NotConfigurable => None,
         ReasoningCapabilities::Unknown | ReasoningCapabilities::Levels(_) => {
@@ -32,6 +34,17 @@ pub(super) fn reasoning_options(
             })
         }
     }
+}
+
+/// The levels a model picker lists for `provider`'s `model`: those
+/// [`reasoning_options`] offers once a session runs on it at one of them,
+/// or none when its reasoning is not configurable.
+pub(super) fn model_reasoning_levels(provider: &str, model: &str) -> Vec<wire::ReasoningLevel> {
+    cached_reasoning_capabilities(provider, model)
+        .selectable_levels(&ReasoningLevel::ALL, /*current*/ None)
+        .into_iter()
+        .map(reasoning_to_wire)
+        .collect()
 }
 
 pub(crate) fn reasoning_to_wire(level: ReasoningLevel) -> wire::ReasoningLevel {

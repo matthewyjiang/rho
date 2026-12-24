@@ -1,4 +1,6 @@
-# Coordinated 1.0 release-candidate process
+---
+title: Coordinated 1.0 release-candidate process
+---
 
 > Historical process document for the original 1.0 cutover. It is not the day-to-day release process for current 1.x minors.
 

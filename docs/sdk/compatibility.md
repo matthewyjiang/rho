@@ -1,4 +1,6 @@
-# SDK compatibility and public contracts
+---
+title: SDK compatibility and public contracts
+---
 
 ## Published crate
 

@@ -1,11 +1,23 @@
 use super::*;
 use pretty_assertions::assert_eq;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Condvar, Mutex,
+use std::{
+    cell::RefCell,
+    sync::{mpsc, TryLockError},
 };
-use std::thread;
-use std::time::Duration;
+
+type StatusReadHook = Box<dyn FnOnce()>;
+
+thread_local! {
+    /// Runs once, in this thread's next status write, between its read and
+    /// its replace.
+    static AFTER_STATUS_READ: RefCell<Option<StatusReadHook>> = const { RefCell::new(None) };
+}
+
+pub(super) fn after_status_read() {
+    if let Some(hook) = AFTER_STATUS_READ.take() {
+        hook();
+    }
+}
 
 #[test]
 fn converts_usd_amounts_to_micros() {
@@ -67,6 +79,49 @@ fn write_status_preserves_an_existing_title() {
     let loaded = read_status(&path).unwrap();
     assert_eq!(loaded.title.as_deref(), Some("Review the auth path"));
     assert_eq!(loaded.last_activity.as_deref(), Some("responding"));
+}
+
+// Covers: a stale `Running` write that has read the file must not land after
+// a concurrent terminal write, which would leave a failed run running forever.
+// Owner: run status persistence
+#[test]
+fn stale_running_write_does_not_land_after_a_racing_terminal_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(RESULT_FILE_NAME);
+    let status = |state| RunStatus {
+        state,
+        ..RunStatus::default()
+    };
+    write_status(&path, &status(RunState::Running)).unwrap();
+
+    std::thread::scope(|scope| {
+        let (read, stale_read) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let (stale_path, stale) = (&path, status(RunState::Running));
+        scope.spawn(move || {
+            // Parks the stale write until the test releases it.
+            AFTER_STATUS_READ.set(Some(Box::new(move || {
+                read.send(()).unwrap();
+                released.recv().unwrap();
+            })));
+            write_status(stale_path, &stale).unwrap();
+        });
+        stale_read.recv().unwrap();
+        // Lock held: release the stale write first, or the terminal one would
+        // wait on it forever. Lock not held: the terminal write lands first,
+        // and the stale one would overwrite it.
+        if matches!(
+            status_write_lock().try_lock(),
+            Err(TryLockError::WouldBlock)
+        ) {
+            release.send(()).unwrap();
+        }
+        write_status(&path, &status(RunState::Error)).unwrap();
+        // Nobody listens when the stale write was released above.
+        let _ = release.send(());
+    });
+
+    assert_eq!(read_status(&path).unwrap().state, RunState::Error);
 }
 
 #[test]
@@ -205,122 +260,6 @@ fn initialize_status_replaces_prior_terminal_for_new_run() {
     assert_eq!(loaded.state, RunState::Error);
     assert_eq!(loaded.error.as_deref(), Some("new run failed"));
     assert_eq!(loaded.agent_id.as_deref(), Some("new"));
-}
-
-/// Proves the read-check-replace critical section is owned: a Running writer
-/// that has already read cannot lose the race to a terminal fallback. The
-/// fallback blocks on shared ownership until the section finishes, then writes
-/// Error last so the final on-disk state is terminal.
-#[test]
-fn concurrent_terminal_wins_over_stale_running_after_read() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join(RESULT_FILE_NAME);
-    write_status(
-        &path,
-        &RunStatus {
-            state: RunState::Starting,
-            agent_id: Some("alpha".into()),
-            ..RunStatus::default()
-        },
-    )
-    .unwrap();
-
-    struct ClearHook;
-    impl Drop for ClearHook {
-        fn drop(&mut self) {
-            status_write_hooks::clear();
-        }
-    }
-    let _clear_hook = ClearHook;
-
-    let reached_after_read = Arc::new((Mutex::new(false), Condvar::new()));
-    let allow_replace = Arc::new((Mutex::new(false), Condvar::new()));
-    let running_started = Arc::new(AtomicBool::new(false));
-
-    {
-        let target_path = path.clone();
-        let reached_after_read = Arc::clone(&reached_after_read);
-        let allow_replace = Arc::clone(&allow_replace);
-        let running_started = Arc::clone(&running_started);
-        status_write_hooks::set_after_read(move |hook_path, status| {
-            if hook_path != target_path.as_path()
-                || status.state != RunState::Running
-                || running_started.swap(true, Ordering::SeqCst)
-            {
-                return;
-            }
-            {
-                let (lock, cv) = &*reached_after_read;
-                let mut ready = lock.lock().unwrap_or_else(|p| p.into_inner());
-                *ready = true;
-                cv.notify_all();
-            }
-            let (lock, cv) = &*allow_replace;
-            let mut go = lock.lock().unwrap_or_else(|p| p.into_inner());
-            while !*go {
-                go = cv.wait(go).unwrap_or_else(|p| p.into_inner());
-            }
-        });
-    }
-
-    let path_running = path.clone();
-    let running_thread = thread::spawn(move || {
-        write_status(
-            &path_running,
-            &RunStatus {
-                state: RunState::Running,
-                agent_id: Some("alpha".into()),
-                last_activity: Some("stale running".into()),
-                ..RunStatus::default()
-            },
-        )
-        .unwrap();
-    });
-
-    {
-        let (lock, cv) = &*reached_after_read;
-        let ready = lock.lock().unwrap_or_else(|p| p.into_inner());
-        let (ready, timeout) = cv
-            .wait_timeout_while(ready, Duration::from_secs(2), |ready| !*ready)
-            .unwrap_or_else(|p| p.into_inner());
-        assert!(
-            *ready && !timeout.timed_out(),
-            "running writer never reached post-read hook"
-        );
-    }
-
-    // Fallback attempts terminal write while Running is paused after its read.
-    // Shared ownership blocks here until Running finishes its section.
-    let path_terminal = path.clone();
-    let terminal_thread = thread::spawn(move || {
-        write_status(
-            &path_terminal,
-            &RunStatus {
-                state: RunState::Error,
-                agent_id: Some("alpha".into()),
-                error: Some("fallback error".into()),
-                ..RunStatus::default()
-            },
-        )
-        .unwrap();
-    });
-
-    // Give the terminal writer a chance to block on the status lock.
-    thread::sleep(Duration::from_millis(30));
-
-    {
-        let (lock, cv) = &*allow_replace;
-        let mut go = lock.lock().unwrap_or_else(|p| p.into_inner());
-        *go = true;
-        cv.notify_all();
-    }
-
-    running_thread.join().unwrap();
-    terminal_thread.join().unwrap();
-
-    let loaded = read_status(&path).unwrap();
-    assert_eq!(loaded.state, RunState::Error);
-    assert_eq!(loaded.error.as_deref(), Some("fallback error"));
 }
 
 #[test]

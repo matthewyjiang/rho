@@ -1,6 +1,6 @@
 //! Zen mode condenses tool cards into one summary row between output sections.
 
-use std::{fs::OpenOptions, io::Write, time::Duration};
+use std::{fs::OpenOptions, io::Write};
 
 use anyhow::{ensure, Result};
 
@@ -32,10 +32,7 @@ pub(super) const ZEN_TOOL_RUN_SUMMARY_SCENARIO: Scenario = Scenario::new(
             text: "tool lifecycle complete with one result",
             timeout: STREAM,
         },
-        Step::WaitQuiet {
-            quiet_for: Duration::from_millis(200),
-            timeout: SETTLE,
-        },
+        super::TURN_IDLE,
         Step::Custom(assert_summary_between_sections),
         Step::ExitCommand,
     ],

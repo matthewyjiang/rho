@@ -1,14 +1,21 @@
-//! Bind ACP subagent runtimes (Antigravity).
+//! Bind ACP subagent runtimes (Antigravity, Devin, Kiro).
 //!
-//! Antigravity runs as a delegated child or a daemon session's root, takes a
-//! pass-through model string, and supports only Plan and Bypass, which bind
-//! checks so launch never reaches spawn. A daemon session's open checks the
-//! mode instead (`acp_turns`), since the session may keep another.
+//! Each runs as a delegated child or a daemon session's root and takes a
+//! pass-through model string. Antigravity supports only Plan and Bypass,
+//! Devin only Bypass, and Kiro Supervised too where a person attends the
+//! run, which no delegated run has. Bind checks so launch never reaches spawn. A
+//! daemon session's open checks the mode instead (`acp_turns`), since the
+//! session may keep another.
 
 use crate::{
-    agent::{AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool},
+    acp_runtime::person::Attendance,
+    agent::{
+        AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool, DevinAgentConfig,
+        KiroAgentConfig,
+    },
     antigravity_runtime::fence::AntigravityFence,
     config::Config,
+    kiro_runtime::fence::KiroFence,
     permission::PermissionMode,
     workflow::ResolvedAgent,
 };
@@ -44,6 +51,72 @@ pub(super) fn bind_antigravity_runtime(
         model: config.model.clone(),
         tools: config.tools.clone(),
         permission_mode: host_config.permission_mode,
+        options: config.options.clone(),
+    })
+}
+
+pub(super) fn bind_devin_runtime(
+    definition: &AgentDefinition,
+    config: &DevinAgentConfig,
+    invocation: &AgentInvocation,
+    host_config: &Config,
+) -> anyhow::Result<BoundRuntime> {
+    check_delegated_pass_through(
+        definition,
+        AgentRuntime::Devin,
+        config.model.as_deref(),
+        invocation,
+        "devin-2-5",
+    )?;
+    match invocation.role {
+        // A daemon session's open checks the mode it runs in, which may be
+        // one the session keeps rather than this one.
+        AgentRole::DaemonRoot => {}
+        AgentRole::Delegated
+        | AgentRole::Workflow
+        | AgentRole::InteractiveRoot
+        | AgentRole::AutomationRoot => {
+            crate::devin_runtime::fence::admit(host_config.permission_mode)
+                .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
+        }
+    }
+    Ok(BoundRuntime::Devin {
+        model: config.model.clone(),
+        permission_mode: host_config.permission_mode,
+        options: config.options.clone(),
+    })
+}
+
+pub(super) fn bind_kiro_runtime(
+    definition: &AgentDefinition,
+    config: &KiroAgentConfig,
+    invocation: &AgentInvocation,
+    host_config: &Config,
+) -> anyhow::Result<BoundRuntime> {
+    check_delegated_pass_through(
+        definition,
+        AgentRuntime::Kiro,
+        config.model.as_deref(),
+        invocation,
+        "claude-opus-5.6",
+    )?;
+    match invocation.role {
+        // A daemon session's open checks the mode it runs in, which may be
+        // one the session keeps rather than this one, and whether a person
+        // attends it.
+        AgentRole::DaemonRoot => {}
+        AgentRole::Delegated
+        | AgentRole::Workflow
+        | AgentRole::InteractiveRoot
+        | AgentRole::AutomationRoot => {
+            KiroFence::new(host_config.permission_mode, Attendance::Unattended)
+                .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
+        }
+    }
+    Ok(BoundRuntime::Kiro {
+        model: config.model.clone(),
+        permission_mode: host_config.permission_mode,
+        options: config.options.clone(),
     })
 }
 
@@ -94,6 +167,45 @@ pub(super) fn frozen_antigravity_runtime(
         model: frozen.model.clone(),
         tools,
         permission_mode,
+        options: frozen.options.clone(),
+    })
+}
+
+pub(super) fn frozen_devin_runtime(
+    frozen: &ResolvedAgent,
+    permission_mode: PermissionMode,
+) -> anyhow::Result<BoundRuntime> {
+    if frozen.arguments != crate::devin_runtime::executable::SERVER_ARGS {
+        anyhow::bail!(
+            "frozen agent '{}' was planned for another Devin command line; plan the workflow again",
+            frozen.agent_id
+        );
+    }
+    crate::devin_runtime::fence::admit(permission_mode)
+        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?;
+    Ok(BoundRuntime::Devin {
+        model: frozen.model.clone(),
+        permission_mode,
+        options: frozen.options.clone(),
+    })
+}
+
+pub(super) fn frozen_kiro_runtime(
+    frozen: &ResolvedAgent,
+    permission_mode: PermissionMode,
+) -> anyhow::Result<BoundRuntime> {
+    if frozen.arguments != crate::kiro_runtime::executable::SERVER_ARGS {
+        anyhow::bail!(
+            "frozen agent '{}' was planned for another Kiro command line; plan the workflow again",
+            frozen.agent_id
+        );
+    }
+    KiroFence::new(permission_mode, Attendance::Unattended)
+        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?;
+    Ok(BoundRuntime::Kiro {
+        model: frozen.model.clone(),
+        permission_mode,
+        options: frozen.options.clone(),
     })
 }
 

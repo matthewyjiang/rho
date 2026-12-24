@@ -106,7 +106,9 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("pick_after_edit_holds");
         write_config(&home, "poolside", "laguna-m.1")?;
         harness.submit_text("/model openai/gpt-5.5")?;
-        harness.wait_for_text("model switched to openai/gpt-5.5", SETTLE)?;
+        harness.wait_for_text("Switch to openai/gpt-5.5?", SETTLE)?;
+        harness.inject_key(&Key::Enter)?;
+        harness.wait_for_text("model switched to openai/gpt-5.5", STREAM)?;
         harness.submit_text("/new")?;
         harness.wait_for_text_gone("fixture response: hello picked", SETTLE)?;
         harness.submit_text("hello repicked")?;

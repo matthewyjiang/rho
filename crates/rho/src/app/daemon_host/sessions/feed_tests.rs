@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, Cursor, Replay, Seq, StreamEvent};
 use rho_sdk::model::Message;
 
-use super::{Feed, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
+use super::{Feed, ReplayedFrom, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
 use crate::{
     app::{
         session_events::{LiveEvents, SavedTurn},
@@ -14,7 +14,7 @@ use crate::{
     tools::sdk_registry::AppToolSet,
 };
 
-fn notice(text: &str) -> wire::SessionEvent {
+pub(super) fn notice(text: &str) -> wire::SessionEvent {
     wire::SessionEvent::Notice { text: text.into() }
 }
 
@@ -27,10 +27,12 @@ const SAVED_AT: u64 = 1_700_000_000_000;
 
 /// `texts` saved as one save's display rows, a user message each, saved in
 /// a node named after its text at [`SAVED_AT`].
-fn saved(texts: &[&str]) -> SavedTurn {
+pub(super) fn saved(texts: &[&str]) -> SavedTurn {
     let rows: Vec<_> = texts
         .iter()
         .map(|text| ProjectedMessage {
+            message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string(*text).unwrap(),
                 row: 0,
@@ -39,6 +41,7 @@ fn saved(texts: &[&str]) -> SavedTurn {
             saved_at: Some(SAVED_AT),
             key: None,
             turn_end: None,
+            subagent: None,
         })
         .collect();
     let tool_set = AppToolSet::disabled();
@@ -49,7 +52,7 @@ fn saved(texts: &[&str]) -> SavedTurn {
 }
 
 /// The event a reset replays [`saved`]'s row of `text` as.
-fn shown(text: &str) -> wire::SessionEvent {
+pub(super) fn shown(text: &str) -> wire::SessionEvent {
     wire::SessionEvent::UserMessage {
         message: wire::MessageId::new(format!("saved-{text}-0-0")),
         content: vec![wire::ContentBlock::Text { text: text.into() }],
@@ -70,7 +73,9 @@ fn agent(id: &str) -> wire::SessionEvent {
 /// before the lazily rendered events, and that a reset starts with those
 /// two, the defaults as [`idle_feed`]'s session has none.
 fn replay(feed: &Feed, after: Option<Cursor>) -> (Replay, Vec<(u64, wire::SessionEvent)>) {
-    let (replay, events) = feed.state().replay_from(after.as_ref());
+    let super::Replayed { from, events, .. } =
+        feed.state().replay_from(ResumeFrom::cursor(after.as_ref()));
+    let replay = from.replay();
     let len = events.len;
     let mut events: Vec<_> = events
         .events
@@ -113,7 +118,7 @@ fn options(mode: wire::PermissionMode) -> wire::SessionOptions {
     }
 }
 
-fn idle_feed() -> Feed {
+pub(super) fn idle_feed() -> Feed {
     Feed::new(
         wire::JobState::Idle,
         /*turn*/ None,
@@ -178,6 +183,331 @@ fn attach_resumes_a_buffered_cursor_and_resets_anything_else() {
     ] {
         assert_eq!(replay(&feed, after), expected, "{name}");
     }
+}
+
+/// An event of a replay: its seq, the event, and the entry it is stamped
+/// with.
+type Stamped = (u64, wire::SessionEvent, Option<wire::EntryId>);
+
+/// What an attach from `after`, or failing that from saved entry `entry`,
+/// with a window of `max_bytes`, if any, replays: where it starts, and its
+/// events.
+fn resumed(
+    feed: &Feed,
+    after: Option<Cursor>,
+    entry: Option<&str>,
+    max_bytes: Option<u64>,
+) -> (ReplayedFrom, Vec<Stamped>) {
+    let entry = entry.map(wire::EntryId::new);
+    let replayed = feed.state().replay_from(ResumeFrom {
+        after: after.as_ref(),
+        entry: entry.as_ref(),
+        window: max_bytes.map(wire::ReplayWindow::new),
+        deferral: None,
+    });
+    let len = replayed.events.len;
+    let events: Vec<_> = replayed
+        .events
+        .events
+        .map(|event| (event.seq.0, event.event, event.after_entry))
+        .collect();
+    assert_eq!(len, events.len(), "the reported replay length");
+    (replayed.from, events)
+}
+
+fn entry(id: &str) -> Option<wire::EntryId> {
+    Some(wire::EntryId::new(id))
+}
+
+/// A replay that resumed after saved entry `id`.
+fn after_entry(id: &str) -> ReplayedFrom {
+    ReplayedFrom::Entry(wire::EntryId::new(id))
+}
+
+/// A replay from the transcript's start, or after `earlier`.
+fn reset_after(earlier: Option<&str>) -> ReplayedFrom {
+    ReplayedFrom::Reset {
+        earlier: earlier.map(wire::EntryId::new),
+    }
+}
+
+// Covers: once a client's seq cursor no longer resumes, as after an unload
+// or a restart, the saved entry its stream last stamped resumes it with the
+// transcript after that entry, numbered as a reset is, its first event
+// stamped with the entry; a buffered cursor still wins, and an entry the
+// transcript does not hold resets. Every replay stamps each saved entry on
+// the event after it, the transcript's last one included, so the client
+// always holds the stamp it cuts at.
+// Owner: daemon session feed
+#[test]
+fn an_attach_resumes_after_a_saved_entry_once_its_cursor_does_not() {
+    let feed = idle_feed();
+    feed.end_turn(saved(&["one", "two"]));
+    feed.publish(notices(&["between"]));
+    feed.end_turn(saved(&["three"]));
+    feed.publish(notices(&["live"]));
+    let state = |seq| {
+        [
+            (0, agent(AGENT), None),
+            (
+                seq,
+                wire::SessionEvent::StartedSessionDefaults(Default::default()),
+                None,
+            ),
+        ]
+    };
+    let stale = Some(Cursor {
+        stream: rho_protocol::StreamId::new("an unloaded stream"),
+        seq: Seq(9),
+    });
+    let reset = (
+        reset_after(None),
+        [
+            state(0).to_vec(),
+            vec![
+                (0, shown("one"), None),
+                (0, shown("two"), entry("one/0")),
+                (1, shown("three"), entry("two/0")),
+                (2, notice("live"), entry("three/0")),
+            ],
+        ]
+        .concat(),
+    );
+    for (name, after, from, expected) in [
+        ("no entry", stale.clone(), None, reset.clone()),
+        (
+            "an entry no row has",
+            stale.clone(),
+            Some("gone/0"),
+            reset.clone(),
+        ),
+        (
+            "an entry before the last save",
+            stale.clone(),
+            Some("two/0"),
+            (
+                after_entry("two/0"),
+                [
+                    state(0).to_vec(),
+                    vec![
+                        (1, shown("three"), entry("two/0")),
+                        (2, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "the transcript's last entry",
+            stale.clone(),
+            Some("three/0"),
+            (
+                after_entry("three/0"),
+                [
+                    state(1).to_vec(),
+                    vec![(2, notice("live"), entry("three/0"))],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "a buffered cursor",
+            cursor(&feed, 1),
+            Some("one/0"),
+            (
+                ReplayedFrom::Cursor,
+                vec![(2, notice("live"), entry("three/0"))],
+            ),
+        ),
+    ] {
+        assert_eq!(
+            resumed(&feed, after, from, /*max_bytes*/ None),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+// Covers: a window bounds a reset to the newest whole saved entries whose
+// events fit, at least the newest, and names the newest it left out as
+// `earlier`, which the first saved event carries; the turn since the last
+// save comes whole. A resume after an entry that would send more than that
+// reset resets that way instead, and one that would not resumes, even past
+// the window; a buffered cursor still wins. A client on a
+// thin link would otherwise wait for the whole conversation before it
+// sees the latest turn.
+// Owner: daemon session feed
+#[test]
+fn a_window_replays_the_newest_saved_entries_that_fit() {
+    let feed = idle_feed();
+    feed.end_turn(saved(&["one", "two"]));
+    feed.end_turn(saved(&["three"]));
+    feed.publish(notices(&["live"]));
+    // Each entry's events: one shown message.
+    let (two, three) = {
+        let state = feed.state();
+        (
+            state.transcript.bytes(1, 2, /*deferral*/ None),
+            state.transcript.bytes(2, 3, /*deferral*/ None),
+        )
+    };
+    let stale = Some(Cursor {
+        stream: rho_protocol::StreamId::new("an unloaded stream"),
+        seq: Seq(9),
+    });
+    let state = [
+        (0, agent(AGENT), None),
+        (
+            0,
+            wire::SessionEvent::StartedSessionDefaults(Default::default()),
+            None,
+        ),
+    ]
+    .to_vec();
+    let from_three = (
+        reset_after(Some("two/0")),
+        [
+            state.clone(),
+            vec![
+                (0, shown("three"), entry("two/0")),
+                (1, notice("live"), entry("three/0")),
+            ],
+        ]
+        .concat(),
+    );
+    for (name, after, from, max_bytes, expected) in [
+        (
+            "the newest two fit",
+            stale.clone(),
+            None,
+            two + three,
+            (
+                reset_after(Some("one/0")),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("two"), entry("one/0")),
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "only the newest fits",
+            stale.clone(),
+            None,
+            three,
+            from_three.clone(),
+        ),
+        ("none fits", stale.clone(), None, 1, from_three.clone()),
+        (
+            "all fit",
+            stale.clone(),
+            None,
+            u64::MAX,
+            (
+                reset_after(None),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("one"), None),
+                        (0, shown("two"), entry("one/0")),
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "an entry whose rest fits",
+            stale.clone(),
+            Some("two/0"),
+            three,
+            (
+                after_entry("two/0"),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "an entry whose rest is the newest entry, past the window",
+            stale.clone(),
+            Some("two/0"),
+            1,
+            (
+                after_entry("two/0"),
+                [
+                    state.clone(),
+                    vec![
+                        (0, shown("three"), entry("two/0")),
+                        (1, notice("live"), entry("three/0")),
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            "an entry whose rest does not fit",
+            stale.clone(),
+            Some("one/0"),
+            three,
+            from_three.clone(),
+        ),
+        (
+            "a buffered cursor",
+            cursor(&feed, 0).map(|cursor| Cursor {
+                seq: Seq(1),
+                ..cursor
+            }),
+            None,
+            1,
+            (ReplayedFrom::Cursor, vec![]),
+        ),
+    ] {
+        assert_eq!(
+            resumed(&feed, after, from, Some(max_bytes)),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+// Covers: the first live event after a save carries its entry, even when
+// a turn starting on a settled session says `active` first. A client that
+// kept no stamp from the save would resume from an older entry.
+// Owner: daemon session feed
+#[test]
+fn the_first_live_event_after_a_save_carries_its_entry() {
+    let activity = |state| wire::SessionEvent::Activity { state };
+    let running = wire::SessionEvent::State {
+        state: wire::JobState::Running,
+        turn: Some(wire::TurnId::new("t1")),
+    };
+    let feed = idle_feed();
+    feed.update_activity(|| false);
+    feed.end_turn(saved(&["one"]));
+    feed.publish([running.clone()]);
+
+    assert_eq!(
+        resumed(&feed, cursor(&feed, 1), None, /*max_bytes*/ None),
+        (
+            ReplayedFrom::Cursor,
+            vec![
+                (2, activity(wire::SessionActivity::Active), entry("one/0")),
+                (3, running, None),
+                (3, activity(wire::SessionActivity::Active), None),
+            ]
+        )
+    );
 }
 
 // Covers: every event a client is sent says when it happened: a live one
@@ -304,14 +634,20 @@ fn a_restart_replays_the_moved_conversation_to_every_cursor() {
     feed.publish(notices(&["live"]));
     feed.end_turn(saved(&["first saved", "second saved"]));
     let before = cursor(&feed, 1);
-    let _attached = feed.attach(before.as_ref());
+    let _attached = feed.attach(ResumeFrom::cursor(before.as_ref()));
 
-    feed.restart(Some(saved(&["first saved"])));
+    feed.restart(Some(saved(&["first saved"])), || {
+        notices(&["told with the move"])
+    });
     feed.publish(notices(&["told after"]));
 
     let moved = (
         Replay::Reset,
-        vec![(0, shown("first saved")), (1, notice("told after"))],
+        vec![
+            (0, shown("first saved")),
+            (1, notice("told with the move")),
+            (2, notice("told after")),
+        ],
     );
     assert_eq!(
         (replay(&feed, before), replay(&feed, None), feed.followed()),
@@ -322,7 +658,7 @@ fn a_restart_replays_the_moved_conversation_to_every_cursor() {
 #[test]
 fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
     let feed = idle_feed();
-    let idle = feed.attach(None);
+    let idle = feed.attach(ResumeFrom::default());
     assert_eq!((idle.job, idle.turn), (wire::JobState::Idle, None));
     let turn = wire::TurnId::new("t1");
     feed.publish([wire::SessionEvent::State {
@@ -330,7 +666,7 @@ fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
         turn: Some(turn.clone()),
     }]);
     feed.publish(notices(&["a reply"]));
-    let running = feed.attach(None);
+    let running = feed.attach(ResumeFrom::default());
     assert_eq!(
         (running.job, running.turn),
         (wire::JobState::Running, Some(turn))
@@ -350,17 +686,25 @@ fn an_attach_reports_the_saved_title_until_a_title_change() {
         options(wire::PermissionMode::Bypass),
         AGENT.into(),
     );
-    assert_eq!(feed.attach(None).title, Some("Saved title".into()));
+    assert_eq!(
+        feed.attach(ResumeFrom::default()).title,
+        Some("Saved title".into())
+    );
     feed.publish([wire::SessionEvent::TitleChanged {
         title: "New title".into(),
     }]);
-    assert_eq!(feed.attach(None).title, Some("New title".into()));
+    assert_eq!(
+        feed.attach(ResumeFrom::default()).title,
+        Some("New title".into())
+    );
 }
 
 // Covers: an attach reports the input requests open as they stand after
 // its replay: resolved ones gone, a held one without the timeout it opened
-// with, and a queued one whose clock started with its deadline, so a late
-// client neither shows a countdown it should not nor misses one.
+// with, and a queued one whose clock started with its deadline and which
+// moved to the session that holds it now, so a late client neither shows a
+// countdown it should not nor misses one, and shows the question as asking
+// whoever holds it.
 // Owner: daemon session feed.
 #[test]
 fn an_attach_reports_open_requests_as_they_stand() {
@@ -380,6 +724,8 @@ fn an_attach_reports_open_requests_as_they_stand() {
         }),
         asker: Default::default(),
         subagent: None,
+        told_starter: false,
+        held_by: None,
     };
     let feed = idle_feed();
     feed.publish([
@@ -403,6 +749,14 @@ fn an_attach_reports_open_requests_as_they_stand() {
             id: wire::InputRequestId(2),
             deadline_ms: 9,
         },
+        wire::SessionEvent::InputHolderChanged {
+            id: wire::InputRequestId(2),
+            held_by: Some(wire::SessionId::new("orchestrator")),
+        },
+        wire::SessionEvent::InputHolderChanged {
+            id: wire::InputRequestId(2),
+            held_by: Some(wire::SessionId::new("lead")),
+        },
     ]);
     let held = wire::InputRequest {
         timeout: None,
@@ -414,7 +768,12 @@ fn an_attach_reports_open_requests_as_they_stand() {
         queued: false,
         ..timeout
     });
-    assert_eq!(feed.attach(None).inputs, vec![held, started]);
+    started.held_by = Some(wire::SessionId::new("lead"));
+    started.told_starter = true;
+    assert_eq!(
+        feed.attach(ResumeFrom::default()).inputs,
+        vec![held, started]
+    );
 }
 
 // Covers: clients hear of an options change once, and an attach reports the
@@ -432,7 +791,7 @@ fn options_reach_clients_only_when_they_change() {
     };
     assert_eq!(replay(&feed, None), (Replay::Reset, vec![(1, changed)]));
     assert_eq!(
-        feed.attach(None).options,
+        feed.attach(ResumeFrom::default()).options,
         options(wire::PermissionMode::Plan)
     );
 }
@@ -511,14 +870,19 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         )
     };
     let unsaved = |message| ProjectedMessage {
+        message_origin: None,
+        output: None,
         origin: None,
         message,
         saved_at: None,
         key: None,
         turn_end: None,
+        subagent: None,
     };
     let rows = [
         ProjectedMessage {
+            message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string("saved").unwrap(),
                 row: 0,
@@ -527,6 +891,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
             saved_at: None,
             key: None,
             turn_end: None,
+            subagent: None,
         },
         unsaved(Message::Assistant(
             vec![rho_sdk::model::ContentBlock::ToolCall(read("read"))].into(),
@@ -706,6 +1071,95 @@ fn replays_end_with_the_activity_and_active_precedes_a_running_state() {
                 Replay::Tail,
                 vec![(6, activity(wire::SessionActivity::Settled))]
             ),
+        )
+    );
+}
+
+// Covers: once a session's browser was reported, every attach's replay,
+// tail or reset, ends with the current browser and then the activity
+// again, both counted in its length; and a browser event is sent only
+// when the browser changed. A client attaching late would show no browser,
+// or an old one, until the browser next changed.
+// Owner: daemon session feed.
+#[test]
+fn replays_end_with_the_browser_then_the_activity() {
+    let settled = wire::SessionEvent::Activity {
+        state: wire::SessionActivity::Settled,
+    };
+    let running = wire::SessionBrowser::new(
+        wire::BrowserState::Running,
+        vec![wire::BrowserTab::new(
+            "tab-1",
+            "Example Domain",
+            "https://example.com/",
+            false,
+        )],
+        Some("tab-1".into()),
+        wire::BrowserDriver::Agent,
+    );
+    let browser = wire::SessionEvent::Browser {
+        browser: Box::new(running.clone()),
+    };
+    let feed = idle_feed();
+    feed.update_activity(|| false);
+    feed.update_browser(running.clone());
+    feed.update_browser(running);
+
+    assert_eq!(
+        (replay(&feed, None), replay(&feed, cursor(&feed, 2))),
+        (
+            (
+                Replay::Reset,
+                vec![
+                    (1, settled.clone()),
+                    (2, browser.clone()),
+                    (2, browser.clone()),
+                    (2, settled.clone()),
+                ]
+            ),
+            (Replay::Tail, vec![(2, browser), (2, settled)]),
+        )
+    );
+}
+
+// Covers: an untitled session is named by its first message's first line
+// as plain text, as the job list shows an untitled child, saved or in the
+// turn under way, an image alone naming none, until a title replaces it:
+// what names a started session in its starter's notices.
+// Owner: daemon session feed.
+#[test]
+fn a_session_is_named_by_its_title_else_its_first_message() {
+    let user = |content: Vec<wire::ContentBlock>| wire::SessionEvent::UserMessage {
+        message: wire::MessageId::new("m"),
+        content,
+        steer: None,
+    };
+    let text = |text: &str| wire::ContentBlock::Text { text: text.into() };
+    let live = idle_feed();
+    let before = live.name();
+    live.publish([
+        user(vec![wire::ContentBlock::Image {
+            mime_type: "image/png".into(),
+            data: String::new(),
+        }]),
+        user(vec![text("\n  # Fix the **login** bug  \nin `auth.rs`")]),
+        user(vec![text("then asked")]),
+    ]);
+    let in_turn = live.name();
+    live.publish([wire::SessionEvent::TitleChanged {
+        title: "Titled".into(),
+    }]);
+    let titled = live.name();
+    let reopened = idle_feed();
+    reopened.end_turn(saved(&["first saved", "second saved"]));
+
+    assert_eq!(
+        (before, in_turn, titled, reopened.name()),
+        (
+            None,
+            Some("Fix the login bug".to_owned()),
+            Some("Titled".to_owned()),
+            Some("first saved".to_owned()),
         )
     );
 }

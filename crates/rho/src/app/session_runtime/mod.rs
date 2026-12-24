@@ -38,7 +38,7 @@ use rho_providers::model::models_dev;
 use crate::{
     added_dirs::AddedDirs,
     app::{agent_binding::BoundAgent, session_assembly::BuiltSession},
-    config::Config,
+    config::{Config, ConversationModel},
     permission::PermissionMode,
     tools::mcp::config::McpConfig,
 };
@@ -54,15 +54,20 @@ mod codemode;
 mod compact;
 mod context;
 mod credentials;
+mod current_mcp;
 mod delegation;
 mod events;
 mod handle;
+mod handoff;
 mod host_prompt;
 mod inspect;
+mod instructions;
 mod left_out;
 mod mode;
 mod open;
+mod origin_stamp;
 mod persist;
+mod persistent;
 mod prompt;
 mod prompt_gate;
 mod prompt_turn;
@@ -71,7 +76,9 @@ mod pump;
 mod saved_settings;
 mod session_tools;
 mod settings;
+mod shown_outputs;
 mod started_sessions;
+mod subagent_links;
 mod switch;
 #[cfg(test)]
 mod test_support;
@@ -82,6 +89,7 @@ mod turn;
 mod workflow;
 mod workspace_rewind;
 
+use crate::app::background_delivery::HeldNotices;
 pub(crate) use added_dirs::AddDirError;
 pub(crate) use agent::AgentTask;
 pub(crate) use approval_policy::{
@@ -93,37 +101,41 @@ pub(crate) use build::{
     CacheWarming, ChildAgents, HostCapabilities, IdleTurns, QuestionSupport, RunShape,
     SessionBuild, SessionLaunch, SessionRole, SessionUse,
 };
+pub(crate) use compact::SavedCompaction;
 pub(crate) use credentials::CredentialFailure;
 use credentials::SessionCredentials;
+pub(crate) use current_mcp::CurrentMcp;
 pub(crate) use delegation::BackgroundWait;
-use delegation::HeldNotices;
 pub(crate) use events::{
     cancelled_approval, ApprovalId, InsertedMessage, PlanApprovalId, PlanApprovalRequest,
     SecretAskId, SessionEvent, TurnControl, TurnKeys,
 };
 pub(crate) use handle::{SessionHandle, SteerError};
+pub(crate) use handoff::{PlannedHandoff, UnplannedHandoff};
 pub(crate) use host_prompt::saved as saved_host_prompt;
 pub(crate) use left_out::LeftOut;
-pub(crate) use mode::SessionPermission;
+pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
+pub(crate) use origin_stamp::stamp_origin;
 pub(crate) use persist::SessionStorage;
 pub(crate) use prompt::PromptScope;
 pub(crate) use prompt_turn::{PlanReport, TurnView};
 use saved_settings::SettingsPolicy;
-pub(crate) use session_tools::SessionTools;
+pub(crate) use saved_settings::{kept_model, saved_model};
+pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
-pub(crate) use switch::resolve_switch_reasoning;
+pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]
 pub(in crate::app) use test_support::{
-    host_woken_runtime_on, idle_woken_runtime_on, unattended_runtime_on,
+    host_woken_runtime_on, idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
     unsaved_unattended_runtime_on, HangUntilCancel,
 };
-pub(crate) use title::TitleJob;
-use title::TitleState;
-pub(crate) use tree::{SelectNodeError, TreeRow};
+pub(crate) use title::{first_user_message, TitleJob, TitleState};
+pub(crate) use tree::{rows_in_file, ListCheckpoints, SelectNodeError, TreeRow};
 pub(crate) use turn::{Turn, TurnIo, TurnOutcome, TurnStart};
 pub(crate) use workflow::{StartedBy, WorkflowStart};
 pub(crate) use workspace_rewind::{
@@ -152,6 +164,16 @@ pub(crate) struct CurrentModel {
     pub(crate) auth: String,
 }
 
+impl From<&ConversationModel> for CurrentModel {
+    fn from(chosen: &ConversationModel) -> Self {
+        Self {
+            provider: chosen.provider.clone(),
+            model: chosen.model.clone(),
+            auth: chosen.auth.clone(),
+        }
+    }
+}
+
 /// A session opened new or reopened (see `open.rs`), and the state it
 /// starts from.
 struct OpenedSession {
@@ -174,9 +196,6 @@ struct OpenedSession {
     /// Launch `--add-dir` values plus the host's own roots.
     added_dirs: AddedDirs,
     permission: SessionPermission,
-    /// A notice found while reopening, such as a changed model prompt,
-    /// reported with the first turn.
-    reopen_notice: Option<String>,
     /// What the session's provider read its credentials at (#1662).
     credentials: SessionCredentials,
     /// The configured providers the session was built on.
@@ -186,8 +205,11 @@ struct OpenedSession {
 /// One session's runtime: everything a host keeps for a session except how
 /// it talks to its client.
 pub(crate) struct SessionRuntime {
+    persistent_enabled: bool,
+    turn_provider: Option<std::sync::Arc<persistent::TurnProvider>>,
+    continuation: persistent::Continuation,
     built: BuiltSession,
-    storage: SessionStorage,
+    storage: std::sync::Arc<SessionStorage>,
     agent: BoundAgent,
     build: SessionBuild,
     host_mcp: McpConfig,
@@ -213,14 +235,17 @@ pub(crate) struct SessionRuntime {
     /// Later prompts are refused so the session never diverges further
     /// from its file; a reload starts a fresh runtime from storage.
     unsaved_compaction: bool,
-    /// A notice found while reopening, reported with the first turn, because
-    /// hosts such as T3 Code discard live updates while a load is in flight.
-    reopen_notice: Option<String>,
+    /// Notices found while opening or rebinding, reported with the next turn,
+    /// because hosts such as T3 Code discard live updates while a load is in
+    /// flight.
+    opening_notices: Vec<String>,
+    /// The problems with other models' prompt files already reported.
+    reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
-    /// takes them itself (see [`Self::host_takes_child_questions`]);
-    /// `None` while each prompt takes them for its own run.
+    /// takes them (see [`Self::host_takes_child_questions`]); `None`, and
+    /// its subagents get no questionnaire, otherwise.
     child_questions: Option<
         tokio::sync::mpsc::Sender<crate::app::subagent_host_input::SubagentHostInputRequest>,
     >,
@@ -228,34 +253,43 @@ pub(crate) struct SessionRuntime {
     settings: SettingsPolicy,
     /// What the sessions this one starts through session control open
     /// with; saved apart from its settings (see `started_sessions.rs`).
-    started_sessions: StartedSessions,
+    started_sessions: started_sessions::SharedChoice,
     /// Set once checkpoint storage failed or filled: later turns take no
     /// workspace checkpoint.
     checkpoints_paused: bool,
 }
 
 impl SessionRuntime {
+    /// Reports `notice`, if any, with the next turn.
+    pub(crate) fn notice_with_next_turn(&mut self, notice: Option<String>) {
+        self.opening_notices.extend(notice);
+    }
+
     /// A runtime for `opened`.
     fn new(opened: OpenedSession) -> Self {
         let OpenedSession {
             build,
             built,
-            storage,
+            mut storage,
             agent,
             auth,
             auth_origin,
             host_mcp,
             added_dirs,
             permission,
-            reopen_notice,
             credentials,
             providers,
         } = opened;
-        built.tools.bind_recall(storage.file());
+        storage.bind_tools(&built.tools);
+        build.host.cache_warming.bind(built.provider.as_ref());
         let settings = SettingsPolicy::of(storage.file());
-        Self {
+        let handle = SessionHandle::new(storage.saved_tree().clone());
+        let mut runtime = Self {
+            persistent_enabled: false,
+            turn_provider: persistent::TurnProvider::bind(&built),
+            continuation: persistent::Continuation::load(&built.session.snapshot()),
             built,
-            storage,
+            storage: std::sync::Arc::new(storage),
             agent,
             build,
             host_mcp,
@@ -265,22 +299,51 @@ impl SessionRuntime {
             auth_origin,
             credentials,
             providers,
-            handle: SessionHandle::new(),
+            handle,
             completed_runs: 0,
             title: TitleState::Unasked,
             unsaved_compaction: false,
-            reopen_notice,
+            opening_notices: Vec::new(),
+            reported_model_prompts: Vec::new(),
             held_notices: None,
             child_questions: None,
             settings,
             // Restored from the file a reopen or a fork reads.
-            started_sessions: StartedSessions::default(),
+            started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
+        };
+        runtime.report_ignored_model_prompts();
+        runtime
+    }
+
+    /// Tells the person, with the next turn, which other models' prompt files
+    /// the prompt just installed ignored, each problem once a session. A
+    /// subagent only logs them, not to repeat its parent's: a parent that
+    /// never reads the folder, as one on another runtime, tells nobody, but
+    /// `rho doctor` lists them all the same.
+    fn report_ignored_model_prompts(&mut self) {
+        for problem in std::mem::take(&mut self.built.prompt.ignored) {
+            if self.reported_model_prompts.contains(&problem) {
+                continue;
+            }
+            tracing::warn!("ignored {problem}");
+            if self.build.run.role.parent().is_none() {
+                self.opening_notices.push(format!("ignored {problem}"));
+            }
+            self.reported_model_prompts.push(problem);
         }
     }
 
     pub(crate) fn session_id(&self) -> &rho_sdk::SessionId {
         self.built.session.id()
+    }
+
+    pub(crate) fn begin_delivery(&self) {
+        if self.agent.builtin_lead() {
+            if let Some(inbox) = self.peer_sessions() {
+                inbox.begin_lead_delivery();
+            }
+        }
     }
 
     /// The id of the agent the session runs as now, which an `/agent:`
@@ -351,6 +414,22 @@ impl SessionRuntime {
         }
     }
 
+    /// Tells the `rho` tool's `info` the model and reasoning level the
+    /// session's turns run on now. Its diagnostics start from the config the
+    /// session was built with, so every model or reasoning change calls this.
+    fn publish_running_on(&self) {
+        let identity = self.built.provider.identity();
+        self.built.diagnostics.record_running_on(
+            &identity.provider,
+            &identity.model,
+            self.built.session.reasoning_level(),
+        );
+    }
+
+    pub(super) fn has_model_prompt_file(&self) -> bool {
+        self.built.prompt.provenance.is_some()
+    }
+
     /// Which model prompt file the session runs on, as a notice names it.
     /// `None` for a session whose prompt does not follow its model.
     pub(crate) fn model_prompt_notice(&self) -> Option<String> {
@@ -366,27 +445,15 @@ impl SessionRuntime {
         self.storage.persistence()
     }
 
+    /// The session's file, once it is saved.
+    pub(crate) fn saved_file(&self) -> Option<&crate::session::Session> {
+        self.storage.file()
+    }
+
     /// Whether the session has saved its file yet: a new session saves it
     /// with its first prompt.
     pub(crate) fn is_saved(&self) -> bool {
         self.storage.file().is_some()
-    }
-
-    /// Replaces the saved session's mark with what `change` makes of the
-    /// one it has and of the time now, as
-    /// [`crate::session::Session::change_mark`] does; `None`, and nothing
-    /// changes, for a session with no file.
-    pub(crate) fn change_mark(
-        &self,
-        change: impl FnOnce(
-            Option<crate::session::SessionMark>,
-            u64,
-        ) -> Option<crate::session::SessionMark>,
-    ) -> anyhow::Result<Option<crate::session::MarkChange>> {
-        self.storage
-            .file()
-            .map(|stored| stored.change_mark(change))
-            .transpose()
     }
 
     /// Tells the session's hooks what it does, for a host that reports
@@ -397,9 +464,12 @@ impl SessionRuntime {
 
     /// Hands the host the questions the session's subagents ask from now
     /// on, whether or not a prompt runs: a subagent outlives the prompt that
-    /// started it, and may ask long after. `None`, and nothing changes, when
-    /// nobody can be asked or the session starts no subagents. Call once.
-    // Only the daemon takes them itself.
+    /// started it, and may ask long after. A session that starts no
+    /// subagents takes them too, for those a later `/agent:` rebind may give
+    /// it: a reopened rebound session runs as the child but is capped at its
+    /// root's tools. `None`, and nothing changes, when nobody can be asked.
+    /// Call once.
+    // Only the daemon takes them.
     pub(crate) fn host_takes_child_questions(
         &mut self,
     ) -> Option<
@@ -409,10 +479,7 @@ impl SessionRuntime {
             QuestionSupport::Available => {}
             QuestionSupport::Unavailable => return None,
         }
-        self.built.tools.subagents()?;
-        let (sender, receiver) = tokio::sync::mpsc::channel(
-            crate::app::subagent_host_input::SubagentHostInputBridge::QUEUE_CAPACITY,
-        );
+        let (sender, receiver) = crate::app::subagent_host_input::SubagentHostInputBridge::queue();
         self.child_questions = Some(sender);
         self.send_child_questions_to_host();
         Some(receiver)
@@ -440,17 +507,37 @@ impl SessionRuntime {
         self.build.host.peer_sessions.as_ref()
     }
 
-    /// Whether background work the session's prompts started still runs or
-    /// holds a result for the next prompt, which [`Self::shutdown`] would
-    /// stop or drop (#1661). A finished service's result is not counted;
-    /// see [`delegation::BackgroundSources::has_work`].
-    pub(crate) fn has_background_work(&self) -> bool {
-        let session_id = self.built.session.id().to_string();
-        delegation::BackgroundSources::of(&self.built.tools).has_work(&session_id)
-            || self
-                .held_notices
-                .as_ref()
-                .is_some_and(delegation::HeldNotices::has_undelivered)
+    /// Where the session asks its own questions without waiting, when it
+    /// reports to its starter.
+    pub(crate) fn self_questions(&self) -> Option<&crate::app::self_questions::SelfQuestions> {
+        self.build
+            .host
+            .starter_report
+            .as_ref()
+            .map(crate::app::starter_report::StarterReport::questions)
+    }
+
+    /// Where the session marks its reports to the session that started it,
+    /// when it reports to one.
+    pub(crate) fn starter_report(&self) -> Option<&crate::app::starter_report::StarterReport> {
+        self.build.host.starter_report.as_ref()
+    }
+
+    /// Whether background work the session's prompts started still runs or,
+    /// as `counted` says, holds a result for the next prompt, which
+    /// [`Self::shutdown`] would stop or drop (#1661). A finished service's
+    /// result is not counted; see
+    /// [`crate::app::background_delivery::BackgroundSources::has_work`].
+    pub(crate) fn has_background_work(
+        &self,
+        counted: crate::app::background_delivery::CountedWork,
+    ) -> bool {
+        crate::app::background_delivery::has_work(
+            &self.built.session.id().to_string(),
+            &crate::app::background_delivery::BackgroundSources::of(&self.built.tools),
+            self.held_notices.as_ref(),
+            counted,
+        )
     }
 
     /// Cancels any prompt, saves the partial follow-up of a compaction
@@ -490,12 +577,15 @@ pub(crate) fn context_window(
     configured.or(estimate.reported_context_window())
 }
 
-/// `process_config` with the session's current model and auth.
+/// `process_config` with the session's current model and auth (see
+/// [`Config::run_conversation_on`]).
 pub(crate) fn model_scoped_config(current: &CurrentModel, process_config: &Config) -> Config {
     let mut config = process_config.clone();
-    config.provider = current.provider.clone();
-    config.model = current.model.clone();
-    config.auth = current.auth.clone();
+    config.run_conversation_on(
+        current.provider.clone(),
+        current.model.clone(),
+        current.auth.clone(),
+    );
     config
 }
 

@@ -10,10 +10,15 @@ use rho_browser::tab::Tab;
 use rho_browser::{Browser, LaunchOptions, PageSession};
 use std::time::Duration;
 
+/// How long `/slow` takes to answer: long enough that a call returning
+/// before the page loads would still see the page before it.
+const SLOW: Duration = Duration::from_millis(500);
+
 const NEEDS_BROWSER: &str = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE";
 
-/// A browser with one tab, which serves `page` at `/` and a page titled
-/// `next` anywhere else.
+/// A browser with one tab, which serves `page` at `/`, a page titled
+/// `slow` at `/slow` after [`SLOW`], and a page titled `next` anywhere
+/// else.
 struct Fixture {
     browser: Browser,
     _profile: tempfile::TempDir,
@@ -42,7 +47,7 @@ impl Fixture {
             browser,
             _profile: profile,
             page: tab.page().clone(),
-            open: OpenTab::new("tab-1".to_owned(), tab),
+            open: OpenTab::new("tab-1".to_owned(), tab, VIEWPORT),
             start: format!("http://{server}/"),
         }
     }
@@ -100,6 +105,11 @@ async fn serve(page: &'static str) -> std::net::SocketAddr {
                 let request = String::from_utf8_lossy(&request[..read]).into_owned();
                 let body = match request.split_whitespace().nth(1) {
                     Some("/") => page,
+                    Some("/slow") => {
+                        // timing-ok: makes /slow navigation non-instant; no assertion on its timing
+                        tokio::time::sleep(SLOW).await;
+                        "<title>slow</title>"
+                    }
                     _ => "<title>next</title>",
                 };
                 let response = format!(
@@ -184,6 +194,78 @@ async fn a_click_lands_on_its_target_or_fails() {
         .chain([("(550, 35)", true, json!("point"))])
         .collect();
     assert_eq!(outcomes, expected);
+    fixture.close().await;
+}
+
+/// Buttons at known places: one at fractional pixels, one far below the
+/// viewport, and one fixed hanging off its right edge, which no scroll
+/// moves.
+const PLACES: &str = r##"<title>start</title>
+<style>button { position: absolute; box-sizing: border-box; border: 0; padding: 0; }</style>
+<button id="at" style="left: 10.5px; top: 20.25px; width: 100px; height: 30px">at</button>
+<button id="far" style="left: 40px; top: 2000px; width: 50px; height: 20px">far</button>
+<button id="edge" style="position: fixed; left: 1200px; top: 100px; width: 200px; height: 40px">edge</button>"##;
+
+// Covers: a click or hover by ref says where its element was in the
+// viewport just before it acted: the part inside the viewport, rounded out
+// to whole CSS pixels, after scrolling it into view; a click by coordinate
+// says nothing. Otherwise a client outlines the wrong place, a box the
+// page scrolled away, or one past the frame's edge.
+// Owner: browser page actions, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_click_by_ref_says_where_its_element_was() {
+    let mut fixture = Fixture::new(PLACES).await;
+    let mut refs = Vec::new();
+    let mut placed = Vec::new();
+    let mut far = [0.0, 0.0];
+    for (selector, pointer) in [
+        ("#at", Pointer::Left),
+        ("#at", Pointer::Hover),
+        ("#far", Pointer::Left),
+        ("#edge", Pointer::Left),
+    ] {
+        fixture.reload().await;
+        let element = fixture.refer(selector).await;
+        let target = Target::Ref(element.clone());
+        let done = point(&mut fixture.open, pointer, &target, Modifiers::NONE)
+            .await
+            .unwrap();
+        refs.push(element);
+        placed.push(done.placed);
+        if selector == "#far" {
+            // Where the page put it once the click scrolled to it.
+            let at = fixture
+                .read("(r => [r.left, r.top])(document.getElementById('far').getBoundingClientRect())")
+                .await;
+            far = serde_json::from_value(at).unwrap();
+        }
+    }
+    fixture.reload().await;
+    let at = Target::Point { x: 20, y: 30 };
+    let by_point = point(&mut fixture.open, Pointer::Left, &at, Modifiers::NONE)
+        .await
+        .unwrap()
+        .placed;
+
+    let expected = [
+        BrowserRect::new(10, 20, 101, 31),
+        BrowserRect::new(10, 20, 101, 31),
+        // Whole pixels here, so the rounding leaves it as it is.
+        BrowserRect::new(far[0] as u32, far[1] as u32, 50, 20),
+        BrowserRect::new(1200, 100, 80, 40),
+    ]
+    .into_iter()
+    .zip(refs)
+    .map(|(rect, element)| {
+        Some(Placed {
+            element,
+            rect,
+            viewport: BrowserViewport::new(VIEWPORT.width, VIEWPORT.height),
+        })
+    })
+    .collect::<Vec<_>>();
+    assert_eq!((placed, by_point), (expected, None));
     fixture.close().await;
 }
 
@@ -381,5 +463,142 @@ async fn form_input_sets_fields_as_a_user_would() {
         .map(|(selector, _, set, state)| (selector, set, state))
         .collect();
     assert_eq!(outcomes, expected);
+    fixture.close().await;
+}
+
+const SCRIPTED: &str = r##"<title>start</title>
+<script>var secret = 42;</script>
+<a id="link" href="/next">next</a>"##;
+
+/// What a script did: what it said it returned, as it reads after the
+/// page's framing, or that it failed.
+fn script_outcome(done: Result<String, ToolError>) -> Result<String, ()> {
+    done.map(|text| {
+        text.split_once('\n')
+            .map(|(_, body)| body.to_owned())
+            .unwrap_or(text)
+    })
+    .map_err(drop)
+}
+
+// Covers: javascript_exec runs in the page's own world, seeing the page's
+// globals, and says what its last expression was: plain data as JSON and
+// an element as the console names it; a script that throws fails; one
+// that navigates returns once the next page is ready, so the next script
+// runs there. Otherwise the model reads `{}` for what it asked, or acts on
+// a page that is still loading.
+// Owner: browser javascript_exec, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_script_runs_in_the_page_and_says_what_it_returned() {
+    let mut fixture = Fixture::new(SCRIPTED).await;
+    fixture.reload().await;
+    let cases = [
+        ("secret", Ok("42")),
+        (
+            "({ title: document.title, n: [1, 2] })",
+            Ok(r#"{"title":"start","n":[1,2]}"#),
+        ),
+        ("document.getElementById('link')", Ok("a#link")),
+        ("throw new Error('boom')", Err(())),
+        ("while (true) {}", Err(())),
+        ("document.title", Ok("start")),
+        ("location.href = '/slow'; 'going'", Ok("going")),
+        ("document.title", Ok("slow")),
+    ];
+    let mut outcomes = Vec::new();
+    for (script, _) in &cases {
+        let done = run(&mut fixture.open, &Act::Script((*script).to_owned())).await;
+        outcomes.push((*script, script_outcome(done.map(|done| done.text))));
+    }
+
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(script, outcome)| (*script, outcome.map(str::to_owned)))
+        .collect();
+    assert_eq!(outcomes, expected);
+    fixture.close().await;
+}
+
+/// Why an upload was refused: the ref went stale, or the element kept the
+/// files it had.
+#[derive(Debug, Clone, PartialEq)]
+enum Refused {
+    Stale,
+    Kept,
+}
+
+const FILE_INPUTS: &str = r##"<title>start</title>
+<input id="one" type="file" onchange="document.title = 'changed'">
+<input id="many" type="file" multiple>
+<input id="text">"##;
+
+// Covers: file_upload sets the files of a file input, firing its change
+// event, and every file on one that takes several; it refuses several
+// files for an input that takes one, and any file for an element that is
+// not a file input, saying so rather than calling the ref stale. Otherwise
+// an upload is silently dropped, the model believes a file went that did
+// not, or it re-reads the page to retry a ref that was never a file input.
+// Owner: browser file_upload, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_file_input_takes_the_files_it_can_hold() {
+    let mut fixture = Fixture::new(FILE_INPUTS).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "b").unwrap();
+    let files = |names: &[&str]| {
+        let paths: Vec<std::path::PathBuf> = names.iter().map(Into::into).collect();
+        super::super::opt_in::uploads(dir.path(), &paths).unwrap()
+    };
+    let cases = [
+        ("#one", vec!["a.txt"], Ok(json!(["a.txt"]))),
+        (
+            "#many",
+            vec!["a.txt", "b.txt"],
+            Ok(json!(["a.txt", "b.txt"])),
+        ),
+        ("#one", vec!["a.txt", "b.txt"], Err(Refused::Kept)),
+        ("#text", vec!["a.txt"], Err(Refused::Kept)),
+    ];
+    let mut outcomes = Vec::new();
+    for (selector, names, _) in &cases {
+        fixture.reload().await;
+        let element = fixture.refer(selector).await;
+        let stale = super::super::refs::StaleRef(element.clone()).to_string();
+        let done = run(
+            &mut fixture.open,
+            &Act::Upload {
+                element,
+                files: files(names),
+            },
+        )
+        .await;
+        let held = fixture
+            .read(&format!(
+                "Array.from(document.querySelector('{selector}').files || []).map(f => f.name)"
+            ))
+            .await;
+        let outcome = match done {
+            Ok(_) => Ok(held),
+            Err(error) if error.message() == stale => Err(Refused::Stale),
+            Err(_) => Err(Refused::Kept),
+        };
+        outcomes.push((*selector, outcome));
+    }
+    fixture.reload().await;
+    let element = fixture.refer("#one").await;
+    let upload = Act::Upload {
+        element,
+        files: files(&["a.txt"]),
+    };
+    run(&mut fixture.open, &upload).await.unwrap();
+    let changed = fixture.read("document.title").await;
+
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(selector, _, held)| (*selector, held.clone()))
+        .collect();
+    assert_eq!((outcomes, changed), (expected, json!("changed")));
     fixture.close().await;
 }

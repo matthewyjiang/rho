@@ -96,11 +96,13 @@ pub(super) struct WatchBook {
 impl WatchBook {
     /// The watches in `file`, for a server whose tokens may each watch
     /// `max_watches` sessions, and a start for each. Each watch follows
-    /// again, which says afresh whether it stalls, so the errors it stalled
-    /// with are cleared.
+    /// again, which says afresh whether it stalls or waits for its
+    /// session's machine, so the errors it stalled with, and why it waited,
+    /// are cleared.
     pub(super) fn resume(mut file: WatchFile, max_watches: u32) -> (Self, Vec<Start>) {
         for watch in &mut file.watches {
             watch.error = None;
+            watch.waiting = None;
         }
         file.max_watches = Some(max_watches);
         let rows = file.watches.clone();
@@ -192,6 +194,7 @@ impl WatchBook {
             server,
             reported,
             error: None,
+            waiting: None,
         })))
     }
 
@@ -213,6 +216,7 @@ impl WatchBook {
             server,
             reported: None,
             error: None,
+            waiting: None,
         })
     }
 
@@ -242,6 +246,7 @@ impl WatchBook {
             End::Stalled(error) => {
                 if let Some(watch) = self.row_mut(key) {
                     watch.error = Some(error.clone());
+                    watch.waiting = None;
                 }
             }
         }
@@ -263,12 +268,15 @@ impl WatchBook {
         let Some(watch) = self.row_mut(key) else {
             return false;
         };
-        let result = match record {
+        let (result, ended) = match record {
             Record::Delivered { reported, status } => {
                 watch.reported = Some(reported.clone());
-                DeliveryResult::Delivered(status)
+                (DeliveryResult::Delivered(status), None)
             }
-            Record::Failed { error } => DeliveryResult::Failed(error.to_owned()),
+            Record::Detached { why, status } => {
+                (DeliveryResult::Delivered(status), Some(why.to_owned()))
+            }
+            Record::Failed { error } => (DeliveryResult::Failed(error.to_owned()), None),
         };
         let webhook = watch.webhook.clone();
         self.file.deliveries.insert(
@@ -277,8 +285,27 @@ impl WatchBook {
                 at,
                 session: key.1.clone(),
                 result,
+                ended,
             },
         );
+        true
+    }
+
+    /// Keeps why the task `generation` of watch `key` waits for its
+    /// session's machine, or that it no longer does; whether that changed
+    /// anything.
+    pub(super) fn apply_waiting(&mut self, key: &Key, generation: u64, why: Option<&str>) -> bool {
+        if !self.runs(key, generation) {
+            return false;
+        }
+        let Some(watch) = self.row_mut(key) else {
+            return false;
+        };
+        let why = why.map(str::to_owned);
+        if watch.waiting == why {
+            return false;
+        }
+        watch.waiting = why;
         true
     }
 

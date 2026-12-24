@@ -26,6 +26,8 @@ fn definition(tools: ToolPolicy) -> Arc<AgentDefinition> {
             model: ModelPolicy::Inherit,
             reasoning: None,
         },
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     })
 }
 
@@ -145,7 +147,7 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
                 role,
                 available_tools,
             },
-            &Config::default(),
+            &Config::with_test_model(),
         )
         .unwrap();
         assert_eq!(
@@ -156,12 +158,15 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
     }
 }
 
-// Covers: resume must use frozen launch choices while current policy can only narrow them.
+// Covers: resume must use frozen launch choices while current policy can only narrow them,
+// and the session it saves names the plan's fingerprint, which reopening the node
+// requires (`NodeSession::find`), not its stand-in definition's.
 // Owner: frozen workflow agent binding.
 #[test]
 fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     let source = definition(ToolPolicy::All);
     let frozen = crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
         runtime: crate::workflow::AgentRuntime::Rho,
@@ -185,17 +190,29 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         arguments: Vec::new(),
     };
     let current = Config {
-        provider: "openai".into(),
-        model: "changed".into(),
         permission_mode: crate::permission::PermissionMode::Plan,
-        ..Config::default()
+        ..Config::with_model("openai", "changed", "api-key")
     };
     let bound = AgentBinder::bind_frozen(&frozen, &current, &capabilities()).unwrap();
 
     assert_eq!(bound.prompt(), &PromptPolicy::Replace("frozen".into()));
     assert_eq!(bound.step_limit(), 17);
-    assert_eq!(bound.rho_config().unwrap().provider, "anthropic");
-    assert_eq!(bound.rho_config().unwrap().model, "claude-sonnet-4-6");
+    assert_eq!(
+        bound
+            .rho_config()
+            .unwrap()
+            .expect_conversation_model()
+            .provider,
+        "anthropic"
+    );
+    assert_eq!(
+        bound
+            .rho_config()
+            .unwrap()
+            .expect_conversation_model()
+            .model,
+        "claude-sonnet-4-6"
+    );
     assert_eq!(
         bound.rho_config().unwrap().permission_mode,
         crate::permission::PermissionMode::Plan
@@ -204,6 +221,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         bound.rho_capabilities(),
         Some(&capability_set(&["read_file", "write"]))
     );
+    assert_eq!(bound.saved().fingerprint, frozen.fingerprint);
 }
 
 // Covers: a frozen Bypass ceiling plus current Auto narrows to Auto and
@@ -213,6 +231,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
 fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
     let source = claude_definition(ModelPolicy::Inherit);
     let frozen = crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
         runtime: crate::workflow::AgentRuntime::ClaudeCli,
@@ -256,7 +275,10 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
             assert_eq!(*permission_mode, crate::permission::PermissionMode::Auto);
             assert_eq!(*max_turns, 9);
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -269,6 +291,7 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
 #[test]
 fn frozen_antigravity_requires_an_agy_acp_plan() {
     let frozen = |arguments: &[&str]| crate::workflow::ResolvedAgent {
+        options: Default::default(),
         agent_id: "agy".into(),
         fingerprint: "0".repeat(64),
         runtime: crate::workflow::AgentRuntime::Antigravity,
@@ -345,11 +368,7 @@ fn frozen_cursor_plan_loads_and_asks_to_plan_again() {
 // Owner: delegated agent binding
 #[test]
 fn bind_keeps_web_search_ceiling_when_search_is_currently_off() {
-    let mut host = Config {
-        provider: "openai".into(),
-        model: "gpt-5.5".into(),
-        ..Config::default()
-    };
+    let mut host = Config::with_model("openai", "gpt-5.5", "api-key");
     host.web_search.mode = crate::config::WebSearchMode::Off;
     let available = capability_set(&["read_file", "web_search"]);
     let bound = AgentBinder::bind(
@@ -380,7 +399,7 @@ fn unavailable_explicit_tool_fails_before_execution() {
             role: AgentRole::AutomationRoot,
             available_tools: capability_set(&["read_file"]),
         },
-        &Config::default(),
+        &Config::with_test_model(),
     )
     .unwrap_err();
     assert!(error.to_string().contains("write"));
@@ -469,6 +488,57 @@ fn agent_pin_to_a_decision_model_host_is_refused() {
     }
 }
 
+// Covers: while nobody chose a conversation model, an agent that runs on
+// it fails to bind with ModelRequired, so no session goes on to build a
+// provider for an empty model, and neither does one that names only its
+// model; one that names its provider and model binds on them.
+// Owner: agent binding
+#[test]
+fn only_an_agent_that_names_its_whole_model_binds_while_none_is_set_up() {
+    let bind = |model: ModelPolicy| {
+        AgentBinder::bind_with_credentials(
+            definition_with_model(model),
+            AgentInvocation {
+                role: AgentRole::DaemonRoot,
+                available_tools: capabilities(),
+            },
+            &Config::default(),
+            /*model_override*/ None,
+            &credentials(&["xai-oauth"]),
+        )
+        .map(|bound| {
+            let config = bound.rho_config().unwrap();
+            format!(
+                "{}/{}",
+                config.expect_conversation_model().provider,
+                config.expect_conversation_model().model
+            )
+        })
+        .map_err(|error| error.downcast::<crate::config::ModelRequired>().unwrap())
+    };
+    let pin = |provider: Option<&str>| {
+        ModelPolicy::Select(ModelSelection {
+            provider: provider.map(str::to_owned),
+            model: "grok-4.5".into(),
+            auth: None,
+            fast: false,
+        })
+    };
+
+    assert_eq!(
+        [
+            bind(ModelPolicy::Inherit),
+            bind(pin(None)),
+            bind(pin(Some("xai"))),
+        ],
+        [
+            Err(crate::config::ModelRequired),
+            Err(crate::config::ModelRequired),
+            Ok("xai/grok-4.5".to_owned()),
+        ]
+    );
+}
+
 fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
     let claude_model = match &model {
         ModelPolicy::Inherit => None,
@@ -481,22 +551,23 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
         description: "claude".into(),
         prompt: PromptPolicy::Replace("plan".into()),
         runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+            options: Default::default(),
             tools: crate::agent::ClaudeToolPolicy::Allow(vec!["Read".into(), "Bash(git *)".into()]),
             inherit_claude_config: true,
             model: claude_model,
             reasoning: None,
         }),
+        starter_hears: crate::agent::StarterHears::TurnEnds,
+        session_model: crate::agent::SessionModel::StartedSessions,
     })
 }
 
 #[test]
 fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() {
     let host = Config {
-        provider: "openai".into(),
-        model: "gpt-5.5".into(),
         model_aliases: aliases(&[("deep", "anthropic/claude-opus-4-8")]),
         permission_mode: crate::permission::PermissionMode::Plan,
-        ..Config::default()
+        ..Config::with_model("openai", "gpt-5.5", "api-key")
     };
     let bound = AgentBinder::bind(
         claude_definition(ModelPolicy::Select(ModelSelection {
@@ -521,6 +592,7 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             permission_mode,
             max_turns,
             reasoning,
+            ..
         } => {
             assert_eq!(model.as_deref(), Some("opus"));
             assert_eq!(
@@ -535,15 +607,18 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
             );
             assert!(reasoning.is_none());
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
     assert!(bound.rho_config().is_none());
     assert!(bound.rho_capabilities().is_none());
     // Host config is not mutated through binding.
-    assert_eq!(host.provider, "openai");
-    assert_eq!(host.model, "gpt-5.5");
+    assert_eq!(host.expect_conversation_model().provider, "openai");
+    assert_eq!(host.expect_conversation_model().model, "gpt-5.5");
 }
 
 // Covers: a claude-cli agent binds as a delegated child or a daemon
@@ -620,7 +695,10 @@ fn claude_runtime_maps_supported_reasoning_and_rejects_unmapped() {
         BoundRuntime::ClaudeCli { reasoning, .. } => {
             assert_eq!(*reasoning, Some(rho_sdk::ReasoningLevel::High));
         }
-        BoundRuntime::Rho { .. } | BoundRuntime::Antigravity { .. } => {
+        BoundRuntime::Rho { .. }
+        | BoundRuntime::Antigravity { .. }
+        | BoundRuntime::Devin { .. }
+        | BoundRuntime::Kiro { .. } => {
             panic!("expected Claude bound runtime")
         }
     }
@@ -651,7 +729,7 @@ fn claude_runtime_maps_supported_reasoning_and_rejects_unmapped() {
 fn artifact_identity_stamps_bound_reasoning_onto_starting_status() {
     let host = Config {
         reasoning: rho_sdk::ReasoningLevel::Low,
-        ..Config::default()
+        ..Config::with_test_model()
     };
     let rho = AgentBinder::bind(
         definition(ToolPolicy::All),
@@ -707,12 +785,7 @@ fn artifact_identity_stamps_bound_reasoning_onto_starting_status() {
 // Owner: agent binding
 #[test]
 fn provider_without_auth_keeps_compatible_host_auth() {
-    let host = Config {
-        provider: "xai".into(),
-        model: "grok-4.5".into(),
-        auth: "xai-oauth".into(),
-        ..Config::default()
-    };
+    let host = Config::with_model("xai", "grok-4.5", "xai-oauth");
     let bound = AgentBinder::bind_with_credentials(
         definition_with_model(ModelPolicy::Prefer(ModelSelection {
             provider: Some("xai".into()),
@@ -730,21 +803,16 @@ fn provider_without_auth_keeps_compatible_host_auth() {
     )
     .unwrap();
     let config = bound.rho_config().unwrap();
-    assert_eq!(config.provider, "xai");
-    assert_eq!(config.auth, "xai-oauth");
-    assert_eq!(config.model, "grok-4.5");
+    assert_eq!(config.expect_conversation_model().provider, "xai");
+    assert_eq!(config.expect_conversation_model().auth, "xai-oauth");
+    assert_eq!(config.expect_conversation_model().model, "grok-4.5");
 }
 
 // Covers: explicit auth pin overrides host auth for the bound run
 // Owner: agent binding
 #[test]
 fn explicit_auth_pin_overrides_host_auth() {
-    let host = Config {
-        provider: "xai".into(),
-        model: "grok-4.5".into(),
-        auth: "xai-oauth".into(),
-        ..Config::default()
-    };
+    let host = Config::with_model("xai", "grok-4.5", "xai-oauth");
     let bound = AgentBinder::bind_with_credentials(
         definition_with_model(ModelPolicy::Select(ModelSelection {
             provider: Some("xai".into()),
@@ -762,8 +830,8 @@ fn explicit_auth_pin_overrides_host_auth() {
     )
     .unwrap();
     let config = bound.rho_config().unwrap();
-    assert_eq!(config.provider, "xai");
-    assert_eq!(config.auth, "xai-api-key");
+    assert_eq!(config.expect_conversation_model().provider, "xai");
+    assert_eq!(config.expect_conversation_model().auth, "xai-api-key");
 }
 
 // Covers: cross-provider delegated launches use the target provider's host login.
@@ -795,11 +863,8 @@ fn provider_switch_without_auth_uses_available_host_credentials() {
         return;
     }
     let host = Config {
-        provider: "openai-codex".into(),
-        model: "gpt-5.5".into(),
-        auth: "codex".into(),
         model_aliases: aliases(&[("grok", "xai/grok-4.5")]),
-        ..Config::default()
+        ..Config::with_model("openai-codex", "gpt-5.5", "codex")
     };
     let cases: &[(&str, &[&str], &str)] = &[
         (
@@ -848,9 +913,9 @@ fn provider_switch_without_auth_uses_available_host_credentials() {
         let config = bound.rho_config().unwrap();
         pretty_assertions::assert_eq!(
             (
-                config.provider.as_str(),
-                config.auth.as_str(),
-                config.model.as_str()
+                config.expect_conversation_model().provider.as_str(),
+                config.expect_conversation_model().auth.as_str(),
+                config.expect_conversation_model().model.as_str()
             ),
             ("xai", *expected_auth, "grok-4.5"),
             "selection={selection}, available={available:?}",
@@ -865,11 +930,8 @@ fn bound_agent_prompt_model_reflects_model_policy() {
     use crate::model_identity::PromptModel;
 
     let host = Config {
-        provider: "openai".into(),
-        model: "gpt-5.5".into(),
-        auth: "api-key".into(),
         model_aliases: aliases(&[("fast", "xai/grok-4.5"), ("bare", "gpt-5.6-sol")]),
-        ..Config::default()
+        ..Config::with_model("openai", "gpt-5.5", "api-key")
     };
 
     let policies = [
@@ -963,7 +1025,7 @@ fn bound_agent_prompt_model_reflects_model_policy() {
         )
         .unwrap();
 
-        pretty_assertions::assert_eq!(bound.prompt_model(), expected, "{name}");
+        pretty_assertions::assert_eq!(bound.prompt_model().unwrap(), expected, "{name}");
     }
 }
 
@@ -976,6 +1038,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
     for model in [Some("opus".to_string()), None] {
         let definition = Arc::new(AgentDefinition {
             runtime: AgentRuntimeSpec::ClaudeCli(crate::agent::ClaudeAgentConfig {
+                options: Default::default(),
                 tools: crate::agent::ClaudeToolPolicy::None,
                 inherit_claude_config: false,
                 model: model.clone(),
@@ -995,7 +1058,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
         .unwrap();
 
         pretty_assertions::assert_eq!(
-            bound.prompt_model(),
+            bound.prompt_model().unwrap(),
             PromptModel::ExternalCli {
                 runtime: crate::agent::AgentRuntime::ClaudeCli,
                 requested: model,
@@ -1058,11 +1121,8 @@ fn delegated_fast_mode_follows_definition_not_parent() {
     ];
     for (index, (definition, parent_fast, expected)) in cases.into_iter().enumerate() {
         let host = Config {
-            provider: "openai-codex".into(),
-            model: "gpt-5.6-sol".into(),
-            auth: "codex".into(),
             fast_mode: parent_fast,
-            ..Config::default()
+            ..Config::with_model("openai-codex", "gpt-5.6-sol", "codex")
         };
         let result = AgentBinder::bind_with_credentials(
             definition,
@@ -1142,9 +1202,9 @@ fn configured_model_override_replaces_the_definition_model() {
         let config = bound.rho_config().expect("rho config");
         assert_eq!(
             (
-                config.provider.as_str(),
-                config.model.as_str(),
-                config.auth.as_str(),
+                config.expect_conversation_model().provider.as_str(),
+                config.expect_conversation_model().model.as_str(),
+                config.expect_conversation_model().auth.as_str(),
                 config.fast_mode,
                 config.reasoning,
             ),
@@ -1240,7 +1300,45 @@ fn configured_model_override_skips_built_in_agents() {
     .expect("bind");
     let config = bound.rho_config().expect("rho config");
     assert_eq!(
-        (config.provider.as_str(), config.model.as_str()),
+        (
+            config.expect_conversation_model().provider.as_str(),
+            config.expect_conversation_model().model.as_str()
+        ),
         ("openai-codex", "gpt-5.5")
+    );
+}
+
+// Covers: an agent that reports to its starter binds only as a session's
+// root, since a delegated run or a workflow node has no turns of its own to
+// be woken for; the `agent` tool can name one it was never offered.
+// Owner: agent binding by role.
+#[test]
+fn an_agent_that_reports_to_its_starter_binds_only_as_a_root() {
+    let reporter = Arc::new(AgentDefinition {
+        starter_hears: crate::agent::StarterHears::Reports,
+        ..(*definition(ToolPolicy::All)).clone()
+    });
+    let binds = |role| {
+        AgentBinder::bind(
+            Arc::clone(&reporter),
+            AgentInvocation {
+                role,
+                available_tools: capabilities(),
+            },
+            &Config::with_test_model(),
+        )
+        .is_ok()
+    };
+
+    assert_eq!(
+        [
+            AgentRole::InteractiveRoot,
+            AgentRole::DaemonRoot,
+            AgentRole::AutomationRoot,
+            AgentRole::Delegated,
+            AgentRole::Workflow,
+        ]
+        .map(binds),
+        [true, true, true, false, false]
     );
 }

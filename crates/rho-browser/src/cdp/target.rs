@@ -83,6 +83,19 @@ impl Command for AttachToTarget {
     type Response = Attached;
 }
 
+/// `Target.detachFromTarget`: ends an attached session, and what it
+/// started there, such as a screencast. The target stays open.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetachFromTarget {
+    pub session_id: SessionId,
+}
+
+impl Command for DetachFromTarget {
+    const METHOD: &'static str = "Target.detachFromTarget";
+    type Response = Empty;
+}
+
 /// `Target.closeTarget`: closes a tab.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +141,34 @@ impl Command for GetTargets {
     type Response = Targets;
 }
 
+/// `Target.setAutoAttach`: attach to each related target as it opens, and
+/// pause it until its session lets it go: on the browser, each new tab, on a
+/// tab, its cross-site frames and its workers.
+#[derive(Debug, Clone)]
+pub struct SetAutoAttach {
+    /// The kinds of target to attach to; the browser's default when `None`.
+    pub only: Option<&'static str>,
+}
+
+impl Serialize for SetAutoAttach {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut params = serializer.serialize_map(None)?;
+        params.serialize_entry("autoAttach", &true)?;
+        params.serialize_entry("waitForDebuggerOnStart", &true)?;
+        params.serialize_entry("flatten", &true)?;
+        if let Some(only) = self.only {
+            params.serialize_entry("filter", &[serde_json::json!({ "type": only })])?;
+        }
+        params.end()
+    }
+}
+
+impl Command for SetAutoAttach {
+    const METHOD: &'static str = "Target.setAutoAttach";
+    type Response = Empty;
+}
+
 /// `Target.attachedToTarget`: a session opened. It arrives before the
 /// response to the attach that caused it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -163,6 +204,43 @@ pub struct DetachedFromTarget {
 
 impl EventKind for DetachedFromTarget {
     const METHOD: &'static str = "Target.detachedFromTarget";
+}
+
+/// `Target.setDiscoverTargets`: send [`TargetInfoChanged`] and the other
+/// target events for every target, browser-wide.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetDiscoverTargets {
+    pub discover: bool,
+}
+
+impl Command for SetDiscoverTargets {
+    const METHOD: &'static str = "Target.setDiscoverTargets";
+    type Response = Empty;
+}
+
+/// `Target.targetCreated`: a target opened, such as a tab a page opened.
+/// Sent only while `Target.setDiscoverTargets` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetCreated {
+    pub target_info: TargetInfo,
+}
+
+impl EventKind for TargetCreated {
+    const METHOD: &'static str = "Target.targetCreated";
+}
+
+/// `Target.targetInfoChanged`: a target's title or URL changed, as when
+/// its page navigated or retitled itself. Sent only while
+/// `Target.setDiscoverTargets` is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetInfoChanged {
+    pub target_info: TargetInfo,
+}
+
+impl EventKind for TargetInfoChanged {
+    const METHOD: &'static str = "Target.targetInfoChanged";
 }
 
 /// `Target.targetCrashed`: a tab's renderer crashed. The browser itself is

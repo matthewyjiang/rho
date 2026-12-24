@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -6,7 +7,7 @@ use std::{
 use thiserror::Error;
 
 use super::{
-    definition::{AgentDefinition, AgentFingerprint, AgentId},
+    definition::{AgentDefinition, AgentFingerprint, AgentId, AgentRuntime},
     internal::{internal_definitions, is_internal_agent_id},
     parser::parse_definition,
 };
@@ -22,6 +23,47 @@ pub(crate) const DEFAULT_AGENT_ID: &str = "default";
 /// be woken for.
 pub(crate) const LEAD_AGENT_ID: &str = "lead";
 
+/// The runtime whose session agent ([`AgentRuntime::session_agent`]) `id`
+/// is, if it is one.
+pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
+    AgentRuntime::ALL
+        .into_iter()
+        .find(|runtime| runtime.session_agent() == Some(id))
+}
+
+/// How a person is shown the agent `id` a session or subagent runs as: not
+/// at all for the default agent, which a session runs as unless told
+/// otherwise; by the runtime's name, marked while it is a preview
+/// ([`AgentRuntime::display_label`]), for a runtime's own agent; else by
+/// its id.
+pub(crate) fn agent_display_name(id: &str) -> Option<Cow<'_, str>> {
+    if id == DEFAULT_AGENT_ID {
+        return None;
+    }
+    Some(session_agent_runtime(id).map_or(Cow::Borrowed(id), |runtime| runtime.display_label()))
+}
+
+/// [`agent_display_name`] of the agent `id` with what runs it, `runtime`,
+/// after it when that is another runtime than the agent's name says, such as
+/// `lead (Claude Code)`.
+pub(crate) fn agent_display_name_on(id: &str, runtime: AgentRuntime) -> Option<Cow<'_, str>> {
+    if runtime == AgentRuntime::Rho || session_agent_runtime(id).is_some() {
+        return agent_display_name(id);
+    }
+    Some(format!("{id} ({})", runtime.display_label()).into())
+}
+
+/// What runs a session saved as `agent` whose file names no runtime: the
+/// one whose session agent it is, else rho's loop. Sound because those ids
+/// are reserved from every tier, and a session that runs any other agent on
+/// another runtime names it (`SessionEngine::AgentSession`). Only for such
+/// files: an agent's id says nothing of a session yet to open.
+pub(crate) fn session_engine(agent: Option<&str>) -> AgentRuntime {
+    agent
+        .and_then(session_agent_runtime)
+        .unwrap_or(AgentRuntime::Rho)
+}
+
 const BUILTINS: &[(&str, &str)] = &[
     (
         DEFAULT_AGENT_ID,
@@ -29,9 +71,41 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("explorer", include_str!("../builtin_agents/explorer.md")),
     (LEAD_AGENT_ID, include_str!("../builtin_agents/lead.md")),
+    (
+        "orchestrator",
+        include_str!("../builtin_agents/orchestrator.md"),
+    ),
+    ("pr-worker", include_str!("../builtin_agents/pr-worker.md")),
     ("reviewer", include_str!("../builtin_agents/reviewer.md")),
     ("worker", include_str!("../builtin_agents/worker.md")),
+    // The runtimes' session agents: see `AgentRuntime::session_agent`.
+    (
+        "claude-cli",
+        include_str!("../builtin_agents/claude-cli.md"),
+    ),
+    (
+        "antigravity",
+        include_str!("../builtin_agents/antigravity.md"),
+    ),
+    ("devin", include_str!("../builtin_agents/devin.md")),
+    ("kiro", include_str!("../builtin_agents/kiro.md")),
 ];
+
+/// The definition file rho embeds for the built-in agent `id`.
+pub(crate) fn builtin_source(id: &str) -> Option<&'static str> {
+    BUILTINS
+        .iter()
+        .find(|(builtin, _)| *builtin == id)
+        .map(|(_, contents)| *contents)
+}
+
+/// The definition rho embeds for the built-in agent `id`, whatever any file
+/// says.
+pub(crate) fn builtin_definition(id: &str) -> Option<AgentDefinition> {
+    let path = PathBuf::from(format!("<builtin:{id}>"));
+    let parsed = parse_definition(&path, id, builtin_source(id)?);
+    Some(parsed.expect("a built-in agent parses"))
+}
 
 /// Source kind, ordered from lowest to highest discovery precedence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -400,6 +474,9 @@ impl TierLoad {
                 ReservedId::Host => {
                     format!("agent ID '{id}' is reserved by Rho; plugin agents cannot use it")
                 }
+                ReservedId::Runtime => format!(
+                    "agent ID '{id}' is Rho's built-in agent for sessions on that runtime and cannot be overridden"
+                ),
             };
             self.skip(None, AgentCatalogError::at_field(path, "id", message));
             return;
@@ -447,7 +524,12 @@ impl TierLoad {
     /// a built-in id, since plugins cannot override built-ins.
     fn skip(&mut self, id: Option<AgentId>, error: AgentCatalogError) {
         tracing::warn!(error = %error, "skipping invalid agent definition");
-        let blocks = |id: &AgentId| reserved_id(self.origin, id) != Some(ReservedId::BuiltIn);
+        let blocks = |id: &AgentId| {
+            !matches!(
+                reserved_id(self.origin, id),
+                Some(ReservedId::BuiltIn | ReservedId::Runtime)
+            )
+        };
         if let Some(id) = id.filter(blocks) {
             self.loaded.remove(&id);
             self.blocked.entry(id).or_insert_with(|| error.clone());
@@ -466,6 +548,9 @@ enum ReservedId {
     /// Ids Rho uses outside the catalog (the permission screen's
     /// `[internal_agents]` key), reserved from plugins only.
     Host,
+    /// The runtimes' session agents ([`AgentRuntime::session_agent`]), built
+    /// in and reserved from every tier.
+    Runtime,
 }
 
 impl ReservedId {
@@ -473,6 +558,8 @@ impl ReservedId {
         let id = id.as_str();
         if is_internal_agent_id(id) {
             Some(Self::Internal)
+        } else if session_agent_runtime(id).is_some() {
+            Some(Self::Runtime)
         } else if BUILTINS.iter().any(|(builtin, _)| *builtin == id) {
             Some(Self::BuiltIn)
         } else if id == crate::permission_classifier::DECISION_SCREEN_ID {
@@ -484,10 +571,11 @@ impl ReservedId {
 }
 
 /// The reservation that stops a file from `origin` defining `id`. Only
-/// internal ids are reserved from the files users own.
+/// internal ids and the runtimes' session agents are reserved from the
+/// files users own.
 fn reserved_id(origin: AgentOrigin, id: &AgentId) -> Option<ReservedId> {
     match ReservedId::of(id)? {
-        ReservedId::Internal => Some(ReservedId::Internal),
+        reserved @ (ReservedId::Internal | ReservedId::Runtime) => Some(reserved),
         reserved @ (ReservedId::BuiltIn | ReservedId::Host) => {
             origin.is_plugin().then_some(reserved)
         }

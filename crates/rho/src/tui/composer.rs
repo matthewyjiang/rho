@@ -13,7 +13,7 @@ use super::{
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
-    PasteBurstEnter, PasteBurstKey, PasteSegment,
+    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment,
 };
 
 impl App {
@@ -82,6 +82,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -119,6 +120,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -140,6 +142,7 @@ impl App {
             }
             ComposerMode::Approval(_)
             | ComposerMode::SecretInput(_)
+            | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
@@ -500,6 +503,7 @@ impl App {
         match self.input_ui.composer_mut() {
             ComposerMode::Input => self.insert_pasted_input_text(text),
             ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
+            ComposerMode::ProxyMonitor(wizard) => wizard.paste(text),
             ComposerMode::SecretAsk(ask) => ask.insert_text(text),
             ComposerMode::TextInput(input) => input.editor.insert_text(text),
             ComposerMode::TranscriptSearch(search) => search.insert_text(text),
@@ -518,6 +522,9 @@ impl App {
     pub(super) fn apply_external_paste(&mut self, text: &str) {
         self.flush_pending_paste_burst();
         let text = normalize_paste(text);
+        if self.settle_request_paste(&text, Instant::now()) {
+            return;
+        }
         // A secret goes straight into its masked field: never to a
         // surface, and never read as a media path to attach.
         match self.input_ui.composer_mut() {
@@ -527,6 +534,14 @@ impl App {
             }
             ComposerMode::SecretAsk(ask) => {
                 ask.insert_text(&text);
+                return;
+            }
+            ComposerMode::ProxyMonitor(wizard) => {
+                wizard.paste(&text);
+                return;
+            }
+            ComposerMode::Panel(PanelOverlay::Sessions(view)) => {
+                view.paste(&text);
                 return;
             }
             _ => {}

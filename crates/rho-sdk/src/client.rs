@@ -15,6 +15,11 @@ use crate::{
 
 pub(crate) const DEFAULT_EVENT_CAPACITY: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 const DEFAULT_MAX_STEPS: NonZeroUsize = NonZeroUsize::new(32).unwrap();
+/// Default for [`RhoBuilder::provider_max_retries`].
+///
+/// Nine doubling waits, 1 to 256 seconds, ride out an outage of about 8.5
+/// minutes; three gave up on a restarting model proxy after 7 seconds.
+pub const DEFAULT_PROVIDER_MAX_RETRIES: u32 = 9;
 
 #[derive(Debug, Default)]
 struct LifecycleState {
@@ -170,6 +175,7 @@ pub struct RhoBuilder {
     event_capacity: Option<NonZeroUsize>,
     max_steps: Option<NonZeroUsize>,
     max_parallel_tools: Option<NonZeroUsize>,
+    provider_max_retries: Option<u32>,
     workspace: Option<crate::Workspace>,
     workspace_policy: Option<Arc<dyn crate::WorkspacePolicy>>,
     approval_handler: Option<Arc<dyn crate::ApprovalHandler>>,
@@ -188,7 +194,9 @@ pub struct RhoBuilder {
     hook_host_labels: crate::hooks::HookHostLabels,
     force_publish_live_history: bool,
     tool_visibility: Option<Arc<dyn crate::tool::ToolVisibility>>,
+    tool_text_filter: Option<crate::tool::text_filter::TextFilter>,
     request_context: Option<Arc<dyn crate::RequestContext>>,
+    model_request_gate: Option<Arc<dyn crate::ModelRequestGate>>,
 }
 
 impl RhoBuilder {
@@ -209,6 +217,13 @@ impl RhoBuilder {
     /// owns persistence; conversation history and compaction input stay unchanged.
     pub fn request_context(mut self, source: impl crate::RequestContext + 'static) -> Self {
         self.request_context = Some(Arc::new(source));
+        self
+    }
+
+    /// Installs the gate every provider request waits on before it is sent
+    /// (see [`crate::ModelRequestGate`]). Without one, requests go at once.
+    pub fn model_request_gate_shared(mut self, gate: Arc<dyn crate::ModelRequestGate>) -> Self {
+        self.model_request_gate = Some(gate);
         self
     }
 
@@ -247,6 +262,20 @@ impl RhoBuilder {
     /// embedding host opts in to parallel tool calls.
     pub fn max_parallel_tools(mut self, max_parallel_tools: NonZeroUsize) -> Self {
         self.max_parallel_tools = Some(max_parallel_tools);
+        self
+    }
+
+    /// Sets how many times one model turn asks the provider again after its
+    /// first request; `0` never retries. A compaction within a run gets as
+    /// many of its own: the runtime calls the [`crate::Compactor`] again when
+    /// it fails with a retryable [`crate::Error::Provider`].
+    ///
+    /// Only retryable failures and malformed responses use retries, and a
+    /// malformed response is retried once however many remain. The wait
+    /// before each retry doubles from 1 second up to 5 minutes. The default
+    /// is [`DEFAULT_PROVIDER_MAX_RETRIES`].
+    pub fn provider_max_retries(mut self, max_retries: u32) -> Self {
+        self.provider_max_retries = Some(max_retries);
         self
     }
 
@@ -385,6 +414,17 @@ impl RhoBuilder {
         self
     }
 
+    /// Rewrites the text every tool call produces while it runs, its
+    /// progress, output and error, before the runtime records it, emits it,
+    /// or hands it to hooks. Calls a tool makes through
+    /// [`crate::ToolHost::child_builder`] pass it too.
+    ///
+    /// Without one, tool text is kept as the tool returned it.
+    pub fn tool_text_filter_shared(mut self, filter: Arc<dyn crate::tool::ToolTextFilter>) -> Self {
+        self.tool_text_filter = Some(crate::tool::text_filter::TextFilter::new(filter));
+        self
+    }
+
     /// Publishes the turn in flight for [`crate::Session::live_history`] even
     /// when no registered tool or approval handler declares it reads live history.
     /// Prefer [`crate::ApprovalHandler::reads_live_history`] for approval handlers.
@@ -447,6 +487,9 @@ impl RhoBuilder {
             max_parallel_tools: self
                 .max_parallel_tools
                 .unwrap_or_else(|| NonZeroUsize::new(1).unwrap()),
+            provider_max_retries: self
+                .provider_max_retries
+                .unwrap_or(DEFAULT_PROVIDER_MAX_RETRIES),
             workspace: self.workspace,
             workspace_policy: self
                 .workspace_policy
@@ -472,8 +515,10 @@ impl RhoBuilder {
             lifecycle: Arc::new(RuntimeLifecycle::default()),
             boundary_inputs: None,
             tool_visibility: self.tool_visibility,
+            tool_text_filter: self.tool_text_filter,
             checkpoint_store: None,
             request_context: self.request_context,
+            model_request_gate: self.model_request_gate,
         })
     }
 }
@@ -488,6 +533,7 @@ pub struct Rho {
     pub(crate) event_capacity: NonZeroUsize,
     pub(crate) max_steps: NonZeroUsize,
     pub(crate) max_parallel_tools: NonZeroUsize,
+    pub(crate) provider_max_retries: u32,
     pub(crate) workspace: Option<crate::Workspace>,
     pub(crate) workspace_policy: Arc<dyn crate::WorkspacePolicy>,
     pub(crate) approval_handler: Arc<dyn crate::ApprovalHandler>,
@@ -508,9 +554,14 @@ pub struct Rho {
     pub(crate) lifecycle: Arc<RuntimeLifecycle>,
     /// Advertised subset per model request; `None` advertises every tool.
     pub(crate) tool_visibility: Option<Arc<dyn crate::tool::ToolVisibility>>,
+    /// Applied to every tool call's progress, output and error; `None`
+    /// keeps tool text as returned.
+    pub(crate) tool_text_filter: Option<crate::tool::text_filter::TextFilter>,
     /// Per-session step checkpoints; see [`crate::Session::set_checkpoint_store`].
     pub(crate) checkpoint_store: Option<Arc<dyn crate::SessionStore>>,
     pub(crate) request_context: Option<Arc<dyn crate::RequestContext>>,
+    /// Waited on before each provider request; `None` sends them at once.
+    pub(crate) model_request_gate: Option<Arc<dyn crate::ModelRequestGate>>,
 }
 
 impl Rho {

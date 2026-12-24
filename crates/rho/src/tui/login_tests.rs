@@ -2,7 +2,8 @@ use rho_providers::model::catalog::LoginTarget;
 
 use crate::tui::tests::test_app;
 
-use super::super::custom_provider_login::CustomHostStep;
+use super::super::{custom_provider_login::CustomHostStep, ComposerMode};
+use super::ApiKeySubmission;
 
 // Covers: blank optional key must keep a reachable key
 // Owner: login policy
@@ -28,38 +29,55 @@ fn blank_optional_key_keeps_a_reachable_key_and_runs_keyless_when_none_exists() 
     );
 }
 
-// Covers: choosing Responses in /login must persist api, not default chat
+// Covers: the wizard writes no host before its key prompt is answered, the
+// answer saves the wire API chosen in the picker, and a refused key puts
+// back what config had: no host, or the one that name had before.
 // Owner: login
 #[test]
-fn custom_onboarding_persists_selected_responses_api() {
+fn custom_onboarding_saves_a_host_only_with_its_key() {
+    use rho_providers::provider::OpenAiCompatibleApi::{ChatCompletions, Responses};
+
     let _lock = rho_providers::provider::custom_provider_registry_test_lock();
     rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
 
     let mut app = test_app();
-    let api = rho_providers::provider::OpenAiCompatibleApi::Responses;
-    app.start_custom_provider_onboarding(api);
-    app.submit_custom_host_step(CustomHostStep::Name { api }, "litellm".into())
-        .unwrap();
-    app.submit_custom_host_step(
-        CustomHostStep::CustomUrl {
-            name: "litellm".into(),
-            api,
-        },
-        "http://127.0.0.1:4000/v1".into(),
-    )
-    .unwrap();
+    let hosts = |app: &crate::tui::App| {
+        let config = app.info.services.config_repository.load().unwrap();
+        config
+            .providers
+            .custom
+            .iter()
+            .map(|(name, host)| (name.clone(), host.base_url.to_string(), host.api))
+            .collect::<Vec<_>>()
+    };
+    let host = |base: &str, api| ("litellm".to_owned(), base.to_owned(), api);
+    let mut before = Vec::new();
+    for (base, api) in [
+        ("http://127.0.0.1:4000/v1", ChatCompletions),
+        ("http://127.0.0.1:5000/v1", Responses),
+    ] {
+        app.start_custom_provider_onboarding(api);
+        app.submit_custom_host_step(CustomHostStep::Name { api }, "litellm".into())
+            .unwrap();
+        let name = "litellm".into();
+        app.submit_custom_host_step(CustomHostStep::CustomUrl { name, api }, base.into())
+            .unwrap();
+        pretty_assertions::assert_eq!(hosts(&app), before);
+        let ComposerMode::SecretInput(field) = app.input_ui.composer() else {
+            panic!("no key prompt");
+        };
+        let ApiKeySubmission::LeaveUnset { login } = field.submission() else {
+            panic!("the key is not optional");
+        };
 
-    let saved = app.info.services.config_repository.load().unwrap();
-    pretty_assertions::assert_eq!(
-        saved.providers.custom["litellm"].api,
-        rho_providers::provider::OpenAiCompatibleApi::Responses
-    );
-    pretty_assertions::assert_eq!(
-        rho_providers::provider::interned_custom_provider("litellm")
-            .unwrap()
-            .openai_compatible_api(),
-        rho_providers::provider::OpenAiCompatibleApi::Responses
-    );
+        assert!(app.save_login_host(&login));
+        pretty_assertions::assert_eq!(hosts(&app), [host(base, api)]);
+        app.undo_login_host(&login, "refused".into());
+        pretty_assertions::assert_eq!(hosts(&app), before);
+
+        assert!(app.save_login_host(&login));
+        before = hosts(&app);
+    }
     rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
 }
 
@@ -77,8 +95,7 @@ fn keyed_custom_login_does_not_write_auth_for_a_different_default_provider() {
     });
 
     let saved = app.info.services.config_repository.load().unwrap();
-    pretty_assertions::assert_eq!(saved.provider, before.provider);
-    pretty_assertions::assert_eq!(saved.auth, before.auth);
+    pretty_assertions::assert_eq!(saved.conversation_model, before.conversation_model);
 }
 
 // Covers: the store picker defaults to the first available backend, and keys

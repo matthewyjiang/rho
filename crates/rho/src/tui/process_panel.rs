@@ -37,7 +37,7 @@ pub(super) struct ProcessPanel {
 impl Default for ProcessPanel {
     fn default() -> Self {
         Self {
-            rail: StackedRail::new(RailPointerPolicy::LiveOrFinished),
+            rail: StackedRail::new(RailPointerPolicy::OverflowDisplayOnly),
         }
     }
 }
@@ -131,13 +131,12 @@ impl ProcessPanel {
                 process,
                 activity::tree_connector(last),
                 width,
-                self.rail
-                    .row_state(&process.process_id, process.state.is_live()),
+                self.rail.row_state(&process.process_id),
             ));
         }
         if let Some(hidden) = hidden {
             lines.push(summary_line(
-                activity::overflow_label(hidden, "job", "jobs"),
+                activity::overflow_label(hidden, "process", "processes"),
                 activity::tree_connector(!continues_below),
                 width,
             ));
@@ -171,7 +170,7 @@ fn process_line(
     let trailing = match row_state {
         activity::RailRowState::Idle => elapsed,
         activity::RailRowState::Hovered | activity::RailRowState::Pressed => {
-            format!("⏎ {ACTION_HINT} · {elapsed}")
+            format!("{ACTION_HINT} · {elapsed}")
         }
     };
     let trailing_style = match row_state {
@@ -245,7 +244,7 @@ pub(super) fn process_activity_for(
             Some(code) => (format!("✗ exit {code}"), Theme::activity_rail_error()),
             None => ("✗ exited".into(), Theme::activity_rail_error()),
         },
-        State::Terminated => ("✗ terminated".into(), Theme::activity_rail_error()),
+        State::Terminated => ("✗ stopped".into(), Theme::activity_rail_error()),
         State::TimedOut => ("✗ timed out".into(), Theme::activity_rail_error()),
         State::FailedToStart => ("✗ failed to start".into(), Theme::activity_rail_error()),
     }

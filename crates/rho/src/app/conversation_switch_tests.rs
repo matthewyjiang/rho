@@ -123,6 +123,7 @@ async fn switchable_session(
             system_prompt: SystemPrompt::None,
             reasoning: rho_sdk::ReasoningLevel::Medium,
             service_tier: None,
+            provider_max_retries: rho_sdk::DEFAULT_PROVIDER_MAX_RETRIES,
             compaction: CompactionConfig {
                 auto_compact: true,
                 threshold_percent: 80,
@@ -137,6 +138,8 @@ async fn switchable_session(
             hooks: None,
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
             recall: None,
+            next_prompt: Default::default(),
+            model_requests: None,
         },
         /*max_steps*/ None,
     )
@@ -187,6 +190,7 @@ async fn mid_session_switch_updates_provider_reasoning_and_compaction() {
         previous_context_window: Some(1_000),
         usage_recording: Default::default(),
         diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
+        next_prompt: Default::default(),
     })
     .unwrap();
 
@@ -231,6 +235,7 @@ async fn fresh_session_switch_stays_silent() {
             previous_context_window: None,
             usage_recording: Default::default(),
             diagnostics: crate::diagnostics::test_diagnostics("test", "test"),
+            next_prompt: Default::default(),
         })
         .unwrap();
 

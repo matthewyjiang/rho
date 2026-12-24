@@ -6,17 +6,11 @@
 
 use serde_json::Value;
 
+use crate::methods::*;
 use crate::{
-    methods::{
-        BrowserClose, BrowserCloseParams, BrowserControl, BrowserControlParams, BrowserFrameAck,
-        BrowserFrameAckParams, BrowserInputMethod, BrowserInputParams, BrowserNavigate,
-        BrowserNavigateParams, BrowserTabMethod, BrowserTabParams, BrowserUnwatch,
-        BrowserUnwatchParams, SessionId, BROWSER_CLOSE, BROWSER_CONTROL, BROWSER_FRAME_ACK,
-        BROWSER_INPUT, BROWSER_NAVIGATE, BROWSER_TAB, BROWSER_UNWATCH,
-    },
     server::Service,
     server_codec::{decode_params, encode_result},
-    ErrorCode, RpcError,
+    ConnectionId, ErrorCode, RpcError,
 };
 
 /// A `rho/browser/*` request, other than a watch, whose params decoded.
@@ -27,6 +21,7 @@ pub(crate) enum BrowserCall {
     Navigate(BrowserNavigateParams),
     Tab(BrowserTabParams),
     Control(BrowserControlParams),
+    Viewport(BrowserViewportParams),
     Close(BrowserCloseParams),
 }
 
@@ -44,6 +39,7 @@ impl BrowserCall {
             BROWSER_NAVIGATE => decode_params::<BrowserNavigate>(params).map(Self::Navigate),
             BROWSER_TAB => decode_params::<BrowserTabMethod>(params).map(Self::Tab),
             BROWSER_CONTROL => decode_params::<BrowserControl>(params).map(Self::Control),
+            BROWSER_VIEWPORT => decode_params::<BrowserViewportMethod>(params).map(Self::Viewport),
             BROWSER_CLOSE => decode_params::<BrowserClose>(params).map(Self::Close),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -61,6 +57,7 @@ impl BrowserCall {
             | Self::Navigate(_)
             | Self::Tab(_)
             | Self::Control(_)
+            | Self::Viewport(_)
             | Self::Close(_) => true,
             Self::FrameAck(_) | Self::Unwatch(_) => false,
         }
@@ -75,13 +72,18 @@ impl BrowserCall {
             | Self::Navigate(BrowserNavigateParams { session, .. })
             | Self::Tab(BrowserTabParams { session, .. })
             | Self::Control(BrowserControlParams { session, .. })
+            | Self::Viewport(BrowserViewportParams { session, .. })
             | Self::Close(BrowserCloseParams { session }) => Some(session),
             Self::FrameAck(_) | Self::Unwatch(_) => None,
         }
     }
 
-    /// Runs the call, returning its answer.
-    pub(crate) async fn run<Svc: Service>(self, service: &Svc) -> Result<Value, RpcError> {
+    /// Runs the call, which connection `from` sent, returning its answer.
+    pub(crate) async fn run<Svc: Service>(
+        self,
+        service: &Svc,
+        from: ConnectionId,
+    ) -> Result<Value, RpcError> {
         match self {
             Self::FrameAck(params) => {
                 encode_result::<BrowserFrameAck>(&service.ack_browser_frame(params).await?)
@@ -99,7 +101,10 @@ impl BrowserCall {
                 encode_result::<BrowserTabMethod>(&service.browser_tab(params).await?)
             }
             Self::Control(params) => {
-                encode_result::<BrowserControl>(&service.control_browser(params).await?)
+                encode_result::<BrowserControl>(&service.control_browser_from(from, params).await?)
+            }
+            Self::Viewport(params) => {
+                encode_result::<BrowserViewportMethod>(&service.browser_viewport(params).await?)
             }
             Self::Close(params) => {
                 encode_result::<BrowserClose>(&service.close_browser(params).await?)

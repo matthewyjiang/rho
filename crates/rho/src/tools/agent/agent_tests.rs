@@ -66,7 +66,7 @@ impl ManagerFixture {
         let worktrees = tempfile::tempdir().expect("worktree root tempdir");
         Self {
             manager: SubagentManager::new(
-                Config::default(),
+                Config::with_test_model(),
                 root.join("rho.toml"),
                 root.to_path_buf(),
                 crate::app::subagent_pool::SubagentPool::Own,

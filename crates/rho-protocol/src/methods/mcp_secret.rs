@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Store a secret of an MCP server, replacing any. A session's servers read
-/// it when they next connect. Like [`crate::AUTH_KEY`], it needs no
+/// it when they next connect. Like [`super::AUTH_KEY`], it needs no
 /// capability: it writes a value and reads none back. A daemon that predates
 /// it answers [`crate::ErrorCode::MethodNotFound`].
 pub const MCP_SECRET_SET: &str = "rho/mcp/secret/set";

@@ -9,12 +9,16 @@ use std::sync::Arc;
 
 use crate::{
     forward::Forwarders,
+    jsonrpc::RpcError,
+    login_relay::LoginStream,
     methods::{
         AuthLogin, AuthLoginParams, BrowserWatch, BrowserWatchParams, DaemonFeature, JobList,
-        JobListQuery, SessionAttach, SessionAttachParams, SessionObserveParams,
+        JobListQuery, LoginId, McpLogin, McpLoginParams, RuntimeLogin, RuntimeLoginParams,
+        SessionAttachQueried, SessionAttachQuery, SessionObserveQuery,
     },
     server::Service,
     server_codec::encode_result,
+    server_host::{Caller, HostService as _},
     server_outbox::Responder,
     server_settings::{self, WatchRequest},
 };
@@ -27,6 +31,11 @@ pub(crate) enum StreamRequest {
     Attach(AttachRequest),
     /// `rho/auth/login`: then the login's prompt and end.
     Login(AuthLoginParams),
+    /// `rho/mcp/login`: then the login's prompt and end, as a provider's.
+    McpLogin(McpLoginParams),
+    /// `rho/runtime/login`, from this caller: then the login's prompts and
+    /// end, as a provider's.
+    RuntimeLogin(RuntimeLoginParams, Caller),
     /// `rho/config/get` or `rho/model/list`: then the state's changes.
     Watch(WatchRequest),
     /// `rho/job/list`: then, if it follows the list, the jobs' changes.
@@ -46,6 +55,12 @@ pub(crate) async fn serve<Svc: Service>(
     match request {
         StreamRequest::Attach(request) => attach(service, request, responder, forwarders).await,
         StreamRequest::Login(params) => login(service, params, responder, forwarders).await,
+        StreamRequest::McpLogin(params) => {
+            mcp_login(service, params, responder, forwarders).await;
+        }
+        StreamRequest::RuntimeLogin(params, caller) => {
+            runtime_login(service, params, caller, responder, forwarders).await;
+        }
         StreamRequest::Watch(request) => {
             server_settings::watch(service, request, responder, forwarders).await;
         }
@@ -58,8 +73,9 @@ pub(crate) async fn serve<Svc: Service>(
 
 /// A request that subscribes the connection to a session's events.
 pub(crate) enum AttachRequest {
-    Attach(SessionAttachParams),
-    Observe(SessionObserveParams),
+    /// Boxed for `clippy::large_enum_variant`: it carries a setup.
+    Attach(Box<SessionAttachQuery>),
+    Observe(SessionObserveQuery),
 }
 
 /// Answers an attach or observe through `responder`, then forwards the
@@ -71,17 +87,21 @@ async fn attach<Svc: Service>(
     forwarders: &Arc<Forwarders>,
 ) {
     let (session, attached) = match request {
-        AttachRequest::Attach(params) => {
-            (params.session.clone(), service.attach_session(params).await)
-        }
-        AttachRequest::Observe(params) => (
-            params.session.clone(),
-            service.observe_session(params).await,
+        AttachRequest::Attach(query) => (
+            query.params.session.clone(),
+            service.attach_session_query(*query).await,
+        ),
+        AttachRequest::Observe(query) => (
+            query.params.session.clone(),
+            service.observe_session_query(query).await,
         ),
     };
-    // Both answer with an attach's response.
-    let attached = attached.and_then(|(response, subscription)| {
-        Ok((encode_result::<SessionAttach>(&response)?, subscription))
+    // Both answer with an attach's answer.
+    let attached = attached.and_then(|(answer, subscription)| {
+        Ok((
+            encode_result::<SessionAttachQueried>(&answer)?,
+            subscription,
+        ))
     });
     match attached {
         Ok((result, subscription)) => {
@@ -94,8 +114,8 @@ async fn attach<Svc: Service>(
     }
 }
 
-/// Answers a login through `responder`, then forwards the login's prompt
-/// and end through `forwarders`.
+/// Answers a provider's login through `responder`, then forwards the
+/// login's prompt and end through `forwarders`.
 async fn login<Svc: Service>(
     service: &Svc,
     params: AuthLoginParams,
@@ -103,12 +123,59 @@ async fn login<Svc: Service>(
     forwarders: &Arc<Forwarders>,
 ) {
     let started = service.login(params).await.and_then(|(response, stream)| {
-        Ok((
-            response.login.clone(),
-            encode_result::<AuthLogin>(&response)?,
-            stream,
-        ))
+        let result = encode_result::<AuthLogin>(&response)?;
+        Ok((response.login, result, stream))
     });
+    relay_started_login(started, responder, forwarders);
+}
+
+/// Answers an MCP server's login through `responder`, then forwards the
+/// login's prompt and end through `forwarders`, as a provider's.
+async fn mcp_login<Svc: Service>(
+    service: &Svc,
+    params: McpLoginParams,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    let started = service
+        .mcp_login(params)
+        .await
+        .and_then(|(response, stream)| {
+            let result = encode_result::<McpLogin>(&response)?;
+            Ok((response.login, result, stream))
+        });
+    relay_started_login(started, responder, forwarders);
+}
+
+/// Answers the login of a runtime's agent, which `caller` asked for,
+/// through `responder`, then forwards the login's prompts and end through
+/// `forwarders`, as a provider's.
+async fn runtime_login<Svc: Service>(
+    service: &Svc,
+    params: RuntimeLoginParams,
+    caller: Caller,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    let started =
+        service
+            .host()
+            .login_runtime(caller, params)
+            .await
+            .and_then(|(response, stream)| {
+                let result = encode_result::<RuntimeLogin>(&response)?;
+                Ok((response.login, result, stream))
+            });
+    relay_started_login(started, responder, forwarders);
+}
+
+/// Answers a login that `started` with its encoded response, then
+/// forwards its prompt and end through `forwarders`.
+fn relay_started_login(
+    started: Result<(LoginId, serde_json::Value, LoginStream), RpcError>,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
     match started {
         Ok((login, result, stream)) => {
             let outbox = responder.outbox.clone();

@@ -4,18 +4,21 @@ import contextlib
 import copy
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 from scripts import check_protocol_compat
 
 COMMITTED = json.loads((check_protocol_compat.ROOT / check_protocol_compat.SCHEMA).read_text())
-# A stable release of the committed schema, whatever version that is at: the
-# rules for minors and majors start at major 1.
+# A release of the committed schema at major 1, where an addition raises the
+# minor. UNSTABLE is one at major 0, where the version stays put.
 MAJOR, MINOR = 1, 0
 RELEASED = {**COMMITTED, "protocol": {"major": MAJOR, "minor": MINOR}}
+UNSTABLE = {**COMMITTED, "protocol": {"major": 0, "minor": 4}}
 
 
 def changed(change: Callable[[dict], None], *, major: int = 0, minor: int = 1) -> dict:
@@ -29,21 +32,76 @@ def changed(change: Callable[[dict], None], *, major: int = 0, minor: int = 1) -
     return document
 
 
+def unstable(change: Callable[[dict], None], *, major: int = 0, minor: int = 4) -> dict:
+    """The committed schema with `change` applied, at major 0 unless raised."""
+    return {**changed(change), "protocol": {"major": major, "minor": minor}}
+
+
 def defs(document: dict) -> dict:
     return document["$defs"]
 
 
 def add_optional_field(document: dict) -> None:
-    defs(document)["SessionAttachParams"]["properties"]["follow"] = {"type": ["boolean", "null"]}
+    defs(document)["SessionAttachQuery"]["properties"]["follow"] = {"type": ["boolean", "null"]}
 
 
 def add_required_field(document: dict) -> None:
     add_optional_field(document)
-    defs(document)["SessionAttachParams"]["required"].append("follow")
+    defs(document)["SessionAttachQuery"]["required"].append("follow")
+
+
+def remove_param(document: dict) -> None:
+    del defs(document)["SessionAttachQuery"]["properties"]["after"]
+
+
+def remove_param_value(document: dict) -> None:
+    changes = defs(document)["SessionChange"]
+    changes["oneOf"] = [
+        variant
+        for variant in changes["oneOf"]
+        if variant["properties"]["kind"]["const"] != "permission_mode"
+    ]
+
+
+def add_param_variant(document: dict) -> None:
+    defs(document)["SessionChange"]["oneOf"].append(
+        {
+            "type": "object",
+            "properties": {"kind": {"const": "example"}, "value": {"type": "string"}},
+            "required": ["kind", "value"],
+        }
+    )
+
+
+def relax_param(document: dict) -> None:
+    """A required param made optional and nullable."""
+    steer = defs(document)["SessionSteerQuery"]
+    steer["required"].remove("text")
+    steer["properties"]["text"]["type"] = ["string", "null"]
+
+
+def relax_result_field(document: dict) -> None:
+    defs(document)["DaemonStatusAnswer"]["required"].remove("pid")
+
+
+def allow_null_result(document: dict) -> None:
+    defs(document)["DaemonStatusAnswer"]["properties"]["pid"]["type"] = ["integer", "null"]
+
+
+def add_field_to_closed_params(document: dict) -> None:
+    defs(document)["SessionExportBeginParams"]["properties"]["theme"] = {"type": ["string", "null"]}
+
+
+def request_from_the_daemon(document: dict) -> None:
+    document["client_methods"] = {"rho/client/ask": {"params": True, "result": True}}
+
+
+def add_role(document: dict) -> None:
+    defs(document)["ClientRole"]["oneOf"].append({"const": "robot", "type": "string"})
 
 
 def require_optional_field(document: dict) -> None:
-    defs(document)["SessionAttachParams"]["required"].append("after")
+    defs(document)["SessionAttachQuery"]["required"].append("after")
 
 
 def retype_tuple_position(document: dict) -> None:
@@ -89,7 +147,7 @@ def remove_error(document: dict) -> None:
 
 
 def require_restart_cost(document: dict) -> None:
-    defs(document)["VersionMismatch"]["required"].append("restart")
+    defs(document)["VersionRefusal"]["required"].append("restart")
 
 
 def retype_version(document: dict) -> None:
@@ -102,12 +160,32 @@ def rename_client_field(document: dict) -> None:
     client["required"] = ["build" if name == "version" else name for name in client["required"]]
 
 
+def require_update_note(document: dict) -> None:
+    result = defs(document)["DaemonUpdateResult"]
+    result["properties"]["note"] = {"type": "string"}
+    result["required"].append("note")
+
+
+def allow_null_stream(document: dict) -> None:
+    stream = defs(document)["HostStreamCloseParams"]["properties"]["stream"]
+    stream["anyOf"] = [{"$ref": stream.pop("$ref")}, {"type": "null"}]
+
+
+def stop_serving_refused(document: dict) -> None:
+    document["x-rho-refused-methods"].remove("rho/daemon/restart")
+
+
+def type_free_form_map(document: dict) -> None:
+    arguments = defs(document)["SessionControlActParams"]["properties"]["arguments"]
+    arguments["additionalProperties"] = {"type": "string"}
+
+
 def refuse_unknown_fields(document: dict) -> None:
     defs(document)["HelloAnswer"]["additionalProperties"] = False
 
 
 def cap_length(document: dict) -> None:
-    defs(document)["SessionSteerParams"]["properties"]["text"]["maxLength"] = 10
+    defs(document)["SessionSteerQuery"]["properties"]["text"]["maxLength"] = 10
 
 
 def reword(document: dict) -> None:
@@ -130,7 +208,7 @@ def reorder_option(document: dict) -> None:
 
 
 def unmodelled_keyword(document: dict) -> None:
-    defs(document)["SessionSteerParams"]["properties"]["text"]["if"] = {"type": "string"}
+    defs(document)["SessionSteerQuery"]["properties"]["text"]["if"] = {"type": "string"}
 
 
 def recursive_type(document: dict) -> None:
@@ -146,7 +224,7 @@ def narrow_through_all_of(document: dict) -> None:
 
 
 def cap_twice(document: dict) -> None:
-    text = defs(document)["SessionSteerParams"]["properties"]["text"]
+    text = defs(document)["SessionSteerQuery"]["properties"]["text"]
     text["maxLength"] = 10
     text["allOf"] = [{"maxLength": 3}]
 
@@ -171,18 +249,24 @@ def narrow_other_tag(document: dict) -> None:
 
 class CompatibilityTests(unittest.TestCase):
     def check(self, current: dict) -> list[str]:
-        return check_protocol_compat.check(RELEASED, current, "the release")
+        baseline = UNSTABLE if current["protocol"]["major"] == 0 else RELEASED
+        return check_protocol_compat.check(baseline, current, "the release")
 
-    def test_a_minor_may_only_add(self) -> None:
+    def test_additions_pass(self) -> None:
         for name, change in [
             ("an optional field", add_optional_field),
             ("a method", add_method),
             ("a value of an open enum", add_value("DetachReason")),
+            # A client sends these only to a daemon that knows them.
+            ("a value of a closed enum in params", add_param_variant),
+            ("a field of params that refuse unknown ones", add_field_to_closed_params),
+            ("a param made optional and nullable", relax_param),
         ]:
             with self.subTest(name):
                 self.assertEqual(self.check(changed(change)), [])
+                self.assertEqual(self.check(unstable(change)), [])
 
-    def test_breaking_changes_need_a_major(self) -> None:
+    def test_anything_but_an_addition_needs_a_major(self) -> None:
         for name, change, expected in [
             (
                 "a new required field",
@@ -193,6 +277,29 @@ class CompatibilityTests(unittest.TestCase):
                 "a field made required",
                 require_optional_field,
                 "method rho/session/attach params.after required: optional became required",
+            ),
+            ("a removed param", remove_param, "method rho/session/attach params.after: removed"),
+            (
+                "a value removed from params",
+                remove_param_value,
+                'method rho/session/configure params.change: removed kind="permission_mode"',
+            ),
+            (
+                "a value only a newer client can name in its hello",
+                add_role,
+                'method rho/hello params.role: added "robot" to a closed enum',
+            ),
+            (
+                "a result's field made optional",
+                relax_result_field,
+                "method rho/daemon/status result.pid required: required became optional",
+            ),
+            (
+                "a result's field made nullable",
+                allow_null_result,
+                "method rho/daemon/status result.pid: "
+                'integer (format "uint32", minimum 0) became '
+                'integer (format "uint32", minimum 0, nullable)',
             ),
             (
                 "a retyped field",
@@ -225,6 +332,11 @@ class CompatibilityTests(unittest.TestCase):
                 'integer (format "uint64", minimum 0) became string (format "uint64", minimum 0)',
             ),
             ("a removed method", remove_method, "method rho/session/steer params: removed"),
+            (
+                "a map of any values given a type",
+                type_free_form_map,
+                "method rho/session_control/act params.arguments{}: any value became string",
+            ),
             ("a removed error code", remove_error, "error -32011: removed"),
             (
                 "unknown fields refused",
@@ -238,11 +350,23 @@ class CompatibilityTests(unittest.TestCase):
             ),
         ]:
             with self.subTest(name):
-                problems = self.check(changed(change))
-                self.assertIn(f"{expected} (needs a new protocol major)", problems)
-                self.assertEqual(self.check(changed(change, major=1)), [])
+                for current in [changed(change), unstable(change)]:
+                    problems = [
+                        problem.split(" (the protocol may")[0] for problem in self.check(current)
+                    ]
+                    self.assertIn(expected, problems)
 
-    def test_any_change_to_the_wire_needs_a_new_minor(self) -> None:
+    def test_a_new_major_may_change_what_the_handshake_does_not_carry(self) -> None:
+        for change in [retype_field, remove_method, close_enum]:
+            with self.subTest(change.__name__):
+                for baseline, current in [
+                    (RELEASED, changed(change, major=1)),
+                    (UNSTABLE, unstable(change, major=1, minor=0)),
+                ]:
+                    problems = check_protocol_compat.check(baseline, current, "the release")
+                    self.assertEqual(problems, [])
+
+    def test_from_major_1_any_change_to_the_wire_needs_a_new_minor(self) -> None:
         self.assertEqual(
             self.check(changed(add_method, minor=0)),
             [
@@ -264,6 +388,11 @@ class CompatibilityTests(unittest.TestCase):
     def test_schemas_the_check_cannot_judge_fail_loudly(self) -> None:
         for name, change, expected in [
             (
+                "a kind of message whose sender it does not know",
+                request_from_the_daemon,
+                "the check does not model client_methods",
+            ),
+            (
                 "an unmodelled keyword",
                 unmodelled_keyword,
                 "method rho/session/steer params.text: the check does not model if",
@@ -271,7 +400,7 @@ class CompatibilityTests(unittest.TestCase):
             (
                 "a closed tagged enum",
                 close_event,
-                "notification rho/session/event params.event: the check does not model "
+                "method rho/session/history result.events[].event: the check does not model "
                 "additionalProperties, anyOf together",
             ),
             (
@@ -299,7 +428,7 @@ class CompatibilityTests(unittest.TestCase):
             (
                 "an open tagged enum's catch-all tag narrowed",
                 narrow_other_tag,
-                'notification rho/session/event params.event <type="tool_call">.content[]: its '
+                'method rho/session/history result.events[].event <type="tool_call">.content[]: its '
                 "x-rho-other variant must be any string or any tagged object, under anyOf",
             ),
             (
@@ -314,17 +443,17 @@ class CompatibilityTests(unittest.TestCase):
                     self.check(changed(change))
                 self.assertEqual(str(raised.exception), expected)
 
-    def test_a_field_added_to_a_closed_object_needs_a_major(self) -> None:
+    def test_a_field_added_to_a_closed_result_needs_a_major(self) -> None:
         closed = changed(refuse_unknown_fields, minor=0)
         with_field = copy.deepcopy(closed)
         defs(with_field)["HelloAnswer"]["properties"]["uptime"] = {"type": ["integer", "null"]}
         with_field["protocol"]["minor"] += 1
-        self.assertEqual(
-            check_protocol_compat.check(closed, with_field, "the release"),
-            [
-                "method rho/hello result.uptime: added to an object that refuses unknown fields "
-                "(needs a new protocol major)"
-            ],
+        [problem] = check_protocol_compat.check(closed, with_field, "the release")
+        self.assertTrue(
+            problem.startswith(
+                "method rho/hello result.uptime: added to an object that refuses unknown fields"
+            ),
+            problem,
         )
 
     def test_the_version_never_goes_down(self) -> None:
@@ -335,44 +464,25 @@ class CompatibilityTests(unittest.TestCase):
         )
 
 
-class UnstableProtocolTests(unittest.TestCase):
-    """Major 0, where a minor may change anything (#1776)."""
-
-    UNSTABLE = {**COMMITTED, "protocol": {"major": 0, "minor": 4}}
-
-    def at(self, change: Callable[[dict], None], major: int, minor: int) -> dict:
-        document = copy.deepcopy(self.UNSTABLE)
-        change(document)
-        document["protocol"] = {"major": major, "minor": minor}
-        return document
-
-    def check(self, current: dict) -> list[str]:
-        return check_protocol_compat.check(self.UNSTABLE, current, "the base")
-
-    def test_any_change_is_allowed_without_a_new_minor(self) -> None:
-        for name, change in [
-            ("an added method", add_method),
-            ("a removed method", remove_method),
-            ("a retyped field", retype_field),
+class VersionTests(unittest.TestCase):
+    def test_the_version_stays_put_at_major_0(self) -> None:
+        # Major 0 peers need equal versions, so any other one parts them.
+        for minor, expected in [
+            (3, "PROTOCOL_VERSION 0.3 is below the release's 0.4"),
+            (
+                5,
+                "PROTOCOL_VERSION rose from 0.4 to 0.5; at major 0 a client and daemon need equal "
+                "versions, so it stays put",
+            ),
         ]:
-            with self.subTest(name):
-                self.assertEqual(self.check(self.at(change, 0, 4)), [])
+            with self.subTest(minor=minor):
+                current = unstable(add_method, minor=minor)
+                self.assertEqual(
+                    check_protocol_compat.check(UNSTABLE, current, "the release"), [expected]
+                )
 
-    def test_the_minor_may_be_reset_but_not_raised(self) -> None:
-        # Nothing of major 0 is released, so the beta sets its version once.
-        self.assertEqual(self.check(self.at(add_method, 0, 1)), [])
-        self.assertEqual(
-            self.check(self.at(add_method, 0, 5)),
-            [
-                "PROTOCOL_VERSION rose from 0.4 to 0.5; major 0 is unreleased, so its version "
-                "stays put until the beta sets it once"
-            ],
-        )
-
-    def test_the_handshake_may_only_gain_optional_fields(self) -> None:
-        # A client and a daemon of different versions still read these, so a
-        # new minor does not excuse breaking them. Compared by where the
-        # problem is: what it says is the stable protocol's wording.
+    def test_a_new_major_may_only_add_optional_fields_to_the_handshake(self) -> None:
+        # A hello is refused across majors, so that is where it must hold.
         for name, change, expected in [
             (
                 "the refusal's data gains a required field",
@@ -383,37 +493,92 @@ class UnstableProtocolTests(unittest.TestCase):
                 "the version a hello names is retyped",
                 retype_version,
                 [
-                    "method rho/hello params.protocol.major",
                     "error -32001 data.client.major",
                     "error -32001 data.daemon.major",
+                    "method rho/hello params.protocol.major",
                 ],
             ),
-            ("the rest of a hello changes", rename_client_field, []),
+            (
+                "the client a hello names changes",
+                rename_client_field,
+                [
+                    "method rho/hello params.client.build",
+                    "method rho/hello params.client.version",
+                    "method rho/hello params.client.version required",
+                ],
+            ),
+            (
+                "a refused connection's method takes a null param",
+                allow_null_stream,
+                ["method rho/host/stream/close params.stream"],
+            ),
+            (
+                "a refused connection stops serving a method",
+                stop_serving_refused,
+                ["refused connection rho/daemon/restart"],
+            ),
+            ("a hello names a new role", add_role, ["method rho/hello params.role"]),
+            (
+                "what a refused connection answers gains a required field",
+                require_update_note,
+                ["method rho/daemon/update/result result.note"],
+            ),
         ]:
             with self.subTest(name):
-                problems = self.check(self.at(change, 0, 4))
-                self.assertEqual([problem.split(":")[0] for problem in problems], expected)
+                problems = check_protocol_compat.check(
+                    UNSTABLE, unstable(change, major=1, minor=0), "the release"
+                )
+                self.assertEqual(sorted(problem.split(":")[0] for problem in problems), expected)
 
-    def test_unstable_only_holds_a_change_to_its_base_while_both_are_unstable(self) -> None:
-        # Leaving major 0 without raising the minor of a stable protocol
-        # would fail the release rules; between two commits it breaks none.
-        stable = {**COMMITTED, "protocol": {"major": 1, "minor": 0}}
-        for name, baseline, current, expected in [
-            ("both unstable", self.UNSTABLE, self.at(remove_method, 0, 5), 1),
-            ("entering major 0", stable, self.at(remove_method, 0, 1), 0),
-            ("leaving major 0", self.UNSTABLE, self.at(remove_method, 1, 0), 0),
-            ("both stable", stable, self.at(add_method, 1, 0), 0),
-        ]:
-            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
-                paths = [Path(directory) / "baseline.json", Path(directory) / "current.json"]
-                for path, document in zip(paths, [baseline, current]):
-                    path.write_text(json.dumps(document))
-                arguments = ["--baseline", str(paths[0]), "--current", str(paths[1])]
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
-                    io.StringIO()
-                ):
-                    code = check_protocol_compat.main([*arguments, "--unstable-only"])
-                self.assertEqual(code, expected)
+
+class BaselineTests(unittest.TestCase):
+    """What `main` compares with when given no baseline, as CI runs it."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "--quiet")
+        self.git("remote", "add", "origin", str(self.root))
+        self.schema = self.root / check_protocol_compat.SCHEMA
+        self.schema.parent.mkdir(parents=True)
+
+    def git(self, *arguments: str) -> None:
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+        unsigned = ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+        subprocess.run(["git", *identity, *unsigned, *arguments], cwd=self.root, check=True)
+
+    def commit(self, change: Callable[[dict], None]) -> None:
+        self.schema.write_text(json.dumps(unstable(change)))
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "--message", "change")
+
+    def run_check(self) -> int:
+        with (
+            mock.patch.object(check_protocol_compat, "ROOT", self.root),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return check_protocol_compat.main([])
+
+    def test_only_what_the_last_release_shipped_is_held(self) -> None:
+        self.commit(lambda _: None)
+        self.git("tag", "rho-coding-agent-v3.30.0")
+        self.commit(add_method)
+        self.assertEqual(self.run_check(), 0)
+        # Gone again before any release shipped it.
+        self.commit(add_optional_field)
+        self.assertEqual(self.run_check(), 0)
+        self.git("tag", "rho-coding-agent-v3.31.0")
+        self.commit(lambda _: None)
+        self.assertEqual(self.run_check(), 1)
+
+    def test_a_release_without_the_schema_fails(self) -> None:
+        # As when the file moves: passing would skip the check unnoticed.
+        self.git("commit", "--quiet", "--allow-empty", "--message", "release")
+        self.git("tag", "rho-coding-agent-v3.30.0")
+        self.commit(lambda _: None)
+        self.assertEqual(self.run_check(), 1)
 
 
 class LatestReleaseTests(unittest.TestCase):

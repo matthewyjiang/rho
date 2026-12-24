@@ -26,7 +26,7 @@ pub(super) struct WorkflowPanel {
 impl Default for WorkflowPanel {
     fn default() -> Self {
         Self {
-            rail: StackedRail::new(RailPointerPolicy::LiveOrFinished),
+            rail: StackedRail::new(RailPointerPolicy::OverflowDisplayOnly),
             pending_watch: None,
         }
     }
@@ -44,6 +44,15 @@ impl WorkflowPanel {
 
     pub(super) fn live_count(&self) -> usize {
         self.rail.live_count()
+    }
+
+    /// How long `run_id` has run, when the rail has its row.
+    pub(super) fn elapsed_seconds(&self, run_id: &str) -> Option<u64> {
+        self.rail
+            .items()
+            .iter()
+            .find(|run| run.run_id == run_id)
+            .map(|run| run.elapsed_seconds)
     }
 
     pub(super) fn desired_height(&self) -> usize {
@@ -104,13 +113,13 @@ impl WorkflowPanel {
         let visible_count = rows.len() + usize::from(hidden.is_some());
         let mut lines = Vec::with_capacity(visible_count);
         for (index, run) in rows.into_iter().enumerate() {
-            let row_state = self.rail.row_state(&run.run_id, run.is_live());
+            let row_state = self.rail.row_state(&run.run_id);
             let row_style = Theme::activity_rail_row(row_state);
             let elapsed = format_elapsed_secs(run.elapsed_seconds);
             let mut trailing = match row_state {
                 activity::RailRowState::Idle => elapsed,
                 activity::RailRowState::Hovered | activity::RailRowState::Pressed => {
-                    format!("⏎ watch · {elapsed}")
+                    format!("watch · {elapsed}")
                 }
             };
             let (mut status, status_style) = workflow_status(run);

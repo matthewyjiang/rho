@@ -1,6 +1,6 @@
 [package]
 name = "rho-browser"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Rho's browser engine driver: chrome-headless-shell over the Chrome DevTools Protocol pipe"
@@ -15,12 +15,13 @@ include = ["/src/**", "/tests/**", "/CHANGELOG.md", "/README.md", "/LICENSE"]
 # sessions, so it depends on no other rho crate. scripts/architecture.json
 # enforces that boundary.
 [dependencies]
+base64 = "0.23"
 hex = "0.4"
 # The caller passes the reqwest::Client, so rho's TLS setup applies to
 # downloads.
 reqwest = { workspace = true }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"

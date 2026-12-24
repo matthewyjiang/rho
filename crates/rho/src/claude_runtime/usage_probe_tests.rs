@@ -1,213 +1,134 @@
-use super::{
-    classify_idle_screen, classify_usage_screen, trust_yes_selected, IdleScreen, UsageScreen,
-};
+use pretty_assertions::assert_eq;
+use serde_json::{json, Value};
 
-// Covers: host renderer overrides must not change the probe's mode, while
-// endpoint environment survives and host terminal markers are removed.
-// Owner: environment policy
-#[test]
-fn probe_environment_isolates_renderer_preferences() {
-    use std::collections::BTreeMap;
+use super::{parse_print_output, UsageProbeError};
 
-    use pretty_assertions::assert_eq;
+/// `usage_report.rate_limits` as adapter 0.114.0 printed it, plus a session
+/// row, a meter Rho does not know, and enabled extra usage.
+fn rate_limits() -> Value {
+    json!({
+        "limits": [
+            {"kind": "session", "group": "session", "percent": 12, "resets_at": "2026-12-02T20:00:00+00:00", "scope": null, "severity": "normal", "is_active": false},
+            {"kind": "weekly_all", "group": "weekly", "percent": 78, "resets_at": "2026-12-05T15:00:00.395273+00:00", "scope": null, "severity": "warning", "is_active": true},
+            {"kind": "weekly_scoped", "group": "weekly", "percent": 0, "resets_at": "2026-12-05T15:00:00+00:00", "scope": {"model": {"display_name": "Fable"}, "surface": null}, "severity": "normal", "is_active": false},
+            {"kind": "monthly_new", "group": "monthly", "percent": 5, "resets_at": null, "scope": null, "severity": "normal", "is_active": false}
+        ],
+        "extra_usage": {"is_enabled": true, "monthly_limit": 50000, "used_credits": 7500, "utilization": 15, "currency": "USD"}
+    })
+}
 
-    let expected = BTreeMap::from([
-        ("HTTPS_PROXY".into(), "http://proxy.invalid".into()),
-        ("TERM".into(), "xterm-256color".into()),
-        ("COLORTERM".into(), "truecolor".into()),
-        ("DISABLE_AUTOUPDATER".into(), "1".into()),
-        ("CLAUDE_CODE_AUTO_CONNECT_IDE".into(), "false".into()),
-        ("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into()),
-        ("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".into(), "1".into()),
-        ("CLAUDE_CODE_NO_FLICKER".into(), "0".into()),
-    ]);
-    for renderer in [None, Some(("0", "1")), Some(("1", "0"))] {
-        let mut inherited = vec![
-            ("HTTPS_PROXY".into(), "http://proxy.invalid".into()),
-            ("TERM".into(), "dumb".into()),
-            ("TERM_PROGRAM".into(), "host-terminal".into()),
-            ("HERDR_ENV".into(), "1".into()),
-        ];
-        if let Some((disable, fullscreen)) = renderer {
-            inherited.extend([
+/// stream-json stdout: init, the assistant line carrying the report, then
+/// the result line.
+fn stream(rate_limits: Value, local_command: Option<&str>, is_error: bool) -> Vec<u8> {
+    let lines = [
+        json!({"type": "system", "subtype": "init"}),
+        json!({"type": "assistant", "message": {"content": []}, "usage_report": {"session": {}, "rate_limits": rate_limits}}),
+        json!({"type": "result", "subtype": "success", "is_error": is_error, "local_command": local_command, "result": "You are currently using your subscription"}),
+    ];
+    lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into_bytes()
+}
+
+/// A window as `/limits` keys it: key, used fraction, reset, status.
+type Window = (String, Option<f64>, Option<i64>, Option<String>);
+
+/// What one read became: its windows, or the error kind.
+type Outcome = Result<Vec<Window>, &'static str>;
+
+fn outcome(stdout: &[u8]) -> Outcome {
+    match parse_print_output(stdout) {
+        Ok(state) => Ok(state
+            .sorted_windows()
+            .into_iter()
+            .map(|window| {
                 (
-                    "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN".into(),
-                    disable.into(),
-                ),
-                ("CLAUDE_CODE_NO_FLICKER".into(), fullscreen.into()),
-            ]);
-        }
-        assert_eq!(
-            super::claude_probe_env(inherited.into_iter())
-                .into_iter()
-                .collect::<BTreeMap<_, _>>(),
-            expected
-        );
+                    window.info.window_key().to_owned(),
+                    window.info.utilization,
+                    window.info.resets_at,
+                    window.info.status.clone(),
+                )
+            })
+            .collect()),
+        Err(error) => Err(match error {
+            UsageProbeError::Run => "Run",
+            UsageProbeError::NotLocal => "NotLocal",
+            UsageProbeError::Unparseable => "Unparseable",
+            UsageProbeError::NoReport => "NoReport",
+            UsageProbeError::Auth => "Auth",
+        }),
     }
 }
 
-// Covers: the trust dialog's ❯ must not be treated as the idle prompt.
+// Covers: report rows map onto stream window keys by `kind` with exact
+// resets; a model answer, a failed command, a failed usage fetch (null
+// `rate_limits`), and unreadable output are errors instead of windows.
 // Owner: pure unit
 #[test]
-fn trust_dialog_is_not_a_ready_prompt() {
-    let screen = r#"
-Accessing workspace:
-Quick safety check
-❯ No, exit
-Yes, I trust this folder
-Enter to confirm
-"#;
-    assert_eq!(classify_idle_screen(screen), IdleScreen::Trust);
-}
-
-// Covers: Enter on the default No row must not be treated as Yes.
-// Owner: pure unit
-#[test]
-fn trust_yes_requires_the_pointer_on_yes() {
-    let no = r#"
-Accessing workspace:
-Yes, I trust this folder
-❯ No, exit
-Do you trust this folder?
-"#;
-    assert!(!trust_yes_selected(no));
-    let yes = r#"
-Accessing workspace:
-❯ Yes, I trust this folder
-No, exit
-Do you trust this folder?
-"#;
-    assert!(trust_yes_selected(yes));
-}
-
-// Covers: every /usage frame kind maps to the right decision, and failure
-// footers win over visible percentages. Marker coverage lives here, not in
-// per-string PTY runs.
-// Owner: pure unit
-#[test]
-fn usage_screen_classification() {
-    let windows = "❯ /usage\nCurrent session\n10% used\nCurrent week (all models)\n20% used\n";
-    let cases: Vec<(&str, String, &str)> = vec![
-        ("prompt", "? for shortcuts\n❯ /usage".into(), "NoPanel"),
-        ("spinner", format!("{windows}Refreshing…\n"), "Refreshing"),
+fn print_output_classification() {
+    let window = |key: &str, used: f64, resets_at: Option<i64>, status: Option<&str>| {
         (
-            "named window without percent",
-            format!("{windows}Current week (Fable)\n"),
-            "Incomplete",
-        ),
-        ("complete", format!("{windows}Esc to cancel\n"), "Ready"),
+            key.to_owned(),
+            Some(used),
+            resets_at,
+            status.map(str::to_owned),
+        )
+    };
+    let cases: Vec<(&str, Vec<u8>, Outcome)> = vec![
         (
-            // Ultra plans have no "Current session" window.
-            "week only",
-            "❯ /usage\nCurrent week (all models)  27% used  Resets Nov 14, 7am (America/Los_Angeles)\nCurrent week (Fable)       32% used  Resets Nov 14, 6:59am (America/Los_Angeles)\nWhat's contributing to your usage?\n".into(),
-            "Ready",
+            "live report",
+            stream(rate_limits(), Some("usage"), false),
+            Ok(vec![
+                window("five_hour", 0.12, Some(1_796_241_600), None),
+                window("seven_day", 0.78, Some(1_796_482_800), Some("warning")),
+                window("seven_day_fable", 0.0, Some(1_796_482_800), None),
+                window("extra_usage", 0.15, None, None),
+                window("monthly_new", 0.05, None, None),
+            ]),
         ),
         (
-            // Captured from Claude 2.1.280 at the old 36-row probe size.
-            "top scrolled off",
-            "  Resets 9:09pm (America/Los_Angeles)\n  Current week (all models)\n  ██████   12% used\n  Resets Sep 26, 7:59am (America/Los_Angeles)\n  Current week (Fable)\n  █████████▌   19% used\n  Resets Sep 26, 7:59am (America/Los_Angeles)\n  Esc to cancel\n".into(),
-            "Clipped",
+            "usage fetch failing",
+            stream(Value::Null, Some("usage"), false),
+            Err("NoReport"),
         ),
         (
-            "top scrolled off on a window boundary",
-            "\n  Current week (all models)\n  ██████   12% used\n  Resets Sep 26, 7:59am (America/Los_Angeles)\n  Esc to cancel\n".into(),
-            "Clipped",
-        ),
-        (
-            "rate limit named without a failure notice",
-            format!("rate limited\n{windows}Esc to cancel\n"),
-            "Ready",
-        ),
-        (
-            "load error",
-            format!("{windows}Failed to load usage data: response error\n"),
-            "Failed(Other)",
-        ),
-        (
-            "last-known fallback",
-            format!("{windows}Showing last-known usage as of 2 minutes ago (could not refresh)\n"),
-            "Failed(Other)",
-        ),
-        (
-            "rate limited",
-            format!("{windows}Showing last-known usage (rate limited — try again in a moment)\n"),
-            "Failed(RateLimited)",
-        ),
-        (
-            "partial",
-            format!("{windows}Partial usage data (rate limited — try again in a moment)\n"),
-            "Failed(RateLimited)",
-        ),
-        (
-            "per-model unavailable",
-            format!(
-                "{windows}Per-model breakdown unavailable (rate limited — try again in a moment)\n"
+            "server sent no rows",
+            stream(
+                json!({"limits": null, "extra_usage": null}),
+                Some("usage"),
+                false,
             ),
-            "Failed(RateLimited)",
+            Err("NoReport"),
         ),
         (
-            "could not refresh",
-            format!("{windows}Could not refresh usage data\n"),
-            "Failed(Other)",
+            "plan has no meters",
+            stream(
+                json!({"limits": [], "extra_usage": null}),
+                Some("usage"),
+                false,
+            ),
+            Ok(Vec::new()),
         ),
         (
-            "endpoint rate limited",
-            format!("{windows}Usage endpoint is rate limited. Please try again in a moment.\n"),
-            "Failed(RateLimited)",
+            "model answered instead",
+            stream(rate_limits(), None, false),
+            Err("NotLocal"),
+        ),
+        (
+            "command errored",
+            stream(rate_limits(), Some("usage"), true),
+            Err("Run"),
+        ),
+        (
+            "not json",
+            b"Error: unknown option".to_vec(),
+            Err("Unparseable"),
         ),
     ];
-    let observed: Vec<(&str, &str)> = cases
-        .iter()
-        .map(|(name, screen, _)| {
-            let classified = classify_usage_screen(screen, /*now_unix*/ 0);
-            if let UsageScreen::Ready(state) = &classified {
-                assert_eq!(state.windows.len(), 2, "{name}");
-            }
-            (*name, super::usage_screen_kind(&classified))
-        })
-        .collect();
-    let expected: Vec<(&str, &str)> = cases.iter().map(|(name, _, kind)| (*name, *kind)).collect();
-    pretty_assertions::assert_eq!(observed, expected);
-}
-
-// Covers: only a throttled refresh maps to a rate limit; every other probe
-// error is a plain failure, so `/limits` never claims a throttle it did not see.
-// Owner: pure unit
-#[test]
-fn probe_error_failure_reason() {
-    use super::UsageProbeError;
-    use crate::usage_limits::UsageFailure;
-    let cases = [
-        (
-            UsageProbeError::RefreshFailed {
-                reason: UsageFailure::RateLimited,
-                screen: String::new(),
-            },
-            UsageFailure::RateLimited,
-        ),
-        (
-            UsageProbeError::RefreshFailed {
-                reason: UsageFailure::Other,
-                screen: String::new(),
-            },
-            UsageFailure::Other,
-        ),
-        (UsageProbeError::Unparseable, UsageFailure::Other),
-        (
-            UsageProbeError::PanelClipped {
-                screen: String::new(),
-            },
-            UsageFailure::Other,
-        ),
-        (
-            UsageProbeError::TimeoutScreen {
-                what: "panel",
-                screen: String::new(),
-            },
-            UsageFailure::Other,
-        ),
-    ];
-    for (error, expected) in cases {
-        pretty_assertions::assert_eq!(error.failure(), expected, "{error}");
+    for (name, stdout, expected) in cases {
+        assert_eq!(outcome(&stdout), expected, "{name}");
     }
 }

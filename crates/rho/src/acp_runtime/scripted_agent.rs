@@ -7,13 +7,13 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, AuthenticateRequest, AuthenticateResponse, CancelNotification,
-        InitializeRequest, InitializeResponse, McpCapabilities, NewSessionRequest,
-        NewSessionResponse, PermissionOption, PromptRequest, PromptResponse,
-        RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities,
-        SessionConfigOption, SessionMode, SessionModeState, SessionNotification,
-        SessionResumeCapabilities, SessionUpdate, SetSessionConfigOptionRequest,
-        SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
-        ToolCallUpdate,
+        InitializeRequest, InitializeResponse, LoadSessionRequest, McpCapabilities,
+        NewSessionRequest, NewSessionResponse, PermissionOption, PromptCapabilities, PromptRequest,
+        PromptResponse, RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse,
+        SessionAdditionalDirectoriesCapabilities, SessionCapabilities, SessionConfigOption,
+        SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities,
+        SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
+        SetSessionModeRequest, SetSessionModeResponse, StopReason, ToolCallUpdate,
     },
     v1::{ConnectionTo, Responder},
     Agent, Client, ConnectTo, Error, Handled, UntypedMessage,
@@ -31,6 +31,20 @@ use std::{
     },
 };
 use tokio::sync::{mpsc, Notify};
+
+mod kiro;
+mod load;
+mod stdio_mcp;
+mod v2;
+pub(crate) use kiro::KiroScript;
+pub(crate) use load::LoadScript;
+use stdio_mcp::SharedStdio;
+#[cfg(test)]
+pub(crate) use stdio_mcp::StdioMcp;
+pub(crate) use stdio_mcp::StdioMcpScript;
+pub(crate) use v2::V2Script;
+#[cfg(test)]
+pub(crate) use v2::V2Step;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Script {
@@ -61,20 +75,65 @@ pub(crate) struct Script {
     pub(crate) steer_reply: Option<Value>,
     #[serde(default)]
     pub(crate) steer_error: Option<String>,
+    /// Refuse this method (`session/new`, `session/resume` or
+    /// `session/prompt`) with ACP's "Authentication required", on either
+    /// protocol version, as a signed-out agent does.
+    #[serde(default)]
+    pub(crate) wants_sign_in_at: Option<String>,
     pub(crate) turns: Vec<Vec<Step>>,
     /// Advertise `sessionCapabilities.resume`, and play these turns, instead
     /// of `turns`, in a process that resumed its session.
     #[serde(default)]
     pub(crate) resumed_turns: Option<Vec<Vec<Step>>>,
+    /// Advertise the top-level `loadSession`, and answer `session/load` as
+    /// this says.
+    #[serde(default)]
+    pub(crate) load: Option<LoadScript>,
     /// Advertise `mcpCapabilities.acp`: take MCP servers carried over the
     /// connection, as claude-agent-acp does.
     #[serde(default)]
     pub(crate) mcp_over_acp: bool,
+    /// Advertise `promptCapabilities.image`: take image blocks in
+    /// `session/prompt`, as `claude-agent-acp` and `agy` do.
+    #[serde(default)]
+    pub(crate) image_prompts: bool,
+    /// Advertise `sessionCapabilities.additionalDirectories`, as
+    /// claude-agent-acp does.
+    #[serde(default)]
+    pub(crate) added_dirs: bool,
     /// `mcp/message` envelopes sent, in order, before `session/new` is
     /// answered, as claude-agent-acp discovers and lists a server while it
     /// sets the session up; `"$server"` as in [`Step::Mcp`].
     #[serde(default)]
     pub(crate) setup_mcp: Vec<Value>,
+    /// A file, relative to the agent's working directory, that marks a
+    /// process that stalled on `session/resume`: the first process to
+    /// resume its session, finding no such file, makes it and never
+    /// answers, as an agent that hangs before it takes its prompt does,
+    /// until Rho ends it (within the setup step's budget); later processes
+    /// resume as usual.
+    #[serde(default)]
+    pub(crate) stall_resume_once: Option<String>,
+    /// A file, relative to the agent's working directory, that marks a
+    /// process whose `session/resume` was refused: the first process to
+    /// resume its session, finding no such file, makes it and answers with
+    /// an error, as an agent that cannot restore the conversation does;
+    /// later processes resume as usual.
+    #[serde(default)]
+    pub(crate) refuse_resume_once: Option<String>,
+    /// Start the stdio MCP server the session's setup request
+    /// declared, and speak MCP to it over its stdio, as agy does with rho's
+    /// stdio bridge.
+    #[serde(default)]
+    pub(crate) stdio_mcp: Option<StdioMcpScript>,
+    /// Speak ACP v2 only, as this script says, instead of v1: everything
+    /// above is the v1 dialect's.
+    #[serde(default)]
+    pub(crate) v2: Option<V2Script>,
+    /// Answer as `kiro-cli acp` does, as this script says, instead of the
+    /// generic v1 agent above, whose `turns` it plays.
+    #[serde(default)]
+    pub(crate) kiro: Option<KiroScript>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -95,15 +154,30 @@ pub(crate) enum Step {
     /// An `mcp/message` request, as the agent's MCP client sends one to a
     /// server the client declared over ACP: `envelope` is its params, with
     /// `"$server"` standing for the id of the `acp` server the session's
-    /// setup declared and `"$session"` for the session's id.
+    /// setup declared, `"$session"` for the session's id, `"$cwd"` for the
+    /// agent's working directory, and `"$reply:<pointer>"` for what the
+    /// JSON pointer finds in the JSON that opens the text of the last
+    /// `mcp/message` reply, as an agent passes on what a tool returned,
+    /// such as the id of a session it started.
     Mcp {
         envelope: Value,
+    },
+    /// A JSON-RPC message to the stdio MCP server the session started
+    /// ([`Script::stdio_mcp`]); a request's reply is recorded.
+    StdioMcp {
+        message: Value,
     },
     Stop {
         reason: StopReason,
     },
     /// Signal readiness, then await a real session/cancel notification.
     Hang,
+    /// [`Self::Hang`], in the first process to play it, which makes
+    /// `marker`, a file relative to the agent's working directory; nothing
+    /// in a process that finds it made, which plays on.
+    HangOnce {
+        marker: String,
+    },
     /// Close the transport while the prompt is still pending.
     Disconnect,
     /// Signal readiness, await session/cancel, then close the transport
@@ -158,7 +232,7 @@ impl Record {
             .iter()
             .filter_map(|request| {
                 let method = request["method"].as_str()?;
-                matches!(method, "session/new" | "session/resume").then(|| {
+                matches!(method, "session/new" | "session/resume" | "session/load").then(|| {
                     let servers = request["params"]["mcpServers"].as_array();
                     (method.to_owned(), servers.cloned().unwrap_or_default())
                 })
@@ -231,6 +305,12 @@ impl ScriptedAgent {
             record,
             signals,
         } = self;
+        if let Some(v2) = script.v2 {
+            return v2::run(v2, script.wants_sign_in_at, record, signals, transport).await;
+        }
+        if let Some(kiro) = script.kiro {
+            return kiro::run(kiro, script.turns, record, signals, transport).await;
+        }
         let closed = RunCancellation::new();
         let cancelled = RunCancellation::new();
         let initialize_record = Arc::clone(&record);
@@ -239,6 +319,12 @@ impl ScriptedAgent {
         let authenticate_record = Arc::clone(&record);
         let new_record = Arc::clone(&record);
         let new_error = script.new_session_error;
+        let wants_sign_in = Arc::new(WantsSignIn(script.wants_sign_in_at));
+        let (new_sign_in, resume_sign_in, prompt_sign_in) = (
+            Arc::clone(&wants_sign_in),
+            Arc::clone(&wants_sign_in),
+            wants_sign_in,
+        );
         let setup_mcp = script.setup_mcp;
         let modes = script.modes;
         let mode_record = Arc::clone(&record);
@@ -258,6 +344,8 @@ impl ScriptedAgent {
         let resumed_turns = script.resumed_turns.unwrap_or_default();
         let resume_modes = modes.clone();
         let resume_config_options = new_config_options.clone();
+        let stall_resume_once = script.stall_resume_once;
+        let refuse_resume_once = script.refuse_resume_once;
         let prompt_closed = closed.clone();
         let prompt_cancelled = cancelled.clone();
         let prompt_signals = signals.clone();
@@ -273,6 +361,24 @@ impl ScriptedAgent {
         let steer_record = Arc::clone(&record);
         let advertise_steering = script.steering;
         let mcp_over_acp = script.mcp_over_acp;
+        let image_prompts = script.image_prompts;
+        let added_dirs = script.added_dirs;
+        let new_stdio_script = script.stdio_mcp;
+        let resume_stdio_script = new_stdio_script.clone();
+        let stdio: SharedStdio = Arc::default();
+        let new_stdio = Arc::clone(&stdio);
+        let resume_stdio = Arc::clone(&stdio);
+        let prompt_stdio = Arc::clone(&stdio);
+        let loads = script.load.is_some();
+        let loader = load::Loader {
+            script: script.load,
+            record: Arc::clone(&record),
+            turns: Arc::clone(&turns),
+            modes: modes.clone(),
+            config_options: new_config_options.clone(),
+            stdio: Arc::clone(&stdio),
+            stdio_script: new_stdio_script.clone(),
+        };
         let steer_reply = match script.steer_error {
             Some(message) => Err(message),
             None => Ok(script
@@ -291,12 +397,20 @@ impl ScriptedAgent {
                             InitializeResponse::new(ProtocolVersion::V1)
                                 .agent_capabilities(
                                     AgentCapabilities::new()
+                                        .load_session(loads)
                                         .session_capabilities(
-                                            SessionCapabilities::new().resume(
-                                                resumes.then(SessionResumeCapabilities::new),
-                                            ),
+                                            SessionCapabilities::new()
+                                                .resume(
+                                                    resumes.then(SessionResumeCapabilities::new),
+                                                )
+                                                .additional_directories(added_dirs.then(
+                                                    SessionAdditionalDirectoriesCapabilities::new,
+                                                )),
                                         )
-                                        .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp)),
+                                        .mcp_capabilities(McpCapabilities::new().acp(mcp_over_acp))
+                                        .prompt_capabilities(
+                                            PromptCapabilities::new().image(image_prompts),
+                                        ),
                                 )
                                 .meta(
                                     advertise_steering
@@ -321,50 +435,82 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: NewSessionRequest, responder, cx| {
                     record_request(&new_record, "session/new", &request);
+                    if new_sign_in.at("session/new") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     if let Some(message) = &new_error {
                         return responder.respond_with_error(fake_error(message));
                     }
                     let response = NewSessionResponse::new("scripted-session")
-                        .modes(SessionModeState::new(
-                            "agent",
-                            modes
-                                .iter()
-                                .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
-                                .collect(),
-                        ))
+                        .modes(session_modes(&modes))
                         .config_options(
                             (!new_config_options.is_empty()).then(|| new_config_options.clone()),
                         );
                     // Off the dispatch loop, which must stay free to take
                     // Rho's answers.
                     let (record, setup_mcp) = (Arc::clone(&new_record), setup_mcp.clone());
+                    let (stdio, stdio_script) = (Arc::clone(&new_stdio), new_stdio_script.clone());
+                    let servers = request.mcp_servers.clone();
                     let connection = cx.clone();
                     cx.spawn(async move {
-                        send_mcp(&connection, &record, setup_mcp, "scripted-session").await?;
+                        if let Some(script) = stdio_script {
+                            stdio_mcp::start(&stdio, &record, &servers, script).await?;
+                        }
+                        send_mcp(
+                            &connection.clone().into_raw(),
+                            &record,
+                            setup_mcp,
+                            "scripted-session",
+                        )
+                        .await?;
                         responder.respond(response)
                     })
                 },
                 agent_client_protocol::on_receive_request!(),
             )
             .on_receive_request(
-                async move |request: ResumeSessionRequest, responder, _cx| {
+                async move |request: ResumeSessionRequest, responder, cx| {
                     record_request(&resume_record, "session/resume", &request);
+                    if resume_sign_in.at("session/resume") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
+                    if refuse_resume_once.as_deref().is_some_and(first_to_mark) {
+                        return responder
+                            .respond_with_error(fake_error("could not restore the conversation"));
+                    }
+                    if stall_resume_once.as_deref().is_some_and(first_to_mark) {
+                        // Held unanswered, off the dispatch loop, until Rho
+                        // ends the process.
+                        return cx.spawn(async move {
+                            let _unanswered = responder;
+                            std::future::pending::<Result<(), Error>>().await
+                        });
+                    }
                     *resume_turns.lock().expect("script turns") =
                         VecDeque::from(resumed_turns.clone());
-                    responder.respond(
-                        ResumeSessionResponse::new()
-                            .modes(SessionModeState::new(
-                                "agent",
-                                resume_modes
-                                    .iter()
-                                    .map(|mode| SessionMode::new(mode.clone(), mode.clone()))
-                                    .collect(),
-                            ))
-                            .config_options(
-                                (!resume_config_options.is_empty())
-                                    .then(|| resume_config_options.clone()),
-                            ),
-                    )
+                    let response = ResumeSessionResponse::new()
+                        .modes(session_modes(&resume_modes))
+                        .config_options(
+                            (!resume_config_options.is_empty())
+                                .then(|| resume_config_options.clone()),
+                        );
+                    let Some(script) = resume_stdio_script.clone() else {
+                        return responder.respond(response);
+                    };
+                    // As agy starts a resumed session's stdio server too,
+                    // off the dispatch loop.
+                    let (stdio, record) = (Arc::clone(&resume_stdio), Arc::clone(&resume_record));
+                    let servers = request.mcp_servers.clone();
+                    cx.spawn(async move {
+                        stdio_mcp::start(&stdio, &record, &servers, script).await?;
+                        responder.respond(response)
+                    })
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: LoadSessionRequest, responder, cx| {
+                    loader.answer(request, responder, &cx)
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -388,6 +534,9 @@ impl ScriptedAgent {
             .on_receive_request(
                 async move |request: PromptRequest, responder, cx| {
                     record_request(&prompt_record, "session/prompt", &request);
+                    if prompt_sign_in.at("session/prompt") {
+                        return responder.respond_with_error(Error::auth_required());
+                    }
                     let _ = prompt_signals.send(Signal::Prompt);
                     let steps = turns
                         .lock()
@@ -401,6 +550,7 @@ impl ScriptedAgent {
                     let steered = Arc::clone(&prompt_steered);
                     let turn_live = Arc::clone(&prompt_turn_live);
                     let declined = Arc::clone(&prompt_declined);
+                    let stdio = Arc::clone(&prompt_stdio);
                     cx.clone().spawn(async move {
                         play_turn(
                             cx,
@@ -415,6 +565,7 @@ impl ScriptedAgent {
                                 steered,
                                 turn_live,
                                 declined,
+                                stdio,
                             },
                         )
                         .await
@@ -467,14 +618,14 @@ impl ScriptedAgent {
 /// Sends `envelopes` as `mcp/message` requests to the server the last
 /// session setup declared, in order, recording each reply.
 async fn send_mcp(
-    cx: &ConnectionTo<Client>,
+    cx: &agent_client_protocol::ConnectionTo<Client>,
     record: &Mutex<Record>,
     envelopes: Vec<Value>,
     session: &str,
 ) -> Result<(), agent_client_protocol::Error> {
     for envelope in envelopes {
         let server = record.lock().expect("script record").declared_server();
-        let envelope = substitute(envelope, &server, session);
+        let envelope = substitute(envelope, &server, session, record);
         let response = cx
             .send_request(UntypedMessage::new("mcp/message", envelope)?)
             .block_task()
@@ -488,25 +639,99 @@ async fn send_mcp(
     Ok(())
 }
 
-/// `value` with each `"$server"` and `"$session"` string replaced.
-fn substitute(value: Value, server: &str, session: &str) -> Value {
+/// `value` with each placeholder string replaced: `"$server"`,
+/// `"$session"`, `"$cwd"`, and `"$reply:<pointer>"`, by what the JSON
+/// pointer finds in the JSON that opens the text of the last `mcp/message`
+/// reply `record` holds (see [`Step::Mcp`]). A placeholder that resolves to
+/// nothing, or any other string that starts with `$`, as a misspelt
+/// `"$sesion"` would, is a bug in the script, which panics.
+fn substitute(value: Value, server: &str, session: &str, record: &Mutex<Record>) -> Value {
+    // Read once, at the first `$reply:` placeholder.
+    let returned = std::cell::OnceCell::new();
+    replace_strings(value, &|text: &str| match text {
+        "$server" => Some(Value::String(server.to_owned())),
+        "$session" => Some(Value::String(session.to_owned())),
+        "$cwd" => {
+            let cwd = std::env::current_dir()
+                .expect("the scripted agent's working directory, for the script's `$cwd`");
+            Some(Value::String(cwd.display().to_string()))
+        }
+        _ => {
+            let Some(pointer) = text.strip_prefix("$reply:") else {
+                assert!(
+                    !text.starts_with('$'),
+                    "the script's `{text}` is no placeholder: use `$server`, `$session`, \
+                     `$cwd`, or `$reply:<pointer>`"
+                );
+                return None;
+            };
+            let returned = returned.get_or_init(|| last_returned(record));
+            let found = returned
+                .as_ref()
+                .and_then(|returned| returned.pointer(pointer));
+            Some(found.cloned().unwrap_or_else(|| {
+                panic!(
+                    "the script's `{text}` finds nothing in the JSON the last `mcp/message` \
+                     reply returned: {returned:?}"
+                )
+            }))
+        }
+    })
+}
+
+/// The JSON that opens the text of the last `mcp/message` reply `record`
+/// holds, as a tool returns JSON ahead of any note it adds; `None` without
+/// one.
+fn last_returned(record: &Mutex<Record>) -> Option<Value> {
+    let record = record.lock().expect("script record");
+    let text = record
+        .replies
+        .iter()
+        .rev()
+        .find(|reply| reply["method"] == "mcp/message")
+        // The envelope's result, around the MCP call's.
+        .and_then(|reply| reply["result"]["result"]["content"][0]["text"].as_str())?;
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    values.next()?.ok()
+}
+
+/// `value` with each string `replace` answers for replaced by its answer.
+fn replace_strings(value: Value, replace: &impl Fn(&str) -> Option<Value>) -> Value {
     match value {
-        Value::String(text) if text == "$server" => Value::String(server.to_owned()),
-        Value::String(text) if text == "$session" => Value::String(session.to_owned()),
+        Value::String(text) => replace(&text).unwrap_or(Value::String(text)),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(|item| substitute(item, server, session))
+                .map(|item| replace_strings(item, replace))
                 .collect(),
         ),
         Value::Object(fields) => Value::Object(
             fields
                 .into_iter()
-                .map(|(key, item)| (key, substitute(item, server, session)))
+                .map(|(key, item)| (key, replace_strings(item, replace)))
                 .collect(),
         ),
         other => other,
     }
+}
+
+/// Whether this process is the first to reach a once-only step marked by
+/// `marker`, a file relative to its working directory: it makes the file,
+/// so no later process is.
+fn first_to_mark(marker: &str) -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(marker)
+        .is_ok()
+}
+
+/// `modes` as a session setup's answer offers them.
+fn session_modes(modes: &[String]) -> SessionModeState {
+    let offered = modes
+        .iter()
+        .map(|mode| SessionMode::new(mode.clone(), mode.clone()));
+    SessionModeState::new("agent", offered.collect())
 }
 
 fn record_request(record: &Mutex<Record>, method: &str, request: &impl Serialize) {
@@ -514,6 +739,15 @@ fn record_request(record: &Mutex<Record>, method: &str, request: &impl Serialize
         .lock()
         .expect("script record")
         .push_request(json!({"method": method, "params": request}));
+}
+
+/// [`Script::wants_sign_in_at`].
+struct WantsSignIn(Option<String>);
+
+impl WantsSignIn {
+    fn at(&self, method: &str) -> bool {
+        self.0.as_deref() == Some(method)
+    }
 }
 
 fn fake_error(message: &str) -> Error {
@@ -530,6 +764,7 @@ struct TurnControls {
     steered: Arc<Notify>,
     turn_live: Arc<AtomicBool>,
     declined: Arc<Notify>,
+    stdio: SharedStdio,
 }
 
 async fn play_turn(
@@ -547,6 +782,7 @@ async fn play_turn(
         steered,
         turn_live,
         declined,
+        stdio,
     } = controls;
     for step in steps {
         match step {
@@ -583,8 +819,9 @@ async fn play_turn(
             }
             Step::Mcp { envelope } => {
                 let session = request.session_id.to_string();
-                send_mcp(&cx, &record, vec![envelope], &session).await?;
+                send_mcp(&cx.clone().into_raw(), &record, vec![envelope], &session).await?;
             }
+            Step::StdioMcp { message } => stdio_mcp::send(&stdio, &record, vec![message]).await,
             Step::Stop { reason } => {
                 turn_live.store(false, Ordering::SeqCst);
                 return responder.respond(PromptResponse::new(reason));
@@ -593,6 +830,13 @@ async fn play_turn(
                 let _ = signals.send(Signal::Waiting);
                 cancelled.cancelled().await;
                 return responder.respond(PromptResponse::new(StopReason::Cancelled));
+            }
+            Step::HangOnce { marker } => {
+                if first_to_mark(&marker) {
+                    let _ = signals.send(Signal::Waiting);
+                    cancelled.cancelled().await;
+                    return responder.respond(PromptResponse::new(StopReason::Cancelled));
+                }
             }
             Step::Disconnect => {
                 closed.cancel();

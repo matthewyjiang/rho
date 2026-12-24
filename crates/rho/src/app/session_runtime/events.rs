@@ -16,8 +16,8 @@ use crate::{
     permission::PermissionMode,
     session::tree::{DisplayRowOrigin, MessageKey},
     tools::{
-        mcp::secret_tool::{SecretOutcome, SecretRequest},
         plan_exit::PlanExitDecision,
+        request_secret::{SecretOutcome, SecretRequest},
     },
 };
 
@@ -170,8 +170,8 @@ pub(crate) enum SessionEvent {
     /// The turn no longer waits on question `id`: it was cancelled or the
     /// run ended. Answers to it are ignored.
     QuestionWithdrawn { id: HostInputId },
-    /// `mcp_request_secret` asks the user for an MCP server's secret. The
-    /// host stores what they type and answers with
+    /// `request_secret` asks the user for a secret for the session's
+    /// commands. The host gives it to them and answers with
     /// [`TurnControl::AnswerSecret`], which never carries the value.
     SecretRequested {
         id: SecretAskId,

@@ -664,10 +664,7 @@ fn refuses_live_nested_run_without_force() {
         subagents.path(),
         &cwd,
         &id,
-        DeleteOptions {
-            force: true,
-            protected_session: None,
-        },
+        DeleteOptions { force: true },
     )
     .unwrap();
     assert_eq!(outcome.forced_run_ids, vec!["ab12cd".to_string()]);
@@ -728,28 +725,13 @@ fn deletes_foreign_session_with_a_cold_global_index() {
 }
 
 #[test]
-fn refuses_current_session_and_live_runs_without_force() {
+fn refuses_live_runs_without_force() {
     let root = temp_session_root();
     let cwd = temp_cwd();
     let subagents = tempfile::tempdir().unwrap();
     let session = Session::create_in_root(&root, &cwd).unwrap();
     let id = session.id().to_string();
 
-    let protected = Session::delete_by_id_in_roots(
-        &root,
-        subagents.path(),
-        &cwd,
-        &id,
-        DeleteOptions {
-            force: false,
-            protected_session: Some(SessionTarget::new(id.clone(), cwd.to_path_buf())),
-        },
-    )
-    .unwrap_err();
-    assert!(
-        protected.to_string().contains("current session"),
-        "{protected}"
-    );
     drop(session);
 
     super::delete::write_linked_run_for_tests(
@@ -773,10 +755,7 @@ fn refuses_current_session_and_live_runs_without_force() {
         subagents.path(),
         &cwd,
         &id,
-        DeleteOptions {
-            force: true,
-            protected_session: None,
-        },
+        DeleteOptions { force: true },
     )
     .unwrap();
     assert_eq!(forced.forced_run_ids, vec!["ee33ff".to_string()]);
@@ -1025,7 +1004,10 @@ fn the_header_keeps_the_origin_the_session_was_created_with() {
             "rebound to a delegated agent",
             |session| {
                 session
-                    .rebind_fresh_delegated_agent("child", "child-fingerprint", None)
+                    .rebind_fresh_delegated_agent(
+                        &crate::session::SavedAgent::named("child", "child-fingerprint"),
+                        None,
+                    )
                     .unwrap();
             },
             SessionOrigin::Acp,
@@ -1048,7 +1030,7 @@ fn the_header_keeps_the_origin_the_session_was_created_with() {
             &root,
             &cwd,
             "acp-session",
-            Some(("rho", "fingerprint")),
+            Some(&crate::session::SavedAgent::named("rho", "fingerprint")),
             SessionOrigin::Acp.into(),
         )
         .unwrap();

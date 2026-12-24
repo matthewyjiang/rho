@@ -1,9 +1,12 @@
 use std::time::Instant;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{CompareState, ErrorCode, SealRecipient, SecretComparison, SecretItem};
+use rho_protocol::{
+    CompareState, ConfigRevision, ErrorCode, SealRecipient, SecretComparison, SecretItem,
+};
 use rho_providers::{
-    auth::login_dispatch::ProviderAuthentication, credentials::MemoryCredentialStore,
+    auth::login_dispatch::ProviderAuthentication,
+    credentials::{CredentialStore, MemoryCredentialStore},
 };
 
 use super::*;
@@ -20,6 +23,14 @@ fn mcp_file(header: &str) -> ConfigDocument {
         "[mcp.servers.docs]\nurl = \"https://docs.example/mcp\"\nheaders = {{ Authorization = \"{header}\" }}\n"
     ))
     .unwrap()
+}
+
+/// One memory store for everything a daemon keeps.
+fn stores(store: &MemoryCredentialStore) -> keys::Stores<'_> {
+    keys::Stores {
+        keys: store,
+        untracked: store,
+    }
 }
 
 fn none() -> ConfigDocument {
@@ -58,7 +69,7 @@ fn sealed_keys_compare_with_the_targets() {
     let unset = SecretItem::mcp_env("docs", "TOKEN");
 
     let saved = values::saved_values(
-        &source,
+        stores(&source),
         &mcp_file("Bearer source"),
         vec![
             api_key("anthropic-api-key"),
@@ -75,7 +86,13 @@ fn sealed_keys_compare_with_the_targets() {
     let values = open_values(&recipients, Instant::now(), &sealed).unwrap();
 
     assert_eq!(
-        values::compare_values(&target, &mcp_file("Bearer target"), sealed.items, &values).unwrap(),
+        values::compare_values(
+            stores(&target),
+            &mcp_file("Bearer target"),
+            sealed.items,
+            &values
+        )
+        .unwrap(),
         vec![
             SecretComparison::new(api_key("anthropic-api-key"), CompareState::Same),
             SecretComparison::new(api_key("openrouter-api-key"), CompareState::Differs),
@@ -87,7 +104,7 @@ fn sealed_keys_compare_with_the_targets() {
     // which the target does not know until settings sync writes it.
     assert_eq!(
         values::compare_values(
-            &target,
+            stores(&target),
             &none(),
             vec![api_key("only-on-source")],
             &["sk".into()]
@@ -145,13 +162,87 @@ fn only_api_keys_are_exported_of_the_credentials() {
         SecretItem::Unknown,
     ] {
         assert_eq!(
-            values::saved_values(&store(&[]), &none(), vec![item.clone()])
+            values::saved_values(stores(&store(&[])), &none(), vec![item.clone()])
                 .err()
                 .and_then(|error| error.error_code()),
             Some(ErrorCode::InvalidParams),
             "{item:?}"
         );
     }
+}
+
+// Covers: a stored MCP secret is exported only against the revision its
+// server was read at, one the source does not hold is missing, a malformed
+// name is refused on both ends, and the target compares it with its own.
+// Owner: sync policy (`sync/mod.rs`, `sync/values.rs`).
+#[tokio::test]
+async fn a_stored_secret_is_exported_for_the_server_the_client_read() {
+    let home = tempfile::TempDir::new().unwrap();
+    let file = |url: &str| {
+        format!("[mcp.servers.docs]\ntransport = \"streamable_http\"\nurl = \"{url}\"\nheaders_from_secret = [\"Token\"]\n")
+    };
+    let settings = test_stores::settings(home.path(), &file("https://a.example/mcp"));
+    let store = Arc::new(MemoryCredentialStore::default());
+    let token = |value: &str| store.set_secret("mcp-secret:docs:Token", value).unwrap();
+    token("t-1");
+    let sync = SecretSync::with_stores(store.clone(), store.clone());
+    let recipient = || SealRecipient::new(SUITE, sync.recipients.issue(Instant::now()), 0);
+    let (item, unset) = (
+        SecretItem::mcp_stored("docs", "Token"),
+        SecretItem::mcp_stored("docs", "Other"),
+    );
+    let read = settings.mcp_config().unwrap().revision;
+    let export = async |items: Vec<SecretItem>, revision: Option<&ConfigRevision>| {
+        let params = SyncExportParams::new(recipient(), items);
+        let params = match revision {
+            Some(revision) => params.with_mcp_revision(revision.clone()),
+            None => params,
+        };
+        sync.export(params, &settings).await
+    };
+    let code = |refused: Result<SyncExportResponse, RpcError>| {
+        refused.err().and_then(|error| error.error_code())
+    };
+
+    let exported = export(vec![item.clone(), unset.clone()], Some(&read))
+        .await
+        .unwrap();
+    assert_eq!(exported.missing, vec![unset]);
+    token("t-2");
+    assert_eq!(
+        sync.compare(SyncCompareParams::new(exported.sealed), &settings)
+            .await
+            .unwrap()
+            .items,
+        vec![SecretComparison::new(item.clone(), CompareState::Differs)]
+    );
+
+    assert_eq!(
+        code(export(vec![item.clone()], None).await),
+        Some(ErrorCode::InvalidParams)
+    );
+    let malformed = SecretItem::mcp_stored("docs", "a:b");
+    assert_eq!(
+        code(export(vec![malformed.clone()], Some(&read)).await),
+        Some(ErrorCode::InvalidParams)
+    );
+    let sealed = seal_values(&recipient(), vec![malformed], &["t".into()]).unwrap();
+    assert_eq!(
+        sync.compare(SyncCompareParams::new(sealed), &settings)
+            .await
+            .err()
+            .and_then(|error| error.error_code()),
+        Some(ErrorCode::InvalidParams)
+    );
+    std::fs::write(
+        home.path().join("config.toml"),
+        file("https://b.example/mcp"),
+    )
+    .unwrap();
+    assert_eq!(
+        code(export(vec![item], Some(&read)).await),
+        Some(ErrorCode::ConfigConflict)
+    );
 }
 
 // Covers: the recipient keys go when the sync state does, even while a

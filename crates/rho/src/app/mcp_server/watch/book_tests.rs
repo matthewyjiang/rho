@@ -20,6 +20,7 @@ fn row(token: &str, id: &str, error: Option<&str>) -> WatchRecord {
         server: None,
         reported: None,
         error: error.map(str::to_owned),
+        waiting: None,
     }
 }
 
@@ -36,6 +37,7 @@ fn book(max_watches: u32, rows: Vec<WatchRecord>) -> (WatchBook, Vec<Start>) {
 /// Session `s1` at turn `t1` in `state`, `done` or not, with nothing open.
 fn now(state: JobState, done: bool) -> WaitResult {
     WaitResult {
+        queue: None,
         session: session("s1"),
         state,
         done,
@@ -49,6 +51,7 @@ fn now(state: JobState, done: bool) -> WaitResult {
 /// Session `s1` waiting at turn `t1` for request `id`.
 fn asking(id: u64) -> WaitResult {
     WaitResult {
+        queue: None,
         inputs: vec![InputRequest {
             id: InputRequestId(id),
             ask: Ask::Unknown,
@@ -56,6 +59,8 @@ fn asking(id: u64) -> WaitResult {
             timeout: None,
             asker: InputAsker::Turn,
             subagent: None,
+            told_starter: false,
+            held_by: None,
         }],
         ..now(JobState::WaitingForInput, true)
     }
@@ -112,9 +117,9 @@ fn the_budget_counts_watches_and_held_slots_but_not_renewals() {
     );
 }
 
-// Covers: a restart resumes every saved watch with its stalled error
-// cleared, each as its own generation, and records the server's limit for
-// `rho mcp webhook list`.
+// Covers: a restart resumes every saved watch with its stalled error, and
+// why it waited for its session's machine, cleared, each as its own
+// generation, and records the server's limit for `rho mcp webhook list`.
 // Owner: webhook watch resume.
 #[test]
 fn resuming_clears_stalled_errors_and_starts_every_watch() {
@@ -122,7 +127,10 @@ fn resuming_clears_stalled_errors_and_starts_every_watch() {
         50,
         vec![
             row("bot", "s1", Some("the rho daemon stopped")),
-            row("bot", "s2", None),
+            WatchRecord {
+                waiting: Some("b is asleep".to_owned()),
+                ..row("bot", "s2", None)
+            },
         ],
     );
     let generations: Vec<(Key, u64)> = starts

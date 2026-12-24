@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ContentBlock, Cursor, IdempotencyKey, InputRequest, JobState, MessageId, Seq, SessionEvent,
-    SessionSetup, SteerId, StreamId, TurnId,
+    SessionSetup, StreamId, TurnId,
 };
 
 /// Open a new session in a workspace, before its first prompt.
@@ -159,8 +159,11 @@ pub struct SessionNewParams {
     /// The agent the session runs as, by id, one of the workspace's as
     /// `rho --agent` finds them; absent, the default agent. One the
     /// workspace does not define, or that cannot run as a session's own
-    /// agent, is [`crate::ErrorCode::SessionOpenFailed`]. A session reopened
-    /// later runs as the agent it was saved as.
+    /// agent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose
+    /// definition names another runtime than rho's, except that runtime's
+    /// built-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What
+    /// runs the agent is [`SessionNewQuery::runtime`]. A session reopened
+    /// later runs as the agent, and on the runtime, it was saved with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The client's choices for the session.
@@ -177,12 +180,14 @@ pub struct SessionNewParams {
     /// that run or workflow. A session no job of the daemon writes, such as
     /// one an in-process rho runs, records no parent, in the job or the
     /// saved session, but the new session's turns still share the budget.
-    /// The new session also opens in the permission mode and on the model a
-    /// person chose for the sessions the nearest session a person or
-    /// session control opened starts: `parent` itself, or the session whose
-    /// turn runs the subagent or workflow node writing it
-    /// ([`super::SessionChange::StartedSessionPermissionMode`],
-    /// [`super::SessionChange::StartedSessionModel`]).
+    /// The new session also opens in the permission mode, on the runtime
+    /// and model, and at the reasoning level, a person chose for the
+    /// sessions the nearest session a person or session control opened
+    /// starts: `parent` itself, or the session whose turn runs the subagent
+    /// or workflow node writing it ([`super::SessionChange::StartedSessionPermissionMode`],
+    /// [`super::SessionChange::StartedSessionModel`],
+    /// [`super::SessionChange::StartedSessionRuntime`],
+    /// [`super::SessionChange::StartedSessionReasoning`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
     /// What the session may do through session control until a prompt
@@ -212,6 +217,172 @@ pub struct SessionNewParams {
     /// [`super::JobSummary::worktree`] name it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
+}
+
+/// What [`SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and
+/// what that struct cannot take in a protocol minor. A client that sends
+/// only [`SessionNewParams`] opens a session on the runtime its `agent`
+/// names, rho's own loop by default; one that sends this type asks with
+/// [`super::SessionNewQueried`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add runtime, runtime_options and permission_mode to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
+///
+/// `SessionNewParams` has only public fields and is not
+/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
+/// publishes [`SESSION_NEW`]'s params as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionNewQuery {
+    #[serde(flatten)]
+    pub params: SessionNewParams,
+    /// What runs the session's turns ([`super::RUNTIME_LIST`] lists them).
+    /// `rho` runs the agent `params` names on rho's own loop. Another
+    /// runtime runs the session as its built-in agent, whose id is the
+    /// runtime's name, when `params` names none, and `claude-cli` also as
+    /// an agent of rho's that can run there
+    /// ([`super::AgentInfo::runtimes`]). An agent that cannot run on the
+    /// runtime is [`crate::ErrorCode::InvalidParams`], whose message says
+    /// why. Absent, the agent `params` names runs on its own runtime. An
+    /// agent of the user's whose runtime is not rho never runs a session:
+    /// [`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does
+    /// not know is [`crate::ErrorCode::InvalidParams`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<super::AgentRuntime>,
+    /// The session on another machine whose turn starts this one, for a
+    /// session a linked machine starts through session control: what
+    /// `params.parent` names for a session of this daemon. The daemon
+    /// takes it only from the linked machine it names
+    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
+    /// machine with [`crate::ErrorCode::InvalidParams`], and records it as
+    /// the new session's [`super::JobSummary::parent_address`] and
+    /// [`super::DetailedSessionSummary::parent_address`]. A daemon that
+    /// does not name [`super::DaemonFeature::Mesh`] ignores it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<super::SessionAddress>,
+    /// The linked machine whose call starts this session with no session
+    /// of its own, as an outside agent's call there does: what
+    /// [`Self::started_by`] names for a session's call, and never sent
+    /// with it. The daemon takes it only from the linked machine it names
+    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
+    /// machine, or comes with `started_by`, with
+    /// [`crate::ErrorCode::InvalidParams`], and records it as the new
+    /// session's [`super::JobSummary::started_by_machine`] and
+    /// [`super::DetailedSessionSummary::started_by_machine`]. A daemon that
+    /// does not name [`super::DaemonFeature::MachineStarter`] ignores it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by_machine: Option<super::MachineStarter>,
+    /// Options the runtime's agent opens the session with, by the id of
+    /// one of its ACP select config options, such as Devin's `platform`:
+    /// one of [`super::RuntimeInfo::options`]. An option left out keeps the
+    /// agent's own default. The session keeps them and sets them as each
+    /// turn starts its agent; [`super::SessionChange::RuntimeOptions`]
+    /// replaces them until a turn's prompt first reaches its agent.
+    ///
+    /// Options on rho's own loop, the option the runtime's model is (choose
+    /// it with [`super::SessionChange::Model`]), or, once the daemon has seen
+    /// the runtime's options, one of the agent's model or mode category
+    /// (set the mode with [`super::SessionChange::PermissionMode`]) or an
+    /// option its agent does not offer, are
+    /// [`crate::ErrorCode::InvalidParams`], naming the option. Values are
+    /// the first turn's to check, against what the agent offers then: a
+    /// turn whose agent does not take an option or its value fails before
+    /// its prompt, naming the values it takes when the value is the
+    /// problem, and leaves them to change. A
+    /// daemon that does not name [`super::DaemonFeature::RuntimeOptions`]
+    /// ignores them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runtime_options: BTreeMap<String, String>,
+    /// The permission mode the session opens in, in place of the one its
+    /// config or its starter's choice would give it
+    /// ([`super::SessionChange::StartedSessionPermissionMode`]); absent,
+    /// that one. Checked as [`super::SessionChange::PermissionMode`] is on
+    /// an open session: a mode its runtime does not take, such as one
+    /// stricter than Bypass on Devin, is
+    /// [`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it
+    /// takes ([`super::RuntimeInfo::permission_modes`] lists them first),
+    /// [`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier
+    /// minor, as is the config's mode when it names none, and one more
+    /// permissive
+    /// than its grant allows ([`super::SessionGrant::max_permission_mode`],
+    /// as a linked machine's grant caps it) is
+    /// [`crate::ErrorCode::InvalidParams`]. A linked machine, which changes
+    /// no session's mode, opens one only in a mode no more permissive than
+    /// the session would open in without it; a looser one is
+    /// [`crate::ErrorCode::InvalidParams`], and one the session's runtime
+    /// does not take is [`crate::ErrorCode::SessionOpenFailed`], once the
+    /// session opened in its config's mode, which the runtime must take. A
+    /// refused open leaves no session, though a worktree added for it
+    /// stays. A daemon that does not name
+    /// [`super::DaemonFeature::NewSessionPermissionMode`]
+    /// ignores it and opens the session in that other mode, which the
+    /// answer's options show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<super::PermissionMode>,
+}
+
+impl SessionNewQuery {
+    /// `params` on `runtime`, `None` for the runtime `params.agent` names.
+    pub fn new(params: SessionNewParams, runtime: Option<super::AgentRuntime>) -> Self {
+        Self {
+            params,
+            runtime,
+            started_by: None,
+            started_by_machine: None,
+            runtime_options: BTreeMap::new(),
+            permission_mode: None,
+        }
+    }
+
+    /// The query, opening the session in `mode` ([`Self::permission_mode`]).
+    #[must_use]
+    pub fn permission_mode(self, mode: super::PermissionMode) -> Self {
+        Self {
+            permission_mode: Some(mode),
+            ..self
+        }
+    }
+
+    /// The query, its runtime's agent opening the session with `options`
+    /// ([`Self::runtime_options`]).
+    #[must_use]
+    pub fn runtime_options(self, options: BTreeMap<String, String>) -> Self {
+        Self {
+            runtime_options: options,
+            ..self
+        }
+    }
+
+    /// The query, started by `machine`, a linked machine with no session of
+    /// its own in the call ([`Self::started_by_machine`]).
+    #[must_use]
+    pub fn started_by_machine(self, machine: super::MachineStarter) -> Self {
+        Self {
+            started_by_machine: Some(machine),
+            ..self
+        }
+    }
+
+    /// The query, started by `started_by`, a session of another machine
+    /// ([`Self::started_by`]).
+    #[must_use]
+    pub fn started_by(self, started_by: super::SessionAddress) -> Self {
+        Self {
+            started_by: Some(started_by),
+            ..self
+        }
+    }
+}
+
+impl From<SessionNewParams> for SessionNewQuery {
+    fn from(params: SessionNewParams) -> Self {
+        Self::new(params, /*runtime*/ None)
+    }
 }
 
 /// Result of [`SESSION_NEW`]: the session is loaded and its job is
@@ -312,7 +483,18 @@ pub struct SessionPromptParams {
     /// [`SessionNewParams::grant`]. The daemon records it on the session's
     /// job when the turn starts, held to the job's
     /// [`super::JobSummary::grant_limit`]: a prompt that asks for more than
-    /// the limit is not refused, its turn runs under the limit.
+    /// the limit is not refused, its turn runs under the limit. Only its
+    /// scope counts: the turn runs at the session's own depth, the one it
+    /// opened at, whatever `depth` the prompt names, so a prompt from a
+    /// deeper session never runs the session, or those it starts, deeper.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): name only the scope a prompt narrows the turn to (access and workspaces), not a SessionGrant whose depth the daemon ignores.
+    ///
+    /// The field stays a [`super::SessionGrant`] in a minor, and session
+    /// control sends its caller's depth plus one, which an older daemon
+    /// still reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<super::SessionGrant>,
     /// The client's name for this prompt, which makes sending it again
@@ -330,7 +512,9 @@ pub struct SessionPromptParams {
     /// to clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<IdempotencyKey>,
-    /// Who the prompt speaks for; absent, the person.
+    /// Who the prompt speaks for, which decides whether the daemon saves
+    /// and shows it as a user message; absent, the person. Which session
+    /// sent a saved one is [`super::SessionPromptQuery::from`].
     #[serde(default, skip_serializing_if = "PromptAuthor::is_person")]
     pub author: PromptAuthor,
 }
@@ -341,8 +525,9 @@ pub struct SessionPromptParams {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PromptAuthor {
-    /// The person: the daemon saves the prompt as their message and shows
-    /// it to attached clients.
+    /// The person, or a session that sends it for them
+    /// ([`super::SessionPromptQuery::from`]): the daemon saves the prompt
+    /// as a user message and shows it to attached clients.
     #[default]
     Person,
     /// The client, sending a command on the person's behalf, as a workflow
@@ -507,69 +692,14 @@ pub struct SessionCancelParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionCancelResponse {}
 
-/// Params of [`SESSION_STEER`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionSteerParams {
-    pub session: SessionId,
-    /// Input for the running turn's next model request.
-    pub text: String,
-}
-
-/// Result of [`SESSION_STEER`]: the running turn accepted the input, which
-/// applies at the turn's next model request as a
-/// [`SessionEvent::UserMessage`] carrying `id`. A turn that ends first drops
-/// it: a client that never saw it apply can offer it again.
-///
-/// No model request taking input is [`crate::ErrorCode::NotSteerable`], as
-/// is a turn that ended before it accepted the input.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionSteerResponse {
-    pub id: SteerId,
-}
-
-/// Params of [`SESSION_UNSTEER`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionUnsteerParams {
-    pub session: SessionId,
-    /// The steer to withdraw, as [`SESSION_STEER`] answered it.
-    pub id: SteerId,
-}
-
-/// Result of [`SESSION_UNSTEER`]. With no model request taking input, it
-/// answers [`crate::ErrorCode::NotSteerable`] instead.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionUnsteerResponse {
-    pub outcome: UnsteerOutcome,
-}
-
-/// What [`SESSION_UNSTEER`] did with the steer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum UnsteerOutcome {
-    /// Removed before it reached the conversation: it never applies.
-    Withdrawn,
-    /// The provider already took it ([`SessionEvent::SteeringDelivered`]):
-    /// it still applies.
-    Delivered,
-    /// Already in the conversation.
-    Applied,
-    /// The running turn never accepted that id: another turn's, or one a
-    /// turn dropped when it ended.
-    NotFound,
-    /// A value a newer daemon sends that this crate does not know; daemons
-    /// never send it.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}
-
 /// Params of [`SESSION_ATTACH`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionAttachParams {
     pub session: SessionId,
     /// The last event this client has, to resume after it. Absent, from
-    /// another stream, or older than the daemon keeps: [`Replay::Reset`].
+    /// another stream, or older than the daemon keeps: [`Replay::Reset`],
+    /// unless the query's entry resumes it
+    /// ([`super::SessionAttachQuery::after_entry`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Cursor>,
     /// The environment the session opens with if this attach reopens it
@@ -601,7 +731,8 @@ pub struct SessionAttachParams {
 pub struct SessionObserveParams {
     pub session: SessionId,
     /// The last event this client has, to resume after it, as for
-    /// [`SESSION_ATTACH`]. A session observed unloaded always resets.
+    /// [`SESSION_ATTACH`]. A session observed unloaded resets, unless the
+    /// query's entry resumes it ([`super::SessionObserveQuery::after_entry`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Cursor>,
 }
@@ -664,7 +795,9 @@ pub struct SessionAttachResponse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Replay {
-    /// The events after the client's cursor follow.
+    /// The events after the client's cursor follow, or, when the answer
+    /// names [`super::SessionAttachAnswer::resumed_after`], those after
+    /// that entry ([`super::SessionAttachAnswer::start`]).
     Tail,
     /// Discard what you have for this session, cursor included: its saved
     /// transcript follows, then the turn in progress.
@@ -688,7 +821,8 @@ pub struct SessionEventParams {
     pub session: SessionId,
     /// Rises by one per live event. A reset's transcript events carry 0,
     /// except the last, which carries the seq the turn in progress began
-    /// after. So the highest seq a client has seen since its attach
+    /// after; a tail resumed from an entry numbers its replay the same
+    /// way. So the highest seq a client has seen since its attach
     /// response, once above 0, is always a cursor it can resume from: one
     /// that detaches partway through a transcript resets again.
     pub seq: Seq,
@@ -701,7 +835,7 @@ pub struct SessionEventParams {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add an optional unix-ms at field to SessionEventParams and remove SessionEventEnvelope.
+/// NEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.
 ///
 /// `SessionEventParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -725,15 +859,46 @@ pub struct SessionEventEnvelope {
     /// a card saved before the daemon typed them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification: Option<Box<crate::display::NotificationInfo>>,
+    /// Set when the events before this one show the session's saved
+    /// conversation up to and including this entry, and nothing saved after
+    /// it: in a replay, on the event after a saved entry once every event
+    /// of it went out (a call's open waits for its result, so an entry
+    /// between the two gets none), the newest where several meet, and on
+    /// the first event of a replay that starts after an entry, with that
+    /// entry or a later one; live, on the first event after the daemon
+    /// saved, which it does before it sends a turn's
+    /// [`SessionEvent::TurnEnded`]. A client keeps the last one the stream
+    /// sent as a cursor that outlasts the stream
+    /// ([`super::SessionAttachQuery::after_entry`]). Only a daemon that names
+    /// [`super::DaemonFeature::EntryCursors`] sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_entry: Option<super::EntryId>,
+    /// Who wrote the [`SessionEvent::UserMessage`] beside it, when the
+    /// person did not: another session ([`super::SessionPromptQuery::from`]), or
+    /// rho itself. Live and replayed alike. Absent beside any other event,
+    /// beside the person's own message, and from a daemon that does not
+    /// name [`super::DaemonFeature::MessageOrigins`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
+    ///
+    /// [`SessionEvent::UserMessage`]'s fields are public and the variant is
+    /// not `#[non_exhaustive]`, so a field is a major change; until then the
+    /// origin rides beside the event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<super::MessageOrigin>,
 }
 
 impl SessionEventEnvelope {
-    /// `params`, with no time or notification.
+    /// `params`, with no time, notification, entry or origin.
     pub fn new(params: SessionEventParams) -> Self {
         Self {
             params,
             at: None,
             notification: None,
+            after_entry: None,
+            origin: None,
         }
     }
 }
@@ -775,6 +940,10 @@ pub enum DetachReason {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
+
+#[path = "session_steer.rs"]
+mod steer;
+pub use steer::*;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

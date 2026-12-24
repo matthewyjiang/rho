@@ -15,6 +15,14 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(path).map(without_verbatim_prefix)
 }
 
+/// The last component of `path`, which names a workspace well enough.
+pub(crate) fn dir_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The longest path Windows takes without the verbatim prefix (`MAX_PATH`),
 /// in UTF-16 units, counting the terminator.
 const MAX_PLAIN_PATH: usize = 260;
@@ -49,10 +57,53 @@ pub(crate) fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
     }
 }
 
+/// `path` as a plain share path, `\\server\share\dir`, when it is the
+/// verbatim one, `\\?\UNC\server\share\dir`, and means the same without the
+/// prefix, by the rules of [`without_verbatim_prefix`]; else `path`.
+///
+/// [`canonicalize`] keeps a share's path verbatim, as the sessions rho saved
+/// under it are named, so this is only for paths that travel to a client
+/// that compares them with its own canonical paths, which have no prefix.
+pub(crate) fn without_verbatim_unc(path: PathBuf) -> PathBuf {
+    let Some(rest) = path
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\UNC\"))
+    else {
+        return path;
+    };
+    let mut parts = rest.split('\\');
+    // `\\.\` and `\\?\` start device and verbatim paths, not a server's.
+    let names_server_and_share = parts
+        .next()
+        .is_some_and(|server| !matches!(server, "" | "." | "?"))
+        && parts.next().is_some_and(|share| !share.is_empty());
+    let names: Vec<&str> = parts.collect();
+    // Only the last may be empty: the share's own root, `\\server\share\`.
+    let parses_as_written = !rest.contains('/')
+        && names.iter().enumerate().all(|(index, name)| match *name {
+            "" => index + 1 == names.len(),
+            "." | ".." => false,
+            name => is_plain_windows_name(OsStr::new(name)),
+        });
+    let plain = format!(r"\\{rest}");
+    if names_server_and_share && parses_as_written && plain.encode_utf16().count() < MAX_PLAIN_PATH
+    {
+        PathBuf::from(plain)
+    } else {
+        path
+    }
+}
+
+/// Whether a path with this name, of an entry some other system made, opens
+/// another entry here: Windows drops the dots and spaces a name ends in.
+pub(crate) fn opens_another_entry(name: &OsStr) -> bool {
+    cfg!(windows) && name.to_string_lossy().ends_with(['.', ' '])
+}
+
 /// Whether Windows takes `name` as written in a plain path: it is no DOS
 /// device name, with or without an extension, and ends in neither a dot nor
 /// a space.
-fn is_plain_windows_name(name: &OsStr) -> bool {
+pub(crate) fn is_plain_windows_name(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         // Not Unicode, so none of the ASCII names below.
         return true;
@@ -68,6 +119,20 @@ fn is_plain_windows_name(name: &OsStr) -> bool {
                     .is_some_and(|stem| stem.eq_ignore_ascii_case(port))
             }));
     !device && !name.ends_with(['.', ' '])
+}
+
+/// Whether `path` is absolute and names no `..`, so it reads as the one
+/// folder it names on another machine, which this one cannot resolve: one
+/// stepping up would read as under a folder it leaves. (A `.` is no step:
+/// [`Path::components`] drops it, or keeps it as [`Component::CurDir`]
+/// after a Windows verbatim `\\?\` prefix, under which `/` separates
+/// nothing either.) It is read with this machine's path rules, as session
+/// control checks it.
+pub(crate) fn is_plain_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
 }
 
 /// Whether `path` is `root` or a path beneath it, whichever way each is
@@ -199,6 +264,11 @@ pub(crate) fn user_agents_md(home: &Path) -> PathBuf {
     home.join(".rho").join("AGENTS.md")
 }
 
+/// Global prompt templates, each a file: `~/.rho/prompts`.
+pub(crate) fn user_prompts_dir(home: &Path) -> PathBuf {
+    home.join(".rho").join("prompts")
+}
+
 /// Loose user skill trees: `~/.rho/skills`, then `~/.agents/skills`.
 pub(crate) fn user_skill_dirs(home: &Path) -> [PathBuf; 2] {
     [
@@ -218,6 +288,12 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
 /// Durable workflow plans and runs: `$RHO_HOME/workflows` or `~/.rho/workflows`.
 pub(crate) fn user_workflows_dir(rho_home: &Path) -> PathBuf {
     rho_home.join("workflows")
+}
+
+/// Rho's own copy of Claude Code's adapter, an npm prefix:
+/// `$RHO_HOME/runtimes/claude-agent-acp` or `~/.rho/runtimes/claude-agent-acp`.
+pub(crate) fn claude_adapter_dir(rho_home: &Path) -> PathBuf {
+    rho_home.join("runtimes").join("claude-agent-acp")
 }
 
 /// Host config the workflow tool reads: `$RHO_HOME/config.toml` or `~/.rho/config.toml`.
@@ -332,7 +408,8 @@ fn path_is_resolved_dir_child(path: &Path, root: &AnchoredPath) -> bool {
 
 /// Host-owned surfaces the built-in `workflow` tool may read without the
 /// agent-facing outside-workspace gate: the Rho workflow tree, the default
-/// host config, and directories on `PATH` at construction.
+/// host config, Rho's own copy of Claude Code's adapter, and directories on
+/// `PATH` at construction.
 ///
 /// Graph-supplied absolute paths outside this set still follow the normal
 /// gate. The model's `read_file` of the same paths is not exempt. A PATH
@@ -358,6 +435,7 @@ impl HostOwnedSurfaces {
         if let Some(rho_home) = rho_home {
             files.push(snapshot_path(user_config_toml(rho_home), rho_home));
             directories.push(snapshot_path(user_workflows_dir(rho_home), rho_home));
+            directories.push(snapshot_path(claude_adapter_dir(rho_home), rho_home));
         }
         if let Some(path_var) = path_var {
             for directory in std::env::split_paths(&path_var) {
@@ -410,6 +488,11 @@ pub(crate) fn usage_database_path() -> anyhow::Result<PathBuf> {
 
 pub(crate) fn prompt_history_database_path() -> anyhow::Result<PathBuf> {
     Ok(rho_dir()?.join("prompt-history.sqlite3"))
+}
+
+/// The unsent composer text of each session, in `rho_dir`.
+pub(crate) fn drafts_database_path(rho_dir: &Path) -> PathBuf {
+    rho_dir.join("tui-drafts.sqlite3")
 }
 
 /// Process-wide lock for tests that read or mutate `RHO_HOME` / related env.
@@ -554,6 +637,39 @@ mod tests {
         assert_eq!(written, expected);
     }
 
+    // Covers: a verbatim share path loses its prefix only where the plain
+    // path names the same file: not for a device name, a name Windows would
+    // trim, a `/` it would read as a separator, or a path over MAX_PATH; and
+    // other paths are left as they are. Written as strings, so it runs on
+    // every platform.
+    // Owner: path resolution
+    #[test]
+    fn a_verbatim_share_path_is_written_plainly_when_it_means_the_same() {
+        let long = format!(r"\\?\UNC\server\share\{}", "long".repeat(70));
+        let cases = [
+            (r"\\?\UNC\server\share\dir", r"\\server\share\dir"),
+            (r"\\?\UNC\server\share", r"\\server\share"),
+            (r"\\?\UNC\server\share\", r"\\server\share\"),
+            (
+                r"\\?\UNC\server\share\dir\NUL",
+                r"\\?\UNC\server\share\dir\NUL",
+            ),
+            (r"\\?\UNC\server\share\name.", r"\\?\UNC\server\share\name."),
+            (r"\\?\UNC\server\share\a/b", r"\\?\UNC\server\share\a/b"),
+            (r"\\?\UNC\server", r"\\?\UNC\server"),
+            (r"\\?\UNC\.\pipe\x", r"\\?\UNC\.\pipe\x"),
+            (r"\\?\C:\dir", r"\\?\C:\dir"),
+            ("/home/rho", "/home/rho"),
+            (long.as_str(), long.as_str()),
+        ];
+        let written: Vec<PathBuf> = cases
+            .iter()
+            .map(|(path, _)| without_verbatim_unc(PathBuf::from(path)))
+            .collect();
+        let expected: Vec<PathBuf> = cases.iter().map(|(_, plain)| plain.into()).collect();
+        assert_eq!(written, expected);
+    }
+
     // Covers: home resolution falls back to the Windows profile variables when
     // HOME is unset
     // Owner: path resolution
@@ -629,8 +745,8 @@ mod tests {
     }
 
     // Covers: workflow host reads are the Rho workflow tree, default config,
-    // and PATH dirs — not the rest of $HOME or an
-    // arbitrary absolute path.
+    // Rho's own copy of Claude Code's adapter, and PATH dirs — not the rest of
+    // $HOME or an arbitrary absolute path.
     // Owner: paths catalog
     #[test]
     fn host_owned_surfaces_cover_workflow_state_and_path_dirs() {
@@ -641,6 +757,7 @@ mod tests {
         let surfaces = HostOwnedSurfaces::from_env(Some(rho_home), Some(path_var));
         assert!(surfaces.contains(&user_workflows_dir(rho_home).join("runs/1")));
         assert!(surfaces.contains(&user_config_toml(rho_home)));
+        assert!(surfaces.contains(&claude_adapter_dir(rho_home).join("lib/index.js")));
         assert!(surfaces.contains(&usr_bin.join("git")));
         assert!(surfaces.contains(&opt_bin.join("claude")));
         assert!(!surfaces.contains(Path::new("/home/rho/.ssh/id_rsa")));

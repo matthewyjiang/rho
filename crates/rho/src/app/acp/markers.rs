@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema::Meta;
-use rho_protocol::SubagentRef;
+use rho_protocol::{SessionRef, SubagentRef};
 use serde_json::Value;
 
 /// On a deleted file's diff: v1 diffs cannot tell it from an emptied one.
@@ -24,6 +24,12 @@ pub(super) const TOOL_CANCELLED: &str = "rho/toolCancelled";
 /// holding the subagent (`rho_protocol::SubagentRef`): ACP v2 shows it as a
 /// `session` content item, and v1 has nothing to show it as.
 pub(super) const SUBAGENT: &str = "rho/subagent";
+
+/// On the content Rho puts in a `sessions` call for the session it started
+/// or named, holding it and what the call did to it
+/// (`rho_protocol::SessionRef`): ACP v2 announces and follows a session the
+/// call started as a child, and v1 has nothing to show it as.
+pub(super) const SESSION: &str = "rho/session";
 
 /// `_meta` holding marker `key`.
 pub(super) fn flag(key: &str) -> Meta {
@@ -51,6 +57,22 @@ pub(super) fn subagent_in(meta: Option<&Meta>) -> Option<SubagentRef> {
 /// The subagent the [`SUBAGENT`] marker in `meta` names, which it loses.
 pub(super) fn take_subagent(meta: &mut Option<Meta>) -> Option<SubagentRef> {
     serde_json::from_value(take(meta, SUBAGENT)?).ok()
+}
+
+/// `_meta` holding the [`SESSION`] marker naming `session`.
+pub(super) fn session(session: &SessionRef) -> Option<Meta> {
+    let session = serde_json::to_value(session).ok()?;
+    Some(Meta::from_iter([(SESSION.to_owned(), session)]))
+}
+
+/// The session the [`SESSION`] marker in `meta` names, left in place.
+pub(super) fn session_in(meta: Option<&Meta>) -> Option<SessionRef> {
+    serde_json::from_value(meta?.get(SESSION)?.clone()).ok()
+}
+
+/// The session the [`SESSION`] marker in `meta` names, which it loses.
+pub(super) fn take_session(meta: &mut Option<Meta>) -> Option<SessionRef> {
+    serde_json::from_value(take(meta, SESSION)?).ok()
 }
 
 /// Whether `meta` holds flag `key`, which it loses.

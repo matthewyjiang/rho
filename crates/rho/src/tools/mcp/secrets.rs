@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::Context;
 use rho_providers::credentials::CredentialStore;
+use zeroize::Zeroizing;
 
 use super::{validate_identity, validate_secret_name};
 
@@ -21,7 +22,7 @@ const ACCOUNT_PREFIX: &str = "mcp-secret";
 
 /// The account holding secret `name` of server `identity`. Neither may hold
 /// `:`, so no two pairs share an account.
-fn account_name(identity: &str, name: &str) -> String {
+pub(super) fn account_name(identity: &str, name: &str) -> String {
     format!("{ACCOUNT_PREFIX}:{identity}:{name}")
 }
 
@@ -78,6 +79,19 @@ pub(crate) async fn resolve(
         })
         .context("could not start the MCP secret reader")?;
     answered.await.context("MCP secret lookup panicked")?
+}
+
+/// The value stored as secret `name` of server `identity`, read past the OS
+/// store's cache. Blocks on an OS keyring; call it off the async workers.
+pub(crate) fn stored(
+    store: &dyn CredentialStore,
+    identity: &str,
+    name: &str,
+) -> anyhow::Result<Option<Zeroizing<String>>> {
+    let value = store
+        .get_secret_fresh(&account_name(identity, name))
+        .with_context(|| format!("could not read MCP secret `{name}` of `{identity}`"))?;
+    Ok(value.map(Zeroizing::new))
 }
 
 /// Stores `value` as secret `name` of server `identity`, replacing any.

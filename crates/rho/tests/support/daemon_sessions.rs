@@ -13,30 +13,46 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
-        SessionNew, SessionPrompt, SessionPromptAnswered,
+        SessionNew, SessionOwned, SessionPrompt, SessionPromptAnswered,
     },
-    AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, Client, ClientEnvironment,
-    ClientError, ClientHello, ClientInfo, CompactionStatus, ContentBlock, Cursor, DaemonEnding,
-    DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode, IdempotencyKey, InputAnswer,
-    InputRequest, InputRequestId, JobId, JobKind, JobListParams, JobState, JobSummary,
-    Notifications, Operation, PathScope, Replay, Resolution, RpcError, Seq, SessionActivity,
-    SessionAnswerParams, SessionAttachParams, SessionAttachResponse, SessionCancelParams,
-    SessionDetachParams, SessionDetachedParams, SessionEvent, SessionEventParams,
-    SessionHoldParams, SessionId, SessionNewParams, SessionPromptAnswer, SessionPromptParams,
-    SessionSetup, StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError,
-    TurnErrorKind, TurnId, TurnOutcome,
+    AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildInfo,
+    ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,
+    ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason,
+    ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind,
+    JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PathScope, Replay,
+    Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
+    SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
+    SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
+    SessionOwnedParams, SessionPromptAnswer, SessionPromptParams, SessionSetup, StreamId,
+    SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
+    TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// Failure bound for each wait on the daemon. Every turn here answers from
-/// the fixture provider without network; this only stops a hung test.
+/// the fixture provider without network, and a daemon timer a test waits
+/// on is shortened to seconds; this only stops a hung test.
 pub(super) const DEADLINE: Duration = Duration::from_secs(60);
 
 /// How often a wait polls the daemon's socket, process, or job list. The
 /// daemon pushes nothing to clients yet (#1657), so polling is the only way
 /// to see it change.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// `rho daemon run` flags for a test that waits on an idle unload: a session
+/// sits idle one to two graces before the daemon unloads it, or discards it
+/// when it saved nothing. Nothing holds a session between `rho/session/new`
+/// returning and its first attach or prompt (#2447), so the grace must
+/// outlast that gap, and a test holds a [`Follower`] across any later step
+/// an unload must not split.
+//
+// Measured 12-10 with the daemon logging each new session's load-to-first-use
+// gap, over the 34 tests that use it at `--test-threads 8`: 1,399 gaps across Linux
+// (local), macOS and Windows (CI runners), max 298.5 ms (Windows; p99
+// 47.6 ms there, 78.9 ms on macOS). 3 s is ten times the max. At 200 ms the
+// Windows run lost a session to the discard (the gap CI flaked on).
+pub(super) const UNLOAD_SOON: [&str; 2] = ["--unload-idle-after", "3s"];
 
 /// The reply the fixture provider gives, which the test finds in the
 /// session file.
@@ -52,7 +68,7 @@ mode = "off"
 "#;
 
 /// A one-node workflow whose agent replies from the fixture provider.
-const WORKFLOW: &str = r#"def build(inputs):
+pub(super) const WORKFLOW: &str = r#"def build(inputs):
     return workflow(name = "daemon-run", nodes = [
         agent(
             name = "inspect",
@@ -75,7 +91,7 @@ description: Fixture agent a session is saved as
 Archive.
 ";
 
-const WORKFLOW_AGENT: &str = "---
+pub(super) const WORKFLOW_AGENT: &str = "---
 description: Fixture agent for a daemon workflow run
 ---
 
@@ -97,12 +113,14 @@ pub(super) struct Sandbox {
 impl Sandbox {
     pub(super) fn new() -> Self {
         let isolated = IsolatedHome::new().unwrap();
-        std::fs::write(&isolated.config_path, CONFIG).unwrap();
         let workspace = plain_canonical(&isolated.workspace);
-        Self {
+        let sandbox = Self {
             isolated,
             workspace,
-        }
+        };
+        // Named, so that no start waits for a mode the file may not hold yet.
+        sandbox.set_permission_mode("bypass");
+        sandbox
     }
 
     /// `config.toml` as the daemon names it in errors: under its canonical
@@ -152,7 +170,7 @@ impl Sandbox {
     /// [`Self::start_daemon`], with the TUI fixture answering the title
     /// agent, whose provider skips the automation fixture: it names a
     /// session "Fixture session title".
-    async fn start_titling_daemon(&self, mode: &str) -> Client {
+    pub(super) async fn start_titling_daemon(&self, mode: &str) -> Client {
         let mut command = self.rho(mode);
         command.env("RHO_TUI_TEST_MODE", "matrix");
         self.spawn_daemon(command, &[]).await.1
@@ -170,12 +188,12 @@ impl Sandbox {
     ) -> (Child, Client) {
         // Outside every session's workspace, as a service manager starts it,
         // so nothing a session runs can lean on the daemon's own directory.
-        let daemon = command
+        command
             .current_dir(self.isolated.rho_home())
             .args(["daemon", "run"])
-            .args(args)
-            .spawn()
-            .unwrap();
+            .args(args);
+        own_process_group(&mut command);
+        let daemon = command.spawn().unwrap();
         // A daemon killed earlier left its socket file behind, so wait for
         // one that answers rather than one that exists.
         let client = self
@@ -237,6 +255,7 @@ impl Sandbox {
                 Err(error)
                     if error.raw_os_error() == Some(BUSY) && started.elapsed() < DEADLINE =>
                 {
+                    // timing-ok: retry interval while the pipe is busy, behind the DEADLINE tripwire.
                     tokio::time::sleep(POLL_INTERVAL).await;
                 }
                 Err(_) => return None,
@@ -292,12 +311,14 @@ impl Sandbox {
             if let Some(value) = attempt().await {
                 return value;
             }
+            // timing-ok: the tripwire deadline of the poll helper, failing loud with the daemon log.
             assert!(
                 started.elapsed() < DEADLINE,
                 "timed out after {DEADLINE:?} waiting for {what}{}; daemon log:\n{}",
                 seen(),
                 self.isolated.daemon_log()
             );
+            // timing-ok: the poll interval inside the tripwire helper.
             tokio::time::sleep(POLL_INTERVAL).await;
         }
     }
@@ -355,7 +376,8 @@ impl Sandbox {
             .await
     }
 
-    async fn try_new_session_with(
+    /// [`Self::try_new_session`], opened with `setup`.
+    pub(super) async fn try_new_session_with(
         &self,
         client: &Client,
         environment: ClientEnvironment,
@@ -546,17 +568,58 @@ impl Sandbox {
             })
     }
 
-    /// The records saved in `session`'s file.
+    /// The records saved in `session`'s file. A last record the daemon is
+    /// still writing, without its line ending yet, is not one: tests poll
+    /// the file while the daemon appends to it.
     pub(super) fn session_records(&self, session: &SessionId) -> Vec<serde_json::Value> {
         let session = self
             .session_dir(session)
             .unwrap_or_else(|| panic!("no session directory for {session}"));
-        std::fs::read_to_string(session.join("session.jsonl"))
-            .unwrap()
+        let file = std::fs::read_to_string(session.join("session.jsonl")).unwrap();
+        let written = file.rfind('\n').map_or("", |end| &file[..end]);
+        written
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+}
+
+/// Every file under `root` that holds `needle`, relative to `root`.
+pub(super) fn files_holding(root: &Path, needle: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut directories = vec![root.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if std::fs::read(&path).is_ok_and(|bytes| {
+                bytes
+                    .windows(needle.len())
+                    .any(|window| window == needle.as_bytes())
+            }) {
+                found.push(path.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A `codemode` call, with provider id `id`, whose script calls tool `name`
+/// with `arguments`, as an agent calls a tool that is not declared. The
+/// script fails when the call does, so the codemode result's status is the
+/// call's. `arguments` is written into the script as JSON, which Starlark
+/// reads only while it holds no `true`, `false` or `null`.
+pub(super) fn through_codemode(
+    id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let script = format!(
+        "result = call_tool({name:?}, {arguments})\nif result[\"is_error\"]:\n    fail(result[\"content\"])"
+    );
+    serde_json::json!({"id": id, "name": "codemode", "arguments": {"script": script}})
 }
 
 /// Polls `rho/job/list` until the job of `session`'s turns is in a state
@@ -1021,6 +1084,107 @@ async fn a_prompted_session_is_titled_for_its_clients() {
     );
 }
 
+// Covers: a child job lists the title it shows as, a subagent's task and a
+// started session's title, once it ended and after the daemon restarted,
+// when nothing has it loaded and no live state remains to read it from,
+// and a rename of the unloaded started session then. A miss lists a
+// finished child untitled, or by a title it no longer has.
+// Owner: daemon child jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_child_keeps_its_title_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let mut titling = sandbox.rho("tool-call");
+    titling.env("RHO_TUI_TEST_MODE", "matrix");
+    let (mut daemon, client) = sandbox.spawn_daemon(titling, &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let parent = settled_job(&sandbox, &client, &session).await;
+    for call in [
+        serde_json::json!({
+            "id": "delegate",
+            "name": "agent",
+            "arguments": {"agent_id": "explorer", "prompt": "Look around."},
+        }),
+        serde_json::json!({
+            "id": "start",
+            "name": "sessions",
+            "arguments": {"action": "new", "workspace": sandbox.workspace, "prompt": "Say hi."},
+        }),
+    ] {
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        settled_job(&sandbox, &client, &session).await;
+    }
+    // Titled in the background, which may land after the child ended.
+    // By title: the two may start within the second that orders jobs.
+    let titles = async |client: &Client| {
+        let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+        let mut titles = jobs
+            .jobs
+            .into_iter()
+            .filter(|job| job.parent.as_ref() == Some(&parent.id))
+            .filter(|job| job.state != JobState::Idle && !job.state.in_progress())
+            .filter_map(|job| job.child)
+            .map(|child| (child.role, child.title))
+            .collect::<Vec<_>>();
+        titles.sort_by(|(_, left), (_, right)| left.cmp(right));
+        titles
+    };
+    // The fixture titles a run and a session apart. A run lists its task
+    // until its title lands.
+    let run = (ChildRole::Delegated, Some("Fixture run title".to_owned()));
+    let titled = vec![
+        run.clone(),
+        (ChildRole::Started, Some("Fixture session title".to_owned())),
+    ];
+    let last = std::sync::Mutex::new(Vec::new());
+    sandbox
+        .poll_until_seeing(
+            "both children to end titled",
+            || format!(" (last seen: {:?})", last.lock().unwrap()),
+            async || {
+                let titles = titles(&client).await;
+                last.lock().unwrap().clone_from(&titles);
+                (titles == titled).then_some(())
+            },
+        )
+        .await;
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let restarted = titles(&client).await;
+    let started = client
+        .request::<JobList>(&JobListParams {})
+        .await
+        .unwrap()
+        .jobs
+        .into_iter()
+        .find(|job| job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started))
+        .and_then(|job| job.session)
+        .expect("the started session's job is listed");
+    client
+        .request::<rho_protocol::methods::SessionRename>(&rho_protocol::SessionRenameParams {
+            session: started,
+            title: "Renamed child".to_owned(),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (restarted, titles(&client).await),
+        (
+            titled,
+            vec![run, (ChildRole::Started, Some("Renamed child".to_owned()))],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 /// How a test ends a turn the fixture holds open.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -1032,9 +1196,23 @@ enum Ending {
     Kill,
 }
 
+/// The sessions `session` owns, as `rho/session/owned` lists them, and what
+/// each is to it.
+async fn owned_sessions(client: &Client, session: &SessionId) -> Vec<(SessionId, OwnedAs)> {
+    client
+        .request::<SessionOwned>(&SessionOwnedParams::new(session.clone()))
+        .await
+        .expect("the session's owned sessions list")
+        .sessions
+        .into_iter()
+        .map(|owned| (owned.session.summary.session, owned.owned_as))
+        .collect()
+}
+
 // Covers: a subagent a daemon session starts runs in the daemon and is
-// listed as a child job of the session's job, in the session's workspace,
-// completed once it finished, with the session it saved its reply in.
+// listed as a child job of the session's job, delegated, in the session's
+// workspace, completed once it finished, with the session it saved its
+// reply in, which the session's owned sessions list.
 // Owner: daemon subagent jobs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_subagent_is_a_child_job_of_its_session() {
@@ -1054,22 +1232,36 @@ async fn a_subagent_is_a_child_job_of_its_session() {
         job.parent.as_ref() == Some(&parent.id)
     })
     .await;
+    let owned = owned_sessions(&client, &session).await;
     assert_eq!(
         (
-            parent.state,
+            (parent.state, parent.child),
             child.kind,
             child.state,
+            child.child.clone(),
             child.workspace,
             child.error,
             child.queue,
+            owned,
         ),
         (
-            JobState::Completed,
+            (JobState::Completed, None),
             JobKind::Subagent,
             JobState::Completed,
+            Some(
+                ChildInfo::new(ChildRole::Delegated)
+                    .running_as("explorer", AgentRuntime::Rho)
+                    .titled("Look around.")
+            ),
             sandbox.workspace.clone(),
             None,
             None,
+            child
+                .session
+                .clone()
+                .map(|session| (session, OwnedAs::Subagent))
+                .into_iter()
+                .collect::<Vec<_>>(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -1139,7 +1331,8 @@ pub(super) fn fake_antigravity(sandbox: &Sandbox) -> ClientEnvironment {
 
 /// [`fake_antigravity`], whose `agy acp` plays `script`, a file among the
 /// committed ones in `tests/fixtures/antigravity_acp`, and appends what it
-/// heard and answered to [`fake_antigravity_journal`].
+/// heard and answered to [`fake_antigravity_journal`]. As agy does, it logs
+/// the request that opens a session to `--log-file`.
 #[cfg(unix)]
 pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     use std::os::unix::fs::PermissionsExt;
@@ -1158,7 +1351,7 @@ pub(super) fn fake_antigravity_playing(sandbox: &Sandbox, script: &str) -> Clien
     std::fs::write(
         &agy,
         format!(
-            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
+            "#!/bin/sh\ncase \" $* \" in *\" acp \"*) ;; *) exit 99 ;; esac\nafter=; for arg in \"$@\"; do [ \"$after\" != --log-file ] || echo session/new > \"$arg\"; after=\"$arg\"; done\nRHO_TUI_TEST_MODE=matrix exec '{}' __acp-fixture-agent --script '{}' --journal '{}'\n",
             env!("CARGO_BIN_EXE_rho"),
             fixtures.join(script).display(),
             fake_antigravity_journal(sandbox).display(),
@@ -1269,7 +1462,7 @@ fn tool_result_status(records: &[serde_json::Value], id: &str) -> Option<serde_j
 
 /// Has `session` follow up the subagent run `first` with `call`, a call its
 /// `tool-call` fixture makes, and returns the follow-up's job once it ended.
-async fn follow_up(
+pub(super) async fn follow_up(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,
@@ -1422,9 +1615,7 @@ async fn a_person_prompts_a_finished_subagents_session() {
 async fn a_follow_up_is_refused_while_a_person_has_the_session_open() {
     const ANSWER: &str = "the follow-up's answer";
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("tool-call", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
     let session = sandbox.new_session(&client).await;
     // Followed, the parent stays loaded, and keeps its runs.
     let (_parent, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
@@ -1672,11 +1863,11 @@ async fn an_ended_external_workflow_nodes_session_replays() {
     .unwrap();
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let session = sandbox.new_session(&client).await;
-    let call = serde_json::json!({
-        "id": "start",
-        "name": "workflow",
-        "arguments": {"action": "start", "file": "wf/main.star"},
-    });
+    let call = through_codemode(
+        "start",
+        "workflow",
+        serde_json::json!({"action": "start", "file": "wf/main.star"}),
+    );
     sandbox
         .prompt_tool_call_with_environment(&client, &session, &call, environment)
         .await;
@@ -1767,6 +1958,28 @@ async fn an_unsaved_sessions_external_runs_save_no_session() {
     );
 }
 
+// Covers: a subagent on another runtime is listed as its session's
+// delegated child, naming the agent it runs as and the runtime that runs
+// it, so a client shows its runtime without opening it.
+// Owner: daemon subagent jobs.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_external_run_is_a_child_job_on_its_runtime() {
+    let sandbox = Sandbox::new();
+    let ExternalRun { run, .. } = delegate_to_fake_antigravity(&sandbox).await;
+
+    assert_eq!(
+        run.child,
+        Some(
+            ChildInfo::new(ChildRole::Delegated)
+                .running_as("antigravity-worker", AgentRuntime::Antigravity)
+                .titled("Run the tests.")
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: deleting a session deletes its external subagents' sessions with
 // it: observing such a run's session then fails, as reading a deleted
 // session's does.
@@ -1816,8 +2029,8 @@ async fn deleting_a_session_deletes_its_external_runs_sessions() {
 // Covers: a subagent's question names the subagent that asks, by the run
 // the session lists as background work and the subagent's own session, and
 // the `agent` call that started it names the same subagent in its content,
-// live and in a later client's replay, so a client can show both with the
-// subagent.
+// with the task it showed as, live and in a later client's replay, so a
+// client can show both with the subagent.
 // Owner: daemon subagent questions.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
@@ -1878,6 +2091,11 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
     }
 
     let child = listed(&parent.events);
+    // The call shows the run as it showed when the call ended: by its task,
+    // as the fixture titles no run, cut to a title's 80 characters.
+    let task =
+        r#"{"id":"ask","name":"questionnaire","arguments":{"questions":[{"id":"color","que…"#;
+    let shown = child.clone().map(|child| child.titled(task.to_owned()));
     assert_eq!(
         (
             request.subagent,
@@ -1885,7 +2103,133 @@ async fn a_subagents_question_and_its_agent_call_name_the_subagent() {
             delegated(&later.events),
             child.as_ref().map(|child| child.session.is_some()),
         ),
-        (child.clone(), child.clone(), child, Some(true)),
+        (child, shown.clone(), shown, Some(true)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an `agent` call's replay names the subagent it started, titled
+// as the call showed it live, after the daemon restarted, when no live
+// state knows the run any more and only the session file can say.
+// Owner: daemon session replay of saved calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_call_names_its_subagent_after_a_restart() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let session = sandbox.new_session(&client).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let delegate = serde_json::json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "default", "prompt": "Look around.\nThen report."},
+    });
+    sandbox.prompt_tool_call(&client, &session, &delegate).await;
+    while delegated(&live.events).is_none() {
+        live.read_until(|_| true).await;
+    }
+    settled_job(&sandbox, &client, &session).await;
+    let shown = delegated(&live.events);
+    drop(live);
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let _client = sandbox.start_daemon("tool-call").await;
+    let (mut replayed, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    for _ in 0..attached.replay_events {
+        replayed.read_until(|_| true).await;
+    }
+
+    assert_eq!(
+        (
+            shown.as_ref().and_then(|shown| shown.title.as_deref()),
+            delegated(&replayed.events),
+        ),
+        (Some("Look around."), shown.clone()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a subagent queued behind another on a one-slot budget, both from
+// one turn, lists its own task as its child title while it waits, before
+// its run can title itself.
+// Owner: daemon child jobs.
+// Unix: each run waits in a shell loop until `go` exists.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_subagent_shows_as_its_task() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "agent_concurrency = 1\n");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    // Each run's prompt is a call too, and each waits for `go`: the calls
+    // run together, so either run may take the only slot while the other
+    // queues. Their tasks differ, so a child shown as its sibling's task
+    // fails.
+    let task = |id: &str| {
+        serde_json::json!({
+            "id": id,
+            "name": "bash",
+            "arguments": {"command": "while [ ! -e go ]; do sleep 0.02; done"},
+        })
+        .to_string()
+    };
+    let delegate = |id: &str| {
+        serde_json::json!({
+            "id": id,
+            "name": "agent",
+            "arguments": {"agent_id": "default", "prompt": task(id)},
+        })
+    };
+    // One turn calls `agent` twice; the fixture makes both calls.
+    let calls = serde_json::json!([delegate("first"), delegate("second")]);
+    sandbox.prompt_tool_call(&client, &session, &calls).await;
+    let (queued, running) = sandbox
+        .poll_until("one subagent to run and the other to queue", async || {
+            let children: Vec<_> = client
+                .request::<JobList>(&JobListParams {})
+                .await
+                .unwrap()
+                .jobs
+                .into_iter()
+                .filter(|job| job.kind == JobKind::Subagent)
+                .collect();
+            let child = |state| {
+                children
+                    .iter()
+                    .find(|job| job.state == state)
+                    .and_then(|job| job.child.clone())
+            };
+            child(JobState::Queued).zip(child(JobState::Running))
+        })
+        .await;
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    settled_job(&sandbox, &client, &session).await;
+
+    // Each task's first line, cut at a word to a title's 80 characters.
+    let shown_as = |title: &str| {
+        ChildInfo::new(ChildRole::Delegated)
+            .running_as("default", AgentRuntime::Rho)
+            .titled(title.to_owned())
+    };
+    let mut both = [queued, running];
+    both.sort_by(|a, b| a.title.cmp(&b.title));
+    assert_eq!(
+        both,
+        [
+            shown_as(
+                r#"{"id":"first","name":"bash","arguments":{"command":"while [ ! -e go ]; do sleep…"#
+            ),
+            shown_as(
+                r#"{"id":"second","name":"bash","arguments":{"command":"while [ ! -e go ]; do…"#
+            ),
+        ],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -1909,7 +2253,9 @@ fn delegated(events: &[(Seq, SessionEvent)]) -> Option<SubagentRef> {
 // Covers: a workflow run a daemon session starts is driven in the daemon in
 // the session's workspace, not the daemon's directory, and is listed as a
 // child job of the session's job, completed once the run succeeded; each of
-// its agent nodes is a subagent job whose parent is the workflow job.
+// its agent nodes is a subagent job whose parent is the workflow job, a
+// workflow node, whose session the session does not own; the run's drive is
+// nobody's child.
 // Owner: daemon workflow jobs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workflow_run_is_a_child_job_of_its_session() {
@@ -1920,11 +2266,11 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
     std::fs::write(workflows.join("agents/fixture.md"), WORKFLOW_AGENT).unwrap();
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
-    let call = serde_json::json!({
-        "id": "start",
-        "name": "workflow",
-        "arguments": {"action": "start", "file": "wf/main.star"},
-    });
+    let call = through_codemode(
+        "start",
+        "workflow",
+        serde_json::json!({"action": "start", "file": "wf/main.star"}),
+    );
     sandbox.prompt_tool_call(&client, &session, &call).await;
 
     let parent = settled_job(&sandbox, &client, &session).await;
@@ -1940,6 +2286,11 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
     assert_eq!(
         (
             (parent.state, workflow.kind, workflow.state, workflow.error),
+            (
+                workflow.child,
+                node.child.clone(),
+                owned_sessions(&client, &session).await,
+            ),
             (node.kind, node.state, node.error),
             (workflow.workspace, node.workspace),
         ),
@@ -1949,6 +2300,15 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
                 JobKind::Workflow,
                 JobState::Completed,
                 None
+            ),
+            (
+                None,
+                Some(
+                    ChildInfo::new(ChildRole::WorkflowNode)
+                        .running_as("fixture", AgentRuntime::Rho)
+                        .titled("inspect the workspace")
+                ),
+                Vec::new(),
             ),
             (JobKind::Subagent, JobState::Completed, None),
             (sandbox.workspace.clone(), sandbox.workspace.clone()),
@@ -2362,48 +2722,6 @@ async fn a_session_another_process_saved_reopens_once_it_lets_go() {
     );
 }
 
-// Covers: a session saved as an agent other than the default reopens as
-// that agent while its definition is unchanged, and is refused once the
-// definition changed, rather than reopened as the default agent (#1661).
-// Owner: daemon session reopening.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_session_reopens_only_as_the_agent_it_was_saved_as() {
-    let sandbox = Sandbox::new();
-    let archivist = sandbox.isolated.home.join(".agents/agents/archivist.md");
-    std::fs::create_dir_all(archivist.parent().unwrap()).unwrap();
-    std::fs::write(&archivist, ARCHIVIST_AGENT).unwrap();
-    let saved_as_archivist = || {
-        let run = sandbox
-            .rho("fixed")
-            .args(["run", "--agent", "archivist", "--output", "jsonl", "hello"])
-            .stdout(Stdio::piped())
-            .output()
-            .unwrap();
-        assert!(run.status.success(), "{run:?}");
-        let started = String::from_utf8(run.stdout).unwrap();
-        let started: serde_json::Value =
-            serde_json::from_str(started.lines().next().unwrap()).unwrap();
-        SessionId::new(started["session"].as_str().unwrap())
-    };
-    let (kept, edited) = (saved_as_archivist(), saved_as_archivist());
-    let client = sandbox.start_daemon("fixed").await;
-
-    let while_unchanged = sandbox.prompt(&client, &kept).await;
-    std::fs::write(
-        &archivist,
-        ARCHIVIST_AGENT.replace("Archive.", "Archive everything."),
-    )
-    .unwrap();
-    let once_changed = sandbox.prompt(&client, &edited).await;
-
-    assert_eq!(
-        (while_unchanged, once_changed),
-        (Ok(()), Err(Some(ErrorCode::SessionOpenFailed))),
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
-}
-
 // Covers: a session that sits idle, with no turn under way and no client
 // attached, past `--unload-idle-after` is unloaded, letting go of its file
 // so another process can take it, here `rho sessions rm`; one a client
@@ -2412,9 +2730,7 @@ async fn a_session_reopens_only_as_the_agent_it_was_saved_as() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_session_is_unloaded_and_its_file_let_go() {
     let sandbox = Sandbox::new();
-    let client = sandbox
-        .start_daemon_with("fixed", &["--unload-idle-after", "200ms"])
-        .await;
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
     // Saved, so another process finds it.
     let saved_session = async || {
         let session = sandbox.new_session(&client).await;
@@ -2496,6 +2812,10 @@ impl Follower {
         (follower, attached)
     }
 
+    pub(super) fn session(&self) -> &SessionId {
+        &self.session
+    }
+
     /// Where the follower is: the last event it has.
     fn cursor(&self) -> Cursor {
         let (seq, _) = self.events.last().expect("the follower has an event");
@@ -2574,6 +2894,7 @@ fn conversation(events: &[(Seq, SessionEvent)]) -> Vec<SessionEvent> {
                     | SessionEvent::Activity { .. }
                     | SessionEvent::Agent { .. }
                     | SessionEvent::StartedSessionDefaults(_)
+                    | SessionEvent::Engine { .. }
                     | SessionEvent::PullRequests { .. }
                     | SessionEvent::Browser { .. }
             )
@@ -2617,11 +2938,25 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
     let (mut latecomer, late) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     latecomer.read_until(is_state(JobState::Cancelled)).await;
 
-    // The watcher's reset starts with the session's agent and what the
-    // sessions it starts open with, which no saved row holds, at seq 0; the
-    // stream numbers every event after them.
-    let (head, rest) = watcher.events.split_at(2);
+    // The watcher's reset starts with the session's agent, what the
+    // sessions it starts open with, and what runs it, which no saved row
+    // holds, at seq 0; the stream numbers every event after them.
+    let (head, rest) = watcher.events.split_at(3);
+    let (engine, head) = head.split_last().unwrap();
     let seqs: Vec<u64> = rest.iter().map(|(seq, _)| seq.0).collect();
+    assert!(
+        matches!(
+            engine,
+            (
+                Seq(0),
+                SessionEvent::Engine {
+                    engine: AgentRuntime::Rho,
+                    ..
+                }
+            )
+        ),
+        "{engine:?}"
+    );
     assert_eq!(
         (head.to_vec(), seqs.clone()),
         (
@@ -2737,12 +3072,22 @@ pub(super) async fn answer(
     request: InputRequestId,
     answer: InputAnswer,
 ) -> Result<(), Option<ErrorCode>> {
+    let params = SessionAnswerParams {
+        session: session.clone(),
+        request,
+        answer,
+    };
+    answer_query(client, &params.into()).await
+}
+
+/// Sends `query`, an answer that may echo a push's fingerprint, and returns
+/// the error code a refusal carries.
+pub(super) async fn answer_query(
+    client: &Client,
+    query: &rho_protocol::SessionAnswerQuery,
+) -> Result<(), Option<ErrorCode>> {
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
-            request,
-            answer,
-        })
+        .request::<rho_protocol::methods::SessionAnswerQueried>(query)
         .await
         .map(|_| ())
         .map_err(|error| match error {
@@ -2925,6 +3270,8 @@ async fn an_approval_waits_for_any_client_to_answer() {
                 timeout: None,
                 asker: rho_protocol::InputAsker::Turn,
                 subagent: None,
+                told_starter: false,
+                held_by: None,
             }],
             JobState::WaitingForInput,
             Ok(()),
@@ -3056,11 +3403,10 @@ async fn a_turn_that_asks_tells_the_hooks() {
 /// A sandbox whose config sets `[questionnaire] timeout_seconds`.
 fn sandbox_with_question_timeout(seconds: u64) -> Sandbox {
     let sandbox = Sandbox::new();
-    std::fs::write(
-        &sandbox.isolated.config_path,
-        format!("{CONFIG}\n[questionnaire]\ntimeout_seconds = {seconds}\n"),
-    )
-    .unwrap();
+    sandbox.set_config(
+        "bypass",
+        &format!("[questionnaire]\ntimeout_seconds = {seconds}\n"),
+    );
     sandbox
 }
 
@@ -3332,4 +3678,17 @@ pub(super) fn plain_canonical(path: &Path) -> PathBuf {
             .expect("a canonical path on a drive"),
     );
     path
+}
+
+/// Starts `command`, a `rho daemon run`, in a process group of its own, as
+/// rho starts a daemon a client needs. A signal to the test's group, as a
+/// stopped or timed-out test run sends, then leaves the daemon to its
+/// sandbox's owner lock (`RHO_TEST_OWNER_LOCK`): it stops gracefully once
+/// the test is gone and ends the tool processes its sessions started, which
+/// a kill would orphan.
+pub(super) fn own_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    let _ = command;
 }

@@ -59,7 +59,8 @@ impl CompactionTier {
 pub(crate) enum SummaryRequestPath {
     /// The session model on the session's own history, reusing its prompt cache.
     SessionHistory,
-    /// The session model on a rendered transcript.
+    /// The session model, or a handoff's incoming model, on a rendered
+    /// transcript. The record's model names which.
     Transcript,
     /// The configured summarizer model on a rendered transcript.
     Summarizer,
@@ -112,6 +113,9 @@ pub(crate) enum CompactionTriggerKind {
     Automatic,
     Manual,
     ContextOverflow,
+    /// A change of model handed the conversation off
+    /// ([`crate::app::model_compactor::HandoffCompactor`]).
+    Handoff,
     /// A trigger added to the SDK after this host was built.
     Other,
 }
@@ -122,6 +126,7 @@ impl CompactionTriggerKind {
             Self::Automatic => "automatic",
             Self::Manual => "manual",
             Self::ContextOverflow => "context_overflow",
+            Self::Handoff => "handoff",
             Self::Other => "other",
         }
     }

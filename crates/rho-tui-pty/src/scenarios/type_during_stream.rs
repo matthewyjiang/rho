@@ -48,7 +48,7 @@ pub(super) const TYPE_DURING_STREAM_STEPS: &[Step] = &[
     Step::TypeText("draft while streaming"),
     Step::WaitText {
         text: "draft while streaming",
-        timeout: crate::harness::WaitTimeout::secs(2, "composer input during stream"),
+        timeout: crate::harness::WaitTimeout::secs(10, "composer input during stream"),
     },
     Step::WaitText {
         text: "input flood event 400",

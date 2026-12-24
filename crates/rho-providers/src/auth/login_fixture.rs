@@ -3,9 +3,9 @@
 //! automation fixture provider.
 //!
 //! With `RHO_AUTOMATION_TEST_LOGIN` set, a login to `xai-oauth` serves a
-//! loopback page instead of calling SpaceXAI, and shows it as a device-code
+//! loopback page instead of calling SpaceXSI, and shows it as a device-code
 //! prompt. A GET of the prompt's URL, standing in for the user approving
-//! the code, finishes the login with placeholder SpaceXAI tokens; until then
+//! the code, finishes the login with placeholder SpaceXSI tokens; until then
 //! it waits as a real login waits for the user, and dropping it closes the
 //! port, as a real login's callback port closes.
 
@@ -40,10 +40,20 @@ pub(super) async fn start(auth: &str) -> Option<Result<StartedLogin, Authenticat
 }
 
 async fn serve() -> Result<StartedLogin, AuthenticationError> {
+    // A test can hold the first step until it sends a byte. Cancellation
+    // before the prompt drops the connection instead.
+    if let Ok(port) = std::env::var("RHO_AUTOMATION_TEST_LOGIN_GATE_PORT") {
+        use tokio::{io::AsyncReadExt, net::TcpStream};
+        let port = port.parse::<u16>().map_err(flow_error)?;
+        let mut gate = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(flow_error)?;
+        gate.read_u8().await.map_err(flow_error)?;
+    }
     let listener = loopback::bind_ipv4(0).await.map_err(flow_error)?;
     let url = loopback::callback_url(&listener, "/approve").map_err(flow_error)?;
     Ok(StartedLogin {
-        provider_label: "SpaceXAI",
+        provider_label: "SpaceXSI",
         prompt: device_prompt(url, FIXTURE_CODE, None),
         completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
             let (mut stream, _request) = loopback::accept_request(&listener, REQUEST_READ_TIMEOUT)

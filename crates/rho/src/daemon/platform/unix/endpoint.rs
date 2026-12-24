@@ -15,6 +15,9 @@ use crate::daemon::paths::{DaemonPaths, SocketFound};
 /// A connection between the daemon and one client.
 pub(crate) type Stream = UnixStream;
 
+/// A connection the daemon accepted.
+pub(crate) type Accepted = UnixStream;
+
 /// The daemon's listening socket.
 pub(in crate::daemon) struct Listener {
     pub(super) socket: UnixListener,
@@ -68,7 +71,7 @@ impl Listener {
 /// Only the user who owns the daemon may connect. The socket's 0600 mode
 /// already enforces this; the peer check keeps it true if the mode is ever
 /// loosened.
-fn peer_is_owner(stream: &UnixStream, uid: u32) -> bool {
+pub(super) fn peer_is_owner(stream: &UnixStream, uid: u32) -> bool {
     match stream.peer_cred() {
         Ok(credentials) if credentials.uid() == uid => true,
         Ok(credentials) => {

@@ -125,7 +125,9 @@ fn session_new(
             // Nobody watches a detached run.
             surfaces: rho_protocol::Surfaces::Unsupported,
             secret_asks: rho_protocol::SecretAsks::Unsupported,
+            session_secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
+            model: None,
         },
         parent: None,
         grant: None,
@@ -185,11 +187,15 @@ async fn start(
     let opened = client.request::<SessionNew>(&new).await.map_err(|error| {
         let message = format!("could not open a daemon session: {error}");
         match error.error_code() {
-            // An agent or setup the session cannot open with, or an
+            // An agent, mode or setup the session cannot open with, or an
             // environment or cwd the daemon refuses.
-            Some(ErrorCode::SessionOpenFailed | ErrorCode::InvalidParams) => {
-                AutomationExit::configuration(message)
-            }
+            Some(
+                ErrorCode::SessionOpenFailed
+                | ErrorCode::InvalidParams
+                | ErrorCode::AgentNotForSessions
+                | ErrorCode::ModelRequired
+                | ErrorCode::PermissionModeUnsupported,
+            ) => AutomationExit::configuration(message),
             // As a turn that failed on its credentials exits.
             Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
             _ => AutomationExit::other(message),
@@ -197,16 +203,8 @@ async fn start(
     })?;
     crate::worktree::require(new.worktree, opened.worktree.as_ref())
         .map_err(|error| AutomationExit::configuration(error.to_string()))?;
-    // Before the prompt, so a turn that fails to start still names it.
-    if let Some(worktree) = &opened.worktree {
-        let _ = writeln!(
-            io::stderr(),
-            "rho: {}",
-            crate::worktree::hint(worktree, crate::worktree::Removal::Daemon)
-        );
-    }
     let session = opened.session;
-    client
+    let prompted = client
         .request::<SessionPrompt>(&SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
             session: session.clone(),
@@ -216,18 +214,27 @@ async fn start(
             idempotency_key: None,
             grant: None,
         })
-        .await
-        .map_err(|error| {
-            // A turn that ended before it saved the prompt exits as one
-            // that ended later would under `rho attach`.
-            match error
-                .turn_ended()
-                .map(|outcome| automation::outcome_exit(&outcome))
-            {
-                Some(Err(exit)) => exit,
-                _ => AutomationExit::other(format!("could not start the turn: {error}")),
-            }
-        })?;
+        .await;
+    // A blocked stderr must not leave the unsaved session idle. Name the
+    // worktree even if the daemon refused the prompt.
+    if let Some(worktree) = &opened.worktree {
+        let _ = writeln!(
+            io::stderr(),
+            "rho: {}",
+            crate::worktree::hint(worktree, crate::worktree::Removal::Daemon)
+        );
+    }
+    prompted.map_err(|error| {
+        // A turn that ended before it saved the prompt exits as one
+        // that ended later would under `rho attach`.
+        match error
+            .turn_ended()
+            .map(|outcome| automation::outcome_exit(&outcome))
+        {
+            Some(Err(exit)) => exit,
+            _ => AutomationExit::other(format!("could not start the turn: {error}")),
+        }
+    })?;
     // The turn runs on either way, so a failed write still names it.
     writeln!(io::stdout(), "{session}").map_err(|error| {
         AutomationExit::other(format!(

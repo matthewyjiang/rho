@@ -1,12 +1,14 @@
 //! One browser shared by many users, such as rho's sessions. It starts on
 //! first use, gives each user a browser context of its own, where downloads
-//! are denied, starts again after it exits, and closes once nothing has used
-//! it for a while.
+//! are denied unless the user brings a place for them, starts again after it
+//! exits, and closes once no user has a context in it, or nothing has used it
+//! for a while.
 
 use crate::cdp::browser::{DownloadBehavior, SetDownloadBehavior};
 use crate::cdp::target::{CreateBrowserContext, DisposeBrowserContext};
 use crate::cdp::BrowserContextId;
 use crate::diagnose::{diagnose, Problem};
+use crate::downloads::{Downloads, Incoming, Monitor};
 use crate::guard::{self, NavigationCheck};
 use crate::install::{Install, InstallError, Platform};
 use crate::proxy::{Connect, Proxy};
@@ -34,7 +36,8 @@ pub struct ManagerOptions {
     pub profiles_dir: PathBuf,
     pub sandbox: Sandbox,
     /// How long the browser may go unused before it is closed. It is in use
-    /// while any [`Context`] is held.
+    /// while any [`Context`] is held. Unused and with no user's context left
+    /// in it, it closes at once.
     pub unload_idle_after: Duration,
     /// Checks every page and frame each browser loads; see [`guard`].
     pub navigation: NavigationCheck,
@@ -94,6 +97,9 @@ pub enum ManagerError {
         error: LaunchError,
         problems: Vec<Problem>,
     },
+    /// The directory for unfinished downloads could not be made.
+    #[error("could not make a directory for the browser's downloads: {0}")]
+    Downloads(#[source] std::io::Error),
     #[error("could not create a browser context: {0}")]
     Context(#[from] CdpError),
     /// The browser started, but would not check the pages it loads, so it
@@ -109,7 +115,8 @@ pub enum ManagerError {
 /// Starts the browser when it is first needed and gives each user, keyed by
 /// `K`, its own browser context: its own cookies, storage and cache. The
 /// browser closes after [`ManagerOptions::unload_idle_after`] without use,
-/// and starts again on the next [`Manager::context`]. Cloning is cheap and
+/// or as soon as its last context is released and none is held any more, and
+/// starts again on the next [`Manager::context`]. Cloning is cheap and
 /// shares the browser; dropping the last clone kills it, but may remove its
 /// profile before it has exited, so shut down with [`Manager::close`].
 ///
@@ -144,13 +151,32 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static> Manager<K> {
 
     /// `user`'s browser context, starting the browser first if it is not
     /// running. The browser stays open while the returned [`Context`] is
-    /// held.
+    /// held. Its downloads are denied.
     pub async fn context(&self, user: &K) -> Result<Context, ManagerError> {
         self.core.context(user).await
     }
 
+    /// As [`Manager::context`], with what the context downloads saved to
+    /// and reported by `downloads`. One that runs keeps the browser open,
+    /// and is cancelled when `user` is released. A context keeps what it
+    /// was created with, so pass the same `downloads` for every call.
+    pub async fn context_saving(
+        &self,
+        user: &K,
+        downloads: &Downloads,
+    ) -> Result<Context, ManagerError> {
+        self.core.context_saving(user, Some(downloads)).await
+    }
+
+    /// `user`'s browser context from an earlier call, tabs and all, if the
+    /// browser that has it still runs. Never starts the browser.
+    pub async fn existing_context(&self, user: &K) -> Option<Context> {
+        self.core.existing_context(user).await
+    }
+
     /// Disposes of `user`'s browser context, closing its tabs, such as when
-    /// the user's session ends.
+    /// the user's session ends. The browser closes after its last one, without
+    /// this call waiting for it.
     pub async fn release(&self, user: &K) {
         self.core.release(user).await;
     }
@@ -361,16 +387,28 @@ struct State<K, B> {
     contexts: HashMap<K, Held>,
 }
 
+impl<K, B> State<K, B> {
+    /// Whether any user has a context in the latest launch. Those of earlier
+    /// ones are only remembered, to tell their users they were replaced.
+    fn has_context(&self) -> bool {
+        self.contexts
+            .values()
+            .any(|held| held.generation == self.generation)
+    }
+}
+
 /// A user's context, and the launch it belongs to.
 struct Held {
     id: BrowserContextId,
     generation: u64,
+    /// Follows its downloads, when they are saved, until it is let go.
+    monitor: Option<Monitor>,
 }
 
 /// What [`Core::unload_if_idle`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleCheck {
-    /// The browser closed, idle.
+    /// The browser closed, idle or with no context left.
     Unloaded,
     /// The browser is in use, or idle for less than the limit; check again
     /// at this instant.
@@ -398,13 +436,27 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
     /// that gives up partway does not leave a context the browser created
     /// and the manager never recorded: the task records it, and the user's
     /// next call gets it back.
-    pub(crate) async fn context(self: &Arc<Self>, user: &K) -> Result<Context, ManagerError> {
+    pub(crate) async fn context_saving(
+        self: &Arc<Self>,
+        user: &K,
+        downloads: Option<&Downloads>,
+    ) -> Result<Context, ManagerError> {
         let core = Arc::clone(self);
         let user = user.clone();
-        detached(async move { core.open_context(&user).await }).await
+        let downloads = downloads.cloned();
+        detached(async move { core.open_context(&user, downloads).await }).await
     }
 
-    async fn open_context(self: &Arc<Self>, user: &K) -> Result<Context, ManagerError> {
+    /// `user`'s context, with its downloads denied.
+    pub(crate) async fn context(self: &Arc<Self>, user: &K) -> Result<Context, ManagerError> {
+        self.context_saving(user, /*downloads*/ None).await
+    }
+
+    async fn open_context(
+        self: &Arc<Self>,
+        user: &K,
+        downloads: Option<Downloads>,
+    ) -> Result<Context, ManagerError> {
         // Leased before the browser is started, so it cannot close as idle
         // while this call waits for it.
         let lease = self.activity.lease();
@@ -422,20 +474,34 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             Some(_) => Opened::Replaced,
             None => Opened::New,
         };
+        let incoming = downloads
+            .map(|downloads| {
+                let incoming = Incoming::prepare(&connection, &downloads)?;
+                let behavior = DownloadBehavior::AllowAndName {
+                    download_path: incoming.path()?,
+                    events_enabled: true,
+                };
+                Ok::<_, std::io::Error>((downloads, incoming, behavior))
+            })
+            .transpose()
+            .map_err(ManagerError::Downloads)?;
+        // A full Chrome run as `Executable::Path` would save a page's
+        // downloads to the user's own Downloads folder.
+        let behavior = incoming
+            .as_ref()
+            .map_or(DownloadBehavior::Deny, |(_, _, behavior)| behavior.clone());
         let created = tokio::time::timeout(CONTEXT_CALL_LIMIT, async {
             let id = connection
                 .call(&CreateBrowserContext {})
                 .await?
                 .browser_context_id;
-            // A full Chrome run as `Executable::Path` would save a page's
-            // downloads to the user's own Downloads folder.
-            let denied = connection
+            let set = connection
                 .call(&SetDownloadBehavior {
-                    behavior: DownloadBehavior::Deny,
+                    behavior,
                     browser_context_id: id.clone(),
                 })
                 .await;
-            if let Err(error) = denied {
+            if let Err(error) = set {
                 // Not handed out, so not kept either.
                 let _ = connection
                     .call(&DisposeBrowserContext {
@@ -461,11 +527,22 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             }
         };
         let id = created;
+        let monitor = incoming.map(|(downloads, incoming, _)| {
+            let activity = Arc::clone(&self.activity);
+            Monitor::start(
+                connection.clone(),
+                id.clone(),
+                incoming,
+                downloads,
+                move || activity.lease(),
+            )
+        });
         state.contexts.insert(
             user.clone(),
             Held {
                 id: id.clone(),
                 generation,
+                monitor,
             },
         );
         Ok(Context {
@@ -502,8 +579,26 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             Arc::downgrade(self),
             generation,
             later(Instant::now(), self.unload_idle_after),
+            self.activity.let_go.subscribe(),
         ));
         Ok((connection, generation))
+    }
+
+    pub(crate) async fn existing_context(&self, user: &K) -> Option<Context> {
+        let state = self.state.lock().await;
+        let browser = state.running.as_ref()?;
+        let held = state.contexts.get(user)?;
+        if held.generation != state.generation || browser.connection().closed().is_some() {
+            return None;
+        }
+        Some(Context {
+            connection: browser.connection().clone(),
+            id: held.id.clone(),
+            opened: Opened::Reused,
+            // Leased under the state's lock, so the browser cannot close as
+            // idle in between.
+            _lease: self.activity.lease(),
+        })
     }
 
     /// Disposes of `user`'s context, in a task of its own for the reason
@@ -519,11 +614,17 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
         let Some(held) = state.contexts.remove(user) else {
             return;
         };
+        // It may have been the browser's last. The check this wakes waits
+        // for the state's lock, so it comes after the disposal.
+        self.activity.let_go.send_replace(());
+        if let Some(monitor) = &held.monitor {
+            monitor.release();
+        }
         // A context from an earlier launch went with that browser.
         if let Some(browser) = &state.running {
             if state.generation == held.generation {
                 let dispose = DisposeBrowserContext {
-                    browser_context_id: held.id,
+                    browser_context_id: held.id.clone(),
                 };
                 let disposed =
                     tokio::time::timeout(CONTEXT_CALL_LIMIT, browser.connection().call(&dispose))
@@ -586,12 +687,19 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
     }
 
     /// Closes launch `generation` of the browser if nothing has held a
-    /// context for [`ManagerOptions::unload_idle_after`] as of `now`.
+    /// context for [`ManagerOptions::unload_idle_after`] as of `now`, or
+    /// nothing holds one and no user has one: what a browser keeps for a user
+    /// goes with their context, so there is nothing left to wait for.
     pub(crate) async fn unload_if_idle(&self, generation: u64, now: Instant) -> IdleCheck {
         let mut state = self.state.lock().await;
         if state.running.is_none() || state.generation != generation {
             return IdleCheck::Gone;
         }
+        let limit = if state.has_context() {
+            self.unload_idle_after
+        } else {
+            Duration::ZERO
+        };
         let idle = {
             // Under the lock a lease takes, so a call that leases the
             // browser either comes before this check, which sees it, or
@@ -604,8 +712,8 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
             // to reach never closes the browser early, and the next check is
             // scheduled from now, so it is never in the past.
             let idle_for = now.saturating_duration_since(usage.last_used);
-            if idle_for < self.unload_idle_after {
-                return IdleCheck::Wait(later(now, self.unload_idle_after - idle_for));
+            if idle_for < limit {
+                return IdleCheck::Wait(later(now, limit - idle_for));
             }
             state.running.take().map(|browser| self.closing(browser))
         };
@@ -615,25 +723,30 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, E: Engine> Core<K, E> {
         if let Some(idle) = idle {
             idle.close().await;
         }
-        tracing::info!(
-            generation,
-            unload_idle_after = ?self.unload_idle_after,
-            "closed the idle browser"
-        );
+        tracing::info!(generation, idle_limit = ?limit, "closed the unused browser");
         IdleCheck::Unloaded
     }
 }
 
-/// Closes launch `generation` once it has been idle long enough, checking
-/// first at `deadline`. It holds the manager weakly, so dropping the
-/// manager still kills the browser.
-async fn unload_when_idle<K, E>(core: Weak<Core<K, E>>, generation: u64, mut deadline: Instant)
-where
+/// Closes launch `generation` once it has been idle long enough or has no
+/// context left, checking at `deadline` and whenever `let_go` says one was
+/// let go. It holds the manager weakly, so dropping the manager still kills
+/// the browser.
+async fn unload_when_idle<K, E>(
+    core: Weak<Core<K, E>>,
+    generation: u64,
+    mut deadline: Instant,
+    mut let_go: tokio::sync::watch::Receiver<()>,
+) where
     K: Eq + Hash + Clone + Send + Sync + 'static,
     E: Engine,
 {
     loop {
-        tokio::time::sleep_until(deadline).await;
+        tokio::select! {
+            () = tokio::time::sleep_until(deadline) => {}
+            // It fails only once the manager is gone, as the upgrade finds.
+            _ = let_go.changed() => {}
+        }
         let Some(core) = core.upgrade() else {
             return;
         };
@@ -656,6 +769,9 @@ fn later(instant: Instant, after: Duration) -> Instant {
 #[derive(Debug)]
 struct Activity {
     usage: Mutex<Usage>,
+    /// Sent as the last lease is dropped, and as a context is let go of:
+    /// whichever comes last may leave a browser nobody has a use for.
+    let_go: tokio::sync::watch::Sender<()>,
 }
 
 #[derive(Debug)]
@@ -671,6 +787,7 @@ impl Default for Activity {
                 leases: 0,
                 last_used: Instant::now(),
             }),
+            let_go: tokio::sync::watch::Sender::new(()),
         }
     }
 }
@@ -735,6 +852,11 @@ impl Drop for Lease {
         let mut usage = self.0.lock();
         usage.leases -= 1;
         usage.last_used = Instant::now();
+        let last = usage.leases == 0;
+        drop(usage);
+        if last {
+            self.0.let_go.send_replace(());
+        }
     }
 }
 

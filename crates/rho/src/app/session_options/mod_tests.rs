@@ -11,14 +11,9 @@ fn fast_mode_of(provider: &str, model: &str, auth: &str) -> Option<wire::FastMod
         model: model.into(),
         auth: auth.into(),
     };
-    let config = Config {
-        provider: current.provider.clone(),
-        model: current.model.clone(),
-        auth: current.auth.clone(),
-        ..Config::default()
-    };
+    let config = Config::with_model(provider, model, auth);
     build(
-        &current,
+        Some(&current),
         &config,
         /*available_auths*/ &[],
         ReasoningLevel::High,
@@ -68,7 +63,7 @@ fn auto_is_offered_only_with_a_classifier_model() {
     .unwrap();
     let offers_auto = |config: &Config, mode: PermissionMode| {
         build(
-            &current,
+            Some(&current),
             config,
             /*available_auths*/ &[],
             ReasoningLevel::High,

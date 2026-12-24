@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{contain, manifest::optional_non_null};
 use crate::tools::mcp::config::{
-    InvalidMcpServer, McpFilesystemPolicy, McpServerConfig, McpToolFilter, McpTransport,
+    InvalidMcpServer, McpFilesystemPolicy, McpOAuth, McpServerConfig, McpToolFilter, McpTransport,
 };
 
 pub(crate) const MCP_SCHEMA_1_0_0: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
@@ -310,7 +310,7 @@ fn translate_remote(
         headers_from_secret: Vec::new(),
         // A plugin manifest declares literal headers only. OAuth is a user
         // decision in Rho's own config, not something a package can request.
-        oauth: None,
+        oauth: McpOAuth::Off,
         // Cleartext non-loopback HTTP is a user-config opt-in. Packages
         // cannot weaken transport security.
         allow_insecure_http: false,

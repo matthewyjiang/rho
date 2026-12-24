@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{model::ModelIdentity, provider::ScriptedProvider};
@@ -28,22 +28,18 @@ async fn a_renewal_that_finds_no_credentials_rereads_other_processes_logins_next
     // A provider nothing in the test home signs in to, for a client whose
     // environment holds no key either and names its own store, whatever
     // store another test left this process with.
-    let config = Config {
-        provider: "minimax".into(),
-        model: "unsigned".into(),
-        auth: "minimax-api-key".into(),
-        ..Config::default()
-    };
+    let config = Config::with_model("minimax", "unsigned", "minimax-api-key");
     let mut build = test_build(&config, root.path());
     build.host.environment =
-        SessionEnvironment::new(Ambient::Client(Arc::new(BTreeMap::from([(
-            "RHO_CREDENTIAL_STORE".to_owned(),
-            "file".to_owned(),
-        )]))));
+        SessionEnvironment::new(Ambient::client(&[("RHO_CREDENTIAL_STORE", "file")]));
     let stored = StoredSession::create_in_root(root.path(), root.path()).unwrap();
     let id = rho_sdk::SessionId::from_string(stored.id()).unwrap();
     let provider = Arc::new(ScriptedProvider::new(
-        ModelIdentity::new(&config.provider, "scripted", &config.model),
+        ModelIdentity::new(
+            &config.expect_conversation_model().provider,
+            "scripted",
+            &config.expect_conversation_model().model,
+        ),
         Vec::new(),
     ));
     let built = built_on(&config, id, provider).await;

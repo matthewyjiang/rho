@@ -12,11 +12,20 @@ use rho_providers::credentials::{
 };
 
 #[derive(Default)]
-struct TestStore {
+pub(super) struct TestStore {
+    pub(super) backend: Option<String>,
     secrets: Mutex<HashMap<String, String>>,
 }
 
 impl CredentialStore for TestStore {
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        if name == crate::credential_store::ENV_BACKEND {
+            self.backend.clone()
+        } else {
+            None
+        }
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         Ok(self.secrets.lock().unwrap().get(account).cloned())
     }
@@ -53,7 +62,7 @@ fn omits_xai_window_when_credit_usage_is_absent() {
     }))
     .unwrap();
 
-    assert_eq!(payload.windows(), Vec::<UsageLimitWindow>::new());
+    assert_eq!(payload.windows().windows, Vec::<UsageLimitWindow>::new());
 }
 
 #[test]
@@ -97,7 +106,7 @@ fn labels_xai_window_from_reported_period_type() {
     }))
     .unwrap();
 
-    assert_eq!(payload.windows()[0].label, "Monthly");
+    assert_eq!(payload.windows().windows[0].label, "Monthly");
 }
 
 #[tokio::test]
@@ -124,17 +133,17 @@ async fn codex_source_sends_oauth_and_account_headers() {
             .unwrap();
     });
 
-    let source = CodexUsageLimitsSource::with_endpoint(endpoint);
+    let source = TokenUsageSource::<CodexUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
-            &TestStore::default(),
-            CodexTokens {
+            Arc::new(TestStore::default()),
+            &mut CodexTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 id_token: None,
                 account_id: Some("account-123".into()),
             },
-            CodexAuthSource::Store,
+            TokenAuthSource::Store,
         )
         .await
         .unwrap();
@@ -143,7 +152,7 @@ async fn codex_source_sends_oauth_and_account_headers() {
     assert_eq!(
         limits,
         ProviderUsageLimits {
-            provider: "Codex".into(),
+            partial: false,
             windows: vec![UsageLimitWindow {
                 label: "5-hour".into(),
                 remaining_percent: Some(75.0),
@@ -177,7 +186,7 @@ fn parses_kimi_weekly_and_rolling_windows() {
     .unwrap();
 
     assert_eq!(
-        payload.windows(),
+        payload.windows().windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),
@@ -246,11 +255,11 @@ async fn kimi_source_sends_oauth_header() {
             .unwrap();
     });
 
-    let source = KimiUsageLimitsSource::with_endpoint(endpoint);
+    let source = TokenUsageSource::<KimiUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
-            &TestStore::default(),
-            KimiTokens {
+            Arc::new(TestStore::default()),
+            &mut KimiTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 expires_at_unix: None,
@@ -267,7 +276,7 @@ async fn kimi_source_sends_oauth_header() {
     assert_eq!(
         limits,
         ProviderUsageLimits {
-            provider: "Kimi Code".into(),
+            partial: false,
             windows: vec![UsageLimitWindow {
                 label: "Weekly".into(),
                 remaining_percent: Some(75.0),
@@ -310,11 +319,11 @@ async fn xai_source_sends_oauth_cli_headers() {
             .unwrap();
     });
 
-    let source = XaiUsageLimitsSource::with_endpoint(endpoint);
+    let source = TokenUsageSource::<XaiUsage>::with_endpoint(endpoint);
     let limits = source
         .fetch_with_tokens(
-            &TestStore::default(),
-            XaiTokens {
+            Arc::new(TestStore::default()),
+            &mut XaiTokens {
                 access_token: "access-token".into(),
                 refresh_token: None,
                 expires_at_unix: None,
@@ -329,7 +338,7 @@ async fn xai_source_sends_oauth_cli_headers() {
     assert_eq!(
         limits,
         ProviderUsageLimits {
-            provider: "SpaceXAI".into(),
+            partial: false,
             windows: vec![UsageLimitWindow {
                 label: "Weekly".into(),
                 remaining_percent: Some(87.5),
@@ -369,7 +378,7 @@ fn parses_opencode_go_windows_from_used_percent() {
     .unwrap();
 
     assert_eq!(
-        payload.windows(),
+        payload.windows().windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),

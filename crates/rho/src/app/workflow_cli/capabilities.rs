@@ -4,7 +4,25 @@ use rho_sdk::{tool::ToolContext, CapabilityRequest, CapabilitySource, PathScope}
 
 use super::{path_scope, AppWorkflowToolService};
 
+/// The config at `path` once no save of it is under way
+/// ([`crate::settled_file`]), read through `opened`, the file the session was
+/// allowed to read, or `None` when none was there.
+pub(super) async fn config_to_freeze(
+    path: &Path,
+    opened: Option<crate::workflow::VerifiedPath>,
+) -> anyhow::Result<crate::config::Config> {
+    let settled = crate::settled_file::read_async(path).await?;
+    let text = opened.map(|opened| opened.read_utf8()).transpose()?;
+    // Replaced since it was opened, so not the file that was allowed.
+    if text != settled {
+        return Err(crate::settled_file::still_saving().into());
+    }
+    crate::config::Config::parse_settings(&text.unwrap_or_default())
+}
+
 impl AppWorkflowToolService {
+    /// The config a plan freezes, once the session is allowed to read `path`
+    /// ([`config_to_freeze`]).
     pub(super) async fn authorized_config(
         &self,
         context: &ToolContext,
@@ -14,18 +32,19 @@ impl AppWorkflowToolService {
             .await?;
         let opened =
             match crate::workflow::VerifiedPath::open(path, crate::workflow::ContentHash::Skip) {
-                Ok(opened) => opened,
+                Ok(opened) => Some(opened),
                 Err(crate::workflow::WorkflowError::Io(error))
                     if error.kind() == std::io::ErrorKind::NotFound =>
                 {
-                    return Ok(crate::config::Config::default());
+                    None
                 }
                 Err(error) => return Err(error.into()),
             };
-        self.authorize_opened_identity(context, &opened.identity)
-            .await?;
-        let text = opened.read_utf8()?;
-        crate::config::Config::parse_settings(&text)
+        if let Some(opened) = &opened {
+            self.authorize_opened_identity(context, &opened.identity)
+                .await?;
+        }
+        config_to_freeze(path, opened).await
     }
 
     pub(super) async fn authorize_path(
@@ -219,6 +238,14 @@ impl AppWorkflowToolService {
                                 crate::antigravity_runtime::executable::AGY_PROGRAM.to_owned(),
                             );
                         }
+                        crate::agent::AgentRuntimeSpec::Devin(_) => {
+                            executables
+                                .insert(crate::devin_runtime::executable::DEVIN_PROGRAM.to_owned());
+                        }
+                        crate::agent::AgentRuntimeSpec::Kiro(_) => {
+                            executables
+                                .insert(crate::kiro_runtime::executable::KIRO_PROGRAM.to_owned());
+                        }
                         crate::agent::AgentRuntimeSpec::Rho { .. } => {}
                     }
                 }
@@ -265,7 +292,8 @@ impl AppWorkflowToolService {
         let path = Path::new(executable);
         if path.components().count() == 1 {
             let candidates: Vec<_> =
-                crate::executable::candidates_on(executable, search_path).collect();
+                crate::app::workflow_cli::plan_host::executable_candidates(executable, search_path)
+                    .collect();
             for candidate in &candidates {
                 self.authorize_read(context, candidate, path_scope(&self.cwd, candidate))
                     .await?;

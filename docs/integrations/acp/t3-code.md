@@ -1,4 +1,6 @@
-# T3 Code
+---
+title: T3 Code
+---
 
 Parent: [Agent Client Protocol](/integrations/acp).
 
