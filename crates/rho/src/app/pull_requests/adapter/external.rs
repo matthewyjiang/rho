@@ -12,9 +12,9 @@ use std::{
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
-        read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
-        read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
-        PullRequestRequest, Repo, ResolveRequest, Status,
+        read_acted, read_branch, read_commit, read_description, read_detail, read_resolved,
+        read_status, read_summary, ActRequest, Action, BranchRequest, CommitId, CommitRequest,
+        HostRequest, MergeMethod, PullRequestRequest, Repo, ResolveRequest, Status,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -31,7 +31,7 @@ use crate::{
             gh::{Forge, ReadError},
             interest::SHOWN_POLL,
             model::{
-                Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrState, PrSummary, RepoId,
+                Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
             },
         },
         user_login::UserLogin,
@@ -281,6 +281,17 @@ impl ExternalForge {
         }
     }
 
+    /// Whether a checkout with no branch of its own to look up is looked up
+    /// by commit: unless what `describe` last said, however long ago,
+    /// leaves `commit` out. Before it has said anything the lookup reads,
+    /// which asks `describe`, and a checkout resolved after that knows.
+    pub(crate) fn may_find_by_commit(&self) -> bool {
+        self.described()
+            .last
+            .as_ref()
+            .is_none_or(|(_, offers)| offers.commit)
+    }
+
     /// [`Self::offers`], or why it failed when that is less than
     /// [`FAILED_FOR`] ago: an adapter that hangs doesn't hold up each
     /// reference anew.
@@ -391,19 +402,36 @@ impl ExternalForge {
         let host = self.adapter.host();
         let BranchId {
             repo: in_repo,
-            branch,
+            head,
         } = branch;
-        let request = BranchRequest::new(host, repo(in_repo), branch);
-        let about = format!("{}/{} {branch}", in_repo.owner, in_repo.name);
-        let answer = ready
-            .ask(Verb::Branch, &about, &request, read_branch)
-            .await?;
+        let about = format!("{}/{} {head}", in_repo.owner, in_repo.name);
+        let (verb, answer) = match head {
+            Head::Branch(branch) => {
+                let request = BranchRequest::new(host, repo(in_repo), branch);
+                let asked = ready.ask(Verb::Branch, &about, &request, read_branch);
+                (Verb::Branch, asked.await?)
+            }
+            // What it said since the checkout was resolved holds: it no
+            // longer finds pull requests by commit.
+            Head::Commit { .. } if !offers.commit => return Ok(Found::None),
+            Head::Commit { oid, branch } => {
+                let oid = CommitId::try_from(oid.clone())
+                    .map_err(|error| AdapterFailed::new(FailedAs::Failed, error.to_string()))?;
+                let request = CommitRequest::new(host, repo(in_repo), oid);
+                let request = match branch {
+                    Some(branch) => request.on_branch(branch),
+                    None => request,
+                };
+                let asked = ready.ask(Verb::Commit, &about, &request, read_commit);
+                (Verb::Commit, asked.await?)
+            }
+        };
         let Some(answer) = answer else {
             return Ok(Found::None);
         };
         answer::summary(About::AnyOn(host), answer, offers)
             .map(|summary| Found::Pr(Box::new(summary)))
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Branch, why))
+            .map_err(|why| AdapterFailed::bad_answer(verb, why))
     }
 
     fn request(&self, pr: &PrId) -> PullRequestRequest {

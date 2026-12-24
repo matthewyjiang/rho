@@ -1,8 +1,9 @@
 //! What a session's workspace has checked out, asked of `git` when a
 //! client lists or shows the session: the branch whose pull request the
-//! session shows. Only a branch whose `origin` is on a host the
-//! [`ForgeRegistry`] trusts is looked up: a lookup sends the origin's host
-//! the user's sign-in for it.
+//! session shows, or the commit, for an adapter that finds pull requests by
+//! commit. Only a branch whose `origin` is on a host the [`ForgeRegistry`]
+//! trusts is looked up: a lookup sends the origin's host the user's sign-in
+//! for it.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use futures_util::{stream, StreamExt as _};
 use tokio::process::Command;
 
 use super::{
-    model::{BranchId, RepoId},
+    model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
 };
 use crate::git::output_within;
@@ -31,15 +32,23 @@ const RESOLVES_AT_ONCE: usize = 8;
 pub(crate) enum Checkout {
     /// Not in a git repository, or `git` did not answer.
     NotGit,
-    /// No branch: a commit, abbreviated as `git` abbreviates it.
-    Detached { commit: String },
+    /// No branch: a commit, abbreviated as `git` abbreviates it. `lookup`
+    /// asks for its pull request by commit ([`by_commit`]).
+    Detached {
+        commit: String,
+        lookup: Option<BranchId>,
+    },
     /// A branch of a repository with no `origin`, or one whose `origin` is
     /// on a host the registry does not trust.
     NoForge { branch: String },
     /// The default branch, which has no pull request of its own, of a
     /// repository on a host with an adapter: git says so, as the format has
-    /// no word for it.
-    DefaultBranch { branch: String },
+    /// no word for it. `lookup` asks for the pull request of the commit
+    /// it is at ([`by_commit`]).
+    DefaultBranch {
+        branch: String,
+        lookup: Option<BranchId>,
+    },
     /// A branch of the repository `origin` names, on a host the registry
     /// trusts, checked out in `worktree`.
     Branch {
@@ -61,15 +70,14 @@ pub(crate) enum Worktree {
 }
 
 impl Checkout {
-    /// The branch whose pull request is looked up; `None` when the checkout
-    /// is on no branch of a repository on a host the registry trusts.
+    /// The branch or commit whose pull request is looked up; `None` when
+    /// the checkout is on no branch of a repository on a host the registry
+    /// trusts, and has no commit to look up.
     pub(super) fn branch(&self) -> Option<&BranchId> {
         match self {
             Self::Branch { branch, .. } => Some(branch),
-            Self::NotGit
-            | Self::Detached { .. }
-            | Self::NoForge { .. }
-            | Self::DefaultBranch { .. } => None,
+            Self::Detached { lookup, .. } | Self::DefaultBranch { lookup, .. } => lookup.as_ref(),
+            Self::NotGit | Self::NoForge { .. } => None,
         }
     }
 }
@@ -78,6 +86,8 @@ impl Checkout {
 /// symbolic-ref --short -q HEAD` names the branch (exit 1 means none, and
 /// `rev-parse --short HEAD` names the commit; anything else, no
 /// repository), and `origin` its repository, when `forges` trusts its host.
+/// A commit, and the default branch of a host with an adapter, are looked
+/// up [`by_commit`].
 pub(crate) async fn resolve(
     forges: &ForgeRegistry,
     workspace: &Path,
@@ -90,12 +100,15 @@ pub(crate) async fn resolve(
         Some(0) => {}
         Some(1) => {
             let commit = git(workspace, &["rev-parse", "--short", "HEAD"]).await;
-            return match commit {
-                Some(commit) if commit.status.success() => Checkout::Detached {
-                    commit: stdout(&commit),
-                },
-                Some(_) | None => Checkout::NotGit,
+            let commit = match commit {
+                Some(commit) if commit.status.success() => stdout(&commit),
+                Some(_) | None => return Checkout::NotGit,
             };
+            let lookup = match origin(forges, workspace).await {
+                Some(repo) => by_commit(forges, workspace, repo, None).await,
+                None => None,
+            };
+            return Checkout::Detached { commit, lookup };
         }
         Some(_) | None => return Checkout::NotGit,
     }
@@ -107,10 +120,14 @@ pub(crate) async fn resolve(
     if forges.adapter(&repo.host).await.is_some()
         && default_branch(workspace).await.as_ref() == Some(&branch)
     {
-        return Checkout::DefaultBranch { branch };
+        let lookup = by_commit(forges, workspace, repo, Some(branch.clone())).await;
+        return Checkout::DefaultBranch { branch, lookup };
     }
     Checkout::Branch {
-        branch: BranchId { repo, branch },
+        branch: BranchId {
+            repo,
+            head: Head::Branch(branch),
+        },
         worktree,
     }
 }
@@ -122,6 +139,39 @@ async fn default_branch(workspace: &Path) -> Option<String> {
     let output = git(workspace, &args).await?;
     let head = output.status.success().then(|| stdout(&output))?;
     head.strip_prefix("origin/").map(str::to_owned)
+}
+
+/// The lookup by commit of a checkout of `repo` on no branch, or on its
+/// default `branch`, neither of which has a pull request of its own: when
+/// the adapter of `repo`'s host may answer `commit`
+/// ([`super::adapter::ExternalForge::may_find_by_commit`]), and HEAD is at a
+/// commit that `origin`'s default branch doesn't have, as far as git knows.
+/// A review cut from such a commit, as some forges make, is found by it.
+/// The built-in `gh` is never asked by commit.
+async fn by_commit(
+    forges: &ForgeRegistry,
+    workspace: &Path,
+    repo: RepoId,
+    branch: Option<String>,
+) -> Option<BranchId> {
+    if !forges.adapter(&repo.host).await?.may_find_by_commit() {
+        return None;
+    }
+    let head = git(workspace, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
+    let oid = head.status.success().then(|| stdout(&head))?;
+    // Exit 0: the default branch has it. 1: it doesn't. Else, such as when
+    // the clone keeps no default branch, git can't tell, so it is asked.
+    let args = [
+        "merge-base",
+        "--is-ancestor",
+        &oid,
+        "refs/remotes/origin/HEAD",
+    ];
+    let merged = git(workspace, &args).await?;
+    (merged.status.code() != Some(0)).then_some(BranchId {
+        repo,
+        head: Head::Commit { oid, branch },
+    })
 }
 
 /// What each workspace, which is its worktree, has checked out, in order,

@@ -17,8 +17,8 @@ use crate::app::pull_requests::{
     },
     interest::{LISTED_POLL, SHOWN_POLL},
     model::{
-        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, MergeMethod,
-        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Head,
+        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     record::LinkOrigin,
     service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
@@ -869,7 +869,7 @@ async fn a_listed_branch_is_looked_up_and_kept_after_its_lease() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture.forge.set_branch(&target(12), "feature");
@@ -944,7 +944,7 @@ async fn a_link_or_a_new_watch_looks_the_branch_up_again() {
         let inbox = fixture.inbox(&session);
         let feature = BranchId {
             repo: pr(12).repo,
-            branch: "feature".into(),
+            head: Head::Branch("feature".into()),
         };
         let on_feature = || Checkout::Branch {
             branch: feature.clone(),
@@ -1283,7 +1283,7 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
     let session = SessionId::new();
     let feature = BranchId {
         repo: pr(12).repo,
-        branch: "feature".into(),
+        head: Head::Branch("feature".into()),
     };
     let on_feature = || Checkout::Branch {
         branch: feature.clone(),
@@ -1358,7 +1358,7 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
     let checkout = |branch: &str| Checkout::Branch {
         branch: BranchId {
             repo: pr(0).repo,
-            branch: branch.into(),
+            head: Head::Branch(branch.into()),
         },
         worktree: Worktree::Own { added_at },
     };

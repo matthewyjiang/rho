@@ -9,9 +9,10 @@ use std::{collections::BTreeMap, fmt, sync::Arc, time::Instant};
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
     forge_adapter::{
-        read_branch, read_description, read_detail, read_resolved, read_status, read_summary,
-        ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus, HostRequest,
-        OptionalVerb, OrLater, PullRequestRequest, Repo, ResolveRequest, Rollup, Summary,
+        read_branch, read_commit, read_description, read_detail, read_resolved, read_status,
+        read_summary, ActionKind, AnswerError, BranchRequest, Check as CheckAnswer, CheckStatus,
+        CommitId, CommitRequest, HostRequest, OptionalVerb, OrLater, PullRequestRequest, Repo,
+        ResolveRequest, Rollup, Summary,
     },
     methods::PullRequestActionKind,
 };
@@ -40,6 +41,10 @@ use crate::{
 
 /// A branch no repository has, whose lookup must answer `null`.
 const NO_BRANCH: &str = "rho-forge-check/no-such-branch";
+
+/// A commit no repository has, git's null id, whose lookup must answer
+/// `null`.
+const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     let ForgeCommand::Check {
@@ -214,6 +219,13 @@ impl Check<'_> {
         self.branch(pr, NO_BRANCH, &offers, report).await;
         if let Some(head) = head {
             self.branch(pr, &head, &offers, report).await;
+        }
+        if offers.commit {
+            let no_commit = CommitId::try_from(NO_COMMIT.to_owned()).ok();
+            let head = summary.and_then(|summary| summary.head_oid);
+            for commit in [no_commit, head].iter().flatten() {
+                self.commit(pr, commit, &offers, report).await;
+            }
         }
     }
 
@@ -439,6 +451,37 @@ impl Check<'_> {
         report.calls.push(call);
     }
 
+    /// Checks `commit`: no pull request for [`NO_COMMIT`], and `pr` for its
+    /// head, `commit`, as when a detached head is at it.
+    async fn commit(&self, pr: &PrId, commit: &CommitId, offers: &Offers, report: &mut Report) {
+        let request = CommitRequest::new(self.host, repo(pr), commit.clone());
+        let (mut call, answer) = self.ask(Verb::Commit, &request, read_commit).await;
+        let commit = commit.as_str();
+        let none_has = commit == NO_COMMIT;
+        call.name = format!("commit {}", commit.get(..12).unwrap_or(commit));
+        match answer {
+            None => {}
+            Some(None) => {
+                call.said = "no pull request".to_owned();
+                if !none_has {
+                    call.findings.ignored.push(
+                        "it finds none for the head commit of the pull request you gave, so a detached head at it shows none"
+                            .to_owned(),
+                    );
+                }
+            }
+            Some(Some(answer)) => {
+                self.judge(&mut call, About::AnyOn(self.host), &answer, offers);
+                if none_has {
+                    call.findings.wrong.push(
+                        "no repository has this commit, so the answer must be `null`".to_owned(),
+                    );
+                }
+            }
+        }
+        report.calls.push(call);
+    }
+
     fn request(&self, pr: &PrId) -> PullRequestRequest {
         PullRequestRequest::new(self.host, repo(pr), pr.number)
     }
@@ -513,6 +556,7 @@ fn described(offers: &Offers) -> String {
         (offers.detail, "detail"),
         (offers.status, "status"),
         (resolve, "resolve"),
+        (offers.commit, "commit"),
     ];
     let verbs: Vec<&str> = verbs
         .into_iter()

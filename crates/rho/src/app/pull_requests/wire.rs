@@ -73,33 +73,40 @@ fn linked(
 /// What `checkout` is on, and what the last lookup of its branch found.
 /// A branch never answered is still looking; a lookup that failed keeps
 /// what the one before it found, and says why, as does a failed read of
-/// the pull request it found.
+/// the pull request it found. A checkout looked up by commit says what it
+/// is on until a pull request is found.
 fn branch(
     state: &State,
     paused: &impl Fn(&str) -> Option<Budget>,
     checkout: &Checkout,
 ) -> wire::BranchPullRequest {
-    let branch = match checkout {
+    let (branch, unfound) = match checkout {
         Checkout::NotGit => {
             return wire::BranchPullRequest::new(None, wire::BranchLookup::NotGit, None)
         }
-        Checkout::Detached { commit } => {
-            let lookup = wire::BranchLookup::Detached {
+        Checkout::Detached { commit, lookup } => {
+            let on = wire::BranchLookup::Detached {
                 commit: commit.clone(),
             };
-            return wire::BranchPullRequest::new(None, lookup, None);
+            match lookup {
+                Some(lookup) => (lookup, Some(on)),
+                None => return wire::BranchPullRequest::new(None, on, None),
+            }
         }
         Checkout::NoForge { branch } => {
             let lookup = wire::BranchLookup::NoForge;
             return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
         }
-        Checkout::DefaultBranch { branch } => {
-            let lookup = wire::BranchLookup::DefaultBranch;
-            return wire::BranchPullRequest::new(Some(branch.clone()), lookup, None);
+        Checkout::DefaultBranch { branch, lookup } => {
+            let on = wire::BranchLookup::DefaultBranch;
+            match lookup {
+                Some(lookup) => (lookup, Some(on)),
+                None => return wire::BranchPullRequest::new(Some(branch.clone()), on, None),
+            }
         }
-        Checkout::Branch { branch, .. } => branch,
+        Checkout::Branch { branch, .. } => (branch, None),
     };
-    let name = Some(branch.branch.clone());
+    let name = branch.head.branch().map(str::to_owned);
     if state.is_default(branch) {
         return wire::BranchPullRequest::new(name, wire::BranchLookup::DefaultBranch, None);
     }
@@ -123,6 +130,10 @@ fn branch(
                 pull_request: Box::new(newest.into()),
             }
         }
+    };
+    let lookup = match (lookup, unfound) {
+        (found @ wire::BranchLookup::Found { .. }, _) | (found, None) => found,
+        (_, Some(on)) => on,
     };
     let found_trouble = state
         .found(branch)

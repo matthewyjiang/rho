@@ -294,6 +294,36 @@
       "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
       "type": "string"
     },
+    "CommitRequest": {
+      "description": "What `commit` reads.",
+      "properties": {
+        "branch": {
+          "description": "The default branch the head is on, such as `main`, which has\ncommits `origin` doesn't have. Absent for a detached head.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_oid": {
+          "$ref": "#/$defs/CommitId",
+          "description": "The commit the checkout's head is at."
+        },
+        "host": {
+          "description": "The forge's host.",
+          "type": "string"
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo",
+          "description": "The repository `origin` names."
+        }
+      },
+      "required": [
+        "host",
+        "repo",
+        "head_oid"
+      ],
+      "type": "object"
+    },
     "CustomAction": {
       "description": "An action `describe` offers, in `custom_actions`.",
       "properties": {
@@ -934,6 +964,11 @@
           "const": "resolve",
           "description": "Turns a link or id of `link_hosts` or `reference_pattern` into a\npull request.",
           "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "Finds the pull request of a commit, for a checkout with no branch of\nits own to look up: a detached head, or a default branch with\ncommits `origin` doesn't have.",
+          "type": "string"
         }
       ]
     },
@@ -1407,6 +1442,19 @@
       "$ref": "#/$defs/BranchRequest"
     },
     "branch_output": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Summary"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "commit_input": {
+      "$ref": "#/$defs/CommitRequest"
+    },
+    "commit_output": {
       "anyOf": [
         {
           "$ref": "#/$defs/Summary"

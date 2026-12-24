@@ -29,6 +29,9 @@ pub(crate) struct Offers {
     pub(crate) name: String,
     pub(crate) detail: bool,
     pub(crate) status: bool,
+    /// Whether it answers `commit`, which finds the pull request of a
+    /// checkout with no branch of its own to look up.
+    pub(crate) commit: bool,
     /// Without `merge` when there is no `detail`, which says how a
     /// repository lets one merge.
     pub(crate) actions: Vec<PullRequestActionKind>,
@@ -76,6 +79,7 @@ impl TryFrom<Description> for Offers {
         Ok(Self {
             detail,
             status: has(OptionalVerb::Status),
+            commit: has(OptionalVerb::Commit),
             actions,
             custom,
             groups,

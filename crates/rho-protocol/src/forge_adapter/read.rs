@@ -35,6 +35,11 @@ pub fn read_branch(stdout: &[u8]) -> Result<Option<Summary>, AnswerError> {
     read(stdout)
 }
 
+/// Reads what `commit` printed: `None` when the commit has no pull request.
+pub fn read_commit(stdout: &[u8]) -> Result<Option<Summary>, AnswerError> {
+    read(stdout)
+}
+
 /// Reads what `summary` printed.
 pub fn read_summary(stdout: &[u8]) -> Result<Summary, AnswerError> {
     read(stdout)

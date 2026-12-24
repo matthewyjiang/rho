@@ -65,6 +65,10 @@ pub enum OptionalVerb {
     /// Turns a link or id of `link_hosts` or `reference_pattern` into a
     /// pull request.
     Resolve,
+    /// Finds the pull request of a commit, for a checkout with no branch of
+    /// its own to look up: a detached head, or a default branch with
+    /// commits `origin` doesn't have.
+    Commit,
 }
 
 /// The `kind` of an action `act` can do.

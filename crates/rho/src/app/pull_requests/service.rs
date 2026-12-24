@@ -38,7 +38,7 @@ use super::{
     gh::ReadError,
     inbox::{PullRequestError, PullRequestInbox},
     interest::{Interest, Lease, Shown},
-    model::{BranchId, Found, PrDetail, PrId, PrSummary, RepoId},
+    model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
     reader::Readers,
     record::SessionRecord,
@@ -176,8 +176,13 @@ impl State {
     /// When the last read in `branch`'s repository saw it as the default
     /// branch, in unix milliseconds; `None` when it did not.
     pub(super) fn default_seen_at(&self, branch: &BranchId) -> Option<u64> {
+        // A lookup by commit is asked because the default branch has
+        // commits of its own.
+        let Head::Branch(name) = &branch.head else {
+            return None;
+        };
         let default = self.default_branches.get(&branch.repo)?;
-        (default.name.as_deref() == Some(branch.branch.as_str())).then_some(default.at)
+        (default.name.as_deref() == Some(name.as_str())).then_some(default.at)
     }
 
     /// Whether any session watches `pr`.

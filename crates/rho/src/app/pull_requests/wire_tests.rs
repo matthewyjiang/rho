@@ -6,7 +6,7 @@ use super::session;
 use crate::app::pull_requests::{
     checkout::{Checkout, Worktree},
     gh::ReadError,
-    model::{BranchId, Budget, ChangeKey, Found, PrId, PrState, PrSummary, RepoId, Rollup},
+    model::{BranchId, Budget, ChangeKey, Found, Head, PrId, PrState, PrSummary, RepoId, Rollup},
     poller::BUDGET_FLOOR,
     record::LinkOrigin,
     service::{BranchRead, DefaultBranch, Snapshot, State, Trouble},
@@ -43,7 +43,18 @@ fn pr(number: u32) -> PrId {
 fn branch(name: &str) -> BranchId {
     BranchId {
         repo: repo(),
-        branch: name.into(),
+        head: Head::Branch(name.into()),
+    }
+}
+
+/// A lookup by a commit on `branch`, or on none.
+fn by_commit(branch: Option<&str>) -> BranchId {
+    BranchId {
+        repo: repo(),
+        head: Head::Commit {
+            oid: "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c".into(),
+            branch: branch.map(str::to_owned),
+        },
     }
 }
 
@@ -136,13 +147,15 @@ type Setup = fn(&mut State);
 // Covers: a session's view says why there is no pull request to show: not
 // looked up yet, a lookup or read that failed (keeping what an earlier one
 // found), the default branch, a checkout on no branch or no forge; that a
-// found PR shows its newest read; and that a paused host wins over a
-// read's own trouble. Otherwise a client says "no pull request" where the
-// truth is "still looking" or "could not read".
+// found PR shows its newest read; that a checkout looked up by commit says
+// what it is on until its lookup finds a PR; and that a paused host wins
+// over a read's own trouble. Otherwise a client says "no pull request" where
+// the truth is "still looking" or "could not read", or a detached head reads
+// as a branch with none.
 // Owner: pull request wire conversion.
 #[test]
 fn a_view_says_what_was_found_and_why_not() {
-    let cases: [(&str, Setup, bool, wire::SessionPullRequests); 10] = [
+    let cases: [(&str, Setup, bool, wire::SessionPullRequests); 12] = [
         (
             "a link not read yet, its session never listed",
             |state| link_12(state, None),
@@ -294,7 +307,8 @@ fn a_view_says_what_was_found_and_why_not() {
             "a detached checkout names its commit",
             |state| {
                 let commit = "1a2b3c4".to_owned();
-                list(state, Checkout::Detached { commit });
+                let lookup = None;
+                list(state, Checkout::Detached { commit, lookup });
             },
             // Nothing is read for it, so no host's pause is its trouble.
             true,
@@ -303,6 +317,68 @@ fn a_view_says_what_was_found_and_why_not() {
                     None,
                     wire::BranchLookup::Detached {
                         commit: "1a2b3c4".into(),
+                    },
+                    None,
+                ),
+                Vec::new(),
+            ),
+        ),
+        (
+            "a detached checkout looked up by commit names its commit until it finds one",
+            |state| {
+                let lookup = by_commit(None);
+                let commit = "1a2b3c4".to_owned();
+                list(
+                    state,
+                    Checkout::Detached {
+                        commit,
+                        lookup: Some(lookup.clone()),
+                    },
+                );
+                let read = BranchRead {
+                    found: Some(Found::None),
+                    asked_at: Some(NOW),
+                    trouble: None,
+                };
+                state.branches.insert(lookup, read);
+            },
+            false,
+            wire::SessionPullRequests::new(
+                on_branch(
+                    None,
+                    wire::BranchLookup::Detached {
+                        commit: "1a2b3c4".into(),
+                    },
+                    None,
+                ),
+                Vec::new(),
+            ),
+        ),
+        (
+            "a default branch looked up by commit shows the pull request it found",
+            |state| {
+                let lookup = by_commit(Some("main"));
+                let branch = "main".to_owned();
+                list(
+                    state,
+                    Checkout::DefaultBranch {
+                        branch,
+                        lookup: Some(lookup.clone()),
+                    },
+                );
+                let read = BranchRead {
+                    found: Some(Found::Pr(Box::new(summary(7, "2026-11-22T00:00:00Z")))),
+                    asked_at: Some(NOW),
+                    trouble: None,
+                };
+                state.branches.insert(lookup, read);
+            },
+            false,
+            wire::SessionPullRequests::new(
+                on_branch(
+                    Some("main"),
+                    wire::BranchLookup::Found {
+                        pull_request: Box::new(sent(7, "2026-11-22T00:00:00Z")),
                     },
                     None,
                 ),

@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::{read_into, Read, Reads};
 use crate::app::pull_requests::{
     gh_query::SUMMARIES_PER_QUERY,
-    model::{BranchId, FetchPlan, PrId},
+    model::{BranchId, FetchPlan, Head, PrId},
     poller::Budgets,
     reader::Readers,
     test_forge::ScriptedForge,
@@ -23,7 +23,7 @@ async fn a_later_lookup_keeps_a_detail_an_earlier_query_read() {
     let pr = PrId::parse("acme/widgets#12", None).expect("an owner/name#N target");
     let branch = |n: usize| BranchId {
         repo: pr.repo.clone(),
-        branch: format!("b{n}"),
+        head: Head::Branch(format!("b{n}")),
     };
     // The first query takes SUMMARIES_PER_QUERY lookups and the detail; the
     // last lookup, which finds the PR, goes in the second.

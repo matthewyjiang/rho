@@ -184,3 +184,50 @@ esac"#,
         assert_eq!(failed, Vec::from_iter(wrong), "{reference} {resolved}");
     }
 }
+
+// Covers: an adapter that lists `commit` is asked about a commit no
+// repository has, which must find none, and about the head of the pull
+// request given, which should find it; one that finds a pull request for
+// any commit fails the check.
+// Owner: rho forge check
+#[tokio::test]
+async fn commit_is_checked_when_listed() {
+    let no_commit = format!("commit {}", &NO_COMMIT[..12]);
+    let head = format!("commit {}", &HEAD[..12]);
+    let found = summary(&format!(r#","head_oid":"{HEAD}""#));
+    for (commit, wrong) in [
+        (
+            format!(
+                r#"case $request in *'"head_oid":"{HEAD}"'*) echo '{found}' ;; *) echo null ;; esac"#
+            ),
+            Vec::new(),
+        ),
+        (format!("echo '{found}'"), vec![no_commit.as_str()]),
+    ] {
+        let report = checked(&format!(
+            r#"case $verb in
+describe) echo '{{"protocol":1,"name":"Review","verbs":["commit"]}}' ;;
+summary) echo '{found}' ;;
+branch) echo null ;;
+commit) {commit} ;;
+*) exit 9 ;;
+esac"#
+        ))
+        .await;
+
+        let ran: Vec<&str> = report.calls.iter().map(|call| call.name.as_str()).collect();
+        let no_branch = format!("branch {NO_BRANCH}");
+        assert_eq!(
+            ran,
+            ["describe", "summary", &no_branch, &no_commit, &head],
+            "{commit}"
+        );
+        let failed: Vec<&str> = report
+            .calls
+            .iter()
+            .filter(|call| !call.findings.wrong.is_empty())
+            .map(|call| call.name.as_str())
+            .collect();
+        assert_eq!(failed, wrong, "{commit}");
+    }
+}

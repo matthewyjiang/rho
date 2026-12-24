@@ -42,6 +42,42 @@ impl BranchRequest {
     }
 }
 
+/// What `commit` reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct CommitRequest {
+    /// The forge's host.
+    pub host: String,
+    /// The repository `origin` names.
+    pub repo: Repo,
+    /// The commit the checkout's head is at.
+    pub head_oid: CommitId,
+    /// The default branch the head is on, such as `main`, which has
+    /// commits `origin` doesn't have. Absent for a detached head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+impl CommitRequest {
+    pub fn new(host: impl Into<String>, repo: Repo, head_oid: CommitId) -> Self {
+        Self {
+            host: host.into(),
+            repo,
+            head_oid,
+            branch: None,
+        }
+    }
+
+    /// This request, of a head on `branch`.
+    #[must_use]
+    pub fn on_branch(self, branch: impl Into<String>) -> Self {
+        Self {
+            branch: Some(branch.into()),
+            ..self
+        }
+    }
+}
+
 /// What `summary` and `detail` read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]

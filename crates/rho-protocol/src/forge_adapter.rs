@@ -12,6 +12,7 @@
 //! | `detail` | [`PullRequestRequest`] | [`Detail`] | [`read_detail`] |
 //! | `status` | [`HostRequest`] | [`Status`] | [`read_status`] |
 //! | `resolve` | [`ResolveRequest`] | [`Resolved`] or `null` | [`read_resolved`] |
+//! | `commit` | [`CommitRequest`] | [`Summary`] or `null` | [`read_commit`] |
 //! | `act` | [`ActRequest`] | [`Acted`] | [`read_acted`] |
 //!
 //! `describe`, `branch` and `summary` are required, and the rest are the
@@ -56,11 +57,12 @@ pub use link::{
     InvalidLinkHost, LinkHost, ResolveRequest, Resolved, PATTERN_MAX_CHARS, REFERENCE_MAX_CHARS,
 };
 pub use read::{
-    read_acted, read_branch, read_description, read_detail, read_failure, read_resolved,
-    read_status, read_summary, AnswerError,
+    read_acted, read_branch, read_commit, read_description, read_detail, read_failure,
+    read_resolved, read_status, read_summary, AnswerError,
 };
 pub use request::{
-    ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo,
+    ActRequest, Action, BranchRequest, CommitRequest, HostRequest, MergeMethod, PullRequestRequest,
+    Repo,
 };
 pub use scalar::{
     CommitId, InvalidCommitId, InvalidTimestamp, InvalidWebUrl, OrLater, Timestamp, WebUrl,

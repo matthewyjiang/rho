@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::app::pull_requests::model::{BranchId, CustomOffers};
+use crate::app::pull_requests::model::{BranchId, CustomOffers, Head};
 
 /// 2026-11-22T00:00:00Z.
 const MIDNIGHT: i64 = 1_795_305_600;
@@ -18,7 +18,7 @@ fn repo(name: &str) -> RepoId {
 fn branch(name: &str, branch: &str) -> BranchId {
     BranchId {
         repo: repo(name),
-        branch: branch.to_owned(),
+        head: Head::Branch(branch.to_owned()),
     }
 }
 

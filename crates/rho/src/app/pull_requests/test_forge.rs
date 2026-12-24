@@ -11,7 +11,7 @@ use super::{
     gh::{Forge, ReadError, GH_ACTIONS},
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
-        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     registry::ForgeRegistry,
 };
@@ -139,7 +139,7 @@ impl ScriptedForge {
         let id = PrId::parse(target, None).expect("an owner/name#N target");
         let branch = BranchId {
             repo: id.repo.clone(),
-            branch: branch.to_owned(),
+            head: Head::Branch(branch.to_owned()),
         };
         self.world().branches.insert(branch, id);
     }

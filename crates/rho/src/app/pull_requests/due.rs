@@ -205,7 +205,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             details,
         } = &mut due.plan;
         branches.sort_by(|a, b| {
-            (&a.repo.owner, &a.repo.name, &a.branch).cmp(&(&b.repo.owner, &b.repo.name, &b.branch))
+            (&a.repo.owner, &a.repo.name, &a.head).cmp(&(&b.repo.owner, &b.repo.name, &b.head))
         });
         links.sort_by(by_number);
         details.sort_by(by_number);

@@ -9,8 +9,8 @@ use crate::app::pull_requests::{
     gh::ReadError,
     interest::{Shown, SHOWN_POLL},
     model::{
-        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found, Mergeable,
-        PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        BranchId, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found, Head,
+        Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     poller::WATCH_POLL,
     record::{LinkOrigin, Stood},
@@ -48,7 +48,7 @@ fn pr(number: u32) -> PrId {
 fn branch(name: &str) -> BranchId {
     BranchId {
         repo: repo(),
-        branch: name.into(),
+        head: Head::Branch(name.into()),
     }
 }
 

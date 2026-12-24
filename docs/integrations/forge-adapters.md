@@ -44,6 +44,7 @@ An adapter runs in the background, with no client connected, so an adapter must 
 | `detail` | `host`, `repo`, `number` | A summary with more fields | If `verbs` lists it |
 | `status` | `host` | The accounts it is signed in with | If `verbs` lists it |
 | `resolve` | `host`, `reference` | The pull request a link or id names, or `null` | If `verbs` lists it |
+| `commit` | `host`, `repo`, `head_oid`, `branch` | A summary, or `null` | If `verbs` lists it |
 | `act` | `host`, `repo`, `number`, `action` | `{}` | If `actions` lists anything |
 
 `repo` is `{"owner": "group/subgroup", "name": "app"}`. The owner is everything before the repository's name, so it may contain `/`.
@@ -86,6 +87,26 @@ Rules for every answer:
 Print its [summary](#summary), or `null` when it has none. Prefer an open pull request, then the newest. Leave out one that merges from a branch of the same name in another repository, such as a fork of this one.
 
 The summary's `repo` is the one the pull request is in. That may be another repository on the same host than the one in the request. When the branch is in a fork, for example, its pull request is usually in the repository the fork was made from.
+
+### `commit`
+
+`commit` finds the pull request of a commit, for a forge whose reviews come from commits rather than branches: one where a change is pushed for review from a detached head, or from commits on the default branch. rho asks it, when `verbs` lists it, instead of saying there is nothing to look up:
+
+- for a detached head, unless `origin`'s default branch has the commit;
+- for the default branch, when it has a commit that `origin`'s doesn't. At `origin`'s commit, rho asks nothing.
+
+It reads the commit the head is at, whole, and the default branch the head is on, which is left out for a detached head:
+
+```json
+{
+  "host": "git.example.com",
+  "repo": { "owner": "team", "name": "app" },
+  "head_oid": "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c",
+  "branch": "main"
+}
+```
+
+Print the [summary](#summary) of the pull request whose head is that commit, or that the commit is part of, or `null` when it has none, as for `branch`. Prefer an open pull request, then the newest. While it finds none, clients show the detached head or the default branch, as without `commit`. rho asks it as often as `branch`, and anew when the head moves. rho never looks a commit up on github.com.
 
 ### `summary`
 
@@ -497,7 +518,7 @@ With only these verbs rho shows the pull request's title, state and link, and ca
 
 - **Links.** On a host with an adapter, rho takes a pull request's URL when it ends in `/pull/12`, `/pulls/12`, `/merge_requests/12` or `/pull-requests/12`, or has a tab after that. In a workspace whose `origin` is there, `#12` and `owner/name#12` work too.
 - **rho's own URL.** For a pull request named by `#12`, `owner/name#12`, an id, or a link that `resolve` reads and that has a query or fragment, rho makes up a URL, `https://git.example.com/owner/name#12`, until it has read the one your adapter gives. In the owner and the name it percent-encodes all but ASCII letters, digits, `-`, `.`, `_`, `~` and the owner's `/`. That URL names the pull request in any session on the machine while one of them has it linked. Otherwise rho reads it as any other URL, and it is refused or, when `resolve` answers `null`, not found: it may as well be line 12 of a file.
-- **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`.
+- **Branches.** rho asks `branch` for the branch a session has checked out, unless git says it is the default branch of `origin`. On a detached head, or the default branch, it asks [`commit`](#commit) when `verbs` lists it.
 - **Checks.** Without `rollup` and `checks`, rho says that the checks are unknown. With `rollup` alone it shows one check for them all, and with a `rollup` of `failing` and no failed check it adds one. While `checks_total` is more than `checks` lists, or `rollup` is `pending`, rho never tells a session that they all passed.
 - **How often.** rho reads a watched pull request's summary every minute and one on screen every 30 seconds. It reads the detail when the summary has changed, while checks run, and otherwise every 10 minutes. Give `updated_at`, or a new comment may take those 10 minutes to show.
 - **When the forge is down.** rho reads up to 100 summaries and 25 details of a host in one go. A call that takes 5 seconds or more and then fails may mean that the forge is down, unless its answer was `not_found`, `signed_out` or JSON that breaks the format. Once every running call has failed that way, rho tries one call for each of up to 8 other repositories. If those fail that way too, or there are none, the rest of that go fails without a call, until the next read. Give your requests a timeout: giving up takes one or two times that long, and without one up to 2 minutes.
@@ -525,7 +546,7 @@ An HTTPS `origin` with such a path, such as `https://git.example.com/git/team/ap
 rho forge check https://git.example.com/team/app/pulls/12 -- rho-forge-gitea --url https://git.example.com
 ```
 
-It runs `describe`, then each verb that `describe` lists, `resolve` only when the adapter claims what you give. When the adapter claims what you give, the check reads the pull request through `resolve`, as the daemon does. For a link on another host, or an id, name the entry's host: `rho forge check --host git.example.com PR-123 -- <command>`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
+It runs `describe`, then each verb that `describe` lists, `resolve` only when the adapter claims what you give. It asks `commit` about a commit no repository has, which must find nothing, and about the pull request's `head_oid`, which should find it. When the adapter claims what you give, the check reads the pull request through `resolve`, as the daemon does. For a link on another host, or an id, name the entry's host: `rho forge check --host git.example.com PR-123 -- <command>`. It names every field that doesn't match the format, warns about fields rho doesn't know, which are often typos, and checks the rules that span answers. It never runs `act`, which would change the pull request. It exits 1 when anything is wrong.
 
 It gives the adapter the variables that `env_from_env` names under the host in `config.toml`. Before you have an entry, name them with `--env GITEA_TOKEN`, or `--env GITEA_TOKEN=WORK_TOKEN` to read another one.
 
@@ -549,3 +570,4 @@ Nothing else was tried:
 - No adapter was written for GitLab, Bitbucket or Forgejo. What this page says about them comes from their documentation.
 - On Gitea, these were not tried: merging with `merge` or `rebase`, a merge that has conflicts or that branch protection holds back, a scheduled merge, resolved and outdated threads, and a server behind HTTPS.
 - [Custom actions](#custom-actions) were tried only with the test adapters in rho's own tests, not on a forge.
+- [`commit`](#commit) was tried only with the test adapters in rho's own tests, not on a forge.
