@@ -30,7 +30,8 @@
 //! [`input_ids`]; a session's ended background work, which a client that
 //! came later lists, is in [`ended_background`]; a secret a person gives a
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
-//! open files is in [`open_files`].
+//! open files is in [`open_files`]; the job of a session only looked at is
+//! in [`unused_jobs`].
 
 use std::{
     fs::File,
@@ -130,6 +131,9 @@ mod input_ids;
 
 #[path = "support/daemon_seen.rs"]
 mod seen;
+
+#[path = "support/daemon_unused_jobs.rs"]
+mod unused_jobs;
 
 // Unix: the receiver's turn blocks in a shell command for the steer.
 #[cfg(unix)]

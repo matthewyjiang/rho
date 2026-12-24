@@ -527,6 +527,7 @@ impl Sessions {
             let (session, runtime, hold) = held.unloaded();
             self.drain_uploads(&session).await;
             runtime.shutdown().await;
+            self.jobs.forget_unused(&session.job);
             drop(hold);
             sessions.push(session);
         }

@@ -13,7 +13,9 @@
 //! A record is deleted with a session the daemon discards having saved
 //! nothing (see `sessions/unload.rs`), since no request could reopen it,
 //! and once an ended subagent or workflow run falls beyond the newest
-//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay.
+//! `retention::ENDED_RUNS_KEPT`. Session jobs otherwise stay, but for one a
+//! reopen registered that nothing used before its session unloaded
+//! ([`Keeping::OnceUsed`]), which never had a record file.
 
 use std::path::PathBuf;
 
@@ -356,6 +358,11 @@ pub(super) enum Keeping {
     /// without saving is, and the jobs it starts: a turn's outcome holds
     /// its answer, which must not reach disk.
     MemoryOnly,
+    /// In memory until something is recorded on it or it starts a job, then
+    /// [`Self::Stored`]; forgotten if its session unloads first. The job a
+    /// reopen registers for a saved session no job ran: until then it holds
+    /// nothing a later open needs.
+    OnceUsed,
 }
 
 /// One turn of a session job, as its record keeps it.

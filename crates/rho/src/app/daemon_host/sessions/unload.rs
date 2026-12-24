@@ -5,9 +5,10 @@
 //! has saved nothing yet has no file to reopen from, so it is discarded
 //! instead: torn down the same way, and its job forgotten, so the daemon
 //! lists it no more and a request for it finds nothing saved; the empty
-//! folder the daemon made for it goes too (see `dropped_folder`). An unloaded
-//! session that watches a pull request, whose client asked for daemon
-//! turns, leaves its opening in memory, so news can reopen it with its
+//! folder the daemon made for it goes too (see `dropped_folder`). A saved
+//! one's job stays, unless a reopen registered it and nothing used it since.
+//! An unloaded session that watches a pull request, whose client asked for
+//! daemon turns, leaves its opening in memory, so news can reopen it with its
 //! client's own environment and MCP servers (see `pull_request_wake`).
 //!
 //! A session is busy, never idle, while a turn or a subagent writes it, a
@@ -195,6 +196,7 @@ impl Sessions {
         if saved {
             // Under the reopen lock still, so no reopen runs before it.
             self.retain_opening(id, session);
+            self.jobs.forget_unused(&session.job);
             tracing::info!(
                 session = %id,
                 job = %session.job,
