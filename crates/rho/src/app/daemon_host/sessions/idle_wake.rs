@@ -35,7 +35,7 @@
 
 use std::sync::{Arc, Weak};
 
-use rho_protocol::{SessionSetup, TurnId};
+use rho_protocol::TurnId;
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
@@ -156,12 +156,7 @@ impl Sessions {
             return Some(id);
         }
         let grant = self.jobs.grant_of(&session.job)?;
-        let with = OpenWith {
-            // The environment and grant the last prompt brought.
-            environment: session.environment.current(),
-            setup: SessionSetup::default(),
-            grant,
-        };
+        let with = OpenWith::of_open(session, grant);
         // A busy session delivers at its turn's boundaries, and the watcher
         // looks again once that turn ended.
         let Ok(Entered::Started(turn)) = self.start_turn(

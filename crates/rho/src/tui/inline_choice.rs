@@ -142,6 +142,8 @@ pub(super) enum InlineChoicePending {
     /// Whether to sync this machine's settings: with those the question said
     /// become the shared ones.
     SyncStart(Vec<crate::app::machines_sync::Setting>),
+    /// Whether to make changes that share values this machine keeps for itself.
+    SyncShareKept(Vec<super::daemon_requests::Settle>),
     /// How to stop syncing what the view shows.
     SyncStop(Box<crate::app::machines_sync::View>),
 }
@@ -154,6 +156,7 @@ impl InlineChoicePending {
             | Self::Machines(_)
             | Self::SyncAnswer(_)
             | Self::SyncStart(_)
+            | Self::SyncShareKept(_)
             | Self::SyncStop(_) => true,
             Self::ProxyApi(_)
             | Self::CredentialStore { .. }

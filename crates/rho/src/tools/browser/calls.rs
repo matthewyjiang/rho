@@ -4,6 +4,7 @@
 use super::actions::{self, Done};
 use super::downloads::Started;
 use super::inputs::{Request, TabsRequest};
+use super::recipient::Asks;
 use super::schema::Action;
 use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
@@ -188,9 +189,8 @@ impl BrowserTool {
                 let open = tabs.get(tab_id.as_deref())?;
                 // Asked of each action, so a mode that only reads, such as
                 // plan mode, can refuse it.
-                let target = NetworkTarget::PageAction(open.url().await);
-                authorize(context, target, self.action).await?;
-                let done = actions::run(tabs.get(tab_id.as_deref())?, &act).await;
+                let asks = Asks::about(open.url().await, context, self.action).await?;
+                let done = actions::run(open, &act, &asks).await;
                 if done.as_ref().is_ok_and(|done| done.may_download) {
                     downloads.expected().await;
                 }
@@ -479,7 +479,7 @@ async fn wait(seconds: f64, context: &ToolContext) -> Result<Reply, ToolError> {
 /// Asks the session's permission policy whether `action` may reach
 /// `target`: load a URL, as `fetch_content` does for one it fetches, or act
 /// on the page there.
-async fn authorize(
+pub(super) async fn authorize(
     context: &ToolContext,
     target: NetworkTarget,
     action: Action,

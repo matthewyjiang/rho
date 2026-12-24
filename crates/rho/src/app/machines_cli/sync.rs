@@ -694,7 +694,15 @@ async fn stop(client: &Client, view: &View, how: Stop, yes: bool) -> anyhow::Res
     } else {
         "it keeps its current settings".to_owned()
     };
-    let question = format!("stop syncing on {on}? {then} [y/N] ");
+    let mut question = format!("stop syncing on {on}? {then} [y/N] ");
+    if how.restore {
+        if let Some(allows) = view.restore_allows() {
+            if yes {
+                println!("{allows}");
+            }
+            question = format!("{allows}\n{question}");
+        }
+    }
     if !super::go_ahead(yes, &question, &format!("{this} still syncs"), &what)? {
         return Ok(());
     }

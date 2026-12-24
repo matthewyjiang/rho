@@ -18,7 +18,7 @@ use rho_sdk::{
 
 use super::{
     call_content::{finished_content, finished_status, progress_content, progress_surface},
-    cards,
+    card, cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
     named_call, opened_call, plan_entries,
     provider_retry::provider_retry,
@@ -33,6 +33,7 @@ use crate::{
         retry_wait,
         session_runtime::{context_window, InsertedMessage, SessionEvent, SessionTools},
     },
+    display_transcript::DisplayRow,
     session::tree::ProjectedMessage,
     tools::{mcp::exported_name::McpToolNames, todo::TodoState},
 };
@@ -405,6 +406,7 @@ impl LiveEvents {
         // who wrote them; no other event has anything beside it.
         let mut events: Vec<FeedEvent> = match event {
             SessionEvent::BoundaryApplied { transcript } => cards(transcript).collect(),
+            SessionEvent::Card(row) => vec![card(&DisplayRow::Notification(row.clone()))],
             SessionEvent::MessageInserted(inserted) => {
                 self.user_message(inserted).into_iter().collect()
             }
@@ -452,7 +454,9 @@ impl LiveEvents {
         match event {
             SessionEvent::Run(event) => self.run_event(event),
             // Mapped with what goes beside them by `Self::map`.
-            SessionEvent::BoundaryApplied { .. } | SessionEvent::MessageInserted(_) => Vec::new(),
+            SessionEvent::BoundaryApplied { .. }
+            | SessionEvent::Card(_)
+            | SessionEvent::MessageInserted(_) => Vec::new(),
             SessionEvent::Notice { text } => vec![WireEvent::Notice { text: text.clone() }],
             SessionEvent::RunClosed => self.close_unfinished(),
             // The committed turn is the settled context; in-run updates

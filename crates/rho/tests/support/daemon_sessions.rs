@@ -217,6 +217,19 @@ impl Sandbox {
             .await
     }
 
+    /// A connection whose client knows the setting that trusts projects'
+    /// hooks, as the terminal's does; [`Self::connect`]'s does not, as
+    /// clients before the setting.
+    pub(super) async fn connect_knowing_hooks_setting(&self) -> Client {
+        let stream = self.stream().await.expect("the daemon listens");
+        let hello = ClientHello::frontend(test_client());
+        let options = rho_protocol::HandshakeOptions::default().with_hooks_setting();
+        Client::handshake_with_options(stream, hello, options)
+            .await
+            .expect("the daemon answers")
+            .0
+    }
+
     /// A connection that declares an agent's session control, as
     /// `rho mcp serve` and the `sessions` tool do.
     pub(super) async fn connect_as_agent(&self) -> Client {

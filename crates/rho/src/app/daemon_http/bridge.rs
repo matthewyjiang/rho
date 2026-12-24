@@ -52,7 +52,8 @@ use rho_protocol::{
         RUNTIME_LIST, RUNTIME_LOGIN, RUNTIME_SIGN_IN_STATUS, SESSION_ATTACH, SESSION_CONTROL_ACT,
         SESSION_FORK, SESSION_NEW, SESSION_PROMPT, SKILLS_FILE_GET, SKILLS_LIST,
     },
-    DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response, MAX_LINE_BYTES,
+    ClientEnvironment, DaemonIdentity, FrameError, Message, MessageReader, RequestId, Response,
+    MAX_LINE_BYTES,
 };
 use serde_json::{Map, Value};
 use tokio::{
@@ -70,6 +71,8 @@ use tokio_tungstenite::{
     },
     WebSocketStream,
 };
+
+use crate::{client_variables, workspace::TRUST_PROJECT_HOOKS_ENV};
 
 /// Frames queued toward one WebSocket client before the bridge stops reading
 /// the daemon, so a slow client slows its own daemon connection instead of
@@ -801,6 +804,17 @@ fn stamp_opener(hello: &mut Value, opener: &Opener) {
         }
     }
     object.insert("params".to_owned(), Value::Object(params));
+}
+
+/// The variables a bridge gives requests for sessions on this machine: its
+/// process's own, but for `RHO_TRUST_PROJECT_HOOKS`, which would trust hooks
+/// for clients that said nothing of them, whatever Rho's setting shows.
+pub(crate) fn host_environment(process: ClientEnvironment) -> Map<String, Value> {
+    process
+        .into_iter()
+        .filter(|(name, _)| !client_variables::same_name(name, TRUST_PROJECT_HOOKS_ENV))
+        .map(|(name, value)| (name, Value::String(value)))
+        .collect()
 }
 
 /// How [`apply_host_environment`] makes a request's environment of the

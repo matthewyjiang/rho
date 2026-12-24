@@ -338,6 +338,11 @@ mod skew;
 #[path = "support/daemon_hooks.rs"]
 mod hooks;
 
+// Unix: its hooks and its `gh` are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_hooks_trust.rs"]
+mod hooks_trust;
+
 // Unix: its hooks are shell scripts, and it reads `/proc`.
 #[cfg(unix)]
 #[path = "support/daemon_identity.rs"]

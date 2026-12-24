@@ -114,6 +114,7 @@ fn tell_set_up(
 }
 
 /// One answer, about a setting as the person saw it.
+#[derive(Debug)]
 pub(in crate::tui) struct Settle {
     /// What the person saw: the daemon refuses the answer once that changed.
     pub(in crate::tui) view: View,

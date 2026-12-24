@@ -119,6 +119,7 @@ permission_mode = "bypass" # bypass, auto, allow_edits, plan, or supervised
 rtk = true
 inline_shell = "bash" # bash default on macOS/Linux; powershell on Windows
 # credential_store = "os" # or "file"; omit until first /login chooses
+# trust_project_hooks = true # run projects' .rho/hooks.toml; off until you set it
 
 [prompt_templates]
 review = "Review this code for correctness, security, and maintainability."

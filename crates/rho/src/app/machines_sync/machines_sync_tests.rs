@@ -682,6 +682,39 @@ fn a_change_for_all_machines_brings_nothing_else_along() {
     assert!(!follows(seen(50), kept), "an override stays");
 }
 
+// Covers: a change for all machines never shares what this machine keeps for
+// itself in the same group, until the person was asked with those values.
+// Owner: a person's decisions.
+#[test]
+fn a_change_for_all_machines_leaves_out_values_kept_here() {
+    let asks = |status, decision: fn(SettingChange) -> Decision| {
+        let group = item(THRESHOLD, Some(compaction(60, 50)), vec![], status);
+        decision(set(TARGET, 40))
+            .request(&setting(group), &writer(HERE))
+            .is_some()
+    };
+    let kept = SharedStatus::Override;
+    assert_eq!(
+        [
+            asks(SharedStatus::Separate, Decision::ForAll),
+            asks(kept.clone(), Decision::ForAll),
+            asks(kept, Decision::ForAllWithKept),
+        ],
+        [true, false, true]
+    );
+
+    // They stay kept, also when the shared value is the same.
+    let group =
+        |records, status| setting(item(THRESHOLD, Some(compaction(60, 50)), records, status));
+    let seen = group(vec![], SharedStatus::Override);
+    let now = group(
+        vec![record(THRESHOLD, HERE, compaction(60, 50))],
+        SharedStatus::Override,
+    );
+    let agreed = Decision::ForAllWithKept(set(TARGET, 50));
+    assert_eq!(agreed.follow_up(&seen, &now, &writer(HERE)), None);
+}
+
 // Covers: a person who sets a looser mode on all machines isn't asked about
 // it once more here.
 // Owner: a person's decisions.
@@ -723,4 +756,37 @@ fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
     assert_eq!((may_yet_tell(&view, false), next(&view)), (true, 1));
     view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
     assert_eq!((may_yet_tell(&view, false), next(&view)), (false, 0));
+}
+
+// Covers: a restore is said to bring Bypass back only where it can: not on a
+// machine that is in Bypass, or whose mode syncing never settled. While the
+// settings can't be read, it may.
+// Owner: the view every client shows.
+#[test]
+fn a_restore_names_bypass_only_where_it_may_come_back() {
+    const MODE: &str = "behavior.permission_mode";
+    let says = |here: &str, settled_here: bool| {
+        let value = vec![SettingChange::Set {
+            key: SettingKey::new(MODE),
+            value: SettingValue::Text(here.to_owned()),
+        }];
+        let mut mode = item(MODE, Some(value), vec![], SharedStatus::Following);
+        if !settled_here {
+            mode.local.as_mut().unwrap().revision = None;
+        }
+        view(vec![mode]).restore_allows().is_some()
+    };
+    let mut unreadable = view(vec![]);
+    unreadable.setup.settings = SharedSettings::Unavailable {
+        reason: SharedUnavailable::Saving,
+    };
+    assert_eq!(
+        [
+            says("supervised", true),
+            says("bypass", true),
+            says("supervised", false),
+            unreadable.restore_allows().is_some(),
+        ],
+        [true, false, false, true]
+    );
 }

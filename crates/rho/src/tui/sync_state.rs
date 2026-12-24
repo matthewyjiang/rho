@@ -9,13 +9,12 @@
 use super::{
     daemon_requests::{Settle, SyncChange},
     settings_screen::status_label,
-    App, ComposerMode, Entry, InlineChoice, InlineChoicePending, PickerBadge, PickerBadgeTone,
-    UiPicker,
+    App, Entry, InlineChoice, InlineChoicePending, PickerBadge, PickerBadgeTone, UiPicker,
 };
 use crate::{
     app::{
         machines_cli::whose_value,
-        machines_sync::{Allows, Decision, Setting, Standing, Unreadable, View},
+        machines_sync::{mode_allows, Allows, Decision, Setting, Standing, Unreadable, View},
     },
     tui::inline_choice::InlineChoiceOption,
 };
@@ -52,16 +51,24 @@ pub(super) enum SyncTrouble {
     SavesHere(String),
     /// It syncs. Saved here alone, a change would become an override nobody
     /// chose, so there is none.
-    Refuses(String),
+    Refuses(Unreadable),
 }
 
 impl SyncTrouble {
     pub(super) fn text(&self) -> String {
         match self {
             Self::SavesHere(why) => {
-                format!("could not read what syncs: {why}. Saves on this machine only.")
+                format!("Saves on this machine only: could not read what syncs: {why}")
             }
             Self::Refuses(why) => format!("could not read what syncs: {why}"),
+        }
+    }
+
+    /// Whether it is over in a moment, so that a page doesn't mention it.
+    fn passes(&self) -> bool {
+        match self {
+            Self::SavesHere(_) => false,
+            Self::Refuses(why) => *why == Unreadable::StillSaving,
         }
     }
 }
@@ -90,10 +97,13 @@ impl App {
             SyncReading::Unsupported => None,
             SyncReading::Failed(why) => Some(SyncTrouble::SavesHere(why.clone())),
             SyncReading::Read(view) if !view.is_syncing() => None,
-            SyncReading::Read(view) => {
-                (view.settings().err()).map(|why| SyncTrouble::Refuses(why.to_string()))
-            }
+            SyncReading::Read(view) => view.settings().err().map(SyncTrouble::Refuses),
         }
+    }
+
+    /// [`Self::sync_trouble`], when a page is to say so.
+    pub(super) fn lasting_sync_trouble(&self) -> Option<SyncTrouble> {
+        self.sync_trouble().filter(|trouble| !trouble.passes())
     }
 
     pub(super) fn show_sync_update(&mut self, update: SyncUpdate) {
@@ -104,12 +114,7 @@ impl App {
                 let again = std::mem::take(&mut self.sync_read) == SyncRead::ReadingOld;
                 match read {
                     Ok(view) => {
-                        let before = self.sync_trouble();
                         self.take_sync_reading(SyncReading::Read(view));
-                        let now = self.sync_trouble();
-                        if before.is_some() && before != now {
-                            self.replace_page_error(now.map(|trouble| trouble.text()));
-                        }
                         self.refresh_open_config_page();
                     }
                     // The last reading stays: the daemon refuses an answer
@@ -125,16 +130,6 @@ impl App {
                 if again {
                     self.read_sync();
                 }
-            }
-        }
-    }
-
-    /// Shows `error` on the open page of `/config`, or none there.
-    fn replace_page_error(&mut self, error: Option<String>) {
-        if let ComposerMode::Picker(page) = self.input_ui.composer_mut() {
-            if page.config_page().is_some() {
-                page.clear_error();
-                error.into_iter().for_each(|error| page.show_error(error));
             }
         }
     }
@@ -229,6 +224,19 @@ impl App {
         }
     }
 
+    /// The answer to [`share_kept_choice`], about the changes it held back.
+    pub(super) fn submit_share_kept(
+        &mut self,
+        value: &str,
+        settles: Vec<Settle>,
+        parent: Option<Box<UiPicker>>,
+    ) {
+        self.restore_choice_parent_picker(parent);
+        if value == SHARE {
+            self.send_settles(settles);
+        }
+    }
+
     /// Asks what to do with `setting`, which waits for an answer here, over
     /// the open page.
     pub(super) fn open_sync_answer(&mut self, setting: Setting) -> anyhow::Result<()> {
@@ -266,6 +274,72 @@ impl App {
             self.settle(setting, answer.decision, answer.done, answer.elsewhere);
         }
     }
+}
+
+/// The choice's value that shares what this machine keeps for itself.
+const SHARE: &str = "share";
+
+/// Asks before `settles`, changes for all machines, share values this machine
+/// keeps for itself; `None` when they share none. The choice that changes
+/// nothing comes first.
+pub(super) fn share_kept_choice(settles: &[Settle]) -> Option<anyhow::Result<InlineChoice>> {
+    let (asked, change) = settles.iter().find_map(|settle| match &settle.decision {
+        Decision::ForAllWithKept(change) => Some((settle, change)),
+        _ => None,
+    })?;
+    let view = &asked.view;
+    let this = &view.this_machine.name;
+    let kept = view.beside(&asked.setting, change.key());
+    let mut lines = Vec::new();
+    if let Some(value) = view.value_in(std::slice::from_ref(change), change.key()) {
+        lines.extend(mode_allows(change.key(), value).map(String::from));
+    }
+    if kept.is_empty() {
+        lines.push(format!("{this} keeps this setting for itself."));
+    } else {
+        lines.push(format!(
+            "It is shared only together with these, which {this} keeps for itself:"
+        ));
+        lines.extend((kept.iter()).map(|(label, value)| format!("  {label}: {value}")));
+    }
+    // One led by its mode shares the mode chosen, which is above.
+    if !asked.setting.is_led_by(change.key()) {
+        lines.extend(sharing_allows(view, std::slice::from_ref(&asked.setting)));
+    }
+    for other in settles {
+        if let Decision::ForAll(also) | Decision::ForAllWithKept(also) = &other.decision {
+            if also != change {
+                let text = other.view.change_text(also);
+                lines.push(format!("Also changes {}: {text}", other.label));
+            }
+        }
+    }
+    let (keep, share, own) = match kept.is_empty() {
+        true => ("Keep it", "Share it", "value"),
+        false => ("Keep them", "Share them all", "values"),
+    };
+    Some(InlineChoice::new(
+        format!(
+            "Share {}: {} with all machines?",
+            asked.label,
+            view.change_text(change)
+        ),
+        lines.join("\n"),
+        vec![
+            InlineChoiceOption::available(
+                "keep",
+                'k',
+                format!("{keep} on {this} only"),
+                "Changes nothing",
+            ),
+            InlineChoiceOption::available(
+                SHARE,
+                's',
+                share,
+                format!("{this} goes on using its own {own}, as an override"),
+            ),
+        ],
+    ))
 }
 
 /// One thing a person can do with a setting that waits for them.
