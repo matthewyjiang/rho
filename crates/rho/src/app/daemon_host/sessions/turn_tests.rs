@@ -10,7 +10,8 @@ use tokio::sync::{mpsc, watch};
 
 use super::{DaemonView, PromptStart, StartedTurn, TurnLimit, TurnTask, UNEXPECTED_STOP};
 use crate::app::daemon_host::sessions::{
-    prompt_keys::PromptMessage,
+    prompt_keys::{KeyDigest, PromptMessage},
+    queue::{Message, Owner},
     queued::Queued,
     test_events::{
         approval, approval_withdrawn, plan, plan_withdrawn, question, question_withdrawn,
@@ -37,6 +38,24 @@ use crate::{
 /// A prompt of `text` alone.
 fn text_prompt(text: &str) -> Prompt {
     Prompt::parse(&[rho_protocol::ContentBlock::Text { text: text.into() }]).unwrap()
+}
+
+/// A person's message of `text`, from `author`.
+fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
+    Arc::new(Message {
+        turn: rho_protocol::TurnId::new("turn"),
+        key: KeyDigest::random(),
+        content: vec![rho_protocol::ContentBlock::Text { text: text.into() }],
+        author,
+        owner: Owner::Person,
+        written_by: None,
+        grant: crate::caller_context::CallerContext::ROOT,
+        timeout_ms: None,
+        answers: false,
+        kept: false,
+        brought: None,
+        claim: None,
+    })
 }
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
@@ -220,7 +239,8 @@ struct EndCase {
 
 // Covers: a turn that comes to accept its prompt once the daemon stops, as
 // after a wait to prepare a handoff, accepts nothing, since the prompt is
-// refused by then; one that accepted it before still has it to save.
+// refused by then; one that accepted it before leaves it waiting in the
+// queue, which outlives the daemon.
 // Owner: daemon session turn view.
 #[tokio::test]
 async fn a_stop_refuses_only_a_prompt_not_accepted_yet() {
@@ -230,14 +250,18 @@ async fn a_stop_refuses_only_a_prompt_not_accepted_yet() {
     for accepted_before in [false, true] {
         let session = loaded_session(root.path(), &jobs, started_job(&jobs)).await;
         let stopping = rho_sdk::CancellationToken::new();
-        let (mut view, start) = view_of(session, stopping.clone());
+        let (mut view, start) = view_of(Arc::clone(&session), stopping.clone());
+        view.runs(Arc::new(Message {
+            turn: turn_of(&jobs, &session.job),
+            ..Message::clone(&message("hello", rho_protocol::PromptAuthor::Person))
+        }));
         if accepted_before {
             assert!(view.accept());
         }
         stopping.cancel();
 
         assert_eq!(
-            (view.accept(), view.owes_prompt(), told(&start)),
+            (view.accept(), session.queue.holds_any(), told(&start)),
             (
                 accepted_before,
                 accepted_before,
@@ -487,9 +511,7 @@ async fn a_cancel_before_the_prompt_begins_saves_nothing() {
     }
     .spawn(
         text_prompt("hello"),
-        rho_protocol::PromptAuthor::Person,
-        super::marks::Sender::Person,
-        /*written_by*/ None,
+        message("hello", rho_protocol::PromptAuthor::Person),
     );
     let start = began(start).await;
     // Released once the turn recorded its end.
@@ -541,9 +563,7 @@ async fn a_client_prompt_that_starts_no_workflow_saves_nothing() {
         }
         .spawn(
             text_prompt(&prompt),
-            rho_protocol::PromptAuthor::Client,
-            super::marks::Sender::Person,
-            /*written_by*/ None,
+            message(&prompt, rho_protocol::PromptAuthor::Client),
         );
         let start = began(start).await;
         // Released once the turn recorded its end.
@@ -658,9 +678,7 @@ async fn the_daemon_times_a_turn_out_at_its_limit() {
         }
         .spawn(
             text_prompt("hello"),
-            rho_protocol::PromptAuthor::Person,
-            super::marks::Sender::Person,
-            /*written_by*/ None,
+            message("hello", rho_protocol::PromptAuthor::Person),
         );
         if case.cancelled_first {
             session.cancel_turn();

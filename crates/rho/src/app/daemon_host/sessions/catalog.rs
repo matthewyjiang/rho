@@ -356,6 +356,7 @@ impl Sessions {
             self.pull_requests.forget(gone);
             self.triggers.forget(&session_to_wire(gone.clone()));
             self.background_history.forget(gone);
+            self.queues.forget(gone);
         }
         tracing::info!(session = %id, child_sessions, "deleted session");
         Ok(SessionDeleteResponse {})

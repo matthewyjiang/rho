@@ -28,7 +28,7 @@ use super::{
     new::Opener,
     open::session_environment,
     reopen::parse_session,
-    unattended::{cannot_open, NotUnattended, SavedOpening},
+    unattended::{cannot_open, NotUnattended, OpenedFor, SavedOpening},
     ConfigStore, Sessions,
 };
 use crate::{
@@ -104,7 +104,7 @@ impl TriggerHost for Host {
             };
         }
         match self.jobs.session_job(&id) {
-            SessionJob::Last(job) => match SavedOpening::of_job(&job) {
+            SessionJob::Last(job) => match SavedOpening::of_job(&job, OpenedFor::DaemonTurn) {
                 Ok(_) => Ok(job.workspace.clone()),
                 Err(why) => Err(why.to_string()),
             },
@@ -313,7 +313,7 @@ impl Sessions {
 
     async fn wake_for_run(&self, session: wire::SessionId) -> Result<wire::SessionId, RpcError> {
         let id = parse_session(&session)?;
-        let loaded = self.session_unattended(&id).await?;
+        let loaded = self.session_unattended(&id, OpenedFor::DaemonTurn).await?;
         match loaded.idle_wake {
             Some(_) => Ok(session),
             None => Err(NotUnattended::TakesNoTurns.into()),

@@ -268,7 +268,7 @@ async fn opened(
 /// already records, and which keeps what it opened with, as the daemon's
 /// `add` has it.
 fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
-    let session = LoadedSession::new(
+    let mut session = LoadedSession::new(
         &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),
         opened,
@@ -276,6 +276,7 @@ fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSe
         &sessions.wakes,
         &sessions.settings,
     );
+    session.queue = sessions.queues.of(&session.id, session.persistence);
     sessions.jobs.set_opening(job, SavedOpening::of(&session));
     session
 }

@@ -28,6 +28,7 @@ use super::{
     marks,
     opening::saved_replay,
     options::available_auths,
+    queue::Message,
     start::StartedTurn,
     LoadedSession,
 };
@@ -94,12 +95,10 @@ use rho_sdk::provider::PersistentReasoningTurn;
 
 enum TurnInput {
     Prompt {
+        message: Arc<Message>,
+        /// The message's content, read.
         input: Prompt,
-        author: wire::PromptAuthor,
-        sender: marks::Sender,
         admitted: PersistentReasoningTurn,
-        /// Who wrote the prompt, when the person did not.
-        written_by: Option<wire::MessageOrigin>,
         /// The key the prompt's user message is saved under, if any (see
         /// [`StartedTurn::user_key`]).
         user_key: Option<MessageKey>,
@@ -150,23 +149,14 @@ pub(super) struct TurnTask {
 }
 
 impl TurnTask {
-    /// Runs the turn of `input`, which `author` sent as `sender`, written
-    /// by `written_by` when the person did not, in a daemon task, which
-    /// tells [`StartedTurn::start`] how the turn began.
-    pub(super) fn spawn(
-        self,
-        input: Prompt,
-        author: wire::PromptAuthor,
-        sender: marks::Sender,
-        written_by: Option<wire::MessageOrigin>,
-    ) {
+    /// Runs the turn of `message`, whose content reads as `input`, in a
+    /// daemon task, which tells [`StartedTurn::start`] how the turn began.
+    pub(super) fn spawn(self, input: Prompt, message: Arc<Message>) {
         let user_key = self.turn.user_key.clone();
         tokio::spawn(self.run(TurnInput::Prompt {
             admitted: PersistentReasoningTurn::start(),
+            message,
             input,
-            author,
-            sender,
-            written_by,
             user_key,
         }));
     }
@@ -203,6 +193,9 @@ impl TurnTask {
         // Declared after the lock, so even a panic records the end (see
         // `DaemonView`'s drop) before the lock is released.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message, stopping.clone());
+        if let TurnInput::Prompt { message, .. } = &input {
+            view.runs(Arc::clone(message));
+        }
         // What started the turn, which its end marks the session by (see
         // `marks::turn_ended`); none for one the stop ends before it runs.
         // Read before the prompt saves anything, which moves the session's
@@ -213,8 +206,8 @@ impl TurnTask {
             .map(|engine| {
                 let marked = marks::Marked::of(engine);
                 match &input {
-                    TurnInput::Prompt { sender, .. } => {
-                        marks::TurnOrigin::prompt(&session, marked, *sender, prompted_at)
+                    TurnInput::Prompt { message, .. } => {
+                        marks::TurnOrigin::prompt(&session, marked, message.sender(), prompted_at)
                     }
                     TurnInput::Daemon(_) => {
                         marks::TurnOrigin::daemon(&session, marked, prompted_at)
@@ -238,15 +231,16 @@ impl TurnTask {
                         match input {
                             TurnInput::Prompt {
                                 input,
-                                author: wire::PromptAuthor::Person,
-                                written_by,
+                                message,
+                                user_key,
                                 ..
-                            } => {
+                            } if message.author == wire::PromptAuthor::Person => {
                                 turns
                                     .run_turn(
                                         &mut view,
                                         input,
-                                        written_by.as_ref(),
+                                        user_key,
+                                        message.written_by.as_ref(),
                                         environment,
                                         &cancel,
                                     )
@@ -287,7 +281,6 @@ impl TurnTask {
                 within_limit(&session, limit, &cancel, turn).await
             }
             Some(Engine::Rho(runtime)) => {
-                let accepted = AcceptedPrompt::of(&input);
                 let (fresh, wake_prompt) = match &input {
                     TurnInput::Prompt {
                         admitted, input, ..
@@ -328,10 +321,9 @@ impl TurnTask {
                         let turn = async {
                             match input {
                                 TurnInput::Prompt {
+                                    message,
                                     input,
-                                    author,
                                     user_key,
-                                    written_by,
                                     ..
                                 } => {
                                     let prompt = PromptTurn {
@@ -339,8 +331,8 @@ impl TurnTask {
                                             .expect("a client prompt classified before admission"),
                                         reasoning,
                                         input,
-                                        author,
-                                        written_by,
+                                        author: message.author,
+                                        written_by: message.written_by.clone(),
                                         user_key,
                                     };
                                     run_turn(
@@ -362,12 +354,6 @@ impl TurnTask {
                 };
                 if blocked {
                     session.hold_wake();
-                }
-                // Ended by the stop alone.
-                let stopped = stopping.is_cancelled() && !cancel.is_cancelled();
-                let keeps = stopped && view.owes_prompt();
-                if let (Ok(Ran::Cancelled), true, Some(accepted)) = (&ended, keeps, accepted) {
-                    accepted.keep(&mut view, runtime);
                 }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset
@@ -628,7 +614,7 @@ struct PromptTurn {
 /// before the prompt is saved, as does a prompt from the client, `author`,
 /// that does not start a workflow. A turn that has yet to begin its prompt as
 /// the daemon begins `stopping` ends without saving it: the prompt was
-/// refused, or, once accepted, the caller saves it ([`AcceptedPrompt`]).
+/// refused, or, once accepted, waits in the queue ([`DaemonView::accept`]).
 async fn run_turn(
     runtime: &mut SessionRuntime,
     view: &mut DaemonView,
@@ -893,7 +879,7 @@ async fn start_workflow(
         _ => StartedBy::Host,
     };
     let (notice, inserted, reply) = match runtime
-        .start_workflow(scope, by, launch, config)
+        .start_workflow(scope, by, launch, config, || view.runs_from_now())
         .await
         // The command was refused, or failed as it started: either way no
         // model ran, and sending it again is the person's call.
@@ -940,10 +926,6 @@ pub(super) const UNSAVED_COMPACTION: &str =
     "could not continue session: its compacted context was not saved; \
 detach every client and wait for the daemon to unload the idle session, so the next prompt or \
 attach reopens it from its file";
-
-#[path = "turn_accepted.rs"]
-mod accepted;
-use accepted::AcceptedPrompt;
 
 #[path = "turn_limit.rs"]
 mod limit;

@@ -40,13 +40,14 @@ use std::sync::Arc;
 use rho_protocol::{
     methods::{
         SESSION_ANSWER_QUESTION, SESSION_ANSWER_QUESTION_BY_AGENT, SESSION_CANCEL, SESSION_NEW,
-        SESSION_PROMPT, SESSION_STEER,
+        SESSION_PROMPT, SESSION_QUEUE_READ, SESSION_QUEUE_REMOVE, SESSION_STEER,
     },
-    DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError, SessionAddress,
-    SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
+    DaemonId, DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError,
+    SessionAddress, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
     SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
     SessionCancelResponse, SessionGrant, SessionNewQuery, SessionNewResponse, SessionPromptAnswer,
-    SessionPromptQuery, SessionSteerQuery, SessionSteerResponse,
+    SessionPromptQuery, SessionQueueMessageParams, SessionQueueReadResponse,
+    SessionQueueRemoveResponse, SessionSteerQuery, SessionSteerResponse,
 };
 
 use super::{load_links, Mesh};
@@ -54,7 +55,7 @@ use crate::{
     app::{
         daemon_host::{
             auth::off_workers,
-            sessions::{Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
+            sessions::{Asker, Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
         },
         mesh::addressed::Addressed,
     },
@@ -72,44 +73,10 @@ impl Mesh {
         peer: &DaemonIdentity,
         method: &'static str,
     ) -> Result<(&Arc<Sessions>, SessionLimit), RpcError> {
-        let refused = |machine: &str, why: &str| {
-            RpcError::new(
-                ErrorCode::NotForLinkedMachines,
-                format!("{machine} may not call {method} here: {why}"),
-            )
-        };
         let Some(this) = &self.this else {
-            return Err(refused(&peer.name, "this daemon runs no sessions"));
+            return Err(refused(&peer.name, method, "this daemon runs no sessions"));
         };
-        let links = off_workers(load_links).await??;
-        let Ok(link) = links.find(peer.id.as_str()) else {
-            return Err(refused(
-                &peer.name,
-                "it is no longer linked with this machine",
-            ));
-        };
-        let refused = |why| refused(&link.name, why);
-        let LinkGrant {
-            sessions: allowed,
-            max_permission_mode,
-            folders,
-            ..
-        } = link.may_here.clone();
-        if !allowed {
-            return Err(refused(
-                "this machine lets it list and read sessions, not start or drive them",
-            ));
-        }
-        let max_mode = PermissionMode::try_from(max_permission_mode)
-            .map_err(|_| refused("its grant names a permission mode this rho does not know"))?;
-        let limit = SessionLimit {
-            peer: peer.id.clone(),
-            machine: link.name.clone(),
-            call: method,
-            max_mode,
-            workspaces: folders.map_or(Workspaces::Any, Workspaces::Only),
-            sender: None,
-        };
+        let limit = limit_now(&peer.id, &peer.name, method).await?;
         Ok((&this.sessions, limit))
     }
 
@@ -134,6 +101,50 @@ impl Mesh {
             )),
         }
     }
+}
+
+/// The limit within which `peer`, called `name` until its link is found, may
+/// drive this machine's sessions with `method`, read from its link now.
+/// Refused when it is no longer linked, or its grant turned sessions off.
+pub(in crate::app::daemon_host) async fn limit_now(
+    peer: &DaemonId,
+    name: &str,
+    method: &'static str,
+) -> Result<SessionLimit, RpcError> {
+    let refused = |machine: &str, why: &str| refused(machine, method, why);
+    let links = off_workers(load_links).await??;
+    let Ok(link) = links.find(peer.as_str()) else {
+        return Err(refused(name, "it is no longer linked with this machine"));
+    };
+    let refused = |why| refused(&link.name, why);
+    let LinkGrant {
+        sessions: allowed,
+        max_permission_mode,
+        folders,
+        ..
+    } = link.may_here.clone();
+    if !allowed {
+        return Err(refused(
+            "this machine lets it list and read sessions, not start or drive them",
+        ));
+    }
+    let max_mode = PermissionMode::try_from(max_permission_mode)
+        .map_err(|_| refused("its grant names a permission mode this rho does not know"))?;
+    Ok(SessionLimit {
+        peer: peer.clone(),
+        machine: link.name.clone(),
+        call: method,
+        max_mode,
+        workspaces: folders.map_or(Workspaces::Any, Workspaces::Only),
+        sender: None,
+    })
+}
+
+fn refused(machine: &str, method: &str, why: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::NotForLinkedMachines,
+        format!("{machine} may not call {method} here: {why}"),
+    )
 }
 
 impl LinkedService for Mesh {
@@ -241,6 +252,28 @@ impl LinkedService for Mesh {
         query.from = None;
         query.params.grant = Some(bounded(query.params.grant.take(), &limit));
         sessions.prompt_within(query, Some(&limit)).await
+    }
+
+    async fn read_queued(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionQueueMessageParams,
+    ) -> Result<SessionQueueReadResponse, RpcError> {
+        let (sessions, limit) = self.driving(peer, SESSION_QUEUE_READ).await?;
+        sessions.reached_by(&params.session, &limit).await?;
+        let asker = Asker::Machine(peer.id.clone());
+        sessions.read_queued(&params.session, &params.turn, &asker)
+    }
+
+    async fn remove_queued(
+        &self,
+        peer: &DaemonIdentity,
+        params: SessionQueueMessageParams,
+    ) -> Result<SessionQueueRemoveResponse, RpcError> {
+        let (sessions, limit) = self.driving(peer, SESSION_QUEUE_REMOVE).await?;
+        sessions.reached_by(&params.session, &limit).await?;
+        let asker = Asker::Machine(peer.id.clone());
+        sessions.remove_queued(&params.session, &params.turn, &asker)
     }
 
     async fn steer(

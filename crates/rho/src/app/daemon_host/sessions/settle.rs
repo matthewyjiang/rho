@@ -156,13 +156,14 @@ impl LoadedSession {
     }
 
     /// Whether the daemon or the session's host will start a turn for work
-    /// the session waits on.
+    /// the session waits on, or the daemon one for a queued message.
     fn wake_due(&self) -> bool {
-        !self.wake_given_up()
-            && self
-                .background
-                .awaited()
-                .is_some_and(|work| work.outstanding())
+        self.queue.runs_on()
+            || (!self.wake_given_up()
+                && self
+                    .background
+                    .awaited()
+                    .is_some_and(|work| work.outstanding()))
     }
 }
 

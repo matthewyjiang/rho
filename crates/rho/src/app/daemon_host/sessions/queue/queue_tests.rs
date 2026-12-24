@@ -1,0 +1,157 @@
+use pretty_assertions::assert_eq;
+use rho_protocol::{ContentBlock, DaemonId, PromptAuthor, SessionAddress};
+use tempfile::TempDir;
+
+use super::*;
+use crate::{
+    app::{
+        daemon_host::jobs::JobStore,
+        mesh::addressed::{here, Addressed},
+    },
+    caller_context::CallerContext,
+};
+
+/// A message of `text` that `owner` asked to keep.
+pub(super) fn message(text: &str, owner: Owner) -> Arc<Message> {
+    Arc::new(Message {
+        turn: TurnId::new(uuid::Uuid::new_v4().to_string()),
+        key: KeyDigest::random(),
+        content: vec![ContentBlock::Text { text: text.into() }],
+        author: PromptAuthor::Person,
+        owner,
+        written_by: None,
+        grant: CallerContext::ROOT,
+        timeout_ms: None,
+        answers: false,
+        kept: true,
+        brought: None,
+        claim: None,
+    })
+}
+
+pub(super) fn texts(messages: &[Arc<Message>]) -> Vec<String> {
+    messages
+        .iter()
+        .map(|message| message.listed().text)
+        .collect()
+}
+
+/// A linked machine's daemon.
+fn daemon(machine: char) -> DaemonId {
+    DaemonId::new(SESSION.replace('1', &machine.to_string())).unwrap()
+}
+
+fn there(machine: char) -> Owner {
+    Owner::Session(Addressed::There(SessionAddress::new(
+        daemon(machine),
+        rho_protocol::SessionId::new("s"),
+    )))
+}
+
+fn queues(home: &TempDir) -> Queues {
+    let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    Queues::open(home.path(), &jobs, Weak::new())
+}
+
+const SESSION: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+fn queue(queues: &Queues) -> Arc<Queue> {
+    let id = SessionId::from_string(SESSION).unwrap();
+    queues.of(&id, SessionPersistence::Saved)
+}
+
+// Covers: a held queue goes on only for a person, or for a session whose own
+// messages are all that waits, so no agent sets off what a person wrote.
+// Owner: the queue's rules.
+#[test]
+fn who_sets_a_held_queue_going() {
+    let mine = || Owner::Session(here("mine"));
+    let cases = [
+        (vec![mine(), Owner::Person], Owner::Person, true),
+        (vec![mine(), mine()], mine(), true),
+        (vec![mine(), Owner::Person], mine(), false),
+        (vec![mine()], Owner::Session(here("other")), false),
+        (vec![Owner::Agent], Owner::Agent, false),
+    ];
+    for (held, sender, goes) in cases {
+        let queue = Queue::detached();
+        for owner in &held {
+            queue
+                .add(&message("held", owner.clone()), Place::Last)
+                .unwrap();
+        }
+        assert_eq!(queue.releases(&sender), goes, "{held:?} for {sender:?}");
+    }
+}
+
+// Covers: only a person's client, and the session or machine that sent a
+// message, reads or removes it.
+// Owner: the queue's rules.
+#[test]
+fn who_reaches_a_message() {
+    let session = |id: &str| Asker::Session(SessionId::from_string(id).unwrap());
+    let machine = |name| Asker::Machine(daemon(name));
+    let cases = [
+        (Asker::Person, there('a'), true),
+        (session("mine"), Owner::Session(here("mine")), true),
+        (session("mine"), Owner::Session(here("other")), false),
+        (session("mine"), Owner::Person, false),
+        (machine('a'), there('a'), true),
+        (machine('a'), Owner::Machine(daemon('a')), true),
+        (machine('a'), there('b'), false),
+        (machine('a'), Owner::Person, false),
+        (Asker::Agent, Owner::Agent, false),
+    ];
+    for (asker, owner, reaches) in cases {
+        let queue = Queue::detached();
+        let message = message("text", owner);
+        queue.add(&message, Place::Last).unwrap();
+        assert_eq!(
+            (
+                queue.read(&message.turn, &asker).is_some(),
+                queue.remove(&message.turn, &asker).unwrap(),
+            ),
+            (reaches, reaches.then_some(QueueRemoval::Removed)),
+            "{asker:?} and {:?}",
+            message.owner
+        );
+    }
+}
+
+// Covers: a daemon that ends right after any change finds what waits after
+// it, runs it by itself only when the last one said so, and only once, and
+// drops what the session's rows hold already.
+// Owner: the queue's store.
+#[test]
+fn each_change_outlives_the_daemon() {
+    let home = TempDir::new().unwrap();
+    let first = message("first", Owner::Person);
+    let second = message("second", there('a'));
+    let of_next_daemon = || {
+        let queue = queue(&queues(&home));
+        let waits = texts(&queue.lock().messages);
+        (waits, queue.runs_on())
+    };
+    let waits = |texts: &[&str]| texts.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+    let queues = queues(&home);
+    let queue = queue(&queues);
+    queue.add(&first, Place::Last).unwrap();
+    queue.add(&second, Place::Last).unwrap();
+    assert_eq!(of_next_daemon(), (waits(&["first", "second"]), false));
+
+    queues.leave_running();
+    assert_eq!(of_next_daemon(), (waits(&["first", "second"]), true));
+    assert_eq!(of_next_daemon(), (waits(&["first", "second"]), false));
+
+    queue.hold(/*problem*/ None);
+    queues.leave_running();
+    assert_eq!(of_next_daemon(), (waits(&["first", "second"]), false));
+
+    queue.starts(&first.turn);
+    queue.left(&first.turn);
+    assert_eq!(of_next_daemon(), (waits(&["second"]), false));
+
+    queue.forget_begun(|key| *key == second.key);
+    assert_eq!(of_next_daemon(), (waits(&[]), false));
+}

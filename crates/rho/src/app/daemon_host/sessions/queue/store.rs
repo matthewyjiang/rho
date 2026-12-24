@@ -1,0 +1,86 @@
+//! The queues on disk: one private JSON file per session with messages
+//! waiting, `<daemon state dir>/queues/<session id>.json`, replaced whole
+//! and flushed like a job record. A session with none has no file.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use rho_sdk::SessionId;
+use serde::{Deserialize, Serialize};
+
+use super::Message;
+use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+
+const SUFFIX: &str = ".json";
+
+/// A queue as its file holds it.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Saved {
+    /// Whether the next daemon runs the messages by itself: set only by a
+    /// daemon that ends to be restarted or updated, and cleared by the next
+    /// before it runs one, so a message that ends the daemon does not end
+    /// each one after it.
+    #[serde(default)]
+    pub(super) run_on: bool,
+    pub(super) messages: Vec<Arc<Message>>,
+}
+
+/// One session's queue file.
+pub(super) struct QueueFile(PathBuf);
+
+impl QueueFile {
+    pub(super) fn of(dir: &Path, session: &SessionId) -> Self {
+        Self(dir.join(format!("{session}{SUFFIX}")))
+    }
+
+    /// Replaces the file with `saved`, or deletes it when nothing waits.
+    pub(super) fn write(&self, saved: &Saved) -> io::Result<()> {
+        let dir = self.0.parent().expect("a queue file sits in a directory");
+        if saved.messages.is_empty() {
+            return match fs::remove_file(&self.0) {
+                Ok(()) => crate::daemon::sync_dir(dir),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            };
+        }
+        crate::daemon::create_private_dir(dir)?;
+        let contents = serde_json::to_vec(saved)?;
+        write_bytes_atomically_with_durability(&self.0, &contents, WriteDurability::Durable)?;
+        crate::daemon::sync_dir(dir)
+    }
+}
+
+/// Every queue saved in `dir`. A file that does not read is logged and left
+/// as it is.
+pub(super) fn read_all(dir: &Path) -> Vec<(SessionId, Saved)> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            tracing::warn!(dir = %dir.display(), %error, "could not read the saved queues");
+            return Vec::new();
+        }
+    };
+    let mut queues = Vec::new();
+    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+        let session = path
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix(SUFFIX))
+            .and_then(|id| SessionId::from_string(id).ok());
+        let Some(session) = session else {
+            continue;
+        };
+        let saved = fs::read(&path).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
+        match saved {
+            Ok(saved) => queues.push((session, saved)),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "skipping an unreadable queue");
+            }
+        }
+    }
+    queues
+}

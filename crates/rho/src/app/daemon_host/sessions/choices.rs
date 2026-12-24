@@ -115,6 +115,15 @@ impl Local {
         }
     }
 
+    /// Creates the session's file, if it is to have one and has none yet.
+    pub(super) fn ensure_file(&self) -> anyhow::Result<()> {
+        match &self.record {
+            Record::Rho(editor) => editor.ensure_file(),
+            // An agent's session has one from the start.
+            Record::Agent { .. } => Ok(()),
+        }
+    }
+
     fn save(&self, next: ChildChoice, write: ChoiceWrite) -> anyhow::Result<()> {
         match &self.record {
             Record::Rho(editor) => editor.save(next, write),

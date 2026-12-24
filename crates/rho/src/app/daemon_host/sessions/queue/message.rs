@@ -1,0 +1,182 @@
+//! A prompt as its session takes it: what its turn runs, for whom, and
+//! under which rights. The queue keeps it so its turn can start later as it
+//! would have at once.
+
+use rho_protocol::{
+    ContentBlock, DaemonId, IdempotencyKey, MessageOrigin, PromptAuthor, PromptedBy, QueuedMessage,
+    TurnId,
+};
+use rho_sdk::SessionId;
+use serde::{Deserialize, Serialize};
+
+use super::super::{marks::Sender, open::OpenWith, prompt_keys::KeyDigest, LoadedSession};
+use crate::{
+    app::mesh::addressed::Addressed, caller_context::CallerContext, session_environment::Ambient,
+    workspace::HooksSaid,
+};
+
+/// How much of a message's text a list of the queue shows. A tripwire, not
+/// measured: a list shows one line, and every client gets the whole list on
+/// each change.
+const LISTED_CHARS: usize = 200;
+
+/// Who sent a message, which says who else may read or remove it and whose
+/// next message sets a held queue going.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::app::daemon_host) enum Owner {
+    /// A person, through a client.
+    Person,
+    /// A session's agent, through session control.
+    Session(Addressed),
+    /// A linked machine that named no session.
+    Machine(DaemonId),
+    /// An agent that named no session, as one over `rho mcp serve`.
+    Agent,
+}
+
+/// A prompt a session took. The daemon's queue file holds it as it is here,
+/// never with the environment its client sent.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::app::daemon_host) struct Message {
+    /// The turn it starts, which names it.
+    pub(in crate::app::daemon_host::sessions) turn: TurnId,
+    /// The digest of its key, a random one when its client named none, so
+    /// the row its turn saves always says which message it was.
+    pub(in crate::app::daemon_host::sessions) key: KeyDigest,
+    pub(in crate::app::daemon_host::sessions) content: Vec<ContentBlock>,
+    pub(in crate::app::daemon_host::sessions) author: PromptAuthor,
+    pub(in crate::app::daemon_host::sessions) owner: Owner,
+    /// Who wrote it, when the person did not.
+    pub(in crate::app::daemon_host::sessions) written_by: Option<MessageOrigin>,
+    /// What its turn may do through session control.
+    pub(in crate::app::daemon_host::sessions) grant: CallerContext,
+    pub(in crate::app::daemon_host::sessions) timeout_ms: Option<u64>,
+    /// Whether its client may answer what the session asks.
+    pub(in crate::app::daemon_host::sessions) answers: bool,
+    /// Whether its client asked to keep it while the session is busy
+    /// ([`rho_protocol::SessionPromptQuery::queue`]).
+    pub(in crate::app::daemon_host::sessions) kept: bool,
+    /// What its client sent along: gone once the daemon ends, when the turn
+    /// runs in what the session opened with.
+    #[serde(skip)]
+    pub(in crate::app::daemon_host::sessions) brought: Option<Brought>,
+    /// The key itself, which the session that sent it may have registered
+    /// for the notice of its turn's end (see `peer_wake`).
+    #[serde(skip)]
+    pub(in crate::app::daemon_host::sessions) claim: Option<IdempotencyKey>,
+}
+
+/// What a prompt brings besides its message.
+#[derive(Clone)]
+pub(in crate::app::daemon_host::sessions) struct Brought {
+    pub(in crate::app::daemon_host::sessions) environment: Ambient,
+    /// See [`OpenWith::hooks`].
+    pub(in crate::app::daemon_host::sessions) hooks: HooksSaid,
+}
+
+impl Message {
+    /// The session whose agent sent it, if it named itself.
+    pub(in crate::app::daemon_host::sessions) fn prompter(&self) -> Option<&Addressed> {
+        match &self.owner {
+            Owner::Session(session) => Some(session),
+            Owner::Person | Owner::Machine(_) | Owner::Agent => None,
+        }
+    }
+
+    /// A grant that limits a turn is session control's: a person's client
+    /// sends none.
+    pub(in crate::app::daemon_host::sessions) fn sender(&self) -> Sender {
+        match self.owner {
+            Owner::Person => Sender::Person,
+            _ if self.grant.is_root() => Sender::Person,
+            Owner::Session(_) | Owner::Machine(_) | Owner::Agent => Sender::SessionControl,
+        }
+    }
+
+    /// An agent's connection is no person's, though it may name no session.
+    pub(in crate::app::daemon_host::sessions) fn prompted_by(&self) -> PromptedBy {
+        match self.owner {
+            Owner::Person => PromptedBy::Person,
+            Owner::Session(_) | Owner::Machine(_) | Owner::Agent => PromptedBy::Agent,
+        }
+    }
+
+    /// What its turn on `session` starts with.
+    pub(in crate::app::daemon_host::sessions) fn opens_with(
+        &self,
+        session: &LoadedSession,
+    ) -> OpenWith {
+        let of_open = OpenWith::of_open(session, self.grant.clone());
+        match self.brought.clone() {
+            Some(Brought { environment, hooks }) => OpenWith {
+                environment,
+                hooks,
+                ..of_open
+            },
+            None => of_open,
+        }
+    }
+
+    /// The message as a list of the queue shows it.
+    pub(super) fn listed(&self) -> QueuedMessage {
+        let mut text = String::new();
+        let mut attachments = 0;
+        for block in &self.content {
+            match block {
+                ContentBlock::Text { text: block } => {
+                    for word in block.split_whitespace() {
+                        if text.len() > LISTED_CHARS * 4 {
+                            break;
+                        }
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(word);
+                    }
+                }
+                // The person did not write it.
+                ContentBlock::Context { .. } => {}
+                _ => attachments += 1,
+            }
+        }
+        if let Some((end, _)) = text.char_indices().nth(LISTED_CHARS) {
+            text.truncate(end);
+            text.push('…');
+        }
+        QueuedMessage::new(
+            self.turn.clone(),
+            text,
+            attachments,
+            self.written_by.clone(),
+        )
+    }
+}
+
+/// Who asks to read or remove a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum Asker {
+    /// A person's client, which reaches every message.
+    Person,
+    /// A session of this daemon's, which reaches its own.
+    Session(SessionId),
+    /// A linked machine, which reaches what it and its sessions sent.
+    Machine(DaemonId),
+    /// An agent that names no session, which reaches none.
+    Agent,
+}
+
+impl Asker {
+    pub(super) fn reaches(&self, owner: &Owner) -> bool {
+        match (self, owner) {
+            (Self::Person, _) => true,
+            (Self::Session(asker), Owner::Session(Addressed::Here(owner))) => asker == owner,
+            (Self::Machine(asker), Owner::Machine(owner)) => asker == owner,
+            (Self::Machine(asker), Owner::Session(Addressed::There(owner))) => {
+                *asker == owner.machine
+            }
+            (Self::Session(_) | Self::Machine(_) | Self::Agent, _) => false,
+        }
+    }
+}

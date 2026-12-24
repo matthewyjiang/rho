@@ -1,0 +1,442 @@
+//! A session's queue: the messages that wait for a turn of their own
+//! ([`rho_protocol::SessionQueue`]), sent while a turn was under way or
+//! accepted by a turn that has yet to begin them.
+//!
+//! Each is saved before its sender hears yes, and leaves once its turn
+//! began, so a daemon that ends at any point neither loses nor repeats one
+//! (see [`load`]). The queue runs on by itself after a turn that completed
+//! and after a restart or an update; after any other end it is held until a
+//! person's next message, which runs first ([`Queue::releases`]).
+//!
+//! [`next`] starts the messages. [`change`] is every change to a loaded
+//! session's queue, which its clients follow.
+
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+};
+
+use rho_protocol::{QueueRemoval, SessionQueue, TurnId};
+use rho_sdk::SessionId;
+
+use super::{prompt_keys::KeyDigest, Sessions};
+use crate::{
+    app::daemon_host::jobs::{JobRegistry, SessionJob},
+    session::SessionPersistence,
+};
+
+mod change;
+mod load;
+mod message;
+mod next;
+mod requests;
+mod restart;
+mod store;
+
+pub(in crate::app::daemon_host) use message::Asker;
+pub(super) use message::{Brought, Message, Owner};
+pub(super) use requests::busy;
+use store::{QueueFile, Saved};
+
+/// Every session's queue, loaded or not.
+pub(super) struct Queues {
+    dir: PathBuf,
+    sessions: Weak<Sessions>,
+    queues: Mutex<HashMap<SessionId, Arc<Queue>>>,
+}
+
+impl Queues {
+    /// The queues saved in the daemon's `state_dir`, as the last turns in
+    /// `jobs` leave them, whose messages `sessions` runs.
+    pub(super) fn open(state_dir: &Path, jobs: &JobRegistry, sessions: Weak<Sessions>) -> Self {
+        let dir = state_dir.join("queues");
+        let queues =
+            store::read_all(&dir)
+                .into_iter()
+                .map(|(id, saved)| {
+                    let last = match jobs.session_job(&id) {
+                        SessionJob::Last(job) => job.turn,
+                        SessionJob::Busy(_) | SessionJob::New => None,
+                    };
+                    let queue = Queue {
+                        file: Some(QueueFile::of(&dir, &id)),
+                        sessions: Weak::clone(&sessions),
+                        state: Mutex::new(load::loaded(saved, last.as_ref())),
+                    };
+                    // Clears the mark to run on before anything runs.
+                    queue.save(&queue.lock(), /*run_on*/ false).unwrap_or_else(|error| {
+                    tracing::error!(session = %id, %error, "could not save a session's queue");
+                });
+                    (id, Arc::new(queue))
+                })
+                .collect();
+        Self {
+            dir,
+            sessions,
+            queues: Mutex::new(queues),
+        }
+    }
+
+    /// Session `id`'s queue, which only memory holds for a session that is
+    /// never saved.
+    pub(super) fn of(&self, id: &SessionId, persistence: SessionPersistence) -> Arc<Queue> {
+        let mut queues = self.lock();
+        let queue = queues.entry(id.clone()).or_insert_with(|| {
+            Arc::new(Queue {
+                file: match persistence {
+                    SessionPersistence::Saved => Some(QueueFile::of(&self.dir, id)),
+                    SessionPersistence::Ephemeral => None,
+                },
+                sessions: Weak::clone(&self.sessions),
+                state: Mutex::default(),
+            })
+        });
+        Arc::clone(queue)
+    }
+
+    /// Session `id`'s queue, if it had one.
+    fn existing(&self, id: &SessionId) -> Option<Arc<Queue>> {
+        self.lock().get(id).cloned()
+    }
+
+    /// Session `id` is gone, with every message that waited.
+    pub(super) fn forget(&self, id: &SessionId) {
+        let queue = self.lock().remove(id);
+        if let Some(queue) = queue {
+            queue.edit(|state| state.messages.clear());
+        }
+    }
+
+    /// The sessions whose queue runs on.
+    fn running_on(&self) -> Vec<SessionId> {
+        self.lock()
+            .iter()
+            .filter(|(_, queue)| queue.runs_on())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The daemon ends to be restarted or updated: the next one runs on the
+    /// queues that are not held.
+    pub(super) fn leave_running(&self) {
+        for queue in self.lock().values() {
+            queue.leave_running();
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<Queue>>> {
+        // Only ever inserted into or removed from whole.
+        self.queues.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One session's queue. Its lock is a leaf.
+pub(super) struct Queue {
+    file: Option<QueueFile>,
+    sessions: Weak<Sessions>,
+    state: Mutex<State>,
+}
+
+#[derive(Clone, Default)]
+struct State {
+    /// In the order they run.
+    messages: Vec<Arc<Message>>,
+    /// The one whose turn started and has yet to begin it: it waits in the
+    /// file, but no more in the list.
+    starting: Option<TurnId>,
+    /// Whether they wait for a person's next message.
+    held: bool,
+    /// Why the first could not run.
+    problem: Option<String>,
+}
+
+impl State {
+    /// The messages a list shows.
+    fn waiting(&self) -> impl Iterator<Item = &Arc<Message>> {
+        self.messages
+            .iter()
+            .filter(|message| Some(&message.turn) != self.starting.as_ref())
+    }
+
+    fn position(&self, turn: &TurnId) -> Option<usize> {
+        self.messages
+            .iter()
+            .position(|message| message.turn == *turn)
+    }
+
+    /// Takes message `turn` out.
+    fn take(&mut self, turn: &TurnId) -> bool {
+        let position = self.position(turn);
+        if let Some(position) = position {
+            self.messages.remove(position);
+        }
+        if self.starting.as_ref() == Some(turn) {
+            self.starting = None;
+        }
+        position.is_some()
+    }
+
+    fn release(&mut self) {
+        self.held = false;
+        self.problem = None;
+    }
+}
+
+/// Where a message joins a queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// After the others.
+    Last,
+    /// Before the others, which its sender's message sets going again.
+    FirstReleasing,
+}
+
+impl Queue {
+    /// A queue nothing saves or runs, until its session is added.
+    pub(super) fn detached() -> Arc<Self> {
+        Arc::new(Self {
+            file: None,
+            sessions: Weak::new(),
+            state: Mutex::default(),
+        })
+    }
+
+    /// The queue as clients see it.
+    pub(super) fn listed(&self) -> SessionQueue {
+        let state = self.lock();
+        let messages: Vec<_> = state.waiting().map(|message| message.listed()).collect();
+        if messages.is_empty() {
+            return SessionQueue::default();
+        }
+        SessionQueue::new(state.held, messages, state.problem.clone())
+    }
+
+    /// Whether message `turn` is here, its turn started or not.
+    fn holds(&self, turn: &TurnId) -> bool {
+        self.lock().position(turn).is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn holds_any(&self) -> bool {
+        !self.is_empty()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lock().messages.is_empty()
+    }
+
+    /// Whether messages wait that the daemon runs by itself.
+    pub(super) fn runs_on(&self) -> bool {
+        let state = self.lock();
+        !state.held && state.waiting().next().is_some()
+    }
+
+    /// The message whose turn is next, if one may start now.
+    fn next(&self) -> Option<Arc<Message>> {
+        let state = self.lock();
+        if state.held || state.starting.is_some() {
+            return None;
+        }
+        state.messages.first().cloned()
+    }
+
+    /// The turn of the message named by `key`, if it waits.
+    pub(super) fn waits_with(&self, key: &KeyDigest) -> Option<TurnId> {
+        self.lock()
+            .waiting()
+            .find(|message| message.key == *key)
+            .map(|message| message.turn.clone())
+    }
+
+    /// Whether a message `owner` sends now sets a held queue going: a
+    /// person's always, a session's only when every message is its own, so
+    /// no agent sets off a person's.
+    fn releases(&self, owner: &Owner) -> bool {
+        match owner {
+            Owner::Person => true,
+            Owner::Session(_) => self.lock().messages.iter().all(|held| held.owner == *owner),
+            Owner::Machine(_) | Owner::Agent => false,
+        }
+    }
+
+    /// Adds `message`, saved before this returns, or not at all.
+    fn add(&self, message: &Arc<Message>, place: Place) -> io::Result<()> {
+        self.try_edit(|state| match place {
+            Place::Last => state.messages.push(Arc::clone(message)),
+            Place::FirstReleasing => {
+                let first = usize::from(state.starting.is_some());
+                let first = first.min(state.messages.len());
+                state.messages.insert(first, Arc::clone(message));
+                state.release();
+            }
+        })
+    }
+
+    /// Adds `message`, whose turn started and will not begin it yet.
+    fn add_starting(&self, message: &Arc<Message>) -> io::Result<()> {
+        self.try_edit(|state| {
+            state.messages.insert(0, Arc::clone(message));
+            state.starting = Some(message.turn.clone());
+        })
+    }
+
+    /// Message `turn`'s turn started, if it waits here.
+    fn starts(&self, turn: &TurnId) {
+        self.edit(|state| {
+            if state.position(turn).is_some() {
+                state.starting = Some(turn.clone());
+            }
+        });
+    }
+
+    /// Message `turn` is in the conversation, or was refused for good.
+    fn left(&self, turn: &TurnId) -> bool {
+        self.edit(|state| state.take(turn))
+    }
+
+    /// Turn `turn` ended with nobody to go on after it: its message, when
+    /// the turn never began it, waits again if its client asked to keep it,
+    /// and all are held.
+    fn ended(&self, turn: &TurnId) {
+        self.edit(|state| {
+            if let Some(at) = state.position(turn) {
+                if state.messages[at].kept {
+                    let again = new_turn(&state.messages[at]);
+                    state.messages[at] = Arc::new(again);
+                    state.starting = None;
+                } else {
+                    state.take(turn);
+                }
+            }
+            state.held = true;
+        });
+    }
+
+    fn hold(&self, problem: Option<String>) {
+        self.edit(|state| {
+            state.held = true;
+            state.problem = problem;
+        });
+    }
+
+    fn release(&self) {
+        self.edit(State::release);
+    }
+
+    /// Drops the messages `began` says are in the conversation, as a daemon
+    /// that ended right after it saved one leaves it.
+    pub(super) fn forget_begun(&self, began: impl Fn(&KeyDigest) -> bool) {
+        self.edit(|state| state.messages.retain(|message| !began(&message.key)));
+    }
+
+    /// Message `turn`, if it waits and `asker` reaches it.
+    fn read(&self, turn: &TurnId, asker: &Asker) -> Option<Arc<Message>> {
+        let state = self.lock();
+        let found = state.waiting().find(|message| message.turn == *turn);
+        found
+            .filter(|message| asker.reaches(&message.owner))
+            .cloned()
+    }
+
+    /// Takes message `turn` out for `asker`; `None` when it may not.
+    fn remove(&self, turn: &TurnId, asker: &Asker) -> io::Result<Option<QueueRemoval>> {
+        self.try_edit(|state| {
+            let Some(at) = state.position(turn) else {
+                return Some(QueueRemoval::NotFound);
+            };
+            if !asker.reaches(&state.messages[at].owner) {
+                return None;
+            }
+            if state.starting.as_ref() == Some(turn) {
+                return Some(QueueRemoval::Started);
+            }
+            state.take(turn);
+            Some(QueueRemoval::Removed)
+        })
+    }
+
+    /// Marks the file so the next daemon runs it on, unless it is held.
+    fn leave_running(&self) {
+        let state = self.lock();
+        if !state.held {
+            self.save(&state, /*run_on*/ true).unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not mark a queue to run on after the restart");
+            });
+        }
+    }
+
+    /// Changes the queue as `edit` does, or leaves it as it was when the
+    /// change cannot be saved.
+    fn try_edit<T>(&self, edit: impl FnOnce(&mut State) -> T) -> io::Result<T> {
+        let mut state = self.lock();
+        let mut next = state.clone();
+        let edited = edit(&mut next);
+        next.settle();
+        if !next.same_messages(&state) {
+            self.save(&next, /*run_on*/ false)?;
+        }
+        *state = next;
+        Ok(edited)
+    }
+
+    /// Changes the queue as `edit` does. A file that could not follow is
+    /// put right by the next change, or as a later daemon reads it.
+    fn edit<T>(&self, edit: impl FnOnce(&mut State) -> T) -> T {
+        let mut state = self.lock();
+        let before = state.clone();
+        let edited = edit(&mut state);
+        state.settle();
+        if !before.same_messages(&state) {
+            if let Err(error) = self.save(&state, /*run_on*/ false) {
+                tracing::error!(%error, "could not save a session's queue");
+            }
+        }
+        edited
+    }
+
+    fn save(&self, state: &State, run_on: bool) -> io::Result<()> {
+        match &self.file {
+            Some(file) => file.write(&Saved {
+                run_on,
+                messages: state.messages.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // An edit that panics leaves whole messages, at worst one too few
+        // or too many, which its file still tells.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    /// Whether a file of `other` holds what one of this would.
+    fn same_messages(&self, other: &Self) -> bool {
+        self.messages.len() == other.messages.len()
+            && std::iter::zip(&self.messages, &other.messages).all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    /// Nothing is held where nothing waits.
+    fn settle(&mut self) {
+        if self.messages.is_empty() {
+            *self = Self::default();
+        }
+    }
+}
+
+/// `message`, to run as another turn than the one that ended before it
+/// began, which clients saw end.
+fn new_turn(message: &Message) -> Message {
+    Message {
+        turn: TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
+        ..message.clone()
+    }
+}
+
+#[cfg(test)]
+#[path = "queue_tests.rs"]
+mod tests;

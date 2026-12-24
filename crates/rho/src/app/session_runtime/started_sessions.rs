@@ -239,6 +239,14 @@ impl ChoiceEditor {
         self.choice.state().local.clone()
     }
 
+    /// Creates the session's file, unless it has one or is never saved.
+    pub(crate) fn ensure_file(&self) -> anyhow::Result<()> {
+        if let Some(storage) = self.storage.upgrade() {
+            storage.ensure_file()?;
+        }
+        Ok(())
+    }
+
     /// A person's edit creates a file immediately; a follower copy is
     /// kept in memory until the session itself has something to save.
     /// In particular a refresh cannot persist an uncapped opening mode.

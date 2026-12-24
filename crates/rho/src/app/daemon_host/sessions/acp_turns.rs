@@ -85,6 +85,7 @@ mod daemon_turn;
 pub(super) mod handed_off;
 pub(super) mod settings;
 pub(super) mod started;
+mod unjournaled;
 mod unsent;
 
 pub(super) use attendance::{attendance, Opener, StartedAs};
@@ -441,9 +442,7 @@ impl AcpTurns {
         feed
     }
 
-    /// The key of every keyed row the session's file saved: those of the
-    /// prompts Rho's loop ran before a handoff moved the session to the
-    /// agent, whose own saves keep none.
+    /// The key of every keyed row the session's file saved.
     pub(super) fn saved_keys(&self) -> Vec<MessageKey> {
         self.file.saved_message_keys().unwrap_or_else(|error| {
             tracing::warn!(
@@ -456,13 +455,15 @@ impl AcpTurns {
     }
 
     /// Runs `prompt`'s turn, which `view` shows, as one run of the agent,
-    /// in `environment`, until it ends or `cancel` stops it. The agent reads
+    /// in `environment`, until it ends or `cancel` stops it, its message
+    /// saved under `key`. The agent reads
     /// who wrote the prompt, `origin`, when the person did not; the session
     /// saves and shows it as sent.
     pub(super) async fn run_turn(
         &mut self,
         view: &mut DaemonView,
         prompt: Prompt,
+        key: Option<MessageKey>,
         origin: Option<&wire::MessageOrigin>,
         environment: Ambient,
         cancel: &CancellationToken,
@@ -482,7 +483,7 @@ impl AcpTurns {
             return Ok(Ran::Cancelled);
         }
         let asked = TurnPrompt {
-            save: PromptSave::First(saved),
+            save: PromptSave::First(saved, key),
             sent,
             record,
         };
@@ -513,7 +514,7 @@ impl AcpTurns {
             return Err(error);
         }
         // A person's prompt, saved: the session's name comes from its first.
-        if matches!(save, PromptSave::First(_)) {
+        if matches!(save, PromptSave::First(..)) {
             if let Some(title) = self.request_title(&view.session).await {
                 spawn_title(&view.session, title);
             }
@@ -530,7 +531,7 @@ impl AcpTurns {
         view.session.engine();
         // The daemon's own prompt, once the agent got it, as its results.
         if let (PromptSave::OnceSent(message), true) = (save, prompted) {
-            if let Err(error) = self.save_messages(vec![message]) {
+            if let Err(error) = self.save_messages(vec![message], /*first_key*/ None) {
                 tracing::warn!(
                     session = %self.id,
                     error = format!("{error:#}"),
@@ -558,7 +559,7 @@ impl AcpTurns {
         // order: a follow-up turn the run sent for background results adds
         // a reply after the first. The journal still holds them, which a
         // reopen shows.
-        if let Err(error) = self.save_messages(said) {
+        if let Err(error) = self.save_messages(said, /*first_key*/ None) {
             tracing::warn!(
                 session = %self.id,
                 error = format!("{error:#}"),
@@ -614,8 +615,8 @@ impl AcpTurns {
     /// run has yet to send ([`UnsentPrompt`]), and writes the run's
     /// starting status. Nothing ran if it fails.
     fn prepare(&mut self, save: &PromptSave, sent: &CliPrompt) -> Result<(), wire::TurnError> {
-        if let PromptSave::First(message) = save {
-            self.save_messages(vec![message.clone()])
+        if let PromptSave::First(message, key) = save {
+            self.save_messages(vec![message.clone()], key.clone())
                 .map_err(|error| failed(format!("could not save the prompt: {error:#}")))?;
         }
         subagent::ensure_private_directory(&self.artifacts)
@@ -635,19 +636,24 @@ impl AcpTurns {
         }
     }
 
-    /// Adds `messages` to the conversation, saved to the session's file;
+    /// Adds `messages` to the conversation, saved to the session's file, the
+    /// first under `first_key` if it has one;
     /// none saves nothing. A save the file did not take leaves them out of
     /// the history too, so the next save's revision still follows the
     /// file's.
-    fn save_messages(&mut self, messages: Vec<Message>) -> anyhow::Result<()> {
+    fn save_messages(
+        &mut self,
+        messages: Vec<Message>,
+        first_key: Option<MessageKey>,
+    ) -> anyhow::Result<()> {
         if messages.is_empty() {
             return Ok(());
         }
         let kept = self.history.len();
         self.history.extend(messages.iter().cloned());
-        let saved = self
-            .file
-            .save_engine_history(&self.history, &messages, self.model.clone());
+        let saved =
+            self.file
+                .save_engine_history(&self.history, &messages, first_key, self.model.clone());
         if saved.is_err() {
             self.history.truncate(kept);
         }
@@ -829,8 +835,9 @@ struct TurnPrompt {
 
 /// When the session's file saves a turn's prompt as its user message.
 enum PromptSave {
-    /// Before the run, whatever the run does: a person's prompt.
-    First(Message),
+    /// Before the run, whatever the run does: a person's prompt, under the
+    /// key that says which it was.
+    First(Message, Option<MessageKey>),
     /// Once the run sent it: the daemon's own, which a run that never sent
     /// it, putting back what it carried, leaves unsaid.
     OnceSent(Message),

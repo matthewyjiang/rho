@@ -143,6 +143,7 @@ mod prompt_keys;
 mod pull_request_wake;
 mod pull_requests;
 mod push;
+mod queue;
 mod queued;
 mod remote_notices;
 mod reopen;
@@ -203,6 +204,7 @@ use open::{OpenWith, OpenedSession};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
+pub(super) use queue::Asker;
 use queued::Queued;
 use reopen::FirstTurn;
 use reopen::ReopenLocks;
@@ -214,7 +216,7 @@ use start::Entered;
 use t3_wake::{T3Wake, WakeDir};
 pub(in crate::app) use turn::DAEMON_COMMANDS;
 use turn::{DaemonTurn, PromptStart, TurnLimit, TurnTask};
-pub(super) use unattended::SavedOpening;
+pub(super) use unattended::{OpenedFor, SavedOpening};
 use unload::Residency;
 pub(in crate::app) use unload::UNLOAD_IDLE_AFTER;
 pub(super) use worktree::{worktree_stale, Pass, Prune};
@@ -278,6 +280,8 @@ pub(super) struct Sessions {
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
+    /// The messages that wait in each session (see [`queue`]).
+    queues: queue::Queues,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// The browser the daemon's sessions share; `None` in a build without
@@ -343,6 +347,9 @@ struct LoadedSession {
     /// attach, a turn's end, a cancel, and the idle unload are ordered by
     /// this lock.
     turn: Mutex<TurnSlot>,
+    /// The messages that wait for a turn; the daemon's own once it adds the
+    /// session (see [`queue`]).
+    queue: Arc<queue::Queue>,
     /// The session's events, as attached clients follow them.
     feed: Feed,
     /// The session's way to the daemon's browser, when the daemon has one,
@@ -573,6 +580,7 @@ impl LoadedSession {
             mcp: Mutex::new(mcp),
             command_menu: Mutex::new(command_menu),
             background,
+            queue: queue::Queue::detached(),
             feed,
             browser,
             model_slot,
@@ -761,6 +769,7 @@ impl Sessions {
             myself: Weak::clone(myself),
             settings,
             subagents,
+            queues: queue::Queues::open(&rho_home.join("daemon"), &jobs, Weak::clone(myself)),
             jobs,
             loaded: Mutex::default(),
             choices: choices::Transactions::default(),
@@ -856,7 +865,7 @@ impl Sessions {
             None => (Vec::new(), None),
         };
         let choices = self.choices.changes.lock().await;
-        let entry = LoadedSession::new(
+        let mut entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
             opened,
@@ -864,6 +873,8 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
+        entry.queue = self.queues.of(&session, entry.persistence);
+        entry.forget_begun_messages(&self.jobs, job.job());
         let cap = job.job().grant.scope.max_mode;
         let seeded = self.seed_choice(&entry, cap).await;
         match first {
@@ -909,6 +920,7 @@ impl Sessions {
                     // Once `loaded` is free: it takes other sessions' turn
                     // locks.
                     self.tell_untold_ends(&entry);
+                    entry.look_at_queue();
                     return Ok(entry);
                 }
                 Err(error) => break 'added error,
@@ -933,6 +945,7 @@ impl Sessions {
         params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
         if let Some(session) = self.loaded_session(&params.session).await? {
+            session.hold_queue();
             session.cancel_turn();
         }
         Ok(SessionCancelResponse {})

@@ -436,6 +436,14 @@ pub(in crate::app::daemon_host) struct SentSteer {
 impl TurnRecord {
     /// A turn about to start, under a new id, for a prompt that named the
     /// key `key_digest` is of, which no restart continues.
+    /// Turn `id`, about to start for the prompt whose key `key_digest` is of.
+    pub(super) fn of_prompt(id: rho_protocol::TurnId, key_digest: KeyDigest) -> Self {
+        Self {
+            id,
+            ..Self::starting(Some(key_digest))
+        }
+    }
+
     pub(super) fn starting(key_digest: Option<KeyDigest>) -> Self {
         Self {
             id: rho_protocol::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),

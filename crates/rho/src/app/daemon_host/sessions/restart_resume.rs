@@ -9,9 +9,8 @@
 //! to continue: a prompt still waiting for its turn to begin is refused as
 //! stopping, which a client such as the TUI sends again to the restarted
 //! daemon. A prompt answered before its turn began, as one queued for
-//! capacity or waiting on a handoff (`DaemonView::accept`), is saved as its
-//! turn ends, which then counts as begun; a session on another runtime loses
-//! it. A continuing turn counts as begun from its start,
+//! capacity or waiting on a handoff (`DaemonView::accept`), waits in the
+//! session's `queue`, which the restarted daemon runs on. A continuing turn counts as begun from its start,
 //! since it carries on the interrupted turn's work. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
@@ -151,7 +150,7 @@ impl Sessions {
             session,
             turn,
             &with,
-            /*key*/ None,
+            /*message*/ None,
             /*limit*/ None,
             prompted_by,
         ) {
@@ -173,9 +172,9 @@ impl Sessions {
                 );
                 Some(started)
             }
-            // Neither comes of a turn that names no key in a session that
+            // None comes of a turn that names no key in a session that
             // takes the daemon's turns, which never runs a wake wait.
-            Ok(Entered::SentAgain { .. } | Entered::BehindWakeWait) => None,
+            Ok(Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait) => None,
             Err(error) => {
                 tracing::warn!(
                     session = %session.id,

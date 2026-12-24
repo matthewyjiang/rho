@@ -155,6 +155,10 @@ impl Sessions {
             .spawn_daemon(restart_resume::resume_turn());
             return Some(id);
         }
+        // The turn of a message that waits takes them.
+        if session.queue.runs_on() {
+            return None;
+        }
         let grant = self.jobs.grant_of(&session.job)?;
         let with = OpenWith::of_open(session, grant);
         // A busy session delivers at its turn's boundaries, and the watcher
@@ -163,7 +167,7 @@ impl Sessions {
             session,
             &mut slot,
             &with,
-            /*key*/ None,
+            /*message*/ None,
             /*limit*/ None,
             Some(background.wakes_as()),
         ) else {

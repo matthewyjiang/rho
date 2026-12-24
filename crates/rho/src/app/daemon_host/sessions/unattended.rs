@@ -28,7 +28,8 @@
 //!
 //! What is saved holds no secret: [`SavedOpening`] has no field that could.
 //! A session with none saved, or one this daemon cannot read, is not
-//! opened, nor is one that takes no turns the daemon starts.
+//! opened, nor is one that takes no turns the daemon starts, but for a
+//! message its queue holds ([`OpenedFor`]).
 //!
 //! A session that cannot be opened shows why as a turn that failed. One
 //! with nothing saved does not: nothing went wrong in a session an earlier
@@ -75,6 +76,16 @@ pub(in crate::app::daemon_host) struct SavedOpening {
     project_trust: ProjectTrusts,
     /// The mode the session was last in: the most permissive it opens in.
     permission_mode: ModeCap,
+}
+
+/// What a session is opened for with no client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::daemon_host) enum OpenedFor {
+    /// A turn the daemon starts on its own, as for news or a trigger.
+    DaemonTurn,
+    /// A message that waits in its queue, which its sender asked it to run,
+    /// so it need not take turns of the daemon's own.
+    Queue,
 }
 
 /// Why a job's session is not opened with no client.
@@ -200,10 +211,18 @@ impl SavedOpening {
     /// asked or because it reports to its starter. A host that runs a
     /// session's children wakes it itself. Whether its project's hooks may
     /// run is [`Self::of_job_under`]'s to say.
-    pub(in crate::app::daemon_host) fn of_job(job: &JobRecord) -> Result<&Self, NotUnattended> {
+    pub(in crate::app::daemon_host) fn of_job(
+        job: &JobRecord,
+        opened_for: OpenedFor,
+    ) -> Result<&Self, NotUnattended> {
         let saved = job.opening.as_ref().ok_or(NotUnattended::NothingSaved)?;
         let takes_turns = saved.child_threads == ChildThreads::Daemon
-            && (saved.idle_wake == IdleWake::Turn || job.reports_to.is_some());
+            && match opened_for {
+                OpenedFor::DaemonTurn => {
+                    saved.idle_wake == IdleWake::Turn || job.reports_to.is_some()
+                }
+                OpenedFor::Queue => true,
+            };
         takes_turns
             .then_some(saved)
             .ok_or(NotUnattended::TakesNoTurns)
@@ -214,9 +233,10 @@ impl SavedOpening {
     /// opening with no client goes by.
     pub(in crate::app::daemon_host) fn of_job_under(
         job: &JobRecord,
+        opened_for: OpenedFor,
         setting: Option<bool>,
     ) -> Result<Self, NotUnattended> {
-        Self::of_job(job)?.under_hooks_setting(setting, &job.workspace)
+        Self::of_job(job, opened_for)?.under_hooks_setting(setting, &job.workspace)
     }
 
     /// This opening, in `workspace`, under `setting`. While nobody chose, a
@@ -377,10 +397,12 @@ impl Sessions {
     /// what the daemon holds or saved of its last opening, never with more
     /// rights than it had. One that cannot be opened ([`cannot_open`]) shows
     /// why as a turn that failed, and its starter is told, if it reports to
-    /// one, unless nothing went wrong ([`NotUnattended::is_quiet`]).
+    /// one, unless nothing went wrong ([`NotUnattended::is_quiet`]). A queue
+    /// says so itself.
     pub(super) async fn session_unattended(
         &self,
         id: &SessionId,
+        opened_for: OpenedFor,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         if let Some(session) = self.loaded().get(id) {
             return Ok(Arc::clone(session));
@@ -393,10 +415,10 @@ impl Sessions {
         if let Some(session) = loaded {
             return Ok(session);
         }
-        self.open_unattended(id, &login)
+        self.open_unattended(id, opened_for, &login)
             .await
             .map_err(|NotOpened { error, quiet }| {
-                if !quiet && cannot_open(&error) {
+                if !quiet && opened_for == OpenedFor::DaemonTurn && cannot_open(&error) {
                     self.show_not_opened(id, &error);
                 }
                 error
@@ -406,7 +428,10 @@ impl Sessions {
     /// Whether session `id`'s client asked for no turns the daemon starts.
     pub(super) fn takes_no_daemon_turns(&self, id: &SessionId) -> bool {
         match self.jobs.session_job(id) {
-            SessionJob::Last(job) => SavedOpening::of_job(&job) == Err(NotUnattended::TakesNoTurns),
+            SessionJob::Last(job) => {
+                SavedOpening::of_job(&job, OpenedFor::DaemonTurn)
+                    == Err(NotUnattended::TakesNoTurns)
+            }
             SessionJob::Busy(_) | SessionJob::New => false,
         }
     }
@@ -414,20 +439,24 @@ impl Sessions {
     /// Whether session `id` waits for a person to set the setting that
     /// trusts projects' hooks ([`NotUnattended::HooksUndecided`]), as last
     /// read.
-    pub(super) fn waits_for_hooks_setting(&self, id: &SessionId) -> bool {
+    pub(super) fn waits_for_hooks_setting(&self, id: &SessionId, opened_for: OpenedFor) -> bool {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
             return false;
         };
-        SavedOpening::of_job_under(&job, self.settings.last_hooks_setting())
+        SavedOpening::of_job_under(&job, opened_for, self.settings.last_hooks_setting())
             == Err(NotUnattended::HooksUndecided)
     }
 
     /// [`Self::waits_for_hooks_setting`], the settings read again first if
     /// the file changed.
-    pub(super) async fn still_waits_for_hooks_setting(&self, id: &SessionId) -> bool {
+    pub(super) async fn still_waits_for_hooks_setting(
+        &self,
+        id: &SessionId,
+        opened_for: OpenedFor,
+    ) -> bool {
         // One that does not load leaves the last that did.
         let _ = self.settings.agent_config().await;
-        self.waits_for_hooks_setting(id)
+        self.waits_for_hooks_setting(id, opened_for)
     }
 
     /// [`Self::session_unattended`] for a session that is not loaded, its
@@ -435,10 +464,11 @@ impl Sessions {
     async fn open_unattended(
         &self,
         id: &SessionId,
+        opened_for: OpenedFor,
         login: &ClientEnvironment,
     ) -> Result<Arc<LoadedSession>, NotOpened> {
         // What is kept waits for the setting too.
-        if self.still_waits_for_hooks_setting(id).await {
+        if self.still_waits_for_hooks_setting(id, opened_for).await {
             return Err(NotUnattended::HooksUndecided.into());
         }
         // Taken whatever else comes of it: it holds its client's credentials.
@@ -451,7 +481,7 @@ impl Sessions {
         // Read again if it changed, so a hand edit that turned hooks off
         // counts.
         let settings = config_for_saved(&self.settings).await?;
-        let saved = SavedOpening::of_job_under(&job, settings.trust_project_hooks)?;
+        let saved = SavedOpening::of_job_under(&job, opened_for, settings.trust_project_hooks)?;
         let with = match kept {
             Some(kept) => kept.holding(saved.project_trust),
             None => saved.open_with(login, job.grant.clone())?,

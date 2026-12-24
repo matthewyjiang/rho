@@ -211,6 +211,7 @@ impl Sessions {
             self.pull_requests.forget(id);
             self.triggers.forget(&session_to_wire(id.clone()));
             self.background_history.forget(id);
+            self.queues.forget(id);
             let kept = match record {
                 Some(record) => self.prune_worktree(&record, Act::Remove).await,
                 None => None,
@@ -269,7 +270,7 @@ impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
     /// own; see [`Sessions::upgrade_blockers`].
     fn keeps_upgrade_waiting(&self) -> bool {
-        if self.turn().hold.is_some() {
+        if self.turn().hold.is_some() || self.queue.runs_on() {
             return true;
         }
         match self.engine.try_lock() {
@@ -289,6 +290,9 @@ impl LoadedSession {
             || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
             || self.runtime_keeps_loaded()
             || self.waits_on_word()
+            // Its messages carry their client's environment, which only
+            // memory holds.
+            || self.queue.runs_on()
     }
 
     /// Whether the session waits on word only it, loaded, takes or gives,

@@ -481,6 +481,11 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
     };
+    // Ends by itself, at the latest as the daemon stops.
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.run_saved_queues(unload_idle_after).await }
+    });
     let worktree_prunes = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.prune_worktrees_daily().await })

@@ -93,6 +93,9 @@ impl Sessions {
                 pull_requests: self.pull_requests.service().clone(),
             }
             .spawn_daemon(restart_resume::resume_turn());
+        } else {
+            // It waited while that turn might continue.
+            session.look_at_queue();
         }
         Ok(attach_response(&session.workspace, attached))
     }

@@ -120,6 +120,11 @@ impl Sessions {
             tokio::time::timeout_at(deadline, self.finish_discards()),
         );
         let drained = teardowns.is_ok() && unloads.is_ok();
+        match ending {
+            // After the turns, whose ends decide which queues are held.
+            Ending::Restart | Ending::Replace => self.queues.leave_running(),
+            Ending::Stop => {}
+        }
         if !drained {
             tracing::warn!(
                 ?timeout,

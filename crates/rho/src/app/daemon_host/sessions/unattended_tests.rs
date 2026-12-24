@@ -223,7 +223,11 @@ fn only_a_session_that_takes_daemon_turns_opens_with_no_client() {
         ),
     ];
     for (case, job, expected) in cases {
-        assert_eq!(SavedOpening::of_job(&job).map(|_| ()), expected, "{case}");
+        assert_eq!(
+            SavedOpening::of_job(&job, OpenedFor::DaemonTurn).map(|_| ()),
+            expected,
+            "{case}"
+        );
     }
 }
 
@@ -533,7 +537,9 @@ async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
         hear();
         let mut answers = Vec::new();
         for _ in 0..2 {
-            let opened = sessions.session_unattended(&session).await;
+            let opened = sessions
+                .session_unattended(&session, OpenedFor::DaemonTurn)
+                .await;
             answers.push(opened.map(|_| ()).map_err(|error| error.message));
             hear();
         }

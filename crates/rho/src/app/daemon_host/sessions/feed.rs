@@ -161,6 +161,9 @@ struct FeedState {
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
+    /// The messages that wait in its queue, as the last queue event sent
+    /// them.
+    queue: wire::SessionQueue,
     /// The session's pull requests, as the last pull requests event sent
     /// them; empty until the first.
     pull_requests: wire::SessionPullRequests,
@@ -237,6 +240,8 @@ pub(super) struct Attached {
     pub(super) options: wire::SessionOptions,
     /// The session's background work as of the attach.
     pub(super) background: Vec<wire::BackgroundWork>,
+    /// What waits in its queue as of the attach.
+    pub(super) queue: wire::SessionQueue,
     pub(super) subscription: Subscription,
 }
 
@@ -257,6 +262,7 @@ pub(super) fn attach_response(
         title,
         options,
         background,
+        queue,
         subscription,
     } = attached;
     let response = wire::SessionAttachResponse {
@@ -276,6 +282,9 @@ pub(super) fn attach_response(
     };
     let mut answer = wire::SessionAttachAnswer::new(response);
     from.answer(&mut answer);
+    if !queue.messages.is_empty() {
+        answer = answer.with_queue(queue);
+    }
     (answer, subscription)
 }
 
@@ -320,6 +329,7 @@ impl Feed {
                 engine: None,
                 runtime_options: None,
                 background: Vec::new(),
+                queue: wire::SessionQueue::default(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: None,
                 saved_usage: None,
@@ -447,6 +457,18 @@ impl Feed {
         if state.background != work {
             state.push(wire::SessionEvent::Background { work });
         }
+    }
+
+    /// Runs `change`, which returns what waits in the session's queue after
+    /// it, and tells attached clients that, unless they know it. Under the
+    /// feed's lock, as [`Self::publish_change`].
+    pub(super) fn update_queue<T>(&self, change: impl FnOnce() -> (T, wire::SessionQueue)) -> T {
+        let mut state = self.state();
+        let (changed, queue) = change();
+        if state.queue != queue {
+            state.push(wire::SessionEvent::Queue(Box::new(queue)));
+        }
+        changed
     }
 
     /// Tells attached clients the session's pull requests are now what
@@ -646,6 +668,7 @@ impl Feed {
             title: state.title.clone(),
             options: state.options.clone(),
             background: state.background.clone(),
+            queue: state.queue.clone(),
             subscription,
         }
     }
@@ -881,6 +904,7 @@ impl FeedState {
                 self.runtime_options = Some(options.clone());
             }
             wire::SessionEvent::Background { work } => self.background.clone_from(work),
+            wire::SessionEvent::Queue(queue) => self.queue = (**queue).clone(),
             wire::SessionEvent::PullRequests { pull_requests } => {
                 self.pull_requests = (**pull_requests).clone();
             }

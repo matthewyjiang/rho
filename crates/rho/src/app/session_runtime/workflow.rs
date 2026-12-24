@@ -55,6 +55,8 @@ impl SessionRuntime {
     /// Starts `launch`'s run within `prompt`, records the run id in
     /// context, and saves the prompt as `by` says.
     ///
+    /// Calls `starting` once nothing but starting the run is left to do.
+    ///
     /// A cancel stops a source's planning; a saved plan and a run have none
     /// to stop. Once the run exists it keeps going: cancel
     /// it with the `workflow` tool or the CLI, like any background run.
@@ -64,6 +66,7 @@ impl SessionRuntime {
         by: StartedBy<'_>,
         launch: WorkflowLaunch,
         process_config: &Config,
+        starting: impl FnOnce(),
     ) -> anyhow::Result<WorkflowStart> {
         let cancel = CancellationToken::new();
         prompt.activate(ActiveWork::command(cancel.clone()));
@@ -103,6 +106,7 @@ impl SessionRuntime {
                         &available_tools,
                     ) => prepared.map_err(failed)?,
                 };
+                starting();
                 let run = ops.create_launch_run(&prepared).map_err(failed)?;
                 (
                     run,
@@ -114,6 +118,7 @@ impl SessionRuntime {
                 let stored = ops
                     .prepare_run_id(plan)
                     .map_err(|error| anyhow::anyhow!("could not prepare plan: {error:#}"))?;
+                starting();
                 let run = ops
                     .create_confirmed_run(&stored)
                     .map_err(|error| anyhow::anyhow!("could not create run: {error:#}"))?;
@@ -131,6 +136,7 @@ impl SessionRuntime {
                 let run = ops
                     .load_run_id(run)
                     .map_err(|error| anyhow::anyhow!("could not load run: {error:#}"))?;
+                starting();
                 let recovery = ops
                     .prepare_resume(&run, recover_uncertain)
                     .map_err(|error| anyhow::anyhow!("could not open run: {error:#}"))?;
