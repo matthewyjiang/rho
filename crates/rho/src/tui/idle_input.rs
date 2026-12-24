@@ -94,6 +94,7 @@ impl App {
             }
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
             ComposerMode::TranscriptSearch(_) => Ok(self.handle_transcript_search_key(key)),
+            ComposerMode::Cards(_) => Ok(self.handle_card_key(key, terminal)?),
             // Approvals are handled on the during-turn path, not idle input.
             ComposerMode::Approval(_) => Ok(false),
         }

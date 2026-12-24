@@ -104,7 +104,9 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
 | `pageup` / `pagedown` | Scroll the transcript viewport |
 | `ctrl-g` | Open the current composer text in a non-empty `$VISUAL`, else `$EDITOR` |
-| `ctrl-end` | Jump the transcript viewport back to the bottom |
+| `alt-pageup` / `alt-pagedown` | Go to the previous or next message you sent. Configurable as `previous_message` and `next_message` |
+| `ctrl-home` / `ctrl-end` | Go to the top of the transcript, or back to the bottom. Configurable as `jump_to_top` and `jump_to_bottom` |
+| `alt-o` | Move the keyboard to the tool cards and code blocks. See [Cards from the keyboard](/interactive-tui/transcript#cards-from-the-keyboard). Configurable as `select_card` |
 | mouse wheel | Scroll the transcript viewport |
 | left-click and drag | Select transcript text and copy it on release |
 | right-click | Paste clipboard text into the composer |

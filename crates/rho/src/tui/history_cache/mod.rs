@@ -2,6 +2,7 @@ use std::{ops::Range, sync::Arc};
 
 use ratatui::text::Line;
 
+mod code_blocks;
 mod incremental;
 mod links;
 
@@ -536,32 +537,6 @@ impl HistoryLineCache {
             self.entry_ranges.push(start..end);
             start = end;
         }
-    }
-
-    fn project_code_blocks(&self, transcript: &[Entry]) -> Vec<CachedCodeBlock> {
-        let mut blocks = Vec::new();
-        for ((entry, range), source) in self
-            .entries
-            .iter()
-            .zip(&self.entry_ranges)
-            .zip(&transcript[self.measured_from..])
-        {
-            blocks.extend(entry.code_blocks.iter().map(|block| {
-                CachedCodeBlock {
-                    line: range.start.saturating_add(block.line),
-                    copy_columns: block.copy_columns.clone(),
-                    text: entry
-                        .incremental
-                        .as_ref()
-                        .and_then(|cache| {
-                            incremental_entry_source(source)
-                                .and_then(|(text, _)| cache.fence_copy_source(text, block.line))
-                        })
-                        .map_or_else(|| Arc::clone(&block.text), Arc::from),
-                }
-            }));
-        }
-        blocks
     }
 
     fn cached_transcript_end(&self) -> usize {

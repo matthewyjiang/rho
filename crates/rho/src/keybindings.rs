@@ -21,6 +21,18 @@ pub struct Keybindings {
     pub search_transcript: KeyBinding,
     pub open_editor: KeyBinding,
     pub jump_to_bottom: KeyBinding,
+    /// Shows the start of the session. This and the three below are unbound
+    /// when omitted and another binding already has their default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump_to_top: Option<KeyBinding>,
+    /// Shows the message sent before the one at the top of the screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_message: Option<KeyBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_message: Option<KeyBinding>,
+    /// Moves the keyboard to the transcript's tool cards and code blocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select_card: Option<KeyBinding>,
     pub toggle_tool_output: KeyBinding,
     /// Cycles cosmetic text streaming while idle or during a turn.
     pub cycle_streaming_mode: KeyBinding,
@@ -79,6 +91,10 @@ impl Default for Keybindings {
             search_transcript: KeyBinding::control('f'),
             open_editor: KeyBinding::control('g'),
             jump_to_bottom: KeyBinding::control_code(KeyCode::End),
+            jump_to_top: Some(KeyBinding::control_code(KeyCode::Home)),
+            previous_message: Some(KeyBinding::alt(KeyCode::PageUp)),
+            next_message: Some(KeyBinding::alt(KeyCode::PageDown)),
+            select_card: Some(KeyBinding::alt(KeyCode::Char('o'))),
             toggle_tool_output: KeyBinding::control('o'),
             cycle_streaming_mode: KeyBinding::alt(KeyCode::Char('s')),
             open_background: Some(KeyBinding::alt(KeyCode::Char('j'))),
@@ -123,6 +139,12 @@ impl Keybindings {
             .is_some_and(|binding| binding.matches(event))
     }
 
+    pub fn select_card_matches(&self, event: KeyEvent) -> bool {
+        self.select_card
+            .as_ref()
+            .is_some_and(|binding| binding.matches(event))
+    }
+
     pub fn open_sessions_matches(&self, event: KeyEvent) -> bool {
         self.open_sessions
             .as_ref()
@@ -135,6 +157,8 @@ impl Keybindings {
 }
 
 const CYCLE_PERMISSION_MODE: &str = "cycle_permission_mode";
+const PREVIOUS_MESSAGE: &str = "previous_message";
+const NEXT_MESSAGE: &str = "next_message";
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -144,6 +168,10 @@ struct PartialKeybindings {
     search_transcript: Option<KeyBinding>,
     open_editor: Option<KeyBinding>,
     jump_to_bottom: Option<KeyBinding>,
+    jump_to_top: Option<KeyBinding>,
+    previous_message: Option<KeyBinding>,
+    next_message: Option<KeyBinding>,
+    select_card: Option<KeyBinding>,
     toggle_tool_output: Option<KeyBinding>,
     cycle_streaming_mode: Option<KeyBinding>,
     open_background: Option<KeyBinding>,
@@ -196,6 +224,26 @@ impl<'de> Deserialize<'de> for Keybindings {
                 partial.open_sessions.is_some(),
                 partial.open_sessions.or(defaults.open_sessions),
             ),
+            (
+                "jump_to_top",
+                partial.jump_to_top.is_some(),
+                partial.jump_to_top.or(defaults.jump_to_top),
+            ),
+            (
+                PREVIOUS_MESSAGE,
+                partial.previous_message.is_some(),
+                partial.previous_message.or(defaults.previous_message),
+            ),
+            (
+                NEXT_MESSAGE,
+                partial.next_message.is_some(),
+                partial.next_message.or(defaults.next_message),
+            ),
+            (
+                "select_card",
+                partial.select_card.is_some(),
+                partial.select_card.or(defaults.select_card),
+            ),
         ];
         let mut keybindings = Self {
             editing_mode: EditingMode::Default,
@@ -212,6 +260,10 @@ impl<'de> Deserialize<'de> for Keybindings {
             } else {
                 partial.jump_to_bottom.unwrap_or(defaults.jump_to_bottom)
             },
+            jump_to_top: None,
+            previous_message: None,
+            next_message: None,
+            select_card: None,
             toggle_tool_output: partial
                 .toggle_tool_output
                 .unwrap_or(defaults.toggle_tool_output),
@@ -273,10 +325,15 @@ impl<'de> Deserialize<'de> for Keybindings {
             newer[at].2 = resolve_optional(name, binding.clone(), explicit, taken_by)
                 .map_err(serde::de::Error::custom)?;
         }
-        let [(.., cycle), (.., background), (.., sessions)] = newer;
+        let [(.., cycle), (.., background), (.., sessions), (.., top), (.., previous), (.., next), (.., card)] =
+            newer;
         keybindings.cycle_permission_mode = cycle;
         keybindings.open_background = background;
         keybindings.open_sessions = sessions;
+        keybindings.jump_to_top = top;
+        keybindings.previous_message = previous;
+        keybindings.next_message = next;
+        keybindings.select_card = card;
         Ok(keybindings)
     }
 }
@@ -330,6 +387,15 @@ fn resolve_optional(
         };
     }
     match ReservedComposerKey::from_key(KeyEvent::new(binding.code, binding.modifiers)) {
+        // These run before PageUp and PageDown scroll.
+        Some(ReservedComposerKey::HistoryPageUp | ReservedComposerKey::HistoryPageDown)
+            if matches!(name, PREVIOUS_MESSAGE | NEXT_MESSAGE)
+                && binding
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            Ok(Some(binding))
+        }
         Some(reserved) => Err(format!(
             "{name} conflicts with a reserved composer key: {}",
             reserved.reason()

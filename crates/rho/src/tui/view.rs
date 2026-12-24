@@ -1,4 +1,3 @@
-use std::ops::Range;
 use std::time::Instant;
 
 use ratatui::{
@@ -9,9 +8,9 @@ use ratatui::{
     Frame,
 };
 
-use super::tool_call_batch::LiveToolKey;
+use super::live_history::{LiveCard, LiveHistory};
 use super::tool_card_hover::ToolCardTarget;
-use super::tool_output_ui::tool_output_toggleable;
+use super::tool_output_ui::{card_has_output, tool_output_toggleable};
 use super::{
     composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
@@ -44,33 +43,6 @@ fn paint_rail_highlight(
     if y < area.bottom() {
         for x in area.x..area.right() {
             frame.buffer_mut()[(x, y)].set_style(Theme::activity_rail_row(state));
-        }
-    }
-}
-
-/// Live history paint output: lines plus toggleable card spans in that walk.
-#[derive(Default)]
-pub(super) struct LiveHistory {
-    pub(super) lines: Vec<Line<'static>>,
-    /// Ranges are relative to the start of `lines`.
-    cards: Vec<(ToolCardTarget, Range<usize>)>,
-    pub(super) surface_focus: Option<Range<usize>>,
-}
-
-impl LiveHistory {
-    pub(super) fn card_hit_at(&self, live_line: usize) -> Option<(ToolCardTarget, Range<usize>)> {
-        self.cards
-            .iter()
-            .find(|(_, range)| range.contains(&live_line))
-            .map(|(target, range)| (target.clone(), range.clone()))
-    }
-}
-
-impl From<LiveToolKey> for ToolCardTarget {
-    fn from(key: LiveToolKey) -> Self {
-        match key {
-            LiveToolKey::Preview(index) => Self::Preview(index),
-            LiveToolKey::Running(call_id) => Self::Running(call_id),
         }
     }
 }
@@ -155,6 +127,9 @@ impl App {
 
     fn draw_session(&mut self, frame: &mut Frame<'_>, area: Rect, now: Instant) {
         let mut ctx = self.search_frame_context(area);
+        if self.sync_card_selection(&ctx) {
+            ctx = self.frame_context(area);
+        }
         let was_bottom = self.history.scroll() == super::HistoryScroll::Bottom;
         self.history
             .scroll_chrome_mut()
@@ -275,6 +250,7 @@ impl App {
         if let Some(hovered_line) = self
             .history
             .hovered_code_block_copy()
+            .or(self.selected_code_block())
             .filter(|line| (history_start..history_start + history_count).contains(line))
         {
             if let Some(target) = self.code_block_copy_target_at_line(width, settings, hovered_line)
@@ -295,6 +271,7 @@ impl App {
             }
         }
         self.render_feed_images(frame, layout.history_content, &visible_images);
+        self.paint_selected_card(frame.buffer_mut(), layout.history_content, history_start);
     }
 
     /// Content for one stacked chrome band, or empty when the band has no rows.
@@ -519,7 +496,7 @@ impl App {
         // Inner None: the active surface has no text field; hide the caret.
         let popup_cursor = match self.input_ui.composer() {
             // The choice cursor tracks scrolling focus, not a text insertion point.
-            ComposerMode::InlineChoice(_) => Some(None),
+            ComposerMode::InlineChoice(_) | ComposerMode::Cards(_) => Some(None),
             ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
                 // Clear punches host defaults; fixed themes must repaint their surface
                 // or light schemes leave dark holes under dark body ink.
@@ -874,9 +851,13 @@ impl App {
                             .cloned(),
                     );
                     let end = live.lines.len();
-                    if tool_output_toggleable(pending, max_tool_output_lines, width) {
-                        live.cards.push((ToolCardTarget::from(key), start..end));
-                    }
+                    live.cards.push(LiveCard {
+                        target: ToolCardTarget::from(key),
+                        lines: start..end,
+                        openable: tool_output_toggleable(pending, max_tool_output_lines, width),
+                        has_output: card_has_output(pending),
+                        expanded: pending.expanded,
+                    });
                 });
         }
         self.surfaces.append_live(&mut live, width);

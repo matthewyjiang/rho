@@ -250,6 +250,12 @@ impl App {
                         self.owe_daemon_jobs();
                     }
                 }
+                DaemonView::DeliveredSteersSaved => {
+                    let steers = self.pending.accepted_steering().iter();
+                    let delivered = steers.filter(|steer| steer.delivered);
+                    let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
+                    self.take_accepted_steering(&ids);
+                }
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     if let Ok(jobs) = &jobs {
@@ -507,6 +513,11 @@ impl App {
         if matches!(rest, Rest::Unfollowed) {
             // Nothing will report the end of the warming.
             self.usage.daemon_cache_warm = None;
+            // Held for tool sources nothing loads now. Released, they would
+            // start the daemon the person stopped.
+            if !self.held_turns.is_empty() {
+                self.stop_pending_prompts();
+            }
         }
         if !self.turn.is_provider_turn() {
             return;

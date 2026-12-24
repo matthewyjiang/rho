@@ -96,12 +96,13 @@
       "sequences": [
         ["request", "::", "<"],
         ["daemon", ".", "link", "("],
+        ["daemon", ".", "running_link", "("],
         ["ClientError"],
         ["DaemonError"]
       ],
       "allow": ["crates/rho/src/tui/daemon_failure.rs"],
       "production_only": true,
-      "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask and Daemon::reach, whose DaemonFailure a person can read"
+      "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask, Daemon::reach and Daemon::reach_running, whose DaemonFailure a person can read"
     },
     {
       "roots": ["crates/rho/src"],

@@ -109,11 +109,8 @@ impl App {
                 .any(|held| held.origin == HeldOrigin::WorkflowHub),
             "wait for the workflow to start first"
         );
-        let daemon = &self.info.session.daemon;
-        // Once the session ended, nothing reads the answer any more.
-        let child_change_waits = self.child_sessions.saving && !daemon.ended();
         anyhow::ensure!(
-            !daemon.leaving_drops_a_change() && !child_change_waits,
+            !self.info.session.daemon.leaving_drops_a_change() && !self.child_sessions.saving,
             "wait for the queued changes to apply first"
         );
         Ok(())

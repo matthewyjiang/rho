@@ -197,3 +197,44 @@ fn sessions_key_yields_to_configs_that_use_it() {
         assert_eq!(parsed, expected, "{text}");
     }
 }
+
+// Covers: the keys that move through the transcript yield their defaults to
+// a config that already gives one to another binding, undo included.
+// Owner: keybinding configuration parsing
+#[test]
+fn transcript_keys_yield_a_default_another_binding_has() {
+    for (text, expected) in [
+        (
+            "",
+            [
+                Some("ctrl+home"),
+                Some("alt+pageup"),
+                Some("alt+pagedown"),
+                Some("alt+o"),
+            ],
+        ),
+        (
+            "toggle_tool_output = \"alt+o\"\nundo = \"alt+pageup\"",
+            [Some("ctrl+home"), None, Some("alt+pagedown"), None],
+        ),
+        (
+            "toggle_tool_output = \"alt+o\"\nselect_card = \"ctrl+o\"",
+            [
+                Some("ctrl+home"),
+                Some("alt+pageup"),
+                Some("alt+pagedown"),
+                Some("ctrl+o"),
+            ],
+        ),
+    ] {
+        let keys = toml::from_str::<Keybindings>(text).unwrap();
+        let bound = [
+            keys.jump_to_top,
+            keys.previous_message,
+            keys.next_message,
+            keys.select_card,
+        ]
+        .map(|key| key.map(|key| key.to_string()));
+        assert_eq!(bound, expected.map(|key| key.map(str::to_owned)), "{text}");
+    }
+}
