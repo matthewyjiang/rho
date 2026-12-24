@@ -430,8 +430,8 @@ impl Snapshot {
         if from != to {
             effects.push(SharedEffect::Classifier {
                 key: SettingKey::new("internal_agents.permission-classifier"),
-                from: from.map(classifier),
-                to: to.map(classifier),
+                from: from.map(classifier).map(Box::new),
+                to: to.map(classifier).map(Box::new),
             });
         }
         Ok(effects)

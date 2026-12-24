@@ -208,8 +208,8 @@ pub enum SharedEffect {
     },
     Classifier {
         key: SettingKey,
-        from: Option<SharedClassifier>,
-        to: Option<SharedClassifier>,
+        from: Option<Box<SharedClassifier>>,
+        to: Option<Box<SharedClassifier>>,
     },
     Endpoint {
         key: SettingKey,
