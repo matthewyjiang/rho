@@ -417,6 +417,7 @@ impl State {
             .collect::<Vec<_>>();
         let shown = self.processor.surface(&surface);
         let after = Reached::on(shown);
+        let defined = defined(&messages);
         let refused = if !refused.is_empty() {
             Some(refused.join("; "))
         } else if shows == Shows::ToActOn && shown.is_none() {
@@ -424,8 +425,12 @@ impl State {
                 "the block leaves no surface `{surface}`, so there is nothing to wait on; \
                  call again without `wait`"
             ))
-        } else if let Some(id) = defined(&messages).find(|id| !after.contains(id)) {
+        } else if let Some(id) = defined.iter().filter(|id| !after.contains(id)).min() {
             Some(format!("Component '{id}' is not reachable from 'root'"))
+        } else if let Some((parent, id)) = after.undefined(&before, &defined) {
+            Some(format!(
+                "Dangling reference: component '{parent}' references non-existent component '{id}'"
+            ))
         } else {
             self.unresolved(&surface)
         };

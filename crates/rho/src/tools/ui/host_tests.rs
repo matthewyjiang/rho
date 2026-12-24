@@ -245,8 +245,9 @@ fn replay_reads_a_saved_call_as_the_live_call_did() {
 }
 
 // Covers: an update that leaves an earlier component out of the tree must
-// remove it: named in the result, and deaf to a late click, until an update
-// puts it back. Clients get the call's own messages, or what the user typed
+// remove it: named in the result, deaf to a late click, and gone for later
+// updates until one writes it again with its parts, since a client that came
+// later never got it. Clients get the call's own messages, or what the user typed
 // elsewhere on the surface is lost. A component of the call's own that the
 // root does not reach is an error, which changes nothing.
 // Owner: surface host
@@ -258,8 +259,15 @@ file = Button(Text("File"), action=Event("answer"))
 merge = Text("Merge?")"#;
     const DROP: &str = r#"surface("s", update=true)
 root = Column([merge])"#;
-    const PUT_BACK: &str = r#"surface("s", update=true)
+    const NAME: &str = r#"surface("s", update=true)
 root = Column([q1, merge])"#;
+    const WRITE_TOP: &str = r#"surface("s", update=true)
+root = Column([q1, merge])
+q1 = Card(file)"#;
+    const WRITE: &str = r#"surface("s", update=true)
+root = Column([q1, merge])
+q1 = Card(file)
+file = Button(Text("File"), action=Event("answer"))"#;
     const STRAY: &str = r#"surface("s", update=true)
 root = Column([merge])
 stray = Text("never placed")"#;
@@ -271,7 +279,14 @@ merge = Text("Merge?")"#;
     // the button in `q1` still sends its answer.
     let cases = [
         ("leaves q1 out", vec![DROP], removed(&["q1"]), false),
-        ("puts q1 back", vec![DROP, PUT_BACK], removed(&[]), true),
+        ("only names q1", vec![DROP, NAME], None, false),
+        ("lacks a part of q1", vec![DROP, WRITE_TOP], None, false),
+        (
+            "writes q1 again",
+            vec![DROP, NAME, WRITE],
+            removed(&[]),
+            true,
+        ),
         ("defines a stray", vec![STRAY], None, true),
         ("writes it whole", vec![REWRITE], removed(&["q1"]), false),
         (

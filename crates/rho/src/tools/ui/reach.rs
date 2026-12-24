@@ -1,8 +1,9 @@
 //! What a surface's root reaches, which is all that its clients draw.
 //!
 //! A2UI v1.0 has no message that removes a component, so an update removes
-//! one by leaving it out of the tree. It stays in every processor, unseen,
-//! and a later update can put it back by naming it.
+//! one by leaving it out of the tree. It may stay in a processor, unseen, but
+//! it is gone: a client that came later never got it, so an update that wants
+//! it back has to define it again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -45,6 +46,22 @@ impl Reached {
         self.0.contains_key(id)
     }
 
+    /// A component that `self` reaches, that `before`, the same surface
+    /// earlier, did not, and that the call between them does not define, with
+    /// the one that names it.
+    pub(super) fn undefined<'a>(
+        &'a self,
+        before: &Self,
+        defined: &HashSet<&str>,
+    ) -> Option<(&'a str, &'a str)> {
+        self.0.iter().find_map(|(parent, children)| {
+            let child = children
+                .iter()
+                .find(|id| !before.contains(id) && !defined.contains(id.as_str()))?;
+            Some((parent.as_str(), child.as_str()))
+        })
+    }
+
     /// What `self` has and `after`, the same surface later, lacks: the top
     /// of each part that went, without what was inside it. A surface that
     /// was deleted lost no part.
@@ -78,9 +95,9 @@ fn push_children(property: &Property, children: &mut Vec<String>) {
     }
 }
 
-/// The ids of the components `messages` define, in order, but for those of a
-/// surface that a later one of them deletes.
-pub(super) fn defined(messages: &[Value]) -> impl Iterator<Item = &str> {
+/// The ids of the components `messages` define, but for those of a surface
+/// that a later one of them deletes.
+pub(super) fn defined(messages: &[Value]) -> HashSet<&str> {
     messages
         .rsplit(|message| message.get("deleteSurface").is_some())
         .next()
@@ -93,4 +110,5 @@ pub(super) fn defined(messages: &[Value]) -> impl Iterator<Item = &str> {
         })
         .flatten()
         .filter_map(|component| component.get("id")?.as_str())
+        .collect()
 }

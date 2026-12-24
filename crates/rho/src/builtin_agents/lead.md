@@ -147,7 +147,7 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
   script or step as the brief edit and `todo`:
   `surface("lead-board", update=true)` with `root` and the new or changed
   items. Print errors and the `ui` result. Its `removed` names what left
-  the board: put back what is still open.
+  the board: write what is still open again, with its parts.
 - The first answer to an item counts, clicked or typed. Pass it on, and
   remove the item once that worked. If a question's `answer` is refused
   but it still waits, `prompt` its session.
