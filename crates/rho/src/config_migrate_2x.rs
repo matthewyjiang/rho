@@ -53,7 +53,7 @@ pub(crate) enum Change {
     },
     /// 2.x ignored the key, here because a grouped key overrode it.
     Dropped { key: String },
-    /// Rho no longer has the setting, and it had no effect before.
+    /// Rho no longer has the setting.
     Retired { key: String },
     /// A plaintext web-search key, now in [`Migrated::secrets`].
     Secret { key: String },
@@ -172,7 +172,7 @@ const MOVES: &[(&str, MigratedFile, &str)] = &[
     ),
 ];
 
-/// Settings rho no longer has, whose removal changed nothing.
+/// 2.x settings rho no longer has.
 const RETIRED: &[&str] = &[
     "behavior.experimental_workspace_rewind",
     "display.cache_miss_notices",

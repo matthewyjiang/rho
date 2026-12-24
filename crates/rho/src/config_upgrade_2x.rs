@@ -294,7 +294,7 @@ impl Upgraded {
                 Change::Retired { key } => {
                     lines.push((
                         Severity::Note,
-                        format!("removed `{key}`, which had no effect"),
+                        format!("removed `{key}`, a setting rho no longer has"),
                     ));
                 }
                 Change::Secret { key } if self.already_set.contains(key) => {}
