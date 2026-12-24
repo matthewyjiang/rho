@@ -757,3 +757,36 @@ fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
     view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
     assert_eq!((may_yet_tell(&view, false), next(&view)), (false, 0));
 }
+
+// Covers: a restore is said to bring Bypass back only where it can: not on a
+// machine that is in Bypass, or whose mode syncing never settled. While the
+// settings can't be read, it may.
+// Owner: the view every client shows.
+#[test]
+fn a_restore_names_bypass_only_where_it_may_come_back() {
+    const MODE: &str = "behavior.permission_mode";
+    let says = |here: &str, settled_here: bool| {
+        let value = vec![SettingChange::Set {
+            key: SettingKey::new(MODE),
+            value: SettingValue::Text(here.to_owned()),
+        }];
+        let mut mode = item(MODE, Some(value), vec![], SharedStatus::Following);
+        if !settled_here {
+            mode.local.as_mut().unwrap().revision = None;
+        }
+        view(vec![mode]).restore_allows().is_some()
+    };
+    let mut unreadable = view(vec![]);
+    unreadable.setup.settings = SharedSettings::Unavailable {
+        reason: SharedUnavailable::Saving,
+    };
+    assert_eq!(
+        [
+            says("supervised", true),
+            says("bypass", true),
+            says("supervised", false),
+            unreadable.restore_allows().is_some(),
+        ],
+        [true, false, false, true]
+    );
+}
