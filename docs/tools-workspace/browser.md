@@ -182,8 +182,10 @@ coordinates there.
   on its field. Otherwise they stop, name the frame's origin and say to click the
   field first. The same holds after the frame or the tab navigated, or a person
   drove the browser. rho checks this before every key, so a frame that takes the
-  focus in the middle of a text gets at most one character of it. The reply then
-  says how many characters were typed, never which.
+  focus in the middle of a text gets at most one character of it, and the typing
+  stops. If the page takes the focus back before the next check, the typing goes
+  on, and the frame can get another character the next time. A reply that typing
+  stopped says how many characters were typed, never which.
 - **When rho can't tell** which frame would get an action, because the page's
   frames are just changing, one doesn't answer, or a click is within a pixel of a
   frame's edge, it stops and says so.
