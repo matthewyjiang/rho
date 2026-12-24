@@ -390,6 +390,9 @@ struct LoadedSession {
     /// turn, which takes the session's results (see
     /// [`LoadedSession::hold_wake_for_prompt`]).
     wake_held_for_prompt: AtomicBool,
+    /// Whether a prompt reopened it, rather than a client or the daemon: a
+    /// client whose setup it has may be gone (see [`restart_resume`]).
+    reopened_by_prompt: bool,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -558,6 +561,7 @@ impl LoadedSession {
             wake_gave_up: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
+            reopened_by_prompt: false,
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -856,7 +860,7 @@ impl Sessions {
             None => (Vec::new(), None),
         };
         let choices = self.choices.changes.lock().await;
-        let entry = LoadedSession::new(
+        let mut entry = LoadedSession::new(
             job.job(),
             Arc::clone(&self.jobs),
             opened,
@@ -869,7 +873,10 @@ impl Sessions {
         match first {
             FirstTurn::Daemon => {}
             // Before its idle watcher starts.
-            FirstTurn::Prompt => entry.hold_wake_for_prompt(),
+            FirstTurn::Prompt => {
+                entry.hold_wake_for_prompt();
+                entry.reopened_by_prompt = true;
+            }
         }
         let opening = JobOpening {
             agent,

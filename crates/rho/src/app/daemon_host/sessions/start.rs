@@ -408,8 +408,10 @@ impl Sessions {
         // lose. A session the daemon takes turns for though no client
         // asked, as one that reports to its starter, has no client to attach
         // and continue it, so its starter is told it was interrupted instead
-        // (see `peer_wake`).
-        let client_takes_turns = session.setup.idle_wake == IdleWake::Turn;
+        // (see `peer_wake`). So does one a prompt reopened with the setup of
+        // a client that closed it, unless a client follows it by now.
+        let client_takes_turns = session.setup.idle_wake == IdleWake::Turn
+            && (!session.reopened_by_prompt || session.feed.followed());
         let record = TurnRecord {
             continues_after_restart: session.idle_wake.is_some()
                 && client_takes_turns
