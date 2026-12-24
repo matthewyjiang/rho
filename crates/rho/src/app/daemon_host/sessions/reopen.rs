@@ -362,11 +362,12 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
     Ok(stored)
 }
 
-/// The refusal of session `id`, which an engine this rho does not know ran.
+/// The refusal of session `id`, which an agent runtime ran that this rho
+/// does not know, or whose record is gone.
 pub(super) fn unknown_engine(id: &SessionId) -> RpcError {
     RpcError::new(
         ErrorCode::SessionOpenFailed,
-        format!("session {id} ran on an engine this daemon does not know"),
+        format!("session {id} ran on an agent runtime this daemon cannot name"),
     )
 }
 

@@ -28,8 +28,8 @@ use super::{is_zero, CompactionCounts, MessageId, SessionId};
 ///
 /// A session that an agent on another runtime than rho's runs has no such
 /// tree, loaded or not, and is [`crate::ErrorCode::EngineUnsupported`]; an
-/// unloaded one on a runtime the daemon does not know is
-/// `SessionOpenFailed`, as attaching to it is.
+/// unloaded one on a runtime the daemon does not know, or a run whose
+/// record is gone, is `SessionOpenFailed`, as attaching to it is.
 ///
 /// While a turn runs, or another job writes the session, the answer is the
 /// tree as last saved, without waiting for the turn: every row's
