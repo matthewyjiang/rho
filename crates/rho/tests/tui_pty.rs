@@ -25,6 +25,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_seen.rs"]
+mod seen;
 #[path = "support/tui_pty_setup_resume.rs"]
 mod setup_resume;
 
@@ -69,8 +71,9 @@ fn daemon_handoff_gate() {
 }
 
 // Covers: a model switch and `/handoff` show as the handoff card, running,
-// done with its summary behind Ctrl+O, and failed; a switch during a turn
-// says it hands off after the turn.
+// done with its summary behind Ctrl+O, and failed; after a switch the
+// context meter agrees with `/context`; a switch during a turn says it hands
+// off after the turn.
 // Owner: interactive TUI (PTY).
 #[test]
 fn daemon_handoff() {
@@ -298,8 +301,8 @@ fn streaming_controls_persist_during_turn() {
     assert_pass("streaming_controls");
 }
 
-// Covers: an unfocused terminal gets OSC 9 for an approval and the finished
-// turn. Owner: interactive TUI event loop.
+// Covers: an unfocused terminal gets OSC 9, naming the session, for an approval
+// and for how a turn ended, unless the user stopped it. Owner: interactive TUI event loop.
 #[test]
 fn unfocused_terminal_is_notified() {
     assert_pass("turn_notifications");
@@ -552,7 +555,8 @@ fn submit_during_compact() {
 }
 
 // Covers: a completed /compact shows its card with the token reduction and
-// nothing else, and says the context compacted.
+// nothing else, says the context compacted, and leaves the context meter
+// agreeing with `/context`.
 // Owner: interactive TUI
 #[test]
 fn compact_completes() {
@@ -1138,6 +1142,13 @@ fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
     assert_pass("started_session_rail");
 }
 
+// Covers: a session followed while its turn waits for a slot says it is
+// queued. Owner: interactive TUI as a daemon client
+#[test]
+fn a_followed_session_waiting_for_a_slot_says_queued() {
+    assert_pass("queued_session");
+}
+
 // Covers: a question a started session's parent left unanswered is the
 // user's: its rail row needs input, and following it asks and notifies the
 // user.
@@ -1197,6 +1208,13 @@ fn attach_view_quit_restores_the_terminal() {
 #[test]
 fn process_rail_stays_visible_after_turn_ends() {
     assert_pass("process_rail");
+}
+
+// Covers: the activity line stops spinning once a service ended and nothing
+// runs. Owner: interactive TUI
+#[test]
+fn process_rail_does_not_spin_over_an_ended_service() {
+    assert_pass("ended_service_rail");
 }
 
 // Covers: clicking a process rail row opens peek and q returns to the composer.
@@ -1477,6 +1495,22 @@ fn fast_command_suggestions_follow_model_switches() {
     ] {
         assert_pass(scenario);
     }
+}
+
+// Covers: the status line's pull request comes from the daemon, through
+// `[forges]`: ready, conflicting, merged, in a new session, and linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_status() {
+    assert_pass("pull_request_status");
+}
+
+// Covers: a ready pull request is green after launch in a terminal that never
+// reports its focus, before any key.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_at_launch() {
+    assert_pass("pull_request_at_launch");
 }
 
 // Covers: Tab completes one nested path component at a time in the inline
@@ -1812,6 +1846,16 @@ fn daemon_permission_changes_do_not_block_the_turn() {
 #[test]
 fn daemon_config_changes_settings_through_the_daemon() {
     assert_pass("daemon_config");
+}
+
+// Covers: a refused setting says why on the open page and never reads as
+// saved, `/config` search finds what it names, the status line follows a new
+// default model before the first prompt, and `/theme` saves its choice and
+// marks a broken theme file.
+// Owner: interactive TUI settings screen.
+#[test]
+fn config_says_what_happened() {
+    assert_pass("config_feedback");
 }
 
 // Covers: `/advisor on` without a model asks for one, Space filters its page,

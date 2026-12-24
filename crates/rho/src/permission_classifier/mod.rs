@@ -15,6 +15,15 @@ pub(crate) use verdict::{
     DEFAULT_SCREEN_ALLOW_PERCENT, REVIEW_QUESTION, SCREEN_ALLOW_PERCENT_RANGE, SCREEN_QUESTION,
 };
 
+/// Whether `config` names a model for the classifier, without which a
+/// session can't be put in Auto. The model may still fail to run, as with
+/// no sign-in.
+pub(crate) fn model_configured(config: &crate::config::Config) -> bool {
+    config
+        .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+        .is_some()
+}
+
 #[cfg(test)]
 #[path = "transcript_tests.rs"]
 mod transcript_tests;

@@ -1,4 +1,5 @@
 use super::{
+    picker::{DetailBlock, DetailSheet},
     theme::{list_themes, theme_display_name, Theme, ThemeEntry, THEME_TERMINAL_ID},
     PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
@@ -20,25 +21,44 @@ pub(super) fn theme_picker(current_id: &str) -> UiPicker {
     let items = entries
         .into_iter()
         .map(|entry| {
-            let badge = if entry.id() == current {
-                Some(PickerBadge {
+            let (tone, detail, verb) = match &entry {
+                ThemeEntry::Terminal => (PickerBadgeTone::Healthy, entry.detail().into(), "apply"),
+                ThemeEntry::Fixed(_) => (
+                    if entry.is_custom() {
+                        PickerBadgeTone::Editable
+                    } else {
+                        PickerBadgeTone::Internal
+                    },
+                    entry.detail().into(),
+                    "apply",
+                ),
+                ThemeEntry::Broken { .. } => (
+                    PickerBadgeTone::Error,
+                    DetailSheet {
+                        blocks: vec![DetailBlock::Error(entry.detail())],
+                    }
+                    .into(),
+                    "unavailable",
+                ),
+            };
+            let applies = !matches!(entry, ThemeEntry::Broken { .. });
+            let badge = if applies && entry.id() == current {
+                PickerBadge {
                     text: "current".into(),
                     tone: PickerBadgeTone::Selected,
-                })
+                }
             } else {
-                Some(PickerBadge {
+                PickerBadge {
                     text: entry.source_label().into(),
-                    tone: match &entry {
-                        ThemeEntry::Terminal => PickerBadgeTone::Healthy,
-                        ThemeEntry::Fixed(_) if entry.is_custom() => PickerBadgeTone::Editable,
-                        ThemeEntry::Fixed(_) => PickerBadgeTone::Internal,
-                    },
-                })
+                    tone,
+                }
             };
             PickerItem {
-                detail: Some(entry.detail().into()),
-                badge,
-                selection_verb: Some("apply"),
+                detail: Some(detail),
+                badge: Some(badge),
+                selection_verb: Some(verb),
+                // Configured, and named in the docs, by id.
+                search_terms: vec![entry.id().to_owned()],
                 ..PickerItem::new(entry.name().to_string(), entry.id().to_string())
             }
         })

@@ -273,6 +273,38 @@ pub struct Frame {
     /// new one; a move within the document keeps it.
     pub loader_id: String,
     pub url: String,
+    /// The frame it is in; `None` for a tab's main frame.
+    #[serde(default)]
+    pub parent_id: Option<FrameId>,
+}
+
+/// `Page.frameNavigated`: a frame shows a new document. It comes before
+/// what the document logs or requests.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FrameNavigated {
+    pub frame: Frame,
+}
+
+impl EventKind for FrameNavigated {
+    const METHOD: &'static str = "Page.frameNavigated";
+}
+
+/// `Page.addScriptToEvaluateOnNewDocument`: runs a script in each new
+/// document of the target and its frames, before the document's own.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddScriptToEvaluateOnNewDocument {
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AddedScript {
+    pub identifier: String,
+}
+
+impl Command for AddScriptToEvaluateOnNewDocument {
+    const METHOD: &'static str = "Page.addScriptToEvaluateOnNewDocument";
+    type Response = AddedScript;
 }
 
 impl Command for GetFrameTree {

@@ -44,6 +44,7 @@ fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
         .enumerate()
         .map(|(row, message)| ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(origin(row)),
             message: message.clone(),
             saved_at: None,
@@ -805,6 +806,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
     .enumerate()
     .map(|(row, (saved_at, message))| ProjectedMessage {
         message_origin: None,
+        output: None,
         origin: Some(origin(row)),
         message,
         saved_at: Some(saved_at),
