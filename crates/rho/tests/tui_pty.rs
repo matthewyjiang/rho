@@ -1346,6 +1346,15 @@ fn surface_stays_in_zen_mode() {
     assert_pass("surface_zen");
 }
 
+// Covers: when the agent removes one item of a board, the item the user
+// opened must stay open and the keyboard on its button, or the next Enter
+// answers something else. The result names what the update removed.
+// Owner: interactive TUI
+#[test]
+fn surface_board_keeps_the_users_place_when_an_item_goes() {
+    assert_pass("surface_board");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.
