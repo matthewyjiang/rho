@@ -409,8 +409,11 @@ async fn a_machine_whose_rho_cannot_sync_is_listed_while_connected() {
     listed(&workstation, vec![node.identity().id]).await;
 
     assert!(!runs(&node, &["join", "--keep-separate"]).await);
-    let standing = held(&node).await.map(|(_, status)| status);
-    assert_eq!(standing, [const { SharedStatus::Separate }; 3], "no join");
+    let setup = (node.client)
+        .request::<SharedGet>(&SharedGetParams::default())
+        .await
+        .unwrap();
+    assert_eq!(setup.writer, None, "node0 didn't turn syncing on");
     assert!(runs(&workstation, &["start", "--yes"]).await);
     let standing = held(&workstation).await.map(|(_, status)| status);
     assert_eq!(standing, [const { SharedStatus::Following }; 3]);

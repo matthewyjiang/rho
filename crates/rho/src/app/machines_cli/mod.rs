@@ -40,6 +40,7 @@ use super::{
 };
 use crate::{cli::MachinesCommand, daemon::ConnectAs};
 use sync_text::SyncState;
+pub(crate) use sync_text::{may_conflict, restrictions};
 use text::Listing;
 
 pub(crate) use host_key::{OfferedKey, Refused};

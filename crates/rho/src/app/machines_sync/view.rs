@@ -6,7 +6,7 @@ use rho_protocol::{
         SharedEffect, SharedItem, SharedMachine, SharedSettings, SharedSetup, SharedStatus,
         SharedUnavailable, SharedValue, CONVERSATION_MODEL,
     },
-    DaemonId, DaemonIdentity, LinkGrant, LinkState, LinkedMachine, SettingSpec,
+    DaemonId, DaemonIdentity, LinkState, LinkedMachine, SettingSpec,
 };
 use serde::Serialize;
 
@@ -161,6 +161,18 @@ pub(crate) fn is_near(machine: &LinkedMachine) -> bool {
     )
 }
 
+/// Whether this machine lets `machine` do less than a new link may, so it
+/// takes no settings that come by way of it.
+pub(crate) fn restricted_here(machine: &LinkedMachine) -> bool {
+    full_grant(&machine.may_here).is_err()
+}
+
+/// Whether `machine` is known to let this one do less than a new link may,
+/// so it takes none of this one's settings.
+pub(crate) fn restricted_there(machine: &LinkedMachine) -> bool {
+    (machine.may_there.as_ref()).is_some_and(|grant| full_grant(grant).is_err())
+}
+
 /// How many settings need a person here, by what they need.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Counts {
@@ -299,24 +311,15 @@ impl View {
     /// both sync, each is sent every shared setting, and none it passes on
     /// is taken here.
     pub(crate) fn restricted(&self) -> impl Iterator<Item = &LinkedMachine> {
-        (self.linked().iter()).filter(|machine| full_grant(&machine.may_here).is_err())
-    }
-
-    /// The linked machines known to let this one do less than a new link
-    /// may, which take none of its settings.
-    pub(crate) fn restricted_by(&self) -> impl Iterator<Item = &LinkedMachine> {
-        (self.linked().iter()).filter(|machine| {
-            (machine.may_there.as_ref()).is_some_and(|grant| full_grant(grant).is_err())
-        })
+        (self.linked().iter()).filter(|machine| restricted_here(machine))
     }
 
     /// The linked machines that don't sync yet, and could: their rho can, as
     /// far as known, and neither they nor this one restricts the other.
     pub(crate) fn could_join(&self) -> impl Iterator<Item = &LinkedMachine> {
         (self.linked().iter()).filter(|machine| {
-            let full = |grant: &LinkGrant| full_grant(grant).is_ok();
-            full(&machine.may_here)
-                && machine.may_there.as_ref().is_none_or(full)
+            !restricted_here(machine)
+                && !restricted_there(machine)
                 && matches!(self.syncs(&machine.identity.id), Syncs::No | Syncs::Unknown)
         })
     }

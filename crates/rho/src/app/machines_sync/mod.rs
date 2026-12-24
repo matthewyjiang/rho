@@ -28,7 +28,8 @@ pub(crate) use steps::{
     SyncError,
 };
 pub(crate) use view::{
-    is_near, Allows, Counts, Setting, Side, Standing, Syncs, Unreadable, View, Waiting,
+    is_near, restricted_here, restricted_there, Allows, Counts, Setting, Side, Standing, Syncs,
+    Unreadable, View, Waiting,
 };
 
 #[cfg(test)]

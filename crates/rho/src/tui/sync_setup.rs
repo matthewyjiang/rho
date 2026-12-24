@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     app::{
-        machines_cli::and_list,
+        machines_cli::{and_list, may_conflict, restrictions},
         machines_sync::{is_near, Setting, Standing, Syncs, View},
     },
     presentation::label::plural,
@@ -457,7 +457,7 @@ fn question_text(view: &View) -> Result<String, String> {
             ));
         }
         let unknown: Vec<_> = (machines.iter())
-            .filter(|machine| view.syncs(&machine.identity.id) == Syncs::Unknown)
+            .filter(|machine| may_conflict(view, machine))
             .map(|machine| machine.name.as_str())
             .collect();
         if !unknown.is_empty() {
@@ -470,23 +470,7 @@ fn question_text(view: &View) -> Result<String, String> {
     } else {
         lines.push("Settings that differ stay as they are until you choose.".to_owned());
     }
-    lines.extend((view.restricted()).map(|machine| {
-        let when = match view.syncs(&machine.identity.id) {
-            Syncs::Yes => "",
-            Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
-        };
-        format!(
-            "{} is a restricted link: it receives these settings too{when}, but its own \
-             aren't taken here.",
-            machine.name
-        )
-    }));
-    lines.extend((view.restricted_by()).map(|machine| {
-        format!(
-            "{} restricts {this}, so it doesn't take {this}'s settings.",
-            machine.name
-        )
-    }));
+    lines.extend(restrictions(view).into_iter().map(|said| said + "."));
     Ok(lines.join("\n"))
 }
 

@@ -201,7 +201,9 @@ async fn start(client: &Client, before: &View, asks: Asks) -> anyhow::Result<()>
     ready(before, asks, "--yes")?;
     println!("{EXPERIMENTAL}");
     print!("{}", say::needs_update(before));
-    print!("{}", say::restricted(before));
+    for line in say::restrictions(before) {
+        println!("{line}");
+    }
     print!("{}", say::cannot_tell(before));
     let question = format!("sync {this}?");
     let own = if before.others().is_empty() {
@@ -243,7 +245,9 @@ async fn join(client: &Client, reader: &Reader, before: &View, asks: Asks) -> an
     }
     println!("{EXPERIMENTAL}");
     print!("{}", say::needs_update(before));
-    print!("{}", say::restricted(before));
+    for line in say::restrictions(before) {
+        println!("{line}");
+    }
     let differ = match asks {
         Asks::KeepSeparate => "settings that differ stay as they are, as overrides",
         Asks::Person | Asks::Yes => DIFFERENCES_STAY,

@@ -2,7 +2,7 @@
 //! `/config`. Pure: what syncs, how each setting stands and what an answer
 //! changes come from [`machines_sync`](crate::app::machines_sync).
 
-use rho_protocol::{methods::SharedMoved, DaemonId, LinkState};
+use rho_protocol::{methods::SharedMoved, DaemonId, LinkState, LinkedMachine};
 use serde::Serialize;
 
 use super::{
@@ -10,7 +10,8 @@ use super::{
     text::{and_list, link_state, Clock},
 };
 use crate::app::machines_sync::{
-    Allows, Counts, Decision, Outcome, Setting, Standing, Syncs, Unreadable, View, Waiting,
+    is_near, restricted_here, restricted_there, Allows, Counts, Decision, Outcome, Setting,
+    Standing, Syncs, Unreadable, View, Waiting,
 };
 
 /// Whether settings sync, as `rho machines` lists it.
@@ -320,21 +321,28 @@ pub(super) fn on_leaving(view: &View) -> String {
 
 /// The connected machines whose rho can't sync, if any.
 pub(super) fn needs_update(view: &View) -> String {
+    outdated(view).map_or_else(String::new, |outdated| outdated + "\n")
+}
+
+fn outdated(view: &View) -> Option<String> {
     let outdated = (view.linked().iter())
         .filter(|machine| view.syncs(&machine.identity.id) == Syncs::NeedsUpdate);
     let names: Vec<_> = outdated.map(|machine| machine.name.clone()).collect();
-    if names.is_empty() {
-        return String::new();
-    }
-    format!("Rho update required on {}\n", and_list(names.into_iter()))
+    (!names.is_empty()).then(|| format!("Rho update required on {}", and_list(names.into_iter())))
 }
 
-/// A line for each linked machine that hasn't said whether it syncs, and
-/// what that leads to.
+/// Whether settings that differ on `machine` become conflicts if it turns
+/// out to sync: not where neither takes the other's.
+pub(crate) fn may_conflict(view: &View, machine: &LinkedMachine) -> bool {
+    view.syncs(&machine.identity.id) == Syncs::Unknown
+        && !(restricted_here(machine) && restricted_there(machine))
+}
+
+/// A line for each linked machine that hasn't said whether it syncs,
+/// where that leads to conflicts.
 pub(super) fn cannot_tell(view: &View) -> String {
     let silent = view.linked().iter().filter(|machine| {
-        !matches!(machine.state, LinkState::Online { .. })
-            && view.syncs(&machine.identity.id) == Syncs::Unknown
+        !matches!(machine.state, LinkState::Online { .. }) && may_conflict(view, machine)
     });
     silent
         .map(|machine| {
@@ -369,33 +377,40 @@ fn row(label: &str, said: &str, width: usize) -> String {
     format!("{}\n", row.trim_end())
 }
 
-/// One line for each linked machine this one restricts: it is sent the
-/// settings all the same.
-pub(super) fn restricted(view: &View) -> String {
-    (view.restricted())
-        .map(|machine| {
-            format!(
-                "{} is a restricted link; it receives these settings too if sync is turned on there\n",
-                machine.name
-            )
-        })
-        .collect()
+/// What a restricted link means for the settings, a sentence without its
+/// period for each linked machine that restricts this one or is restricted
+/// here.
+pub(crate) fn restrictions(view: &View) -> Vec<String> {
+    let this = &view.this_machine.name;
+    let said = view.linked().iter().filter_map(|machine| {
+        let name = &machine.name;
+        let when = match view.syncs(&machine.identity.id) {
+            Syncs::Yes => "",
+            Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
+        };
+        match (restricted_here(machine), restricted_there(machine)) {
+            (true, true) => Some(format!("{name} and {this} restrict each other: {name} is sent these settings too{when}, but neither takes the other's")),
+            (true, false) => Some(format!("{name} is a restricted link: it receives these settings too{when}, but its own aren't taken here")),
+            (false, true) => Some(format!("{name} restricts {this}, so it doesn't take {this}'s settings")),
+            (false, false) => None,
+        }
+    });
+    said.collect()
 }
 
 /// Why there is no machine to join, and what a person does.
 pub(super) fn nobody_to_join(view: &View, clock: &Clock) -> String {
-    let why = (view.linked().iter()).map(|machine| {
-        let name = &machine.name;
-        match view.syncs(&machine.identity.id) {
-            Syncs::NeedsUpdate => format!("Rho update required on {name}"),
-            Syncs::Yes | Syncs::No | Syncs::Unknown => {
-                format!("{name} is {}", link_state(&machine.state, name, clock))
-            }
-        }
+    let away = view.linked().iter().filter(|machine| !is_near(machine));
+    let away = away.map(|machine| {
+        format!(
+            "{} is {}",
+            machine.name,
+            link_state(&machine.state, &machine.name, clock)
+        )
     });
     format!(
         "{}; run `rho machines sync join` again once one that syncs is online",
-        and_list(why)
+        and_list(away.chain(outdated(view)))
     )
 }
 
