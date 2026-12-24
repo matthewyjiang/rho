@@ -4,7 +4,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{
-    tests::{edit, get, id, store},
+    tests::{bring, edit, get, id, store},
     *,
 };
 
@@ -292,7 +292,7 @@ async fn a_conversation_model_approval_cannot_survive_changed_classifier_inherit
     ] {
         let counts = held.records[0].counts.clone();
         let record = records::stamp(&held.records, peer.clone(), held.item, counts, value).unwrap();
-        daemon.receive(&peer.machine, vec![record]).await.unwrap();
+        assert_eq!(bring(&daemon, &peer.machine, vec![record]).await, 0);
         held = get(&daemon, CONVERSATION_MODEL).await;
         assert!(held.unanswered);
         assert_eq!(held.local, proposal.local);

@@ -140,7 +140,8 @@ pub(super) struct Ended {
     /// The reports the turn made, oldest first.
     pub(super) reports: Vec<Report>,
     /// How the turn ended, if it tells that: a turn of a session that
-    /// reports to its starter that answered tells its reports alone.
+    /// reports to its starter that answered tells its reports alone, unless
+    /// a content filter stopped it before it reported.
     pub(super) end: Option<PeerTurnEnd>,
     /// Where to tell them, when the session that started the turn is loaded
     /// to hear; else the turn's job keeps them for its next load. Also
@@ -365,7 +366,8 @@ impl PeerWake {
     /// made. If it answered it tells nothing else: a session that owes a
     /// report and made none owes it between turns then, its notice still
     /// owed. A turn that ended any other way tells its end after them, as
-    /// one that failed once it had reported and a steer made it go on. Call
+    /// one that failed once it had reported and a steer made it go on; so
+    /// does an answer without a report that a content filter stopped. Call
     /// under the turn lock.
     pub(super) fn ended(
         &self,
@@ -391,6 +393,10 @@ impl PeerWake {
             | PeerTurnEnd::Interrupted => None,
         };
         let reports = report.take(answer);
+        // An answer a content filter stopped says so itself, as a failure
+        // does, rather than counting as work without a report.
+        let answer =
+            answer.filter(|(_, stop)| *stop != wire::AnswerStop::Refusal || !reports.is_empty());
         let word = match (reports.is_empty(), answer, word) {
             (false, _, _) => WordChange::Reported,
             (true, Some((answer, _)), Some(_)) => WordChange::Answered {
@@ -830,7 +836,8 @@ pub(super) fn ask_of(question: &wire::QuestionAsk) -> String {
 impl UntoldEnd {
     /// How the turn's end reads to its starter, with the report a rho
     /// before 3.32 kept on it, if any. A turn of a session that reports to
-    /// its starter that answered never goes untold (see [`Ended::end`]).
+    /// its starter that answered goes untold only if a content filter stopped
+    /// it (see [`Ended::end`]).
     pub(super) fn peer_end(&self) -> PeerTurnEnd {
         turn_end(&self.end, self.outcome.as_ref(), self.report)
     }

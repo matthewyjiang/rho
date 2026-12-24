@@ -373,13 +373,20 @@ impl ResponseCollector {
             .and_then(|feedback| feedback.block_reason)
         {
             emit_usage(&mut on_event, usage_delta.as_ref())?;
+            emit(
+                &mut on_event,
+                ModelEvent::Stopped(rho_sdk::model::ModelStopReason::Refusal),
+            )?;
             return Err(ModelError::InvalidResponse(format!(
                 "Gemini blocked the prompt: {reason}"
             )));
         }
         for candidate in response.candidates {
             if let Some(reason) = candidate.finish_reason {
-                if !reason.is_success() {
+                // Without a listener nobody would learn that a filter stopped
+                // the answer, so it fails.
+                let stop_reason = reason.model_stop_reason();
+                if !reason.is_success() && (stop_reason.is_none() || on_event.is_none()) {
                     emit_usage(&mut on_event, usage_delta.as_ref())?;
                     let message = format!(
                         "Gemini stopped with {reason:?}: {}",
@@ -394,7 +401,7 @@ impl ResponseCollector {
                         ModelError::InvalidResponse(message)
                     });
                 }
-                if let Some(stop_reason) = reason.model_stop_reason() {
+                if let Some(stop_reason) = stop_reason {
                     emit(&mut on_event, ModelEvent::Stopped(stop_reason))?;
                 }
             }

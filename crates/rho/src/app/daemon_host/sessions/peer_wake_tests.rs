@@ -1074,7 +1074,7 @@ fn answers(text: &str, stop: wire::AnswerStop) -> (TurnEnd, Option<wire::TurnOut
 // Owner: daemon wake for started sessions (the reporting-turn rule).
 #[test]
 fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
-    use wire::AnswerStop::{EndTurn, MaxTokens};
+    use wire::AnswerStop::{EndTurn, MaxTokens, Refusal};
     use Does::{Marks, Replies};
     use ReportKind::{Blocked, Done, NeedsDecision};
     let failed = || (TurnEnd::Failed("provider down".into()), None);
@@ -1177,6 +1177,21 @@ fn a_turn_tells_its_starter_its_reports_or_any_end_but_a_silent_answer() {
             &[Replies("merging")],
             answers("merged", EndTurn),
             (&[], None, unreported()),
+        ),
+        (
+            "an answer a content filter stopped",
+            owes,
+            &[],
+            answers("par", Refusal),
+            (
+                &[],
+                Some(PeerTurnEnd::Answered {
+                    answer: "par".into(),
+                    stop: Refusal,
+                    report: None,
+                }),
+                WordChange::Told,
+            ),
         ),
         (
             "an answer after it reported",

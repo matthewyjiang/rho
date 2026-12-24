@@ -60,11 +60,58 @@ impl RepoId {
     }
 }
 
-/// A branch of a repository, which may have a pull request.
+/// What a workspace has checked out in a repository, which may have a pull
+/// request: a branch, or a commit looked up instead.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BranchId {
     pub(crate) repo: RepoId,
-    pub(crate) branch: String,
+    pub(crate) head: Head,
+}
+
+/// What a lookup asks the forge by.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Head {
+    /// A branch, for the pull request that merges from it.
+    Branch(String),
+    /// The commit HEAD is at, by its whole id, on `branch` or on none, for
+    /// an adapter whose `describe` says its `branch` finds pull requests by
+    /// commit too. Only such an adapter is asked by one.
+    Commit { oid: String, branch: Option<String> },
+}
+
+impl Head {
+    /// The branch checked out, if any.
+    pub(crate) fn branch(&self) -> Option<&str> {
+        match self {
+            Self::Branch(branch) => Some(branch),
+            Self::Commit { branch, .. } => branch.as_deref(),
+        }
+    }
+
+    /// The commit looked up by, if any.
+    pub(crate) fn oid(&self) -> Option<&str> {
+        match self {
+            Self::Branch(_) => None,
+            Self::Commit { oid, .. } => Some(oid),
+        }
+    }
+}
+
+impl std::fmt::Display for Head {
+    /// `fix/login`, `fix/login at 8f2c1d7b0e6a`, or `commit 8f2c1d7b0e6a` on
+    /// no branch.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Branch(branch) => f.write_str(branch),
+            Self::Commit { oid, branch } => {
+                let short = oid.get(..12).unwrap_or(oid);
+                match branch {
+                    Some(branch) => write!(f, "{branch} at {short}"),
+                    None => write!(f, "commit {short}"),
+                }
+            }
+        }
+    }
 }
 
 /// A pull request, by its repository and number.

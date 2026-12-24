@@ -44,6 +44,10 @@ pub(crate) async fn collect_codex_sse_output_items(
         apply_codex_sse_line_capturing_usage(&mut state, &mut usage, line)
     })
     .await?;
+    // Output that ended early cannot replace the history.
+    if let Some(error) = state.early_stop_error() {
+        return Err(error);
+    }
     Ok((state.output_items, usage))
 }
 

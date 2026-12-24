@@ -32,7 +32,8 @@
 //!   either changes, so the other side's copy keeps up, even with a change made
 //!   while the two were apart; and pushes the commands it owes the other,
 //!   and the notices it owes the other's sessions, in order
-//!   ([`Outbox::drain`]).
+//!   ([`Outbox::drain`]). The daemon's own exchange runs over it too
+//!   ([`Exchange`]), and hears whenever any machine's grant here changes.
 //! - A machine no longer linked, or whose bridge refuses this one's token
 //!   as it unlinked this machine, is owed no notices ([`Outbox::keep_only`]),
 //!   the highest of its notices taken here is forgotten
@@ -60,8 +61,8 @@ use std::{
 
 use rho_protocol::{
     methods::{MeshPing, MeshUnlinked},
-    AwayReason, BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity,
-    LinkOpener, LinkPath, LinkState, MeshPingParams, MeshUnlinkedParams,
+    BridgeUrl, Client, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, LinkOpener,
+    LinkPath, LinkState, MeshPingParams, MeshUnlinkedParams,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -72,11 +73,14 @@ use tokio::{
 
 pub(super) use self::connection::Halves;
 pub(crate) use self::connection::PeerLink;
+pub(crate) use self::exchange::{Exchange, Exchanging};
 pub(crate) use self::tell::{ask, TELL_TIMEOUT};
 use self::tell::{report_grants, tell, Report};
 use self::{
     away::Away,
     connection::{carry, outlive, Signals, Stopped},
+    down::Down,
+    exchange::Grants,
 };
 use super::{
     dial::{self, DialFailed, Opened},
@@ -168,6 +172,10 @@ struct Inner {
     /// forgets a machine no longer linked as the links are read.
     received: Received,
     gone: Gone,
+    exchange: Exchange,
+    /// What this machine lets each linked machine do here, which each
+    /// exchange watches.
+    grants: watch::Sender<Grants>,
     /// What a linked machine's sessions here get as their environment, as
     /// the bridge gives a linked machine its own: this process's.
     host_env: Map<String, Value>,
@@ -245,26 +253,6 @@ enum Conn {
     Down(Down),
 }
 
-/// How a linked machine is while the two keep no connection it may use:
-/// none at all, or one whose machine said it is going away
-/// ([`Conn::usable`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Down {
-    /// The two have not connected since this daemon started or the link's
-    /// bridge changed, and no dial has failed since.
-    Connecting,
-    /// Said at `since` it was going away, as `reason` says: quiet since,
-    /// or about to be, over a connection that lasts until it goes.
-    Asleep { since: u64, reason: AwayReason },
-    /// Quiet since `since`.
-    Unreachable { since: u64 },
-    /// Its rho, of `version`, can't keep a link.
-    NeedsUpdate { version: String },
-    /// Its bridge refused the link's token since `since`: it unlinked this
-    /// machine.
-    Unlinked { since: u64 },
-}
-
 /// A live connection to a linked machine.
 struct Live {
     /// Tells this connection from the next, as each ends on its own.
@@ -311,13 +299,15 @@ impl Links {
     /// The links of the daemon `this`, read with `load`, none of them kept
     /// up before [`Self::keep_up`] runs; each connection pushes `outbox`'s
     /// notices for its machine, `received` forgets each machine no longer
-    /// linked, and `gone` hears of each machine gone.
+    /// linked, `gone` hears of each machine gone, and `exchange` runs over
+    /// each connection while it is the link.
     pub(crate) fn new(
         this: ThisMachine,
         load: LoadLinks,
         outbox: Outbox,
         received: Received,
         gone: Gone,
+        exchange: Exchange,
     ) -> Self {
         let host_env = ClientEnvironment::of_this_process()
             .into_iter()
@@ -329,6 +319,8 @@ impl Links {
             outbox,
             received,
             gone,
+            exchange,
+            grants: watch::Sender::default(),
             host_env,
             budget: DialBudget::of_this_process(),
             peers: Mutex::new(Peers::default()),
@@ -597,6 +589,7 @@ impl Links {
                 peer.dial = dial;
             }
         }
+        self.0.note_grants(links);
         let linked = owed_notices(&peers);
         self.0.received.keep_only(&linked);
         self.0.outbox.keep_only(linked, unix_now());
@@ -737,6 +730,7 @@ impl Links {
                 let client = Arc::clone(&client);
                 async move { outbox.drain(id, client).await }
             });
+            upkeep.spawn(self.0.exchange(&peer.identity, &client));
             peer.set(Conn::Live(Live {
                 id: live_id,
                 link,
@@ -941,53 +935,10 @@ impl Peer {
     }
 }
 
-impl Down {
-    /// How it is once a dial failed, as `failed` says, at `now`, having
-    /// been as `self` says: since when it went quiet, it said it was going
-    /// away, or its bridge first refused this machine stays as it was.
-    fn after(&self, failed: &DialFailed, now: u64) -> Self {
-        match (failed, self) {
-            // Stays asleep while dials fail, as it said it would be.
-            // A bridge that went silent is as unreachable as one that
-            // can't be reached.
-            (
-                DialFailed::Unreachable(_) | DialFailed::Stalled { .. },
-                Self::Asleep { since, reason },
-            ) => Self::Asleep {
-                since: *since,
-                reason: *reason,
-            },
-            (
-                DialFailed::Unreachable(_) | DialFailed::Stalled { .. },
-                Self::Unreachable { since },
-            ) => Self::Unreachable { since: *since },
-            (DialFailed::Unreachable(_) | DialFailed::Stalled { .. }, _) => {
-                Self::Unreachable { since: now }
-            }
-            (DialFailed::Refused, Self::Unlinked { since }) => Self::Unlinked { since: *since },
-            (DialFailed::Refused, _) => Self::Unlinked { since: now },
-            (DialFailed::Outdated { version }, _) => Self::NeedsUpdate {
-                version: version
-                    .clone()
-                    .unwrap_or_else(|| "from before rho kept links up".to_owned()),
-            },
-        }
-    }
-
-    /// How `rho/mesh/list` shows it.
-    fn state(&self) -> LinkState {
-        match self.clone() {
-            Self::Connecting => LinkState::Connecting,
-            Self::Asleep { since, reason } => LinkState::Asleep { since, reason },
-            Self::Unreachable { since } => LinkState::Unreachable { since },
-            Self::NeedsUpdate { version } => LinkState::NeedsUpdate { version },
-            Self::Unlinked { since } => LinkState::Unlinked { since },
-        }
-    }
-}
-
 mod away;
 mod connection;
+mod down;
+mod exchange;
 mod paths;
 mod tell;
 mod unavailable;

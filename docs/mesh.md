@@ -4,7 +4,7 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`. Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
+Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`, or with `/machines` in the terminal ([In the terminal](#in-the-terminal)). Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
 
 ## Words
 
@@ -42,7 +42,22 @@ linked mac and workstation
 …
 ```
 
-`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait.
+`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait. With `--all`, `--json` instead prints one document: the machine linked, then what came of each machine it's linked with.
+
+### In the terminal
+
+`/machines` does the same without leaving Rho. `Link machine…` lists the hosts your ssh config names, takes any other host or a link string, and shows a link string for a machine you can't ssh to. For a host, it then asks whether to link the new machine with this one only, or with every machine this one is linked with too. A link string shown here comes with `--all`, which links it with all of them: leave that out for this one only. A link string you enter links with this machine only. Linking a host with every machine has rho on the new machine run `rho machines link <this machine> --all --json`, so it needs a rho there that takes the two together.
+
+ssh can't ask you anything there, so what it would ask becomes a page with what to do:
+
+- **A host key ssh doesn't know** shows as its fingerprint. Rho adds the key to `~/.ssh/known_hosts` only once you trust it. It offers this only when no `known_hosts` file lists the host, and only when ssh would ask and write to that file itself: with `StrictHostKeyChecking yes`, a `KnownHostsCommand` or another `UserKnownHostsFile`, use `ssh` or a link string instead.
+- **A host key that changed** can't be accepted from Rho. Find out why it changed first.
+- **A rejected ssh key**: Rho copies the `ssh-copy-id` command, for you to run in another terminal. ssh in Rho never asks for a password or a key's passphrase, so load a key with a passphrase in `ssh-agent`.
+- **No rho there, or one that's too old**: Rho copies the command to run on that machine.
+
+Closing the page doesn't stop a link: it ends in the conversation, and `/machines` lists it until you've seen how it ended. A machine that was asleep isn't linked later by itself. Open the row and press `Enter` to try again.
+
+`Enter` on a linked machine shows what each may do on the other. There you change what it may do here, as [`rho machines allow`](#what-a-linked-machine-may-do-here) does, and unlink it.
 
 ### Both machines listen
 
@@ -100,7 +115,7 @@ Allow it, then link again with a new string.
 
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."
 
-- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, and pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
+- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read and wait for them. Links get session control only, never terminals, files, settings or secrets, with one exception: the settings a person shares between their machines, once a person turned sharing on here ([Shared settings](#shared-settings)). They pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
 - **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one. A start may ask for a mode, but only one no more permissive than the mode the session would open in; a looser one is refused.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
@@ -368,6 +383,30 @@ Two consequences follow:
 
 - A machine whose access you lowered can still remove machines from yours, since any linked machine may ask. It can take a link away, never add one.
 - Linking the removed machine again takes the removal back. If you link it with this machine again, the pending removals are dropped. A machine that linked with it again itself keeps that new link when the removal arrives.
+
+## Shared settings
+
+A person can share settings between their machines, so one changed for all of them reaches each. Every machine that shares keeps the whole shared setup in rho's own state, none is the main one, and linked machines pass changes on to each other whenever they connect and as soon as one changes, whether or not an app is open. So a machine that was asleep gets a change from any machine linked with it that has it, even while the one it was made on is off.
+
+**This is the one way a linked machine changes settings here.** It does so only while this machine shares, which a person turns on here (`rho/shared/start`), and only for a change a person made for all machines: a setting changed in `config.toml` by hand, by an agent or by `rho/config/set` stays on its machine. No secret is ever part of it, and neither is a setting that belongs to one machine, such as its credential store.
+
+**Whose changes this machine takes.** It takes a change only if every machine the change came through has full access here. A change names the machines it came through, and this machine adds the one that handed it over, which it knows from the link, not from the message. Full access is the whole grant a new link has ([What a linked machine may do here](#what-a-linked-machine-may-do-here)). So a machine you limited here can't change a setting here, not even by way of a third. Neither can one this machine isn't linked with: link the two, or make the change on a machine this one is linked with.
+
+This machine keeps a change it takes and passes it on. It applies the change to its own settings only if every machine it came through still has full access here, and all of these hold:
+
+- **This machine still has the shared value it was last given**, or a person here chose the shared one over its own. Otherwise it keeps its own value until a person here chooses. The same goes for a machine that had another value when it started to share.
+- **It can be used here.** A setting this rho doesn't know, or a model of a provider this machine isn't signed in to, waits, and the machine keeps what it had. It is looked at again when an app shows the shared setup, and when a linked machine passes its own on: as the two connect, or as something changes.
+- **A person here agrees, where it matters.** A looser permission mode, another model deciding in Auto mode, and an address that a saved key is sent to never apply on a linked machine's word. They wait until a person approves them on this machine.
+
+Two changes made to one setting while the machines were apart are both kept, and no machine's value moves until a person picks one.
+
+**What a linked machine learns.** Limiting a machine here limits what it may change, not what it is sent: while both share, it gets every shared setting this machine holds, changes made on other machines included, with the names of the machines each came through. It never gets a value this machine keeps for itself. To keep the shared setup from a machine, unlink it or turn sharing off on it.
+
+**Who shares.** This machine lists every linked machine that last said it shares, those asleep and those you limited here included, and whether its settings have arrived here since this machine started to share. Being listed gives a machine no rights. A person who turns sharing off here can turn it off on the others too. Each stops once it hears of it, unless it limits this machine or one that passed the request on: then turn sharing off there.
+
+**What this trusts, honestly.** The check on the route stops a machine you limited. It can't stop a machine with full access here from changing an ordinary shared setting, such as the default model, or from hiding where a change came from. With that grant, it could already start a session here in Bypass and change the setting there.
+
+Unlinking a machine, limiting it here or turning sharing off here stops this machine from taking its changes at once; what this machine already has stays. Give a limited machine full access again, and what it held back arrives without a new change. A machine that doesn't share is sent no settings, and one whose rho is from before shared settings isn't asked, so its link works as before.
 
 ## Renaming this machine
 

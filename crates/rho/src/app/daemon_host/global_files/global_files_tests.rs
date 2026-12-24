@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 use super::{super::text_file::revision, *};
 use crate::{
+    config_writer::meanwhile::before_next,
     prompt::agents_md::{append_instruction, lock_instructions},
     prompt_templates::{self, PromptTemplates},
 };
@@ -521,5 +522,45 @@ fn the_list_shows_what_a_session_in_the_workspace_uses() {
                 .collect();
             assert_eq!(session, used, "{workspace:?}");
         }
+    }
+}
+
+// Covers: what an editor, which takes no lock, saves between rho's read of the
+// instructions and its write stays, and the client is told of a conflict.
+// Owner: text files of the daemon.
+#[test]
+fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
+    for text in [Some("new"), None] {
+        let home = Home::with(&[]);
+        let path = crate::paths::user_agents_md(home.path());
+        fs::write(&path, "old").unwrap();
+        let theirs = path.clone();
+        before_next(move || fs::write(theirs, "theirs").unwrap());
+        assert_eq!(
+            home.set_instructions(Some("old"), text),
+            Err(ErrorCode::ConfigConflict)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    }
+}
+
+// Covers: a template edited, or whose new name was taken, while rho renames it
+// keeps its old name, and both files their text.
+// Owner: prompt template files.
+#[test]
+fn an_edit_saved_during_a_rename_stays() {
+    for (saved_to, error, after) in [
+        ("a.md", ErrorCode::ConfigConflict, vec![("a.md", "theirs")]),
+        (
+            "b.md",
+            ErrorCode::InvalidParams,
+            vec![("a.md", "old"), ("b.md", "theirs")],
+        ),
+    ] {
+        let home = Home::with(&[("a.md", "old")]);
+        let theirs = home.folder.join(saved_to);
+        before_next(move || fs::write(theirs, "theirs").unwrap());
+        assert_eq!(home.edit("a.md", "b", "new"), Err(error));
+        assert_eq!(home.files(), owned(&after), "{saved_to}");
     }
 }

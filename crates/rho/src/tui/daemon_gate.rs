@@ -41,6 +41,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Mcp
         // Quota is a daemon read on the frontend link, not a session prompt.
         | CommandId::Limits
+        // Asked of the daemon beside the session, as `/config`'s settings.
+        | CommandId::Machines
         // Read from this process's disk and config, which the daemon
         // shares, written through the session (`/title`, `/remember`), or
         // run beside it on a copy of its transcript (`/side`).

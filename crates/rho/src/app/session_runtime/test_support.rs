@@ -208,6 +208,7 @@ pub(in crate::app) async fn idle_woken_runtime_on(
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: None,
         idle_turns: super::IdleTurns::Host,
+        cache_warming: super::CacheWarming::Followed(Default::default()),
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, pull_requests).await

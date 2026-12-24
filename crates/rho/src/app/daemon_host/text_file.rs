@@ -3,9 +3,12 @@
 //! apart by code, and writing a file that may be a link.
 //!
 //! A write checks the revision and replaces the file under a lock every
-//! rho writer of the file takes; which lock that is, its owner says.
+//! rho writer of the file takes; which lock that is, its owner says. An
+//! editor takes no lock, so the file is replaced or deleted only while it
+//! holds what the check read: see [`replace_if_unchanged`].
 
 use std::{
+    fmt::Display,
     fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -14,7 +17,9 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError, MAX_LINE_BYTES};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::config_writer;
+use crate::config_writer::{
+    self, remove_if_unchanged, replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
+};
 
 /// The most bytes an answer's result may take: a message less what wraps
 /// the result, the JSON-RPC envelope, about 40 bytes, and the request id a
@@ -159,33 +164,37 @@ pub(super) fn not_locked(path: &Path, error: &io::Error) -> RpcError {
     }
 }
 
-/// The file at `path` was not written, and is as it was.
-pub(super) fn not_written(path: &Path, error: &io::Error) -> RpcError {
+/// The file at `path` was not written, and is as it was unless `error` says
+/// otherwise.
+pub(super) fn not_written(path: &Path, error: impl Display) -> RpcError {
     RpcError::new(
         ErrorCode::InternalError,
         format!("could not write {}: {error}", path.display()),
     )
 }
 
-/// Replaces the file at `path` atomically, or the one it links to, keeping
-/// the link and the file's mode. A file its user may not write is refused.
-pub(super) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let target = path.canonicalize()?;
-    config_writer::ensure_writable(&target)?;
-    config_writer::replace_regular_file_atomically(&target, contents)
+/// Makes `contents` the text of the file at `path`, or of the one it links
+/// to, if that still holds `read`; `None` expects no file there, or a link
+/// whose target is missing, which this creates. The link and the file's
+/// permissions stay, and a new file gets the umask's. A file its user may not
+/// write is refused.
+pub(super) fn save(path: &Path, read: Option<&[u8]>, contents: &[u8]) -> Result<(), RpcError> {
+    saved(
+        path,
+        replace_if_unchanged(path, read, contents, ReplacedAccess::KeptOrUmask),
+    )
 }
 
-/// Creates the file at `path`, where there is none, in the umask's mode, or
-/// the missing one the link there names.
-pub(super) fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+/// The answer to a client for what became of its save of the file at `path`.
+pub(super) fn saved(
+    path: &Path,
+    replaced: Result<Replacement, ReplaceError>,
+) -> Result<(), RpcError> {
+    match replaced {
+        Ok(Replacement::Done) => Ok(()),
+        Ok(Replacement::Changed) => Err(changed(path)),
+        Err(error) => Err(not_written(path, error)),
     }
-    let target = config_writer::link_destination(path);
-    fs::File::create_new(&target)?;
-    replace(&target, contents).inspect_err(|_| {
-        let _ = fs::remove_file(&target);
-    })
 }
 
 /// Deletes the file at `path`, or the link there and not its target, while it
@@ -193,22 +202,29 @@ pub(super) fn create(path: &Path, contents: &[u8]) -> io::Result<()> {
 /// absent file's revision a list gives it.
 pub(super) fn delete(path: &Path, expected: &ConfigRevision) -> Result<(), RpcError> {
     let unreadable_link = path.is_symlink() && fs::read(path).is_err();
-    if !(unreadable_link && revision(None) == *expected) {
-        current(path, expected)?;
-    }
-    remove(path).map_err(|error| {
-        RpcError::new(
-            ErrorCode::InternalError,
-            format!("could not delete {}: {error}", path.display()),
-        )
-    })
+    let read = if unreadable_link && revision(None) == *expected {
+        None
+    } else {
+        current(path, expected)?
+    };
+    remove(path, read.as_deref())
 }
 
-/// Deletes the file at `path`, or the link there and not its target. A file
-/// its user may not write is refused, and a link needs no such leave.
-pub(super) fn remove(path: &Path) -> io::Result<()> {
-    ensure_removable(path)?;
-    fs::remove_file(path)
+/// Deletes the file at `path` if it still holds `read`, or the link there and
+/// not its target. A file its user may not write is refused, and a link needs
+/// no such leave.
+pub(super) fn remove(path: &Path, read: Option<&[u8]>) -> Result<(), RpcError> {
+    let removed = ensure_removable(path)
+        .map_err(ReplaceError::from)
+        .and_then(|()| remove_if_unchanged(path, read));
+    match removed {
+        Ok(Replacement::Done) => Ok(()),
+        Ok(Replacement::Changed) => Err(changed(path)),
+        Err(error) => Err(RpcError::new(
+            ErrorCode::InternalError,
+            format!("could not delete {}: {error}", path.display()),
+        )),
+    }
 }
 
 /// Fails when the entry at `path` is a file its user may not write.

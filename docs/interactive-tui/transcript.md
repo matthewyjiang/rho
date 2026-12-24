@@ -57,7 +57,7 @@ Each turn closes with a dim line that says how it ended and how long it ran:
 | `Worked for 15.2s` | Answered |
 | `Stopped after 46.7s` | Was stopped, by you or as the daemon stopped |
 | `Failed after 6.1s · ↑ to try again` | Failed, for the reason in the error above. `up` brings the prompt back without sending it; the hint shows only when it does |
-| `Refused after 3.2s` | Was refused by the model |
+| `Stopped after 3.2s · content filter` | Was stopped by the provider's content filter or safety check, such as an Anthropic `refusal` |
 | `Stopped after 12.4s · token limit` | Reached the provider's output token limit, so the reply is cut off |
 | `Stopped after 2m 03s · step limit` | Used all its model steps before it answered |
 
