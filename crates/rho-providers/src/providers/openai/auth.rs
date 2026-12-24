@@ -20,6 +20,8 @@ pub enum Auth {
         refresh_store: Arc<dyn CredentialStore>,
         refreshed_tokens: Mutex<Option<CodexTokens>>,
     },
+    /// A custom Responses host's credential command.
+    Command(crate::auth::credential_command::CommandAuth),
 }
 
 impl Auth {

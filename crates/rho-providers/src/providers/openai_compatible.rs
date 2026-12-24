@@ -1,11 +1,12 @@
 #[path = "openai_compatible/reasoning.rs"]
 mod reasoning;
 
-use std::future::Future;
+use std::{future::Future, sync::Arc};
 
 pub(crate) use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 use crate::{
+    auth::credential_command::{CommandAuth, IssuedCredential},
     auth::kimi_token::KimiAuthManager,
     auth::meta_token::MetaAuthManager,
     auth::ollama_device::OllamaDeviceKey,
@@ -25,6 +26,8 @@ pub enum CompatibleAuth {
     KimiOAuth(KimiAuthManager),
     MetaOAuth(MetaAuthManager),
     OllamaDevice(OllamaDeviceKey),
+    /// The token a custom host's credential command prints.
+    Command(CommandAuth),
 }
 
 pub(crate) struct OpenAiCompatibleProvider {
@@ -214,24 +217,32 @@ impl OpenAiCompatibleProvider {
                 self.send_request(body, RequestAuth::OllamaDevice(key))
                     .await
             }
+            CompatibleAuth::Command(auth) => {
+                let issued = auth.current().await?;
+                self.send_refreshing(body, on_request_event, &issued, || async {
+                    auth.refresh(&issued).await.map(Some)
+                })
+                .await
+            }
         }
     }
 
-    async fn send_refreshing<F, Fut>(
+    async fn send_refreshing<C, F, Fut>(
         &self,
         body: &ChatRequest<'_>,
         on_request_event: Option<
             &mut (dyn FnMut(rho_sdk::provider::ProviderRequestEvent) -> Result<(), ModelError>
                       + Send),
         >,
-        token: &str,
+        credential: &C,
         refresh: F,
     ) -> Result<reqwest::Response, ModelError>
     where
+        C: RefreshableCredential,
         F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Option<String>, ModelError>> + Send,
+        Fut: Future<Output = Result<Option<C>, ModelError>> + Send,
     {
-        let response = self.send_request(body, RequestAuth::Bearer(token)).await?;
+        let response = self.send_request(body, credential.request_auth()).await?;
         post_with_optional_refresh(
             response,
             refresh,
@@ -246,10 +257,7 @@ impl OpenAiCompatibleProvider {
                 }
                 Ok(())
             },
-            |refreshed| async move {
-                self.send_request(body, RequestAuth::Bearer(&refreshed))
-                    .await
-            },
+            |refreshed| async move { self.send_request(body, refreshed.request_auth()).await },
             None,
         )
         .await
@@ -298,6 +306,23 @@ enum RequestAuth<'a> {
     None,
     Bearer(&'a str),
     OllamaDevice(&'a OllamaDeviceKey),
+}
+
+/// A credential a host may refuse with `401` and that is then replaced once.
+trait RefreshableCredential: Send + Sync {
+    fn request_auth(&self) -> RequestAuth<'_>;
+}
+
+impl RefreshableCredential for String {
+    fn request_auth(&self) -> RequestAuth<'_> {
+        RequestAuth::Bearer(self)
+    }
+}
+
+impl RefreshableCredential for Arc<IssuedCredential> {
+    fn request_auth(&self) -> RequestAuth<'_> {
+        RequestAuth::Bearer(self.token())
+    }
 }
 
 crate::impl_sdk_model_provider!(OpenAiCompatibleProvider);
