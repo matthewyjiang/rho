@@ -207,6 +207,7 @@ fn custom() -> ForgePullRequestAction {
     ForgePullRequestAction::Custom {
         id: "merge_when_green".to_owned(),
         head_oid: None,
+        seen: None,
     }
 }
 
@@ -265,6 +266,7 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
     let merge_at = |method, head_oid: &str| ForgePullRequestAction::Merge {
         method,
         head_oid: head_oid.to_owned(),
+        seen: None,
     };
     let merge = |method| merge_at(method, "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
 

@@ -336,7 +336,13 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         reason,
         retry_after_ms,
     };
-    let hint = |reason| DaemonView::Retrying(Some(ProviderRetryHint { reason }));
+    let hint = |kind, wait| {
+        let reason = ProviderStreamResetReason::RetryableFailure {
+            kind,
+            retry_after: None,
+        };
+        DaemonView::Retrying(Some(ProviderRetryHint { reason, wait }))
+    };
     let mut events = DaemonEvents::default();
     events.replay(Replay::Reset);
     events.attached(
@@ -362,14 +368,8 @@ fn a_live_retry_says_why_and_a_replayed_one_nothing() {
         (
             Vec::new(),
             vec![
-                hint(ProviderStreamResetReason::RetryableFailure {
-                    kind: ProviderErrorKind::RateLimit,
-                    retry_after: Some(Duration::from_secs(5)),
-                }),
-                hint(ProviderStreamResetReason::RetryableFailure {
-                    kind: ProviderErrorKind::Other,
-                    retry_after: None,
-                }),
+                hint(ProviderErrorKind::RateLimit, Some(Duration::from_secs(5))),
+                hint(ProviderErrorKind::Other, None),
                 DaemonView::Retrying(None),
             ]
         )

@@ -229,7 +229,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         items.push(entry(
             reset.chrome_label(),
             "New session",
-            "Start a new session, like /new. Unavailable while a model turn is running.",
+            "Start a new session, like /new. A running turn goes on in the session you leave.",
         ));
     }
     items

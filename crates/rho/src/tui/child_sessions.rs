@@ -21,7 +21,8 @@ pub(super) struct ChildSessions {
     source_title: Option<String>,
     /// None until the daemon listed them.
     runtimes: Option<Vec<RuntimeInfo>>,
-    saving: bool,
+    /// Whether a change still waits for its answer.
+    pub(super) saving: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

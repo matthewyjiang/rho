@@ -10,8 +10,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     forge_adapter::{read_description, read_detail, read_summary},
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
-    ClientEnvironment, PullRequestDetail, PullRequestMergeable, PullRequestReview,
-    PullRequestRollup, PullRequestSummary, PullRequestTrouble,
+    ClientEnvironment, PullRequestDetail, PullRequestMergeable, PullRequestRepoHead,
+    PullRequestReview, PullRequestRollup, PullRequestSummary, PullRequestTrouble,
 };
 use rho_sdk::SessionId;
 use serde_json::{json, Value};
@@ -511,6 +511,7 @@ esac"#,
     let merge = || ForgePullRequestAction::Merge {
         method: PullRequestMergeMethod::Squash,
         head_oid: HEAD.to_ascii_uppercase(),
+        seen: None,
     };
 
     let comment = ForgePullRequestAction::Comment { body: "hi".into() };
@@ -563,6 +564,7 @@ esac"#,
     let custom = |id: &str, head_oid: Option<&str>| ForgePullRequestAction::Custom {
         id: id.to_owned(),
         head_oid: head_oid.map(str::to_owned),
+        seen: None,
     };
 
     for (number, action, says) in [
@@ -735,6 +737,17 @@ fn an_adapter_gives_each_head_it_acts_at() {
         (merge, json!({ "head_oid": HEAD }), true),
         (merge, json!({ "state": "merged" }), true),
         (&[], json!({}), true),
+        (
+            merge,
+            json!({ "head_oid": HEAD, "repos": [app(Some(HEAD)), web(None)] }),
+            false,
+        ),
+        (
+            merge,
+            json!({ "head_oid": HEAD, "repos": [app(Some(HEAD)), app(Some(PUSHED))] }),
+            false,
+        ),
+        (&[], json!({ "repos": [app(None), web(None)] }), true),
     ] {
         let read = read_summary(answer(1, more.clone()).to_string().as_bytes()).unwrap();
         let read = summary(About::This(&pr(1)), read, &offers(true, actions));
@@ -754,6 +767,178 @@ fn an_adapter_gives_each_head_it_acts_at() {
             &offers,
         );
         assert_eq!(read.is_ok(), reads, "{state}: {read:?}");
+    }
+}
+
+/// One repository of a pull request that changes several, at `head`.
+fn app(head: Option<&str>) -> Value {
+    json!({ "repo": { "owner": "group/sub", "name": "app" }, "head_oid": head })
+}
+
+/// Another repository of it, at `head`.
+fn web(head: Option<&str>) -> Value {
+    json!({ "repo": { "owner": "team", "name": "web" }, "head_oid": head })
+}
+
+// Covers: a pull request that changes several repositories shows clients
+// its own head commit, each repository's head, and one `seen` that moves
+// when any head does; a merge or a pinned action whose `seen` has moved,
+// or that sends none, is refused before `act`, and one at what the person
+// saw sends the adapter its own head and each repository's.
+// Owner: forge adapters
+#[tokio::test]
+async fn a_pull_request_across_repositories_is_acted_on_at_every_head() {
+    let fake = Fake::new(
+        r#","verbs":["detail"],"actions":["merge"],"custom_actions":[{"id":"merge_when_green","label":"Merge when green","pinned":true}]"#,
+        &format!(
+            r#"web=$(cat "$dir/web")
+case "$verb" in
+act) printf %s "$request" > "$dir/acted"; echo '{{}}' ;;
+*) printf '%s' '{}' | sed "s/WEB/$web/" ;;
+esac"#,
+            answer(
+                1,
+                json!({ "head_oid": HEAD, "repos": [app(Some(HEAD)), web(Some("WEB"))] })
+            ),
+        ),
+    );
+    let at_web = |head: &str| std::fs::write(fake.dir.path().join("web"), head).unwrap();
+    let forge = &fake.forge();
+    let shown = || async move {
+        let plan = FetchPlan {
+            links: vec![pr(1)],
+            ..FetchPlan::default()
+        };
+        let batch = forge.read(HOST, &plan).await.unwrap();
+        let [(_, Found::Pr(summary))] = &batch.links[..] else {
+            panic!("{batch:?}");
+        };
+        PullRequestSummary::from(&**summary)
+    };
+    let heads = |web: &str| {
+        vec![
+            PullRequestRepoHead::new("group/sub", "app", HEAD),
+            PullRequestRepoHead::new("team", "web", web),
+        ]
+    };
+    at_web(HEAD);
+    let before = shown().await;
+    at_web(PUSHED);
+    let after = shown().await;
+    assert_eq!(
+        (
+            &before.head_oid,
+            &before.repos,
+            &after.head_oid,
+            &after.repos
+        ),
+        (
+            &HEAD.to_owned(),
+            &heads(HEAD),
+            &HEAD.to_owned(),
+            &heads(PUSHED)
+        ),
+    );
+    let seen = before.seen.clone().unwrap();
+    assert_ne!(after.seen, before.seen, "a push to one repository moves it");
+    let merge = |seen: Option<&str>| ForgePullRequestAction::Merge {
+        method: PullRequestMergeMethod::Squash,
+        head_oid: HEAD.to_owned(),
+        seen: seen.map(str::to_owned),
+    };
+    let custom = |seen: Option<&str>| ForgePullRequestAction::Custom {
+        id: "merge_when_green".to_owned(),
+        head_oid: Some(HEAD.to_owned()),
+        seen: seen.map(str::to_owned),
+    };
+
+    for (action, says) in [
+        (merge(Some(&seen)), "changed"),
+        (custom(Some(&seen)), "changed"),
+        (merge(None), "seen"),
+        (custom(None), "seen"),
+    ] {
+        let refused = forge.act(&pr(1), action).await.unwrap_err();
+        assert!(refused.message.contains(says), "{}", refused.message);
+    }
+    assert!(!fake.dir.path().join("acted").exists());
+
+    at_web(HEAD);
+    let sent_heads = json!([app(Some(HEAD)), web(Some(HEAD))]);
+    for (action, sent) in [
+        (
+            merge(Some(&seen.to_ascii_uppercase())),
+            json!({ "kind": "merge", "method": "squash", "head_oid": HEAD, "repos": sent_heads }),
+        ),
+        (
+            custom(Some(&seen)),
+            json!({ "kind": "custom", "id": "merge_when_green", "head_oid": HEAD, "repos": sent_heads }),
+        ),
+    ] {
+        forge.act(&pr(1), action).await.unwrap();
+        let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
+        assert_eq!(acted["action"], sent);
+    }
+}
+
+// Covers: a merge or a pinned action goes ahead only at the heads the person
+// saw: its own head, and `seen` exactly when the fresh summary lists the
+// repositories; a `seen` the fresh summary has nothing to compare with, as
+// when its adapter no longer lists them, is refused.
+// Owner: forge adapters
+#[test]
+fn an_act_goes_ahead_only_at_the_heads_the_person_saw() {
+    let read = |more: Value| {
+        let read = read_summary(answer(1, more).to_string().as_bytes()).unwrap();
+        summary(
+            About::This(&pr(1)),
+            read,
+            &offers(true, &[PullRequestActionKind::Merge]),
+        )
+        .unwrap()
+    };
+    let one = read(json!({ "head_oid": HEAD }));
+    let across = |web_head: &str| {
+        read(json!({ "head_oid": HEAD, "repos": [app(Some(HEAD)), web(Some(web_head))] }))
+    };
+    let saw = across(HEAD).change.seen().unwrap();
+    let upper = saw.to_ascii_uppercase();
+    for (name, now, head, seen, goes) in [
+        ("one repository", &one, HEAD, None, true),
+        ("one repository, pushed", &one, PUSHED, None, false),
+        (
+            "no longer lists its repositories",
+            &one,
+            HEAD,
+            Some(&*saw),
+            false,
+        ),
+        ("across, as seen", &across(HEAD), HEAD, Some(&*saw), true),
+        (
+            "across, as seen in capitals",
+            &across(HEAD),
+            HEAD,
+            Some(&*upper),
+            true,
+        ),
+        (
+            "across, another pushed",
+            &across(PUSHED),
+            HEAD,
+            Some(&*saw),
+            false,
+        ),
+        ("across, without seen", &across(HEAD), HEAD, None, false),
+        (
+            "across, own pushed",
+            &across(HEAD),
+            PUSHED,
+            Some(&*saw),
+            false,
+        ),
+    ] {
+        let decided = external::may_act_at(now, head, seen, "merge");
+        assert_eq!(decided.is_ok(), goes, "{name}: {decided:?}");
     }
 }
 

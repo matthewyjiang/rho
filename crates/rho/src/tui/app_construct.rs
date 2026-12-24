@@ -48,6 +48,13 @@ impl App {
             info.services.settings.prompt_history_limit,
             info.services.pending_prompt_history.take(),
         );
+        // A `--no-save` launch writes nothing it would have to forget.
+        let drafts = super::drafts::Drafts::new(
+            (!info.session.no_save)
+                .then(crate::paths::rho_dir)
+                .and_then(Result::ok)
+                .map(|rho_dir| crate::paths::drafts_database_path(&rho_dir)),
+        );
         let notifier = super::notifications::TerminalNotifier::new(
             super::notifications::NotificationChannel::detect(|key| std::env::var(key).ok()),
         );
@@ -98,6 +105,8 @@ impl App {
             usage: UsageUi::default(),
             model_metadata: None,
             prompt_history,
+            drafts,
+            left_side_chats: Default::default(),
             held_turns: std::collections::VecDeque::new(),
             start_follow_ups: false,
             model_picker_scope_override: None,

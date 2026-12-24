@@ -6311,7 +6311,7 @@
           "type": "object"
         },
         {
-          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].\n\nFor a pull request whose summary has `repos`, `seen` is that\nsummary's `seen`: it is merged only while each of its heads there is\nstill the one the person saw, and refused without `seen`.",
           "properties": {
             "head_oid": {
               "type": "string"
@@ -6322,6 +6322,12 @@
             },
             "method": {
               "$ref": "#/$defs/PullRequestMergeMethod"
+            },
+            "seen": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6332,7 +6338,7 @@
           "type": "object"
         },
         {
-          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so.",
+          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so. A pinned one sends\n`seen` as a merge does.",
           "properties": {
             "head_oid": {
               "type": [
@@ -6346,6 +6352,12 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "seen": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -17681,6 +17693,28 @@
         }
       ]
     },
+    "PullRequestRepoHead": {
+      "description": "One of the repositories a pull request changes, on the pull request's\nhost, and its head there.",
+      "properties": {
+        "head_oid": {
+          "description": "The commit the pull request's head branch is at there. Empty when a\nforge adapter does not say.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The repository's name.",
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "name",
+        "head_oid"
+      ],
+      "type": "object"
+    },
     "PullRequestReview": {
       "anyOf": [
         {
@@ -17785,7 +17819,7 @@
       "description": "Enough of a pull request for a sidebar row or a tab title, and to tell\nthat its detail changed.",
       "properties": {
         "head_oid": {
-          "description": "The commit its head branch is at.",
+          "description": "The commit its head branch is at, in its own repository.",
           "type": "string"
         },
         "id": {
@@ -17802,6 +17836,13 @@
           ],
           "description": "Whether it merges into its base. `undetermined` while the forge\nworks that out, as for a moment after a push to the base: show\nnothing then. Absent once it merged or closed, when a forge adapter\ndoes not say, and from a daemon that does not send it."
         },
+        "repos": {
+          "description": "Each repository it changes, its own among them, with its head there,\nwhen it changes more than one. Empty when it changes one.",
+          "items": {
+            "$ref": "#/$defs/PullRequestRepoHead"
+          },
+          "type": "array"
+        },
         "review": {
           "anyOf": [
             {
@@ -17817,6 +17858,13 @@
           "$ref": "#/$defs/PullRequestRollup",
           "description": "Its checks, rolled up."
         },
+        "seen": {
+          "description": "With `repos`, what the person sees of every head there: one value,\nnot a commit, that moves when any of them does. A merge or a pinned\ncustom action sends it back as `seen`, beside `head_oid`, and is\nrefused without it. Absent without `repos`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "state": {
           "$ref": "#/$defs/PullRequestState"
         },
@@ -17824,7 +17872,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
+          "description": "The forge's timestamp of its last update. When it, `head_oid`,\n`rollup`, or a head of `repos` moved, a [`SESSION_PULL_REQUEST_SHOW`]\nreturns a newer detail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
           "type": "string"
         },
         "url": {
@@ -21361,7 +21409,7 @@
               "$ref": "#/$defs/RetryReason"
             },
             "retry_after_ms": {
-              "description": "How long the provider said to wait before the next request.",
+              "description": "How long the turn waits, from this event, before it asks again.\nAbsent when no wait is scheduled.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -21600,7 +21648,7 @@
           "type": "object"
         },
         {
-          "description": "The daemon's keep-warm of the session's provider prompt cache\nchanged: it started or stopped warming, sent a ping, or a ping\ncost something. Sent only for a session whose `process` tool offers\n`keep_warm`. Why warming stopped early is a [`Self::Notice`].",
+          "description": "The daemon's keep-warm of the session's provider prompt cache\nchanged: it started or stopped warming, sent a ping, or a ping\ncost something. Sent only for a session the daemon can keep warm, also\nafter a switch to a model it cannot. Why warming stopped early is a\n[`Self::Notice`].",
           "properties": {
             "cost_usd_micros": {
               "description": "What the session's pings have cost since the daemon loaded it\nor its conversation last moved, in millionths of a US dollar.\n[`Self::Usage`]'s cost counts the pings too: a client that shows\nthem apart takes this out of the latest usage cost. Absent while\nno ping had a price.",

@@ -454,9 +454,15 @@ pub enum ForgePullRequestAction {
     /// gives it), so a push the person has not seen is never merged. Its
     /// branch stays. A `method` the daemon does not know gets
     /// [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// For a pull request whose summary has `repos`, `seen` is that
+    /// summary's `seen`: it is merged only while each of its heads there is
+    /// still the one the person saw, and refused without `seen`.
     Merge {
         method: PullRequestMergeMethod,
         head_oid: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
     },
     /// Do the forge's own action `id`, one of
     /// [`super::PullRequestDetail::custom_actions`], with `head_oid` when
@@ -464,11 +470,14 @@ pub enum ForgePullRequestAction {
     /// commit, as a merge is. An `id` the forge does not offer, or one
     /// sent to `gh`, which offers none, gets
     /// [`crate::ErrorCode::InvalidParams`] or
-    /// [`crate::ErrorCode::HostCallFailed`] saying so.
+    /// [`crate::ErrorCode::HostCallFailed`] saying so. A pinned one sends
+    /// `seen` as a merge does.
     Custom {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         head_oid: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
     },
     /// An action a newer client names that this daemon does not know; it
     /// answers [`crate::ErrorCode::InvalidParams`].

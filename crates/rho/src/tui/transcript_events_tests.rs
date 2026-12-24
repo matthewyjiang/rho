@@ -64,6 +64,7 @@ fn provider_stream_reset_preserves_completed_model_performance() {
 
     app.record_agent_event(ViewModelEvent::ProviderStreamReset(ProviderRetryHint {
         reason: ProviderStreamResetReason::InvalidResponse,
+        wait: None,
     }));
 
     let summary = app.usage.model_performance.summary(&profile);

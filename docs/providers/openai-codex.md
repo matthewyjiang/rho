@@ -92,6 +92,7 @@ Supported GPT-5.6 and GPT-6 Codex models can use OpenAI's faster priority tier a
 - Handoff warnings can still repeat after compaction: raw reasoning and other native items require the exact model. The reasoning-effort note saved by GPT-6 turns is never sent and never reported.
 - On GPT-6 models (`gpt-6-*` and point releases such as `gpt-6.1-*`), `/reasoning` changes are sent as `configuration_update` items so the prompt cache prefix is preserved. That includes changes to and from `off`.
 - Starting with GPT-6.2, OpenAI drops earlier reasoning items when it detects a mid-conversation prefix edit, model downgrade, or end-user or organization change. Rho still sends them, but after such a change the model may repeat earlier work and use more tokens.
+- Rho assumes the prompt cache lasts about 1 minute without a request. OpenAI documents no lifetime for this sign-in, so the value is an observation. Rho does not keep this cache warm: `process start` offers no `keep_warm`, and switching to a Codex model stops warming.
 - As a subscription auth mode, the statusline estimates an equivalent API cost from [models.dev](https://models.dev/) pricing (including long-context rate tiers when available). `/info` marks that cost as a subscription.
 - [`/limits`](/interactive-tui#commands) reports the usage windows for Codex OAuth when you are logged in.
 - Context windows come from cached model metadata. Set `usable_context_window` in `~/.rho/models.toml` to raise or cap a model. See [local model metadata](/configuration#local-model-metadata).

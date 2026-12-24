@@ -56,9 +56,8 @@ impl Express {
     fn renderer_call(&self, message: &Value, index: usize) -> Result<String, ExpressError> {
         let body = &message["callRendererFunction"];
         let function = body.get("callFunction").cloned().unwrap_or_default();
-        let sole = self.sole_catalog();
-        let mut text =
-            Writer { express: self }.call(&function, &HashMap::new(), sole.as_deref())?;
+        let default = self.default_catalog().map(|catalog| catalog.id());
+        let mut text = Writer { express: self }.call(&function, &HashMap::new(), default)?;
         if let Some(id) = body.get("functionCallId").and_then(Value::as_str) {
             if id != format!("call_{index}") {
                 text.pop();
@@ -69,11 +68,6 @@ impl Express {
             }
         }
         Ok(text)
-    }
-
-    /// The id of the only catalog, or `None` when there are several.
-    fn sole_catalog(&self) -> Option<String> {
-        (!self.is_multi_catalog()).then(|| self.catalogs[0].id().to_owned())
     }
 }
 
@@ -282,16 +276,15 @@ impl Writer<'_> {
         Ok(lines.join("\n"))
     }
 
-    /// The catalog of a surface the payload names: the only catalog when
-    /// there is one, after checking that the payload names no other.
+    /// A surface may omit its default, but may not replace it.
     fn surface_catalog(&self, named: Option<&str>) -> Result<Option<String>, ExpressError> {
-        let Some(sole) = self.express.sole_catalog() else {
+        let Some(default) = self.express.default_catalog() else {
             return Ok(named.map(str::to_owned));
         };
         if let Some(named) = named {
-            self.express.catalog_for(named)?;
+            self.express.check_default(named)?;
         }
-        Ok(Some(sole))
+        Ok(Some(default.id().to_owned()))
     }
 
     fn components(
@@ -466,7 +459,7 @@ impl Writer<'_> {
                 "unknown {label} {name}: catalog {actual:?} does not define it"
             )));
         }
-        if !self.express.is_multi_catalog() {
+        if self.express.default_catalog().is_some() {
             return Ok((index, None));
         }
         let found: Vec<usize> = (0..self.express.catalogs.len())

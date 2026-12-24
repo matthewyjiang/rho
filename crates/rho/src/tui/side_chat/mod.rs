@@ -134,9 +134,10 @@ impl App {
         }
     }
 
-    pub(super) fn discard_side_chat(&mut self) {
+    /// Takes the aside out of the session, closed, for when it is left.
+    pub(super) fn take_side_chat(&mut self) -> Option<SideChat> {
         self.close_side_chat();
-        self.side_chat = None;
+        self.side_chat.take()
     }
 
     fn submit_side_prompt(&mut self, prompt: String) {

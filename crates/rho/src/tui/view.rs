@@ -49,10 +49,12 @@ fn paint_rail_highlight(
 }
 
 /// Live history paint output: lines plus toggleable card spans in that walk.
+#[derive(Default)]
 pub(super) struct LiveHistory {
     pub(super) lines: Vec<Line<'static>>,
     /// Ranges are relative to the start of `lines`.
     cards: Vec<(ToolCardTarget, Range<usize>)>,
+    pub(super) surface_focus: Option<Range<usize>>,
 }
 
 impl LiveHistory {
@@ -124,9 +126,11 @@ impl App {
             self.feed_scrollback(terminal, feed_rows)?;
         }
         self.sync_path_workspace();
+        self.settle_draft();
         self.draw_frame(terminal)?;
         // Rendering queued the path mentions it met; check them off the UI thread.
         self.start_path_check();
+        self.keep_draft();
         Ok(())
     }
 
@@ -838,8 +842,7 @@ impl App {
         width: usize,
         max_image_height: u16,
     ) -> LiveHistory {
-        let mut lines = Vec::new();
-        let mut cards = Vec::new();
+        let mut live = LiveHistory::default();
         let show_tools = self.info.runtime.shows_work_chrome();
         let max_tool_output_lines = self.info.runtime.max_tool_output_lines;
         let shell_count = if show_tools {
@@ -852,33 +855,31 @@ impl App {
         // Open stream tails omit the history trailing blank so previews can abut
         // committed text. Live tools still need one row of separation above them.
         if has_pending_tools && self.open_stream_tail_active(/*require_work_chrome*/ false) {
-            lines.push(Line::raw(""));
+            live.lines.push(Line::raw(""));
         }
         if show_tools {
             // Each cached render owns the trailing spacer under its card.
             for task in &mut self.pending_inline_shells {
                 let rendered = task.rendered_lines(width, max_tool_output_lines, max_image_height);
-                lines.extend(rendered.iter().cloned());
+                live.lines.extend(rendered.iter().cloned());
             }
             self.turn
                 .tool_calls_mut()
                 .for_each_live_mut(|key, pending| {
-                    let start = lines.len();
-                    lines.extend(
+                    let start = live.lines.len();
+                    live.lines.extend(
                         pending
                             .rendered_lines(width, max_tool_output_lines, max_image_height)
                             .iter()
                             .cloned(),
                     );
-                    let end = lines.len();
+                    let end = live.lines.len();
                     if tool_output_toggleable(pending, max_tool_output_lines, width) {
-                        cards.push((ToolCardTarget::from(key), start..end));
+                        live.cards.push((ToolCardTarget::from(key), start..end));
                     }
                 });
         }
-        // After the cards and outside `show_tools`: a surface waits for the
-        // user, so zen mode shows it too.
-        lines.extend(self.surfaces.live_lines(width));
+        self.surfaces.append_live(&mut live, width);
         if let Some(kind) = self
             .streams
             .live_stream_preview
@@ -890,7 +891,8 @@ impl App {
                 StreamKind::Reasoning => self.info.runtime.displays_reasoning_output(),
             };
             if show_preview {
-                lines.extend(self.streams.cached_preview_lines(width).iter().cloned());
+                live.lines
+                    .extend(self.streams.cached_preview_lines(width).iter().cloned());
             }
         }
         if self.turn.reasoning_phase().is_open()
@@ -901,14 +903,14 @@ impl App {
         {
             // Prior entries already own the separator blank. A live leading
             // blank here sits Thinking... one row below where Thought for lands.
-            lines.push(pad_display_line(styled_line(
+            live.lines.push(pad_display_line(styled_line(
                 "Thinking...".into(),
                 padded_content_width(width),
                 StreamKind::Reasoning.style(),
                 LineFill::Natural,
             )));
         }
-        LiveHistory { lines, cards }
+        live
     }
 
     fn open_stream_tail_active(&self, require_work_chrome: bool) -> bool {

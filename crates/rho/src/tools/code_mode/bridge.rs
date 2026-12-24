@@ -17,7 +17,7 @@ use rho_sdk::{Error as SdkError, ToolHost, ToolHostCall, ToolHostEvent, ToolHost
 use serde_json::Value;
 use thiserror::Error;
 
-use super::call_log::{NestedCallRecord, NestedCallStatus};
+use super::call_log::{failures, NestedCallRecord, NestedCallStatus};
 use super::exposure::{CodeModeSurface, ScriptTool, ToolCatalogEntry};
 use super::search::search_entries;
 use super::shown::{Shown, ShownSurfaces};
@@ -133,6 +133,11 @@ impl ToolHostBridge {
     /// Nested calls that started; unlike `calls`, excludes budget rejections.
     pub(super) async fn started_calls(&self) -> usize {
         self.log.lock().await.records.len()
+    }
+
+    /// The nested calls that failed and the first error, if any did.
+    pub(super) async fn failures(&self) -> Option<String> {
+        failures(&self.log.lock().await.records)
     }
 
     /// What the script's nested calls showed besides text, for codemode's
