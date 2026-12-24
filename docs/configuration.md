@@ -14,6 +14,8 @@ Unknown keys and out-of-range values in any of these files are load errors. Rho 
 
 Rho 2.x kept every setting in `config.toml`. Rho 3 splits them across three [files](#file-layout). When Rho 3 starts and finds 2.x keys, it moves them and prints what it moved. The next TUI you open shows that summary once.
 
+If `config.toml` links to a file in a read-only folder, such as the Nix store, Rho cannot move the keys there and stops with an error that names the file. Change the keys below in the source of that file yourself, then start Rho again.
+
 | 2.x key | Rho 3 location |
 | --- | --- |
 | Every `[display]` key except `theme` | Top level of `clients/tui.toml` |
@@ -70,6 +72,7 @@ show_reasoning_output = true
 output_streaming = "live"
 show_header_hints = true
 notifications = true
+window_title = true
 cache_miss_notices = false
 max_tool_output_lines = 10
 prompt_history_limit = 1000
@@ -89,6 +92,14 @@ cycle_permission_mode = "alt+m"
 ```
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
+
+If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux, macOS and Windows can swap the two files in one step; on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
+
+If `config.toml` is a link, as in a dotfiles folder, Rho changes the file it points to and keeps the link. Rho has to be able to write in that file's folder: in a read-only one, such as the Nix store, a save fails with an error that names the file.
+
+When another program has just changed `config.toml`, Rho uses the new settings once the file has stayed the same for a quarter of a second, so it does not take a half-saved file as your settings. If the edit removed a `permission_mode` stricter than Bypass, a Rho process that had read the file before waits two seconds instead. If the file is still changing two seconds after that, new sessions and `rho run` stop with an error that names it.
+
+A program that stops halfway through a save for longer than this wait, usually a quarter of a second, can still be read too early. A slow command writing to the file can do that. A Rho process that starts during such a save has not read the file before, so it waits only the quarter of a second, and can start in Bypass if the file does not yet hold your `permission_mode`.
 
 ## Common settings
 
@@ -130,9 +141,12 @@ cycle_permission_mode = "alt+m"
 | Context | Auto compaction and max output bytes |
 | Tools | Inline shell, edit tool, RTK, codemode, web search, SpaceXSI image generation |
 | Git | Where session worktrees start |
-| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
+| Notifications | How long a request waits before its push notification goes |
+| Display | The TUI's own settings in `clients/tui.toml`: zen mode, reasoning display, output streaming, header hints, notifications, window title, cache miss notices, collapsed tool-output lines, prompt history, editing mode, update check |
 
-The theme and **Clear prompt history** at the bottom apply to this terminal only. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
+A change the daemon refuses shows why under the list, and nothing is saved.
+
+The theme and **Clear prompt history** at the bottom are this machine's TUI's own. To pick the credential store, run `rho credential-store set` ([Credential store](/authentication-and-models#where-credentials-live)).
 
 If a hand edit breaks the file, the TUI shows the error. Open sessions keep the last good settings, and new sessions fail to open until you fix it.
 
@@ -141,7 +155,7 @@ When a change applies:
 - Immediately: the Display settings, and concurrent agents.
 - From the next turn of each loaded session: advisor mode, the advisor model and reasoning, auto compaction, and the codemode mode.
 - New sessions: everything else, including the default model, permission mode, edit tool, and web search. `/model`, `/permissions`, and `/fast` change the current session.
-- Restart: keybindings and the theme in `tui.toml`.
+- Restart: hand edits to `tui.toml`, the keybindings and the theme. `/theme` applies and saves a theme at once.
 
 `/advisor` turns the advisor on or off, and `/advisor model` picks its model. See [Advisor mode](/configuration/advisor-mode).
 
@@ -149,7 +163,9 @@ When `cache_miss_notices` is on, a completed turn that re-billed a large uncache
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
-`notifications` defaults to on. While the terminal is unfocused, Rho notifies when an approval or questionnaire opens or a turn finishes; queued follow-ups notify once, when Rho waits for you again. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+`notifications` defaults to on. While the terminal is unfocused, Rho notifies when a session needs you, for an approval or a question, and when its turn finishes or fails, naming the session by its title, or by its folder until it has one. That is the open session and [every other one](/interactive-tui/activity#other-sessions) the daemon runs; for another session, a finished turn notifies only if you prompted it. A turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. With several Rho terminals open, one notifies, the one that shows the session if there is one, and none does while you look at any of them. A `--no-save` terminal notifies of its own session only, and looking at it does not quiet the others about theirs. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+
+`window_title` defaults to on. Rho names the terminal window after the session, with the number of sessions that need you in front, as `(2) Fix login`. On exit the window gets its own title back, in terminals that keep it. The Linux console gets none.
 
 Separately from `notifications`, Rho reports its state to terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), such as Ghostty, so tabs and agent dashboards can show it:
 

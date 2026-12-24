@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rho_protocol::SessionChange;
 
 use crate::tui::DefaultTerminal;
@@ -9,9 +11,64 @@ use super::{
     PickerLayout, UiPicker,
 };
 
+/// Columns each branch goes in.
+const INDENT: usize = 2;
+/// How many branches in a row goes at most; deeper ones line up with it. A
+/// 60-column terminal leaves the current row 41 columns past the frame,
+/// marker, scrollbar and badge; 8 branches take 16 of them.
+const MAX_INDENT: usize = 8;
+
+/// A row of the tree and its place in the outline.
+#[derive(Debug, PartialEq, Eq)]
+struct OutlineRow {
+    item: SessionTreeItem,
+    /// How many branches in from the current conversation's line it is.
+    indent: usize,
+    /// Whether a branch starts at it.
+    starts_branch: bool,
+}
+
+/// The current conversation down the left, and each branch it left after
+/// the row it split from, one further in. A line goes on with the row that
+/// follows on the current path or, off it, with the newest; the others start
+/// branches, oldest first.
+fn outline(items: Vec<SessionTreeItem>) -> Vec<OutlineRow> {
+    let mut following: HashMap<Option<NodeId>, Vec<SessionTreeItem>> = HashMap::new();
+    let mut outline = Vec::with_capacity(items.len());
+    for item in items {
+        following.entry(item.parent.clone()).or_default().push(item);
+    }
+    // Popped from the end, so each row's line goes in before its branches.
+    let mut pending = Vec::new();
+    let mut follow = |pending: &mut Vec<OutlineRow>, parent: Option<NodeId>, indent| {
+        let mut next = following.remove(&parent).unwrap_or_default();
+        let on_path = next.iter().position(|item| item.on_active_path);
+        let Some(line) = on_path.or(next.len().checked_sub(1)) else {
+            return;
+        };
+        pending.push(OutlineRow {
+            item: next.remove(line),
+            indent,
+            starts_branch: false,
+        });
+        pending.extend(next.into_iter().rev().map(|item| OutlineRow {
+            item,
+            indent: indent + 1,
+            starts_branch: true,
+        }));
+    };
+    follow(&mut pending, None, 0);
+    while let Some(row) = pending.pop() {
+        follow(&mut pending, Some(row.item.id.clone()), row.indent);
+        outline.push(row);
+    }
+    outline
+}
+
 pub(super) fn tree_picker(items: Vec<SessionTreeItem>) -> UiPicker {
-    let selected = items.iter().position(|item| item.active).unwrap_or(0);
-    let picker_items = items.into_iter().map(tree_item).collect();
+    let rows = outline(items);
+    let selected = rows.iter().position(|row| row.item.active).unwrap_or(0);
+    let picker_items = rows.iter().map(tree_item).collect();
     let mut picker = UiPicker::tree("Conversation tree", picker_items)
         .with_layout(PickerLayout::Overlay)
         .with_overlay_chrome(OverlayChrome {
@@ -24,14 +81,13 @@ pub(super) fn tree_picker(items: Vec<SessionTreeItem>) -> UiPicker {
     picker
 }
 
-fn tree_item(item: SessionTreeItem) -> PickerItem {
-    let preview = tree_preview(&item);
+fn tree_item(row: &OutlineRow) -> PickerItem {
     PickerItem {
-        badge: item.active.then_some(PickerBadge {
-            text: "active".into(),
+        badge: row.item.active.then_some(PickerBadge {
+            text: "current".into(),
             tone: PickerBadgeTone::Selected,
         }),
-        ..PickerItem::new(tree_label(&item, &preview), item.id.to_string())
+        ..PickerItem::new(tree_label(row), row.item.id.to_string())
     }
 }
 
@@ -49,21 +105,10 @@ fn tree_preview(item: &SessionTreeItem) -> String {
     }
 }
 
-fn tree_label(item: &SessionTreeItem, preview: &str) -> String {
-    let mut connector = item
-        .ancestor_has_next_sibling
-        .iter()
-        .map(|has_next| if *has_next { "│  " } else { "   " })
-        .collect::<String>();
-    if item.depth > 0 {
-        connector.push_str(if item.is_last_sibling {
-            "└─ "
-        } else {
-            "├─ "
-        });
-    }
-    let path = if item.on_active_path { "◆ " } else { "◇ " };
-    format!("{connector}{path}{preview}")
+fn tree_label(row: &OutlineRow) -> String {
+    let columns = INDENT * row.indent.min(MAX_INDENT);
+    let connector = if row.starts_branch { "└ " } else { "" };
+    format!("{connector:>columns$}{}", tree_preview(&row.item))
 }
 
 impl App {
@@ -104,3 +149,7 @@ impl App {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tree_actions_tests.rs"]
+mod tests;

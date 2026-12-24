@@ -371,7 +371,16 @@ impl TurnTask {
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.
-                        let config = session.config_for_turn(runtime).await;
+                        let global = tokio::select! {
+                            biased;
+                            global = session.settings.agent_config() => global.ok(),
+                            // While a save of the file is waited for. The turn
+                            // goes on to see the cancel, which keeps what its
+                            // prompt carried.
+                            () = cancel.cancelled() => None,
+                            () = stopping.cancelled() => None,
+                        };
+                        let config = session.config_for_turn(runtime, global).await;
                         let turn = async {
                             match input {
                                 TurnInput::Prompt {
@@ -538,7 +547,10 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         }
         (
             saved_replay(&mut live, runtime, &session.job),
-            live.context_usage(runtime.context_estimate()),
+            live.context_usage(
+                runtime.configured_context_window(),
+                runtime.context_estimate(),
+            ),
         )
     };
     // The conversation moved either way, so the old transcript cannot

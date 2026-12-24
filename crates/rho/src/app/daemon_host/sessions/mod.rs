@@ -47,10 +47,7 @@ use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnOut
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
-    jobs::{
-        Admission, Delivered, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob,
-        StarterNotice, TurnEnd,
-    },
+    jobs::{Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd},
     subagents::Subagents,
     wire::state_event,
 };
@@ -199,7 +196,6 @@ pub(super) use new::{Opener, RemoteStarter};
 pub(super) use open::{session_environment, Workspace};
 use open::{OpenWith, OpenedSession};
 use open_failed::open_failed;
-use peer_wake::TurnTells;
 pub(super) use prompt_keys::KeyDigest;
 use prompt_keys::PromptKeys;
 use queued::Queued;
@@ -660,21 +656,15 @@ impl LoadedSession {
         // A daemon that stops ends every turn so: the holder did not leave
         // its questions, and their saved holders must outlive the stop.
         let passes_on = !matches!(end, TurnEnd::Interrupted);
-        let (told, word) = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
+        let told = self.peer_wake.ended(&end, outcome.as_ref(), word.as_ref());
         // A session that reports to another tells the session that prompted
         // the turn how it ended too, as no report (see `peer_wake`).
         let prompted = self.peer_wake.prompted(&end, outcome.as_ref());
         // Kept until the notice is delivered, so a daemon that ends first,
         // as one whose end interrupts this turn, tells it again as the
-        // starter loads (see `peer_wake`). A turn that tells nothing of
-        // itself is done telling. Recorded with the end, in one write.
-        let starter = match &told {
-            TurnTells::Tell(_, end) => StarterNotice::Owed {
-                report: end.report(),
-            },
-            TurnTells::Silent => StarterNotice::Nothing,
-            TurnTells::Untold { report } => StarterNotice::Owed { report: *report },
-        };
+        // starter loads (see `peer_wake`).
+        let starter = told.notice();
+        self.keep_reports(told.reports);
         let ended = outcome
             .clone()
             .map(|outcome| rho_protocol::SessionEvent::TurnEnded {
@@ -684,7 +674,7 @@ impl LoadedSession {
         self.feed.publish_change(|| {
             let moved = self
                 .jobs
-                .end_turn(&self.job, end, outcome, starter, word, left)
+                .end_turn(&self.job, end, outcome, starter, told.word, left)
                 .inspect_err(|error| {
                     tracing::warn!(job = %self.job, %error, "could not record a turn's end");
                 })
@@ -696,18 +686,9 @@ impl LoadedSession {
                     .chain(moved.map(|moved| state_event(&moved))),
             )
         });
-        // Once the job records the end, so a starter that looks once told
-        // finds the turn ended.
-        let told = match told {
-            TurnTells::Tell(owed, end) => Some((owed, end)),
-            TurnTells::Untold { .. } | TurnTells::Silent => None,
-        };
-        for (owed, end) in told.into_iter().chain(prompted) {
-            let receipt = self.receipt(Delivered::End {
-                turn: turn.clone(),
-                starter: owed.starter().clone(),
-            });
-            owed.tell_ended(self.feed.name(), end, receipt);
+        self.tell_ended(&turn, told.owed, told.end);
+        if let Some((owed, end)) = prompted {
+            self.tell_ended(&turn, Some(owed), Some(end));
         }
         // What it owes another machine's session goes to that machine's
         // outbox (see `remote_notices`).

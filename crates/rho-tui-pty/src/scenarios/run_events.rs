@@ -98,6 +98,10 @@ const PROVIDER_OUTAGE_STEPS: &[Step] = &[
         text: "retry 1 of 9 in 5m",
         timeout: STREAM,
     },
+    Step::WaitText {
+        text: "retrying in ",
+        timeout: SETTLE,
+    },
     Step::Phase("cancel"),
     Step::Key(Key::Esc),
     Step::WaitText {

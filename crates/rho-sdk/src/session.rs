@@ -429,6 +429,7 @@ impl SessionCore {
             current_messages,
             previous.estimated_tokens,
             current_tokens,
+            data.context.latest(),
             usage.cost_usd_micros,
             revision,
         ))

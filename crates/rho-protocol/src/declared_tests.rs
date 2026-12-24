@@ -16,11 +16,11 @@ fn the_methods_that_need_answer_are_in_name_order() {
     }
 }
 
-// Covers: only a person's frontend may inspect or commit inference setup, manage guest links or
-// change plugins, while an agent may still list plugins.
+// Covers: only a person's frontend may inspect or commit inference setup, vouch for a device,
+// manage guest links or change plugins, while an agent may still list plugins.
 // Owner: daemon protocol admission, before params are decoded.
 #[test]
-fn only_a_persons_frontend_may_set_up_inference_manage_guests_or_change_plugins() {
+fn only_a_persons_frontend_may_set_up_inference_vouch_manage_guests_or_change_plugins() {
     for (opener, role, capabilities, expected) in [
         (
             Opener::Device,
@@ -72,6 +72,7 @@ fn only_a_persons_frontend_may_set_up_inference_manage_guests_or_change_plugins(
         for method in [
             AUTH_CLIPROXYAPI_GET,
             AUTH_CLIPROXYAPI_SET,
+            DEVICE_VOUCH,
             GUEST_CREATE,
             GUEST_STATUS,
             GUEST_REVOKE,

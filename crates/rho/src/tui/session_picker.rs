@@ -58,18 +58,20 @@ fn session_item(session: SessionSummary, now: u64) -> PickerItem {
     PickerItem {
         detail: Some(detail.into()),
         preview,
-        search_terms: message_search_terms(&session),
+        search_terms: session_search_terms(&session),
         ..PickerItem::new(title, session.id)
     }
 }
 
-/// `session`'s first and last messages as plain text across their lines,
-/// each cut to a label's 80 characters as the row was before it showed
-/// their first line alone, so a filter still finds what it found then.
-pub(super) fn message_search_terms(session: &SessionSummary) -> Vec<String> {
+/// `session`'s id, to paste, and its first and last messages as plain text
+/// across their lines, each cut to a label's 80 characters as the row was
+/// before it showed their first line alone, so a filter still finds what it
+/// found then.
+pub(super) fn session_search_terms(session: &SessionSummary) -> Vec<String> {
     [&session.first_user_message, &session.last_user_message]
         .into_iter()
         .filter_map(|message| message.as_deref().and_then(crate::title::label))
+        .chain([session.id.clone()])
         .collect()
 }
 

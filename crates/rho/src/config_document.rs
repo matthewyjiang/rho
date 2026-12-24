@@ -12,22 +12,28 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::toml_text::{self, TomlProblem};
 
+#[path = "config_save.rs"]
+mod save;
+use save::{save_change, IfGone};
+pub(crate) use save::{SaveError, SavedChange};
+
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ConfigDocument {
     doc: DocumentMut,
-    /// The text it was parsed from, to say where in it a problem is.
+    /// The text it was parsed from: says where in it a problem is, and is
+    /// what [`Self::save`] makes its change against.
     source: Option<Arc<str>>,
 }
 
 impl ConfigDocument {
-    /// Reads `path`. A missing file is an empty document; reading never
-    /// creates one.
+    /// Reads `path`, waiting out a save under way ([`crate::settled_file`]).
+    /// A missing file is an empty document; reading never creates one.
     pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text)
+        match crate::settled_file::read(path) {
+            Ok(Some(text)) => Self::parse(&text)
                 .with_context(|| format!("failed to parse config file {}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(None) => Ok(Self::default()),
             Err(error) => {
                 Err(error).with_context(|| format!("failed to read config file {}", path.display()))
             }
@@ -39,12 +45,6 @@ impl ConfigDocument {
             doc: toml_text::document(text)?,
             source: Some(text.into()),
         })
-    }
-
-    /// This document as read from the file it was saved to, so a problem's
-    /// place is one in the text it now writes.
-    pub(crate) fn saved(&self) -> Self {
-        Self::parse(&self.text()).unwrap_or_else(|_| self.clone())
     }
 
     /// The text this document was parsed from, while the entry at `path` is
@@ -105,10 +105,45 @@ impl ConfigDocument {
         self.doc.to_string()
     }
 
-    /// Replaces `path` atomically with this document.
-    pub(crate) fn write(&self, path: &Path) -> anyhow::Result<()> {
-        crate::config_writer::write_bytes_atomically(path, self.doc.to_string().as_bytes())
-            .with_context(|| format!("failed to write config file {}", path.display()))
+    /// The text this document was read from; empty for a missing file and a
+    /// document made here.
+    pub(crate) fn source(&self) -> &str {
+        self.source.as_deref().unwrap_or_default()
+    }
+
+    /// Whether anything was edited since the document was read. Compared as
+    /// parsed: `toml_edit` writes no `\r`, so a file with Windows line ends
+    /// would always differ from its text.
+    fn is_edited(&self) -> bool {
+        toml_text::document(self.source()).map_or(true, |read| read.to_string() != self.text())
+    }
+
+    /// Saves to `path` what was edited since this document was read from
+    /// there. An edit someone else saved meanwhile stays: see
+    /// [`save_change`], which `check` goes to. Returns the document the file
+    /// then held and what the save changed in it; when nothing was edited,
+    /// nothing is saved, and that is the one read.
+    pub(crate) fn save(
+        &self,
+        path: &Path,
+        check: impl Fn(&Self) -> Result<(), String>,
+    ) -> Result<(Self, SavedChange), SaveError> {
+        if !self.is_edited() {
+            let change = SavedChange {
+                before: self.source().to_owned(),
+                after: self.source().to_owned(),
+            };
+            return Ok((self.clone(), change));
+        }
+        save_change(path, self.source(), &self.text(), IfGone::Create, check)
+    }
+
+    /// The change [`Self::save`] was to make to the text this was read from.
+    pub(crate) fn planned_change(&self) -> SavedChange {
+        SavedChange {
+            before: self.source().to_owned(),
+            after: self.text(),
+        }
     }
 
     /// The item at `key`, if the file sets it.

@@ -47,6 +47,16 @@ pub trait FsService: Send + Sync {
         unsupported(FS_READ)
     }
 
+    /// Answers `rho/fs/write`.
+    fn write(
+        &self,
+        caller: Caller,
+        params: FsWriteParams,
+    ) -> impl Future<Output = Result<FsWrite, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FS_WRITE)
+    }
+
     /// Answers `rho/fs/is_file`.
     fn is_file(
         &self,
@@ -83,6 +93,7 @@ pub(crate) enum FsCall {
     Look(FsLookParams),
     Files(FsFilesParams),
     Read(FsReadParams),
+    Write(FsWriteParams),
     IsFile(FsIsFileParams),
     MakeFolder(FsMakeFolderParams),
     RemoveEmptyFolder(FsRemoveEmptyFolderParams),
@@ -99,6 +110,7 @@ impl FsCall {
             FS_LOOK => decode_params::<FsLook>(params).map(Self::Look),
             FS_FILES => decode_params::<FsFiles>(params).map(Self::Files),
             FS_READ => decode_params::<FsReadMethod>(params).map(Self::Read),
+            FS_WRITE => decode_params::<FsWriteMethod>(params).map(Self::Write),
             FS_IS_FILE => decode_params::<FsIsFile>(params).map(Self::IsFile),
             FS_MAKE_FOLDER => decode_params::<FsMakeFolder>(params).map(Self::MakeFolder),
             FS_REMOVE_EMPTY_FOLDER => {
@@ -118,6 +130,7 @@ impl FsCall {
             Self::Look(params) => call.answer::<FsLook>(fs.look(caller, params).await),
             Self::Files(params) => call.answer::<FsFiles>(fs.files(caller, params).await),
             Self::Read(params) => call.answer::<FsReadMethod>(fs.read(caller, params).await),
+            Self::Write(params) => call.answer::<FsWriteMethod>(fs.write(caller, params).await),
             Self::IsFile(params) => call.answer::<FsIsFile>(fs.is_file(caller, params).await),
             Self::MakeFolder(params) => {
                 call.answer::<FsMakeFolder>(fs.make_folder(caller, params).await)

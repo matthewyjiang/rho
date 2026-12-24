@@ -73,9 +73,9 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
         } => {
             if all {
                 let target = target.expect("clap requires a target with --all");
-                join::link_all(client, &reader, &target, &rho).await?;
+                join::link_all(client, &reader, &target, rho.as_deref()).await?;
             } else {
-                link::run(client, &reader, target, json, &rho).await?;
+                link::run(client, &reader, target, json, rho.as_deref()).await?;
             }
         }
         MachinesCommand::Allow {
@@ -341,10 +341,14 @@ fn need(client: &Client, feature: DaemonFeature, what: &str) -> anyhow::Result<(
     if has(client, feature) {
         return Ok(());
     }
-    Err(could_not_say(
+    Err(older_daemon(what))
+}
+
+fn older_daemon(what: &str) -> anyhow::Error {
+    could_not_say(
         what,
-        "the rho daemon here is older than this rho; run `rho daemon restart` once its sessions finish, then try again",
-    ))
+        "the Rho daemon here is out of date; run `rho daemon restart` once its sessions finish, then try again",
+    )
 }
 
 /// `rho machines pair --json`: has this machine listen, mints a device's
@@ -529,6 +533,9 @@ fn qr(text: &str) -> Option<String> {
 /// `could not {what}: …`, with what the daemon said.
 fn could_not(what: &str, error: ClientError) -> anyhow::Error {
     match error {
+        ClientError::Rpc { error, .. } if error.error_code() == Some(ErrorCode::MethodNotFound) => {
+            older_daemon(what)
+        }
         ClientError::Rpc { error, .. } => could_not_say(what, &error.message),
         error => could_not_say(what, &error.to_string()),
     }

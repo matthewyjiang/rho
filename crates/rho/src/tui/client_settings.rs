@@ -4,10 +4,12 @@
 //! [`TUI_SETTINGS`] with the same mechanics as the agent registry. Following a
 //! daemon session, the TUI registers them with the daemon, which stores them
 //! there and serves them back (see `daemon_settings`). `~/.rho/tui.toml` holds
-//! the theme and `[keybindings]` chords, which stay hand-edited. Missing files
-//! are the defaults.
+//! the theme, which `/theme` saves, and the `[keybindings]` chords, which stay
+//! hand-edited. Missing files are the defaults.
 
 use std::{collections::BTreeMap, path::Path};
+
+use anyhow::Context;
 
 use rho_protocol::{SettingChange, SettingEntry, SettingKey, SettingSpec};
 
@@ -16,6 +18,10 @@ use serde::Deserialize;
 use crate::config::{
     any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
     ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
+};
+use crate::config_writer::{
+    edit_lock::acquire_edit_lock, ensure_writable, link_destination,
+    replace_regular_file_atomically, write_bytes_atomically,
 };
 use crate::keybindings::{EditingMode, Keybindings};
 
@@ -38,6 +44,8 @@ pub(crate) struct TuiSettings {
     /// Notify through the terminal (OSC 9 or BEL) when a turn finishes or
     /// needs the user while the terminal is unfocused. Ignored under Herdr.
     pub(crate) notifications: bool,
+    /// Name the terminal window after the session (OSC 2).
+    pub(crate) window_title: bool,
     /// Show a transcript notice after a turn that re-billed a large uncached prompt.
     pub(crate) cache_miss_notices: bool,
     pub(crate) max_tool_output_lines: usize,
@@ -64,6 +72,7 @@ impl Default for TuiSettings {
             output_streaming: StreamingMode::default(),
             show_header_hints: true,
             notifications: true,
+            window_title: true,
             cache_miss_notices: false,
             max_tool_output_lines: 10,
             prompt_history_limit: DEFAULT_PROMPT_HISTORY_LIMIT,
@@ -146,6 +155,29 @@ impl TuiSettings {
     }
 }
 
+/// Saves `id` as the `theme` of `tui.toml` under `rho_dir`, keeping the rest
+/// of the file as written, a link to it, and its permissions. A file that is
+/// not TOML, or is read-only, is an error and stays as it is.
+pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
+    let path = link_destination(&rho_dir.join("tui.toml"));
+    let shown = || crate::paths::display(&path);
+    let _lock = acquire_edit_lock(&path).with_context(shown)?;
+    let mut doc = ConfigDocument::read(&path)?;
+    let before = doc.text();
+    doc.set_value("theme", id.into());
+    let text = doc.text();
+    if text == before {
+        return Ok(());
+    }
+    if path.exists() {
+        ensure_writable(&path)
+            .and_then(|()| replace_regular_file_atomically(&path, text.as_bytes()))
+    } else {
+        write_bytes_atomically(&path, text.as_bytes())
+    }
+    .with_context(shown)
+}
+
 /// The `tui` setting the streaming shortcut changes without saving.
 pub(super) const OUTPUT_STREAMING_KEY: &str = "output_streaming";
 
@@ -172,6 +204,7 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
     &OUTPUT_STREAMING,
     &SHOW_HEADER_HINTS,
     &NOTIFICATIONS,
+    &WINDOW_TITLE,
     &CACHE_MISS_NOTICES,
     &MAX_TOOL_OUTPUT_LINES,
     &PROMPT_HISTORY_LIMIT,
@@ -246,11 +279,23 @@ static NOTIFICATIONS: Setting<TuiSettings, bool> = Setting {
     key: "notifications",
     meta: meta(
         "Notifications",
-        "Desktop notification, or a terminal bell, when a turn finishes or needs you while the terminal is unfocused.",
+        "Desktop notification, or a terminal bell, when a session finishes, fails or needs you while the terminal is unfocused.",
     ),
     spec: (),
     get: |settings| settings.notifications,
     set: |settings, enabled| settings.notifications = enabled,
+    validate: any_value,
+};
+
+static WINDOW_TITLE: Setting<TuiSettings, bool> = Setting {
+    key: "window_title",
+    meta: meta(
+        "Window title",
+        "The session's title, after how many sessions need you.",
+    ),
+    spec: (),
+    get: |settings| settings.window_title,
+    set: |settings, shown| settings.window_title = shown,
     validate: any_value,
 };
 

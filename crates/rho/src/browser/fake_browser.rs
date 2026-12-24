@@ -28,7 +28,7 @@ pub(crate) fn install(dir: &Path, on_close: OnClose) -> PathBuf {
 
 /// Each answer has every field the calls rho makes here read. A call's id
 /// is its first `"id":`, the key rho writes first. Every attach gets a
-/// session of its own; closing the one tab, `tab`, detaches them all.
+/// session of its own, and so does a new tab, as with auto-attach; closing the one tab, `tab`, detaches them all.
 ///
 /// A frame is a JPEG of nothing but the segment that states its size: the
 /// viewport the tab was last told to render at, scaled down to fit what the
@@ -60,6 +60,9 @@ while IFS= read -r -d '' call <&3; do
   send '{"id":'$id',"result":{"protocolVersion":"1.3","product":"fake","userAgent":"fake","browserContextId":"context","targetId":"tab","sessionId":"session-'$sessions'","frameTree":{"frame":{"id":"frame","loaderId":"loader","url":"about:blank"}}}}'
   case $call in
     *'"Browser.close"'*) exit 0 ;;
+    *'"Target.createTarget"'*)
+      sessions=$((sessions + 1))
+      send '{"method":"Target.attachedToTarget","params":{"sessionId":"session-'$sessions'","targetInfo":{"targetId":"tab","type":"page","title":"","url":"about:blank"},"waitingForDebugger":true}}' ;;
     *'"Page.startScreencast"'* | *'"Page.screencastFrameAck"'*) draw ;;
     *'"Target.closeTarget"'*)
       for ((n = 1; n <= sessions; n++)); do

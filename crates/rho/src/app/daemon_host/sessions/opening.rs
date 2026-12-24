@@ -110,7 +110,10 @@ pub(super) fn opening_feed(
         .and_then(|(saved, rows)| live.replay(&rows, saved.cwd(), saved.tools()))
     {
         feed.end_turn(turn);
-        feed.seed_usage(&live.context_usage(runtime.context_estimate()));
+        feed.seed_usage(&live.context_usage(
+            runtime.configured_context_window(),
+            runtime.context_estimate(),
+        ));
     }
     // An outcome is recorded with the turn it is of.
     if let (Some(outcome), Some(turn)) = (job.outcome.clone(), last.turn.clone()) {

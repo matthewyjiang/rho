@@ -151,6 +151,11 @@ const BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
     },
     // Check dispatch before answering. Completion can scroll the dispatch
     // receipt out of view as soon as the child receives the answer.
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
     Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {
@@ -172,7 +177,9 @@ fn release_child_questionnaire(harness: &mut crate::PtyHarness) -> Result<()> {
 
 // Covers: a subagent that asks after its parent's turn ended must still
 // reach the person, and its answer must reach the subagent, without a
-// parent turn in between.
+// parent turn in between. Meanwhile the subagent's own view says its
+// question waits for an answer in the parent, and the rail that it needs
+// input rather than works.
 // Owner: interactive delegated-questionnaire routing. The scenario above
 // holds the parent's turn open until the form shows.
 const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
@@ -192,14 +199,44 @@ const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "Worked for",
         timeout: STREAM,
     },
-    Step::Phase("answer_child_questionnaire_while_idle"),
+    Step::Phase("child_view_shows_its_question_waiting"),
+    Step::Custom(super::subagent_rail::wait_for_worker_row),
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attach agent",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "q back",
+        timeout: STREAM,
+    },
     Step::Custom(release_child_questionnaire),
+    Step::WaitText {
+        text: "waiting for an answer in the parent",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "q back",
+        timeout: STREAM,
+    },
+    Step::Phase("answer_child_questionnaire_while_idle"),
+    Step::WaitText {
+        text: "1 needs input",
+        timeout: STREAM,
+    },
     Step::WaitText {
         text: "asks: Background questionnaire",
         timeout: STREAM,
     },
     Step::WaitText {
         text: "Choose one color",
+        timeout: STREAM,
+    },
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
         timeout: STREAM,
     },
     Step::Key(Key::Down),

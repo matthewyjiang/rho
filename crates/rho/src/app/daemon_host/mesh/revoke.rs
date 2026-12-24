@@ -42,6 +42,7 @@ use crate::{
             auth::off_workers, bridge_calls::log_failure, jobs::unix_now, mcp_secrets::store_error,
         },
         daemon_http::{bridge_store, devices},
+        mcp_server::token_store::Accounts,
         mesh::{
             outbox::{CommandStall, Outbox, OwedCommand},
             peer_command::PeerCommand,
@@ -299,7 +300,7 @@ fn revoke_in(
     client_id: &DeviceClientId,
 ) -> Result<Vec<String>, RpcError> {
     match store {
-        Some(store) => devices::revoke_client(store.as_ref(), client_id).map_err(store_error),
+        Some(store) => devices::revoke_client(&Accounts::of(store), client_id).map_err(store_error),
         None => Ok(Vec::new()),
     }
 }

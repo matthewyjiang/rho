@@ -452,7 +452,7 @@ impl DaemonSession {
     }
 
     /// Whether the followed attachment ended; one not opened yet never has.
-    fn ended(&self) -> bool {
+    pub(in crate::tui) fn ended(&self) -> bool {
         self.attachment().is_some_and(|attachment| attachment.ended)
     }
 
@@ -725,7 +725,9 @@ impl DaemonSession {
         self.target.send_replace(Target::Ended);
         let mut views = vec![
             error,
-            DaemonView::Turn(TurnState::Resting(Rest::Unfollowed)),
+            DaemonView::Turn(TurnState::Resting(Rest::Unfollowed, /*end*/ None)),
+            // The job reads' own word of it is not read any more.
+            DaemonView::SessionCalls(None),
         ];
         // Its connection is gone, and nothing reads its events now.
         // What it already sent still counts: a login that finished

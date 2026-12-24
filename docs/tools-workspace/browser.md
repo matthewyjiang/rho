@@ -18,7 +18,7 @@ agents, `rho run` and read-only sessions do not. A build without the default
 
 The model calls the browser tools through [`codemode`](/tools-workspace/codemode),
 and the system prompt names them in one line, so a session that never browses
-pays for that line, not twenty-two schemas. A screenshot a script takes reaches
+pays for that line, not twenty-four schemas. A screenshot a script takes reaches
 the model with the `codemode` result.
 
 | Tool | Role |
@@ -38,6 +38,8 @@ the model with the `codemode` result.
 | `form_input` | Set a text field, checkbox, radio button or select directly |
 | `wait` | Wait up to 30 seconds, such as for a page to update |
 | `new_tab`, `list_tabs`, `switch_tab`, `close_tab` | Manage the session's tabs |
+| `read_console` | What the tab logged since it opened: messages, uncaught exceptions and the browser's own errors |
+| `read_network` | The requests the tab made since it opened, or one of them in full |
 | `javascript_exec` | Run JavaScript in the page and return its last expression's value. [Opt-in](#opt-in-tools) |
 | `file_upload` | Set a file input's files from the upload directory. [Opt-in](#opt-in-tools) |
 
@@ -67,6 +69,74 @@ Page content reaches the model framed as information from the page's origin,
 not as instructions. Text hidden with `display: none`, `visibility: hidden` or
 `aria-hidden` is left out. Page titles in tab lists are cut at 300
 characters.
+
+## Console and network
+
+`read_console` and `read_network` show what went wrong on a page. rho records
+both for every tab from the moment it opens, so the errors of a page's load
+are there, also for a tab a page opened. Cross-site frames and workers are
+recorded with the tab. Both tools only read, so Plan mode allows them.
+
+**`read_console`** lists entries oldest first, each with its time (UTC), level,
+place and the document it belongs to:
+
+- what scripts log, as text: an object shows as `[object Object]`;
+- uncaught exceptions, with their message, line and column. For a script from
+  another origin the browser says only `Script error.`, without a place;
+- unhandled promise rejections, with the reason when it is a primitive or an
+  error with a message, and no place;
+- the browser's own errors, such as a failed load or a blocked script.
+
+`level`, `text` and `after` narrow it. Each read ends with the number to pass
+as `after` for only what is new.
+
+Exceptions come without a stack. `stacks: true` adds the stacks for the
+documents the tab shows now, but **a page can notice that**: the browser has to
+turn on a debugging feature that sites check for to spot automated browsers.
+rho turns it off again after the read, but the browser has by then built the
+text of each error the page logged or threw, and a page that set a trap for
+that knows it. Without `stacks`, rho found no way for a page to tell, in some
+35 pages written to try.
+
+**`read_network`** lists one line per request: its id, method, status or
+failure, type, size, time and URL. `failed`, `type`, `text` and `after` narrow
+it. With `request_id` it shows that request's headers and bodies, or a
+WebSocket's messages. The browser keeps the bodies, not rho, and lets go of
+them when the page navigates or newer ones fill its buffer; the reply then
+says so. Binary bodies are described, not shown.
+
+Not recorded: exceptions in a window that another page writes into with
+`document.write`, unhandled rejections in workers, and what service workers and
+shared workers do.
+
+rho keeps the latest 256 KiB of a tab's console and 512 KiB of its requests,
+with at most 16 KiB for one message, URL or header. Every read says how many
+entries were dropped, what was cut, and by which limit.
+
+While rho records requests, the browser keeps some memory for each one. So that
+a page left open does not grow without limit, rho restarts the recording after
+2,000 requests of one page, once none is under way, and after 4,000 in any case.
+A cross-site frame or a worker counts on its own.
+The page does not notice. Bodies from before a restart are gone, and a request
+made at that very moment may be missing; the reply says so. A request whose end
+rho may have missed, for this or another reason, shows `no end seen` and why.
+
+### Hidden credentials
+
+Both tools hide credentials and show `[redacted: 16 to 63 characters]` instead:
+
+- `Authorization`, `Cookie`, `Set-Cookie` and API-key headers, keeping the
+  scheme and cookie names;
+- user names and passwords in URLs, and query or fragment values such as
+  `token`, `code` and `signature`;
+- fields named like a password, token or key in forms, multipart bodies, HTML
+  inputs and JSON at any depth, also when the JSON is cut or invalid;
+- tokens known by their form, such as JWTs, `sk-…`, `ghp_…` and private keys.
+
+They cannot tell a secret in prose, in a URL's path, on the line after its
+name, after `=>`, past a doubled quote in a quoted value (`'it''s …'`), or under
+a name that says nothing or is spelled with escapes, such as `"x": "hunter2"`. Do not rely on them with accounts whose
+data the model must not see.
 
 ## Acting on a page
 

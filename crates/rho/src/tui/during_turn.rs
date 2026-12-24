@@ -15,6 +15,7 @@ use super::{
     command_palette::CommandPaletteKeyOutcome,
     commands::{self, CommandId, CommandInvocation},
     composer_buffer::ComposerEditKey,
+    daemon_gate::SlashWord,
     App, ApprovalKeyOutcome, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
     StreamControl,
 };
@@ -72,7 +73,9 @@ impl App {
         }
 
         let size = terminal.size()?;
-        match self.handle_approval_key(key, size.width as usize, size.height as usize)? {
+        let width = usize::from(size.width);
+        let height = self.request_viewport_height(width, usize::from(size.height));
+        match self.handle_approval_key(key, width, height)? {
             ApprovalKeyOutcome::Ignored => {}
             ApprovalKeyOutcome::Handled => return Ok(()),
         }
@@ -124,6 +127,9 @@ impl App {
                 self.submit_during_turn(terminal).await?;
                 return Ok(());
             }
+        }
+        if self.handle_request_tab(key) {
+            return Ok(());
         }
         if self.handle_file_palette_key(key)? {
             return Ok(());
@@ -207,10 +213,25 @@ impl App {
         }
 
         let parsed = self.parse_input_command();
-        // The files may hold a command the list lacks since it was read;
-        // the composer waits for that, attachments and all.
-        if let Err(commands::CommandParseError::Unknown(name)) = &parsed {
-            if !self.daemon_prompt_command_available(name) && self.wait_for_command(name) {
+        let slash_word = match &parsed {
+            Err(commands::CommandParseError::Unknown(name)) => Some(self.slash_word(name)),
+            Ok(_) => None,
+        };
+        // The composer keeps what is not sent, attachments and all.
+        match &slash_word {
+            Some(SlashWord::Unsettled) => return Ok(()),
+            Some(SlashWord::Refused(notice)) => {
+                self.refuse_slash_word(notice.clone());
+                return Ok(());
+            }
+            Some(SlashWord::Skill(_)) => {
+                self.set_status("/skill is unavailable while a model turn is running");
+                return Ok(());
+            }
+            Some(SlashWord::Command | SlashWord::Message) | None => {}
+        }
+        if let Ok(Some(invocation)) = &parsed {
+            if self.refuse_command_during_turn(invocation) {
                 return Ok(());
             }
         }
@@ -227,22 +248,17 @@ impl App {
                 // pasted body its parsed arguments only mark.
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
-                    && self.daemon_offers_built_in(invocation.id)
                 {
                     return self.queue_prompt(prompt, display_prompt, paste_segments, media);
                 }
                 self.execute_command_during_turn(invocation, terminal)
                     .await?;
             }
-            Ok(None) => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
+            Err(_) if matches!(slash_word, Some(SlashWord::Command)) => {
+                return self.queue_prompt(prompt, display_prompt, paste_segments, media);
             }
-            Err(commands::CommandParseError::Unknown(name)) => {
-                self.clear_submitted_input();
-                if self.daemon_prompt_command_available(&name) {
-                    return self.queue_prompt(prompt, display_prompt, paste_segments, media);
-                }
-                self.daemon_command_unavailable(&name);
+            Ok(None) | Err(_) => {
+                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
             }
         }
         Ok(())
@@ -313,20 +329,94 @@ impl App {
         Ok(())
     }
 
+    /// Says why `invocation` cannot run while a turn does; false when it can.
+    fn refuse_command_during_turn(&mut self, invocation: &CommandInvocation) -> bool {
+        let command = match invocation.id {
+            id if super::daemon_gate::command_route(id)
+                == super::daemon_gate::CommandRoute::Prompt =>
+            {
+                if self.daemon_offers_built_in(id) {
+                    return false;
+                }
+                self.daemon_command_unavailable(&invocation.name);
+                return true;
+            }
+            // A new login is refused: its prompt arrives later and would
+            // contend with the turn's approvals for the composer. One under
+            // way that an approval hid shows again.
+            CommandId::Login if self.daemon_login.is_none() => "login",
+            CommandId::Mcp
+                if self.daemon_login.is_none()
+                    && matches!(
+                        super::mcp_actions::McpCommand::parse(&invocation.args),
+                        super::mcp_actions::McpCommand::Login(_)
+                    ) =>
+            {
+                "mcp login"
+            }
+            CommandId::AddDir
+            | CommandId::Context
+            | CommandId::Hooks
+            | CommandId::New
+            | CommandId::Logout
+            | CommandId::RefreshModels
+            | CommandId::Remember
+            | CommandId::Resume
+            | CommandId::Rewind
+            | CommandId::Sessions
+            | CommandId::Tree
+            | CommandId::Workflow => &invocation.name,
+            CommandId::Login
+            | CommandId::Mcp
+            | CommandId::Exit
+            | CommandId::Theme
+            | CommandId::Config
+            | CommandId::Info
+            | CommandId::Help
+            | CommandId::Skills
+            | CommandId::Agents
+            | CommandId::Attach
+            | CommandId::Changelog
+            | CommandId::Diff
+            | CommandId::Doctor
+            | CommandId::Jobs
+            | CommandId::Copy
+            | CommandId::Export
+            | CommandId::Title
+            | CommandId::Limits
+            | CommandId::Spend
+            | CommandId::Todo
+            | CommandId::Side
+            | CommandId::Model
+            | CommandId::Advisor
+            | CommandId::Codemode
+            | CommandId::Permissions
+            | CommandId::Fast
+            | CommandId::Persistent
+            | CommandId::Init
+            | CommandId::Compact
+            | CommandId::Handoff
+            | CommandId::CreateAgent => return false,
+        };
+        self.set_status(format!(
+            "/{command} is unavailable while a model turn is running"
+        ));
+        true
+    }
+
     pub(super) async fn execute_command_during_turn(
         &mut self,
         invocation: CommandInvocation,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if self.refuse_command_during_turn(&invocation) {
+            return Ok(());
+        }
         match super::daemon_gate::command_route(invocation.id) {
             super::daemon_gate::CommandRoute::Options => {
-                return self.execute_daemon_option_command(&invocation)
+                return self.execute_daemon_option_command(&invocation);
             }
             super::daemon_gate::CommandRoute::Prompt => {
-                if !self.daemon_offers_built_in(invocation.id) {
-                    self.daemon_command_unavailable(&invocation.name);
-                    return Ok(());
-                }
                 // Raw arguments keep `/agents create`'s sub-action.
                 let prompt = format!("/{} {}", invocation.name, invocation.raw_args.trim());
                 return self.queue_prompt(prompt.clone(), prompt, Vec::new(), Vec::new());
@@ -352,18 +442,16 @@ impl App {
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => match super::mcp_actions::McpCommand::parse(&invocation.args) {
-                // Like `/login`, a new one is refused: its prompt arrives
-                // later and would contend with the turn's approvals for the
-                // composer. One under way that an approval hid shows again.
                 super::mcp_actions::McpCommand::Login(_) => {
-                    if !self.refuse_second_daemon_login() {
-                        self.set_status("/mcp login is unavailable while a model turn is running");
-                    }
+                    self.refuse_second_daemon_login();
                     Ok(())
                 }
                 command => self.execute_mcp_command(command, terminal).await,
             },
-            CommandId::Login if self.refuse_second_daemon_login() => Ok(()),
+            CommandId::Login => {
+                self.refuse_second_daemon_login();
+                Ok(())
+            }
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => {
                 self.start_limits_command();
@@ -372,22 +460,22 @@ impl App {
             CommandId::Spend => self.execute_spend_command(),
             CommandId::Todo => self.execute_todo_command(terminal),
             CommandId::Side => self.execute_side_command(invocation).await,
-            // Option and prompt commands returned above.
             CommandId::Model
             | CommandId::Advisor
             | CommandId::CreateAgent
-            | CommandId::AddDir
             | CommandId::Codemode
-            | CommandId::Context
             | CommandId::Permissions
-            | CommandId::Hooks
-            | CommandId::New
             | CommandId::Init
             | CommandId::Fast
             | CommandId::Persistent
             | CommandId::Compact
-            | CommandId::Handoff
-            | CommandId::Login
+            | CommandId::Handoff => {
+                unreachable!("option and prompt commands returned above")
+            }
+            CommandId::AddDir
+            | CommandId::Context
+            | CommandId::Hooks
+            | CommandId::New
             | CommandId::Logout
             | CommandId::RefreshModels
             | CommandId::Remember
@@ -396,11 +484,7 @@ impl App {
             | CommandId::Sessions
             | CommandId::Tree
             | CommandId::Workflow => {
-                self.set_status(format!(
-                    "/{} is unavailable while a model turn is running",
-                    invocation.name
-                ));
-                Ok(())
+                unreachable!("/{} was refused above", invocation.name)
             }
         }
     }
@@ -438,7 +522,8 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> Result<StreamControl, RunningTerminalError> {
         self.observe_questionnaire_input(&first_event);
-        self.notifier.observe_focus(&first_event);
+        self.observe_focus(&first_event);
+        self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts; drop any left by a
         // turn-end cancel or an interrupting Esc that returned early.
         self.turn.take_approval_resolved();
@@ -460,6 +545,9 @@ impl App {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
                         self.clear_selections();
                         self.clear_rail_pointer_state();
+                        if self.settle_request_key(key, Instant::now()) {
+                            break 'event;
+                        }
                         if key.code == KeyCode::Esc {
                             match self.running_escape_action() {
                                 Some(RunningEscapeAction::DenyApprovalAndAbort) => {

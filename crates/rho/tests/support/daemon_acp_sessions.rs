@@ -273,17 +273,25 @@ pub(super) async fn prompt(
         .expect("the prompt starts a turn");
 }
 
-/// The ACP methods the scripted agent heard, in order, with the session
-/// each `session/resume` or `session/load` named. A last line without its
-/// newline is one the agent is still writing, and is left out: the agent
-/// appends each line in one write, so every line before it is whole.
-fn heard(journal: &Path) -> Vec<String> {
+/// The entries of the scripted agent's journal, in order. A last line
+/// without its newline is one the agent is still writing, and is left out:
+/// the agent appends each line in one write, so every line before it is
+/// whole.
+fn journal_entries(journal: &Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(journal)
         .unwrap_or_default()
         .split_inclusive('\n')
         .filter_map(|line| line.strip_suffix('\n'))
-        .filter_map(|line| {
-            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The ACP methods the scripted agent heard, in order, with the session
+/// each `session/resume` or `session/load` named.
+fn heard(journal: &Path) -> Vec<String> {
+    journal_entries(journal)
+        .into_iter()
+        .filter_map(|entry| {
             let request = entry.get("request")?;
             let method = request["method"].as_str()?;
             Some(match method {
@@ -991,12 +999,10 @@ pub(super) enum Part<'a> {
 
 /// What the scripted agent's journal shows of `method`, as `part` says.
 pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(journal)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
-            match (part, entry.get("request"), entry.get("reply")) {
+    journal_entries(journal)
+        .into_iter()
+        .filter_map(
+            |entry| match (part, entry.get("request"), entry.get("reply")) {
                 (Part::Param(field), Some(request), _) if request["method"] == method => {
                     Some(request["params"][field].clone())
                 }
@@ -1004,8 +1010,8 @@ pub(super) fn journaled(journal: &Path, method: &str, part: Part<'_>) -> Vec<ser
                     Some(reply["result"].clone())
                 }
                 _ => None,
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -1698,11 +1704,10 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
             )
         })
         .collect();
-    let every_mode = vec![
+    let all_but_auto = vec![
         PermissionMode::Plan,
         PermissionMode::Supervised,
         PermissionMode::AllowEdits,
-        PermissionMode::Auto,
         PermissionMode::Bypass,
     ];
 
@@ -1715,7 +1720,7 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 "model_list".into(),
                 None,
                 false,
-                Some(every_mode)
+                Some(all_but_auto)
             ),
             (
                 AgentRuntime::ClaudeCli,
@@ -1748,6 +1753,51 @@ async fn the_runtime_list_says_what_the_clients_machine_runs() {
                 true,
                 Some(vec![PermissionMode::Bypass]),
             ),
+        ]
+    );
+}
+
+// Covers: the runtime list offers Auto on rho's loop only where a new
+// session can ask for it, by the config as it is now: not without a
+// permission classifier model, and once one is saved. A config that does
+// not load hides no mode, so the open's refusal says why.
+// Owner: daemon runtime list (sessions/runtime_modes.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runtime_list_offers_auto_only_with_a_classifier() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    let classifier = r#"[internal_agents.permission-classifier]
+provider = "xai"
+model = "grok-fixture"
+auth = "xai-oauth"
+"#;
+
+    let mut offered = Vec::new();
+    for (config, tables) in [
+        ("no classifier", ""),
+        ("a classifier", classifier),
+        ("one that does not load", "[unclosed"),
+    ] {
+        sandbox.set_config("supervised", tables);
+        let listed = client
+            .request::<RuntimeList>(&RuntimeListParams::new(sandbox.client_environment()))
+            .await
+            .unwrap();
+        let rho = listed
+            .runtimes
+            .into_iter()
+            .find(|runtime| runtime.runtime == AgentRuntime::Rho)
+            .unwrap();
+        let modes = rho.permission_modes.unwrap();
+        offered.push((config, modes.contains(&PermissionMode::Auto)));
+    }
+
+    assert_eq!(
+        offered,
+        [
+            ("no classifier", false),
+            ("a classifier", true),
+            ("one that does not load", true),
         ]
     );
 }

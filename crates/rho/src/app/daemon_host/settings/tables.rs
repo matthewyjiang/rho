@@ -38,7 +38,7 @@ impl ConfigStore {
         params: ConfigTableSetParams,
     ) -> Result<ConfigTableSetResponse, RpcError> {
         let table = editable(params.table)?;
-        let mut file = self.agent.lock().await;
+        let mut file = self.agent_to_edit().await?;
         // Locked before the revision check, so the table the client read is
         // the one changed.
         let mut edit = file::Edit::open(&self.agent_path)?;
@@ -48,12 +48,11 @@ impl ConfigStore {
                 "the table changed since that revision; read it again",
             ));
         }
-        let loaded =
-            apply_table_changes(&mut edit.doc, table, &params.changes).map_err(change_error)?;
-        self.save_agent(&mut file, &edit, loaded)?;
-        Ok(ConfigTableSetResponse::new(table_revision(
-            &edit.doc, table,
-        )))
+        apply_table_changes(&mut edit.doc, table, &params.changes).map_err(change_error)?;
+        // The table meant, as [`Self::save_agent`] answers for settings.
+        let meant = table_revision(&edit.doc, table);
+        self.save_agent(&mut file, &mut edit)?;
+        Ok(ConfigTableSetResponse::new(meant))
     }
 }
 

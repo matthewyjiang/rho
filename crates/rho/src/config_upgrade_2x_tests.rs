@@ -8,6 +8,7 @@ use crate::{
     config::{Config, StreamingMode},
     keybindings::{EditingMode, Keybindings},
     permission::PermissionMode,
+    settled_file::clock,
     tui::TuiSettings,
 };
 
@@ -128,6 +129,8 @@ fn a_home_saved_by_2x_loads_with_its_settings() {
                 output_streaming: StreamingMode::Paragraph,
                 show_header_hints: false,
                 notifications: false,
+                // 2.x had none.
+                window_title: true,
                 cache_miss_notices: true,
                 max_tool_output_lines: 25,
                 prompt_history_limit: 500,
@@ -296,4 +299,80 @@ fn unknown_keys_still_fail_the_load() {
             "{name}"
         );
     }
+}
+
+// Covers: a 2.x file caught cut off in a save is upgraded once whole, rather
+// than saved without its last settings, and a file with nothing to upgrade
+// holds up no command, whatever is saving it.
+// Owner: 2.x config upgrade.
+#[test]
+fn a_config_being_saved_is_upgraded_whole_and_only_when_from_2x() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let (cut, _) = SAVED_BY_2X.split_once("[behavior]").unwrap();
+    std::fs::write(&path, cut).unwrap();
+    let (saving, mut finished) = (path.clone(), false);
+    clock::on_pause(move |_| {
+        if !std::mem::replace(&mut finished, true) {
+            std::fs::write(&saving, SAVED_BY_2X).unwrap();
+        }
+    });
+    assert!(upgrade(home.path()).is_some());
+    assert_eq!(
+        Config::load(Some(path.clone())).unwrap().permission_mode,
+        PermissionMode::Plan
+    );
+
+    std::fs::write(&path, "[web_search]\nmode = \"off\"\n").unwrap();
+    clock::on_pause(|_| panic!("nothing to upgrade, yet it waits"));
+    assert!(upgrade(home.path()).is_none());
+    // Cut inside a character.
+    std::fs::write(&path, b"# caf\xc3").unwrap();
+    assert!(upgrade(home.path()).is_none());
+}
+
+// Covers: an edit saved while the upgrade runs is not replaced by it.
+// Owner: config upgrade
+#[test]
+fn an_edit_saved_during_the_upgrade_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "config.toml",
+        "web_search_exa_api_key = \"exa-key\"\n",
+    );
+    let edited = "web_search_exa_api_key = \"my-key\"\n";
+
+    let upgraded = upgrade_2x(&dir.path().join("config.toml"), dir.path(), |_, _| {
+        write(dir.path(), "config.toml", edited);
+        Ok(Vec::new())
+    });
+
+    assert_eq!(
+        (
+            upgraded.is_err(),
+            read(dir.path(), "config.toml").as_deref()
+        ),
+        (true, Some(edited))
+    );
+}
+
+// Covers: two rho processes that upgrade the same file at once both start.
+// Owner: config upgrade
+#[test]
+fn an_upgrade_finished_by_another_rho_is_as_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write(
+        dir.path(),
+        "config.toml",
+        "web_search_exa_api_key = \"exa-key\"\n",
+    );
+
+    let upgraded = upgrade_2x(&path, dir.path(), |_, _| {
+        upgrade_2x(&path, dir.path(), |_, _| Ok(Vec::new())).unwrap();
+        Ok(Vec::new())
+    });
+
+    assert!(upgraded.unwrap().is_some());
 }

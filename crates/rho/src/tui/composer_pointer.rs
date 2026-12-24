@@ -171,19 +171,28 @@ impl App {
         // these hits are mapped through.
         if kind != MouseEventKind::Down(MouseButton::Left)
             || !self.input_ui.composer_painted()
+            || (ctx.request.is_some() && !self.input_ui.request_drawn())
             || self.setup_step().is_some()
         {
             return false;
         }
-        let Some(target) = composer_target_at(
-            &ctx.composer.choice_hits,
-            ctx.layout.composer,
-            ctx.layout.composer_start,
-            column,
-            row,
-        ) else {
+        let (hits, area, start) = match &ctx.request {
+            Some(request) => (
+                &request.choice_hits,
+                ctx.layout.request,
+                ctx.layout.request_start,
+            ),
+            None => (
+                &ctx.composer.choice_hits,
+                ctx.layout.composer,
+                ctx.layout.composer_start,
+            ),
+        };
+        let Some(target) = composer_target_at(hits, area, start, column, row) else {
             return false;
         };
+        // A click on a choice of the request beside the message goes to it.
+        self.go_to_request();
 
         self.history.clear_text_selection();
         self.screen_selection = None;

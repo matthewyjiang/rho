@@ -221,12 +221,14 @@ impl App {
         let id = self.info.session.session_id.as_deref()?;
         let runtime = &self.info.runtime;
         let launch = &self.info.session.resume_launch;
-        // Without readable config, pin everything rather than guess.
+        // Without readable config, pin everything rather than guess. This runs
+        // between frames, so it reads a file being saved as it is: the rest of
+        // the save moves `config_modified`, which builds this again.
         let configured = self
             .info
             .services
             .config_repository
-            .load()
+            .load_unsettled()
             .ok()
             .map(|config| {
                 let config = match &launch.definition {
