@@ -579,6 +579,7 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => None,
         };

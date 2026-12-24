@@ -684,7 +684,8 @@ impl App {
         )
     }
 
-    /// The key that opens the list from the message box, and closes it.
+    /// The key that opens the list from the message box or the cards, and
+    /// closes it.
     pub(super) fn handle_sessions_key(&mut self, key: KeyEvent) -> bool {
         if !self.info.runtime.keybindings.open_sessions_matches(key) {
             return false;
@@ -698,6 +699,7 @@ impl App {
                 if composer.is_request() {
                     self.put_request_aside();
                 }
+                self.leave_cards();
                 if !matches!(self.input_ui.composer(), ComposerMode::Input) {
                     return false;
                 }

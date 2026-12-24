@@ -154,6 +154,8 @@ mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
 mod tool_card_output;
+#[cfg(unix)]
+mod transcript_keys;
 mod transcript_search;
 mod turn_ends;
 mod turn_notifications;
@@ -310,6 +312,12 @@ const ALL_SCENARIOS: &[Scenario] = &[
     PROGRAM_STATUS_SCENARIO,
     PROMPT_HISTORY_SEARCH_SCENARIO,
     TRANSCRIPT_SEARCH_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::MESSAGE_JUMPS_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::SELECT_CARDS_SCENARIO,
+    #[cfg(unix)]
+    transcript_keys::IDLE_QUESTION_BESIDE_CARDS_SCENARIO,
     STREAMING_CONTROLS_SCENARIO,
     #[cfg(unix)]
     inline_shell::INLINE_SHELL_DURING_TURN_SCENARIO,
