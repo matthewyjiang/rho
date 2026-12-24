@@ -184,8 +184,14 @@ async fn frames_are_read_where_a_person_could_see_them() {
     assert_eq!(
         shown,
         [
-            vec!["shown"],
-            vec!["scrolled past", "shown", "further down", "further up a log"]
+            vec!["shown", "in a popover"],
+            vec![
+                "scrolled past",
+                "shown",
+                "further down",
+                "further up a log",
+                "in a popover"
+            ]
         ]
     );
     fixture.browsers.close().await;

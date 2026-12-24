@@ -71,7 +71,9 @@ const PLACE: &str = r##"function () {
     far_right += back(x, read(Element, "scrollWidth", at) - width, (direction === "rtl") !== (flexDirection === "row-reverse"));
     far_bottom += back(y, read(Element, "scrollHeight", at) - height, flexDirection === "column-reverse");
   };
-  for (let at = parent(this); at && !(at instanceof HTMLHtmlElement); at = parent(at)) {
+  // An open dialog or popover is drawn over the page, out of what is around it.
+  const above = (at) => Element.prototype.matches.call(at, ":modal, :popover-open") ? null : parent(at);
+  for (let at = above(this); at && !(at instanceof HTMLHtmlElement); at = above(at)) {
     const style = getComputedStyle(at);
     const holds = style.transform !== "none"
       || (position !== "fixed" && (position !== "absolute" || style.position !== "static"));

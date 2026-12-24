@@ -159,12 +159,17 @@ const CLICKS: &str = r##"<title>start</title>
 <button id="under" style="position: absolute; left: 10px; top: 220px" onclick="document.title = 'under'">under</button>
 <div style="position: absolute; left: 0; top: 200px; width: 300px; height: 100px"></div>
 <button style="position: absolute; left: 500px; top: 20px; width: 100px; height: 30px" onclick="document.title = 'point'">point</button>
+<label style="position: absolute; left: 500px; top: 80px">
+<input id="check" type="checkbox" style="position: absolute; opacity: 0; width: 30px; height: 30px; margin: 0" onchange="document.title = 'checked'">
+<span id="icon" style="display: block; position: relative"></span></label>
+<script>document.getElementById('icon').attachShadow({ mode: 'open' }).innerHTML = '<b style="display: block; width: 30px; height: 30px">x</b>'</script>
 <div style="height: 3000px"></div>
 <button id="far" onclick="document.title = 'far'">far</button>"##;
 
 // Covers: a click on a ref lands on that element, with the click count,
 // button and modifiers asked for, and a hover moves over it; an element
-// off screen is scrolled to first, and one inside a link clicks the link;
+// off screen is scrolled to first, one inside a link clicks the link, and a
+// checkbox takes a click on what its label draws over it;
 // a click on a covered or hidden element fails rather than landing
 // elsewhere; a click by coordinate lands there; a click on a link returns
 // once the next page is ready.
@@ -189,6 +194,7 @@ async fn a_click_lands_on_its_target_or_fails() {
         ("#hover", Pointer::Hover, Modifiers::NONE, true, "hovered"),
         ("#bold", Pointer::Left, Modifiers::NONE, true, "inner"),
         ("#far", Pointer::Left, Modifiers::NONE, true, "far"),
+        ("#check", Pointer::Left, Modifiers::NONE, true, "checked"),
         ("#link", Pointer::Left, Modifiers::NONE, true, "next"),
         ("#under", Pointer::Left, Modifiers::NONE, false, "start"),
         ("#hidden", Pointer::Left, Modifiers::NONE, false, "start"),

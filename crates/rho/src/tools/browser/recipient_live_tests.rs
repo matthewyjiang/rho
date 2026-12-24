@@ -94,7 +94,7 @@ const DRAWN: &str = r##"<body style="margin: 0; height: 3000px">
 const COVER: &str = r##"<div id="banner" style="position: fixed; inset: 0"></div>"##;
 /// Frames that show, could show after scrolling, or never do, in an app that
 /// scrolls a part of its page, which is past the first one, and has a log that
-/// starts at its end.
+/// starts at its end, and a popover over it.
 const PLACES: &str = r##"<body style="margin: 0"><style>iframe { display: block; width: 200px; height: 50px }</style>
 <iframe srcdoc="<button>hidden" style="visibility: hidden"></iframe>
 <iframe srcdoc="<button>faint" style="opacity: 0"></iframe>
@@ -109,7 +109,11 @@ const PLACES: &str = r##"<body style="margin: 0"><style>iframe { display: block;
 <div style="display: flex; flex-direction: column-reverse; height: 100px; overflow: auto">
 <div style="height: 1000px; flex: none"></div>
 <iframe srcdoc="<button>further up a log" style="flex: none"></iframe>
-</div><script>document.querySelector('main').scrollTop = 1000</script>"##;
+</div>
+<div style="transform: translateZ(0); overflow: hidden; height: 0">
+<div id="over" popover><iframe srcdoc="<button>in a popover"></iframe></div>
+</div><script>document.getElementById('over').showPopover();
+document.querySelector('main').scrollTop = 1000</script>"##;
 const BUTTON: &str = r##"<title>0</title><body style="margin: 0; height: 2000px">
 <button onclick="document.title++" style="position: absolute; left: 200px; top: 900px">Press</button>"##;
 

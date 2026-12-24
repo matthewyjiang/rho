@@ -153,8 +153,10 @@ const COVER: &str = r##"function (hit) {
   if (at === null) return { tag: null, id: "", classes: "" };
   if (hit) {
     const self = element(this);
-    for (let up = at; up; up = parent(up)) if (up === self) return null;
-    if (self === null || at.closest("label")?.control === self) return null;
+    if (self === null) return null;
+    for (let up = at; up; up = parent(up)) {
+      if (up === self || (up instanceof HTMLLabelElement && up.control === self)) return null;
+    }
   }
   const classes = typeof at.className === "string" ? at.className.trim() : "";
   return { tag: at.localName, id: at.id, classes };
