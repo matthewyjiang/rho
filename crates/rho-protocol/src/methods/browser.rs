@@ -73,12 +73,25 @@ pub const BROWSER_UNWATCH: &str = "rho/browser/unwatch";
 /// A connection runs its input, navigate, tab, control, viewport and close
 /// requests one at a time, in the order it sent them, each once the one before has
 /// answered. So a client may send input without waiting for answers, and a
-/// key's release never lands before its press. A mouse move is answered
-/// as soon as the daemon takes it: while the session's tabs are still
-/// taking an earlier move, only the newest that came meanwhile reaches the
-/// page, a failure after that goes unreported, and any other input sends
-/// the move still waiting first. Requests from different connections have
-/// no order between them.
+/// key's release never lands before its press.
+///
+/// A mouse move and a wheel event are answered as soon as the daemon takes
+/// them, before the page has them. A tab the session does not have is still
+/// refused, but a failure after the answer goes unreported. While the
+/// session's tabs are still taking earlier input, those that come are
+/// merged: the newest move replaces the one waiting, and wheel events of
+/// one scroll (in one tab, close together, with the same modifiers and
+/// neither direction reversed) reach the page as one, with the sum of their
+/// `dx` and `dy`. A move sent between two such wheel events may reach the
+/// page after both. A wheel event that cannot join the one waiting goes
+/// after it, and is answered once the page has it.
+///
+/// Any other input, a [`BROWSER_NAVIGATE`] and a [`BROWSER_TAB`] send what
+/// still waits first. A hand-back, another take-over, a [`BROWSER_CLOSE`]
+/// and the end of the connection that drives drop it, and a
+/// [`BROWSER_VIEWPORT`] may resize the tab before it.
+///
+/// Requests from different connections have no order between them.
 pub const BROWSER_INPUT: &str = "rho/browser/input";
 
 /// Load a URL in one of a session's tabs, or go back, forward or reload,
