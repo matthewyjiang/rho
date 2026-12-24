@@ -6,6 +6,7 @@
 //! when a later one fails: the folder then goes back to its place whole.
 
 use std::{
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -57,6 +58,9 @@ pub(crate) async fn forget_all(
     Ok(())
 }
 
+/// The file git keeps a worktree's place in.
+const PLACE: &str = "gitdir";
+
 /// A copy of what a repository keeps of one worktree.
 struct Spare {
     admin: PathBuf,
@@ -66,7 +70,7 @@ struct Spare {
 impl Spare {
     fn of(admin: &Path) -> io::Result<Self> {
         let copy = tempfile::tempdir()?;
-        copy_missing(admin, copy.path())?;
+        copy_missing(admin, copy.path(), &|_| true)?;
         Ok(Self {
             admin: admin.to_owned(),
             copy,
@@ -76,7 +80,7 @@ impl Spare {
     /// Puts back what is gone, unless git gave the directory to another
     /// worktree meanwhile.
     fn put_back(&self) -> io::Result<()> {
-        let names = |dir: &Path| fs::read(dir.join("gitdir"));
+        let names = |dir: &Path| fs::read(dir.join(PLACE));
         match names(&self.admin) {
             Ok(named) if named != names(self.copy.path())? => {
                 return Err(io::Error::other("git gave its place to another worktree"));
@@ -85,22 +89,33 @@ impl Spare {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        copy_missing(self.copy.path(), &self.admin)
+        // The file that says where the worktree is goes last: without it
+        // nothing takes a part of this for the worktree.
+        let of_place = OsStr::new(PLACE);
+        copy_missing(self.copy.path(), &self.admin, &|name| name != of_place)?;
+        copy_missing(self.copy.path(), &self.admin, &|name| name == of_place)
     }
 }
 
-/// Copies each file and folder of `from` that `to` lacks, with its times:
-/// git trusts the index only by when it was written. Sockets, as a file
-/// watcher's, are left out.
-fn copy_missing(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies each file and folder of `from` that `to` lacks and whose name in it
+/// is `wanted`, with its times: git trusts the index only by when it was
+/// written. Sockets, as a file watcher's, are left out.
+fn copy_missing(from: &Path, to: &Path, wanted: &dyn Fn(&OsStr) -> bool) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let (from, to) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type()?;
+        if !wanted(&entry.file_name()) {
+            continue;
+        }
         if kind.is_dir() {
-            copy_missing(&from, &to)?;
-        } else if kind.is_file() && !to.exists() {
+            copy_missing(&from, &to, &|_| true)?;
+        } else if fs::symlink_metadata(&to).is_ok() {
+            continue;
+        } else if kind.is_symlink() {
+            copy_link(&from, &to)?;
+        } else if kind.is_file() {
             let metadata = entry.metadata()?;
             let mut copy = fs::File::create(&to)?;
             io::copy(&mut fs::File::open(&from)?, &mut copy)?;
@@ -109,4 +124,15 @@ fn copy_missing(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Copies the link at `from`, as a `HEAD` can be.
+#[cfg(unix)]
+fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(fs::read_link(from)?, to)
+}
+
+#[cfg(not(unix))]
+fn copy_link(from: &Path, _to: &Path) -> io::Result<()> {
+    Err(io::Error::other(format!("{} is a link", from.display())))
 }

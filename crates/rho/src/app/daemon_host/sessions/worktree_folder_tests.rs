@@ -313,8 +313,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
         (
             "a worktree whose repository is gone",
             |shop| std::fs::rename(shop.repository("web"), shop.root.join("moved")).unwrap(),
-            // Its `.git` file too.
-            WorktreeVerdict::LooseFiles { files: 4 },
+            within("web", failed()),
         ),
         (
             "a clone",
@@ -659,6 +658,109 @@ async fn a_folder_git_does_not_wholly_forget_is_not_half_deleted() {
     assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
 }
 
+/// Checks the branch of `web` out in a worktree outside the folder.
+fn shared_elsewhere(shop: &Shop) {
+    let at = shop.root.join("elsewhere");
+    let add = ["worktree", "add", "--quiet", at.to_str().unwrap(), BRANCH];
+    git(&shop.repository("web"), &add);
+}
+
+fn no_longer_shared(shop: &Shop) {
+    let at = shop.root.join("elsewhere");
+    let remove = ["worktree", "remove", at.to_str().unwrap()];
+    git(&shop.repository("web"), &remove);
+}
+
+/// Leaves `web` as a git killed before it wrote the first file does.
+fn half_added(shop: &Shop) {
+    let at = shop.at("web");
+    let path = at.to_str().unwrap();
+    let repository = shop.repository("web");
+    let add = ["worktree", "add", "--quiet", "--no-checkout", path, BRANCH];
+    git(&repository, &add);
+    let lock = ["worktree", "lock", "--reason", "rho is adding it", path];
+    git(&repository, &lock);
+}
+
+// Covers: a git a killed daemon left at work on a checkout, which deletes
+// what is at its place if it fails, keeps the next reopen from putting
+// another there; once it ended the reopen goes through.
+// Owner: adding back a folder of worktrees.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+#[tokio::test]
+async fn a_checkout_still_being_made_is_left_alone() {
+    let shop = Shop::new();
+    let (_, seen) = allowed(&shop.sessions).await;
+    delete(&shop.sessions, seen).await;
+    half_added(&shop);
+    // Stands for that git, which works in the checkout.
+    let mut process = std::process::Command::new("cat")
+        .current_dir(shop.at("web"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let before = files(&shop.at("web"));
+
+    let refused = reopen(&shop.sessions).await;
+    let during = files(&shop.at("web"));
+    drop(process.stdin.take());
+    process.wait().unwrap();
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(during, before);
+    assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+}
+
+// Covers: a worktree whose repository is away is named in what a delete
+// loses, since it doesn't come back; when it went away only while a delete
+// that had not begun was cut short, the folder goes back whole.
+// Owner: deleting a folder of worktrees.
+#[tokio::test]
+async fn a_worktree_whose_repository_is_away_is_not_dropped_unsaid() {
+    let away = |shop: &Shop| {
+        std::fs::rename(shop.repository("web"), shop.root.join("away")).unwrap();
+    };
+    let shop = Shop::new();
+    away(&shop);
+
+    let (loss, seen) = allowed(&shop.sessions).await;
+
+    let WorktreeLoss::Worktrees {
+        worktrees,
+        loose_files,
+    } = loss
+    else {
+        panic!("{loss:?}");
+    };
+    // Its `.git` file too.
+    let left = WorktreeLoss::Leftover { files: 4 };
+    let left = rho_protocol::WorktreeLossInFolder::new("web".into(), left);
+    assert_eq!(
+        (worktrees.len(), worktrees.last(), loose_files),
+        (3, Some(&left), 0)
+    );
+    assert_eq!(
+        delete(&shop.sessions, seen).await,
+        WorktreeDeleteOutcome::Deleted
+    );
+    assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
+    let back = PLACES.map(|place| shop.at(place).exists());
+    assert_eq!(back, [true, true, false]);
+
+    let shop = Shop::new();
+    let (_, seen) = allowed(&shop.sessions).await;
+    let before = files(&shop.folder);
+    shop.dies_at(Step::Deleted, 1, |sessions| async move {
+        delete(&sessions, seen).await
+    })
+    .await;
+    away(&shop);
+    let restarted = shop.restarted().await;
+    assert_eq!(files(&shop.folder), before);
+    assert_eq!(job(&restarted).removed_worktree(), None);
+}
+
 // Covers: a session whose worktrees can't all come back doesn't open, and
 // neither does a fork of it there; what is back stays, work done in it
 // since included, and once the cause is gone the next try brings the rest.
@@ -668,51 +770,75 @@ async fn a_folder_git_does_not_wholly_forget_is_not_half_deleted() {
 #[tokio::test]
 async fn a_folder_comes_back_whole_or_the_session_stays_shut() {
     type Act = fn(&Shop);
-    let shared: Act = |shop| {
-        let elsewhere = shop.root.join("elsewhere");
-        let add = ["worktree", "add", "--quiet"];
-        let at = elsewhere.to_str().unwrap();
-        git(&shop.repository("web"), &[&add[..], &[at, BRANCH]].concat());
-    };
-    // As git leaves one it was killed in: locked, some files there, the index
-    // not written yet.
+    // As git leaves one it was killed in: locked by rho, some files there,
+    // the index not written yet.
     let half: Act = |shop| {
-        let at = shop.at("web");
-        let path = at.to_str().unwrap();
-        let repository = shop.repository("web");
-        let add = ["worktree", "add", "--quiet", "--no-checkout", path, BRANCH];
-        git(&repository, &add);
-        git(&repository, &["worktree", "lock", path]);
-        std::fs::copy(repository.join("one.txt"), at.join("one.txt")).unwrap();
+        half_added(shop);
+        let one = shop.repository("web").join("one.txt");
+        std::fs::copy(one, shop.at("web/one.txt")).unwrap();
     };
     let half_edited: Act = |shop| {
-        let at = shop.at("web");
-        let path = at.to_str().unwrap();
-        let add = ["worktree", "add", "--quiet", "--no-checkout", path, BRANCH];
-        git(&shop.repository("web"), &add);
-        std::fs::write(at.join("one.txt"), "someone's work").unwrap();
+        half_added(shop);
+        std::fs::write(shop.at("web/one.txt"), "someone's work").unwrap();
+    };
+    // Git's status says nothing of a file there.
+    let half_with_notes: Act = |shop| {
+        let repository = shop.repository("web");
+        let base = git(&repository, &["rev-parse", "HEAD"]);
+        git(&repository, &["checkout", "--quiet", BRANCH]);
+        let submodule = format!("160000,{base},vendor");
+        let add = ["update-index", "--add", "--cacheinfo", &submodule];
+        git(&repository, &add);
+        git(&repository, &["commit", "--quiet", "-m", "submodule"]);
+        git(&repository, &["checkout", "--quiet", "main"]);
+        half_added(shop);
+        std::fs::create_dir(shop.at("web/vendor")).unwrap();
+        std::fs::write(shop.at("web/vendor/notes.txt"), "notes").unwrap();
+    };
+    let set_aside: Act = |shop| {
+        std::fs::rename(shop.at("web"), shop.root.join("kept")).unwrap();
     };
     // What is in the way, whether the first try fails for it, and what takes
     // it out of the way.
-    let cases: [(&str, Act, bool, Act); 5] = [
+    let cases: &[(&str, Act, bool, Act)] = &[
         (
             "moved",
             |shop| std::fs::rename(shop.repository("web"), shop.root.join("moved")).unwrap(),
             true,
             |shop| std::fs::rename(shop.root.join("moved"), shop.repository("web")).unwrap(),
         ),
-        ("branch elsewhere", shared, true, |shop| {
-            let elsewhere = shop.root.join("elsewhere");
-            let remove = ["worktree", "remove", elsewhere.to_str().unwrap()];
-            git(&shop.repository("web"), &remove);
-        }),
+        ("branch elsewhere", shared_elsewhere, true, no_longer_shared),
         ("cut short", half, false, |_| {}),
-        ("cut short, and worked in", half_edited, true, |shop| {
-            std::fs::rename(shop.at("web"), shop.root.join("kept")).unwrap()
-        }),
+        ("cut short, and worked in", half_edited, true, set_aside),
+        ("cut short, with notes", half_with_notes, true, set_aside),
+        (
+            "back, then moved by hand",
+            |shop| {
+                let at = shop.at("web");
+                let add = ["worktree", "add", "--quiet", at.to_str().unwrap(), BRANCH];
+                git(&shop.repository("web"), &add);
+                std::fs::rename(at, shop.root.join("kept")).unwrap();
+            },
+            true,
+            |shop| std::fs::rename(shop.root.join("kept"), shop.at("web")).unwrap(),
+        ),
+        // Taking the link away fails if anything behind it went.
+        #[cfg(unix)]
+        (
+            "a link to the branch elsewhere",
+            |shop| {
+                shared_elsewhere(shop);
+                std::os::unix::fs::symlink(shop.root.join("elsewhere"), shop.at("web")).unwrap();
+            },
+            true,
+            |shop| {
+                std::fs::remove_file(shop.at("web")).unwrap();
+                no_longer_shared(shop);
+            },
+        ),
         ("nothing", |_| {}, false, |_| {}),
     ];
-    for (case, block, fails, unblock) in cases {
+    for &(case, block, fails, unblock) in cases {
         let shop = Shop::new();
         let (_, seen) = allowed(&shop.sessions).await;
         assert_eq!(

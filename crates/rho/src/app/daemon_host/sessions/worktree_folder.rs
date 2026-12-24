@@ -34,8 +34,7 @@ pub(super) async fn verdicts(
     loss: &WorktreeLoss,
 ) -> (WorktreeVerdict, Vec<WorktreeVerdict>) {
     let WorktreeLoss::Worktrees {
-        worktrees: losses,
-        loose_files,
+        worktrees: losses, ..
     } = loss
     else {
         return (failed("it no longer holds git worktrees"), Vec::new());
@@ -53,15 +52,15 @@ pub(super) async fn verdicts(
             }
         });
     }
-    (verdict_of(worktrees, &verdicts, *loose_files), verdicts)
+    (verdict_of(worktrees, &verdicts, loss), verdicts)
 }
 
-/// What a folder of `worktrees`, whose own `verdicts` are these, is with
-/// `loose_files` beside them: merged only when all are.
+/// What a folder of `worktrees`, whose own `verdicts` are these, is when it
+/// loses `loss`: merged only when all are.
 fn verdict_of(
     worktrees: &[InFolder],
     verdicts: &[WorktreeVerdict],
-    loose_files: u64,
+    loss: &WorktreeLoss,
 ) -> WorktreeVerdict {
     let mut bases: Vec<&str> = Vec::new();
     for (worktree, verdict) in worktrees.iter().zip(verdicts) {
@@ -75,8 +74,9 @@ fn verdict_of(
             }
         }
     }
-    if loose_files > 0 {
-        return WorktreeVerdict::LooseFiles { files: loose_files };
+    // What is beside them, or left of others.
+    if let Some(kept) = kept_by_changes(loss) {
+        return kept;
     }
     bases.sort_unstable();
     bases.dedup();
@@ -108,6 +108,9 @@ pub(super) fn kept_by_changes(loss: &WorktreeLoss) -> Option<WorktreeVerdict> {
             });
             within.or(loose)
         }
+        WorktreeLoss::Leftover { .. } => Some(failed(
+            "it is no longer a git worktree, or its repository is away",
+        )),
         _ => Some(WorktreeVerdict::Dirty),
     }
 }

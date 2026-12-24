@@ -338,7 +338,8 @@ Delete 1 worktree? [y/N]
 - Folders left over in `~/.rho/worktrees/` that are no longer git worktrees can
   be deleted too.
 - A folder that holds worktrees of several repositories is deleted whole. Rho
-  says what each of them loses, and how many files outside them go.
+  says what each of them loses, and how many files outside them go. One whose
+  repository is gone or away is named, and doesn't come back with the session.
 - `--yes` skips the question. Without a terminal to ask at, it is required.
 
 A worktree stays when its session is open, running, or opening, when a process

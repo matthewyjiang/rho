@@ -44,6 +44,17 @@ pub(crate) async fn in_repository(path: &Path) -> bool {
     !matches!(toplevel(path).await, Err(WorktreeError::NotARepository(_)))
 }
 
+/// Whether a folder in `folder`, or in one of those, is a repository's
+/// checkout: a folder of worktrees was added from such a folder.
+pub(crate) fn holds_repositories(folder: &Path) -> bool {
+    let folders = |at: &Path| {
+        let entries = std::fs::read_dir(at).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).filter(|at| at.is_dir())
+    };
+    let checkout = |at: PathBuf| at.join(".git").exists();
+    folders(folder).any(|at| folders(&at).any(checkout) || checkout(at))
+}
+
 /// Where `path`, canonical, is in the checkout it is in: also where a
 /// session asked to work there does in a worktree of its own.
 pub(crate) async fn place_in_repository(path: &Path) -> Result<PathBuf, WorktreeError> {
@@ -135,19 +146,13 @@ pub(crate) async fn for_restore(
             ));
         }
     } else {
-        is_git_dir(common).await?;
+        let admin = succeeded(common, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
+        if canonical(Path::new(&admin))? != common {
+            return Err(invalid(common, "not the recorded Git directory"));
+        }
         resolved.origin = common.to_owned();
     }
     Ok(resolved)
-}
-
-/// Refuses a recorded `common` that no longer is a Git directory itself.
-pub(super) async fn is_git_dir(common: &Path) -> Result<(), WorktreeError> {
-    let admin = succeeded(common, "rev-parse", ["rev-parse", "--absolute-git-dir"]).await?;
-    match canonical(Path::new(&admin))? == common {
-        true => Ok(()),
-        false => Err(invalid(common, "not the recorded Git directory")),
-    }
 }
 
 /// The canonical Git directory every worktree of the repository at `path`

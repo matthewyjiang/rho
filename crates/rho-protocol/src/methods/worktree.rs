@@ -374,7 +374,9 @@ pub enum WorktreeLoss {
     Leftover { files: u64 },
     /// Of a [`WorktreeContents::Worktrees`].
     Worktrees {
-        /// What each of them loses, in the order of the contents.
+        /// What each of them loses, in the order of the contents, then a
+        /// [`Self::Leftover`] for each place where one was whose repository
+        /// is gone or away: that one never comes back.
         worktrees: Vec<WorktreeLossInFolder>,
         /// Files outside them, ignored by no repository.
         loose_files: u64,

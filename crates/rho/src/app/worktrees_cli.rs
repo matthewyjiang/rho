@@ -143,7 +143,10 @@ impl Row {
                     verdict.removes(),
                     reason(
                         verdict,
-                        /*detached*/ false,
+                        // Else a branch of one of them stays.
+                        worktrees
+                            .iter()
+                            .all(|one| matches!(one.head, WorktreeHead::Detached { .. })),
                         *stale,
                         folder.session.is_some(),
                     ),

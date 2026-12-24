@@ -177,9 +177,12 @@ pub(super) fn kept_by(deletion: &WorktreeDeletion) -> Option<String> {
         WorktreeDeletion::Allowed {
             loss: WorktreeLoss::Worktrees { worktrees, .. },
             ..
-        } if worktrees
-            .iter()
-            .all(|lost| matches!(lost.loss, WorktreeLoss::Worktree { .. })) =>
+        } if worktrees.iter().all(|lost| {
+            matches!(
+                lost.loss,
+                WorktreeLoss::Worktree { .. } | WorktreeLoss::Leftover { .. }
+            )
+        }) =>
         {
             None
         }
@@ -297,16 +300,18 @@ fn effects(contents: &WorktreeContents, loss: &WorktreeLoss) -> Vec<String> {
                 _ => &[],
             };
             let within = worktrees.iter().map(|lost| {
+                let path = shown(&lost.path.display().to_string());
+                if let WorktreeLoss::Leftover { files } = lost.loss {
+                    let files = counted(files, "file");
+                    return format!("{path}: loses {files}; its repository is gone or away, so it can't be brought back");
+                }
                 let head = known
                     .iter()
                     .find(|worktree| worktree.path == lost.path)
                     .map(|worktree| &worktree.head);
                 let (loses, keeps) = worktree_effects(head, &lost.loss);
                 let keeps = keeps.map_or_else(String::new, |keeps| format!("; {keeps}"));
-                format!(
-                    "{}: {loses}{keeps}",
-                    shown(&lost.path.display().to_string())
-                )
+                format!("{path}: {loses}{keeps}")
             });
             let loose = (*loose_files > 0).then(|| {
                 let files = counted(*loose_files, "file");

@@ -70,14 +70,25 @@ pub(crate) fn is_held_open(error: &io::Error) -> bool {
         )
 }
 
+/// Whether `path` is a folder itself, not a link to one.
+pub(super) fn is_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
 /// Deletes the folder `dir` and everything in it, never following a
-/// symlink, and making read-only folders writable first, as Go's module
+/// symlink, nor `dir` itself when it is one, and making read-only folders writable first, as Go's module
 /// cache is. It deletes all it can and returns the first failure. Once
 /// `stop` says so it returns [`io::ErrorKind::Interrupted`], leaving the
 /// rest. Blocking.
 pub(crate) fn remove_tree(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
     if stop() {
         return Err(io::ErrorKind::Interrupted.into());
+    }
+    if !is_folder(dir) {
+        return Err(io::Error::other(format!(
+            "{} is no folder, or a link to one",
+            dir.display()
+        )));
     }
     make_writable(dir)?;
     let mut failed = None;

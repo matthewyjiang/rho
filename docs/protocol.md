@@ -1168,7 +1168,7 @@ A daemon that names `worktree_delete` lets a person delete the folders in its wo
 - `bytes`, only with `measure`, which reads every folder whole: list without it first, then ask again with it.
 - `deletion`, by `kind`: `allowed`, with the `loss` and `seen`, or `refused`, with `why`.
 
-A `loss` is a `worktree`'s, with the number of `changed` files (staged, deleted and renamed ones too, and edits hidden from `git status` with `assume-unchanged` or `skip-worktree`), of `untracked` files, and of `commits` on no other branch, tag or remote branch, which stay on a `branch` and are lost with a `detached` head; or a `leftover`'s, with its number of `files`; or that of a folder of `worktrees`, with a `loss` for the `path` of each, and the number of `loose_files` outside them. Files git ignores go too, and aren't counted.
+A `loss` is a `worktree`'s, with the number of `changed` files (staged, deleted and renamed ones too, and edits hidden from `git status` with `assume-unchanged` or `skip-worktree`), of `untracked` files, and of `commits` on no other branch, tag or remote branch, which stay on a `branch` and are lost with a `detached` head; or a `leftover`'s, with its number of `files`; or that of a folder of `worktrees`, with a `loss` for the `path` of each, a `leftover`'s for one whose repository is gone or away, which the contents leave out and which never comes back, and the number of `loose_files` outside them. Files git ignores go too, and aren't counted.
 
 A folder of worktrees is deleted whole, never one worktree in it. A client that doesn't know `worktrees` reads such contents and such a loss as `unknown`. Never offer to delete what you can't say the loss of.
 

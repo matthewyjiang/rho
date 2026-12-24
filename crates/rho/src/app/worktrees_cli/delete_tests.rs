@@ -59,7 +59,11 @@ fn commits_are_lost_only_from_a_detached_head() {
             effects(
                 &several,
                 &WorktreeLoss::Worktrees {
-                    worktrees: vec![lost("api", loss(1, 0, 2)), lost("web", loss(0, 0, 1))],
+                    worktrees: vec![
+                        lost("api", loss(1, 0, 2)),
+                        lost("web", loss(0, 0, 1)),
+                        lost("away", WorktreeLoss::Leftover { files: 2 }),
+                    ],
                     loose_files: 3,
                 }
             ),
@@ -75,6 +79,7 @@ fn commits_are_lost_only_from_a_detached_head() {
             vec![
                 "api: loses 1 changed file; keeps branch work, with 2 commits found nowhere else",
                 "web: loses 1 commit that is on no branch",
+                "away: loses 2 files; its repository is gone or away, so it can't be brought back",
                 "loses 3 files outside its worktrees",
             ],
         ]

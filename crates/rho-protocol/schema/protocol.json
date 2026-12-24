@@ -30228,7 +30228,7 @@
               "type": "integer"
             },
             "worktrees": {
-              "description": "What each of them loses, in the order of the contents.",
+              "description": "What each of them loses, in the order of the contents, then a\n[`Self::Leftover`] for each place where one was whose repository\nis gone or away: that one never comes back.",
               "items": {
                 "$ref": "#/$defs/WorktreeLossInFolder"
               },

@@ -1,18 +1,26 @@
 //! Adding back one worktree of a folder that held several, so that doing it
 //! again after it failed, or was cut short, goes on from there.
 //!
-//! What came back before stays as it is: someone may have worked in it. A
-//! checkout cut short is taken away and made again, but only when it holds
-//! nothing but files as the commit has them.
+//! What came back before stays as it is: someone may have worked in it. Git
+//! keeps a worktree locked, for a reason only rho gives ([`ADDING`]), from
+//! before its first file until rho knows that git is done. One still locked
+//! so is taken away and made again, but only when no process works there,
+//! as a git that outlived its daemon does, and when it holds nothing but
+//! files as the commit has them.
 
-use std::path::{Path, PathBuf};
-
-use rho_protocol::SessionWorktree;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use super::{
-    folder::{admin_named_by, Linked},
-    present, repository, restore, succeeded, Aside, Checkout, Unfit, WorktreeError,
+    add_back,
+    folder::{admin_named_by, in_git_dir, lacks_only, Linked},
+    present, succeeded, supervised, Aside, Checkout, Unfit, WorktreeError,
 };
+
+/// Why git keeps a worktree locked while rho adds it back.
+const ADDING: &str = "rho is adding it";
 
 /// A worktree to add back.
 #[derive(Clone, Copy, Debug)]
@@ -37,103 +45,169 @@ impl ToBringBack<'_> {
         if !present(self.git_dir)? {
             return Err(self.failed("the repository is no longer there"));
         }
-        repository::is_git_dir(self.git_dir).await?;
-        if self.is_back(&at)? {
-            return Ok(());
+        self.git("rev-parse", ["rev-parse", "--git-dir"]).await?;
+        self.refuse_links()?;
+        let kept = self.kept()?;
+        if let Some(linked) = kept.as_ref().filter(|linked| !is_adding(linked)) {
+            let named = admin_named_by(&at).ok().flatten();
+            let there = named.as_ref() == Some(&linked.admin);
+            return match there && linked.admin.join("index").is_file() {
+                true => Ok(()),
+                false => Err(self.failed(&format!(
+                    "git has a worktree at {at}, but it isn't there whole; if you moved it, run `git worktree repair` where it is now, else run `git worktree remove --force --force {at}` in the repository",
+                    at = at.display()
+                ))),
+            };
         }
-        if present(&at)? && std::fs::remove_dir(&at).is_err() {
-            if !self.is_cut_short(&at).await? {
-                return Err(self.failed(&format!(
-                    "{} holds files that aren't the commit's; move it away first",
-                    at.display()
-                )));
-            }
-            self.take_away(&at, left).await?;
-        }
-        // Moved away, or left by a delete git refused to finish.
-        if repository::lists(self.git_dir, &at).await? {
-            self.linked().forget(&at).await?;
-        }
-        let worktree = SessionWorktree {
-            branch: self.branch.unwrap_or_default().to_owned(),
-            path: at.clone(),
-            origin: self.git_dir.to_owned(),
-        };
         let checkout = match self.branch {
             Some(_) => Checkout::Branch,
             None => Checkout::Detached,
         };
-        let restored = restore(&worktree, self.commit, &at, checkout).await;
-        // Git keeps one whose hook failed, which would pass for finished the
-        // next time. Nothing but the hook has been in it.
-        if restored.is_err() && present(&at)? {
-            if let Err(error) = self.take_away(&at, left).await {
-                tracing::warn!(path = %at.display(), %error, "could not take away a worktree whose hook failed");
+        let branch = self.branch.unwrap_or_default();
+        let add = add_back(
+            self.git_dir,
+            Some(self.git_dir),
+            branch,
+            self.commit,
+            &at,
+            checkout,
+        )
+        .await?;
+        if kept.is_some() {
+            self.refuse_worked_in().await?;
+        }
+        // An empty folder is in nobody's way.
+        let in_the_way = present(&at)? && std::fs::remove_dir(&at).is_err();
+        match &kept {
+            Some(linked)
+                if in_the_way
+                    && may_be(linked, &at)
+                    && lacks_only(self.git_dir, &at, &add.commit).await? =>
+            {
+                self.take_away(linked, &at, left).await?;
             }
+            _ if in_the_way => {
+                return Err(self.failed(&format!(
+                    "{} holds files that aren't as the commit has them; move it away first",
+                    at.display()
+                )));
+            }
+            Some(linked) => linked.forget_locked(&at).await?,
+            None => {}
         }
-        restored
-    }
-
-    /// Whether the worktree is at `at` with its checkout finished: git
-    /// writes the index last.
-    fn is_back(&self, at: &Path) -> Result<bool, WorktreeError> {
-        let (Some(root), Some(name)) = (self.folder.parent(), self.folder.file_name()) else {
-            return Ok(false);
-        };
-        let below = Path::new(name).join(self.place);
-        // One that can't be read is one cut short, or not ours.
-        let linked = Linked::left_at(at, root, &below).ok().flatten();
-        Ok(linked.is_some_and(|linked| {
-            linked.common == self.git_dir && linked.admin.join("index").is_file()
-        }))
-    }
-
-    /// Whether what is at `at` holds nothing but files the commit has, as it
-    /// has them.
-    async fn is_cut_short(&self, at: &Path) -> Result<bool, WorktreeError> {
-        // A repository of its own.
-        if matches!(admin_named_by(at), Err(Unfit::HoldsRepository(_))) {
-            return Ok(false);
+        let added = self.add(&at, add.args).await;
+        if added.is_err() {
+            // Git keeps one whose hook failed. Nothing but the hook has been
+            // in it.
+            if let Some(linked) = self.kept()?.filter(is_adding) {
+                if let Err(error) = self.take_away(&linked, &at, left).await {
+                    tracing::warn!(path = %at.display(), %error, "could not take away a worktree git did not finish");
+                }
+            }
+            // Made for git to run in.
+            let _ = std::fs::remove_dir(self.folder);
         }
-        // What `restore` checks out: the branch may have moved since.
-        let tip = match self.branch {
-            Some(branch) => repository::tip_of(self.git_dir, branch).await?,
-            None => None,
-        };
-        let commit = tip.as_deref().unwrap_or(self.commit);
-        self.linked().lacks_only(at, commit).await
+        added
     }
 
-    /// Takes the checkout at `at` from its place and has git forget it.
-    async fn take_away(&self, at: &Path, left: &mut Vec<PathBuf>) -> Result<(), WorktreeError> {
-        let (Some(root), Some(name)) = (
-            self.folder.parent(),
-            self.folder.file_name().and_then(|name| name.to_str()),
-        ) else {
-            return Err(self.failed("its folder has no name"));
-        };
-        // Git locks one until its checkout is finished. It fails for one git
-        // no longer has, or that isn't locked.
-        let args = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
-        let _ = succeeded(self.git_dir, "worktree unlock", args).await;
-        let aside = Aside::deleted(root, name);
-        std::fs::rename(at, &aside).map_err(|error| WorktreeError::Io {
-            path: at.to_owned(),
+    /// Adds it at `at`, locked until git and its hook are done.
+    async fn add(&self, at: &Path, args: Vec<OsString>) -> Result<(), WorktreeError> {
+        std::fs::create_dir_all(self.folder).map_err(|error| WorktreeError::Io {
+            path: self.folder.to_owned(),
             error,
         })?;
-        left.push(aside);
-        match repository::lists(self.git_dir, at).await? {
-            true => self.linked().forget(at).await,
-            false => Ok(()),
+        let locked = ["worktree", "add", "--lock", "--reason", ADDING];
+        let args = locked.into_iter().map(OsString::from).chain(args);
+        // From the folder, where a later daemon sees it at work. Where rho
+        // can't see that, on Windows, it ends with this daemon.
+        let args = in_git_dir(self.git_dir, args);
+        supervised(self.folder, "worktree add", args).await?;
+        let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
+        self.git("worktree unlock", unlock).await
+    }
+
+    /// What git keeps of a worktree in this one's place, whether that is
+    /// there or not.
+    fn kept(&self) -> Result<Option<Linked>, WorktreeError> {
+        let (root, name) = self.folder_in_root()?;
+        let below = Path::new(name).join(self.place);
+        Linked::kept_for(self.git_dir, root, &below)
+    }
+
+    /// Refuses a place that is not a folder, or is reached through something
+    /// that isn't: what a link leads to is none of rho's.
+    fn refuse_links(&self) -> Result<(), WorktreeError> {
+        let mut at = self.folder.to_owned();
+        let below = self.place.components().map(Some);
+        for part in [None].into_iter().chain(below) {
+            if let Some(part) = part {
+                at.push(part);
+            }
+            if present(&at)? && !super::aside::is_folder(&at) {
+                return Err(self.failed(&format!(
+                    "{} is a link or a file, not a folder; move it away first",
+                    at.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses while a process works in the folder: the git of a daemon that
+    /// was killed goes on, and on failing deletes what is at its place, by
+    /// then another checkout.
+    async fn refuse_worked_in(&self) -> Result<(), WorktreeError> {
+        let folder = self.folder.display();
+        match crate::process_cwds::scan().await {
+            Some(cwds) if cwds.iter().any(|cwd| cwd.starts_with(self.folder)) => {
+                Err(self.failed(&format!(
+                    "a process still works in {folder}, perhaps an earlier `git worktree add`; try again once it ended"
+                )))
+            }
+            Some(_) => Ok(()),
+            None if cfg!(windows) => Ok(()),
+            None => Err(self.failed(&format!(
+                "rho can't see on this platform whether a git still works in {folder}"
+            ))),
         }
     }
 
-    /// The repository, for what needs no worktree of its own.
-    fn linked(&self) -> Linked {
-        Linked {
-            admin: self.git_dir.to_owned(),
-            common: self.git_dir.to_owned(),
+    /// Takes the checkout at `at`, which git has as `linked`, from its place
+    /// and has git forget it.
+    async fn take_away(
+        &self,
+        linked: &Linked,
+        at: &Path,
+        left: &mut Vec<PathBuf>,
+    ) -> Result<(), WorktreeError> {
+        if present(at)? {
+            let (root, name) = self.folder_in_root()?;
+            let aside = Aside::deleted(root, name);
+            std::fs::rename(at, &aside).map_err(|error| WorktreeError::Io {
+                path: at.to_owned(),
+                error,
+            })?;
+            left.push(aside);
         }
+        linked.forget_locked(at).await
+    }
+
+    /// The worktree directory, and the folder's name there.
+    fn folder_in_root(&self) -> Result<(&Path, &str), WorktreeError> {
+        let name = self.folder.file_name().and_then(|name| name.to_str());
+        self.folder
+            .parent()
+            .zip(name)
+            .ok_or_else(|| self.failed("its folder has no name"))
+    }
+
+    async fn git(
+        &self,
+        action: &str,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    ) -> Result<(), WorktreeError> {
+        let args = in_git_dir(self.git_dir, args);
+        succeeded(self.git_dir, action, args).await.map(drop)
     }
 
     fn failed(&self, detail: &str) -> WorktreeError {
@@ -142,5 +216,21 @@ impl ToBringBack<'_> {
             repository: self.git_dir.to_owned(),
             detail: detail.to_owned(),
         }
+    }
+}
+
+/// Whether git keeps `linked` as [`ToBringBack::add`] has it until it is done.
+fn is_adding(linked: &Linked) -> bool {
+    crate::git::read_small(&linked.admin.join("locked"))
+        .is_some_and(|reason| reason.trim_end() == ADDING)
+}
+
+/// Whether what is at `at` can be the unfinished checkout of `linked`: its
+/// `.git` file says so, or git had not written that yet.
+fn may_be(linked: &Linked, at: &Path) -> bool {
+    match admin_named_by(at) {
+        Ok(Some(admin)) => admin == linked.admin,
+        Ok(None) => matches!(present(&at.join(".git")), Ok(false)),
+        Err(Unfit::HoldsRepository(_) | Unfit::Unreadable(_) | Unfit::InWorktree(..)) => false,
     }
 }

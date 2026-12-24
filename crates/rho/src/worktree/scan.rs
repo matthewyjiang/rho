@@ -73,6 +73,8 @@ fn scan_blocking(dir: &Path, ignored: &HashSet<PathBuf>) -> Found {
                 continue;
             }
         };
+        // A path that can't be named to a client can't be agreed to either.
+        let named = inside.to_str().is_some();
         let has = |name: &str, dir: bool| entries.iter().any(|(n, d)| n == name && *d == dir);
         let top = inside.as_os_str().is_empty();
         let checked_out = !top
@@ -82,6 +84,11 @@ fn scan_blocking(dir: &Path, ignored: &HashSet<PathBuf>) -> Found {
         let bare = has("HEAD", /*dir*/ false)
             && has("objects", /*dir*/ true)
             && has("refs", /*dir*/ true);
+        if checked_out && !named {
+            let unfit = format!("{}: its path is not valid Unicode", at.display());
+            found.refused.get_or_insert(Unfit::Unreadable(unfit));
+            continue;
+        }
         let repository = match checked_out {
             false => bare,
             true => match admin_named_by(&at) {

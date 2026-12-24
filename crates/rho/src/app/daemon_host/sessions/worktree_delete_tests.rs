@@ -921,6 +921,19 @@ async fn a_leftover_folder_goes_once_seen_as_it_is() {
     let admin = git(&path, &["rev-parse", "--absolute-git-dir"]);
     std::fs::remove_dir_all(admin).unwrap();
     let count = files(&path).len() as u64;
+    // As when its repository is away: rho can't tell what git keeps then.
+    let pointer = std::fs::read(path.join(".git")).unwrap();
+    std::fs::remove_file(path.join(".git")).unwrap();
+    let repository = fixture.repository.join(".git");
+    let away = fixture.repository.join("away");
+    std::fs::rename(&repository, &away).unwrap();
+    let untold = listed(&fixture.sessions, &name).await.deletion;
+    assert!(
+        matches!(untold, WorktreeDeletion::Refused { .. }),
+        "{untold:?}"
+    );
+    std::fs::rename(&away, &repository).unwrap();
+    std::fs::write(path.join(".git"), pointer).unwrap();
 
     let folder = listed(&fixture.sessions, &name).await;
     let (loses, seen) = allowed(&fixture.sessions, &name).await;

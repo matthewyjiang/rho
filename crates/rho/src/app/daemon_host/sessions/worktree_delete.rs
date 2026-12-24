@@ -38,9 +38,8 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    ErrorCode, RpcError, SessionWorktree, WorktreeContents, WorktreeDeleteOutcome,
-    WorktreeDeleteResult, WorktreeDeletion, WorktreeFolder, WorktreeRefusal, WorktreeToDelete,
-    WorktreeVerdict,
+    ErrorCode, RpcError, WorktreeContents, WorktreeDeleteOutcome, WorktreeDeleteResult,
+    WorktreeDeletion, WorktreeFolder, WorktreeRefusal, WorktreeToDelete, WorktreeVerdict,
 };
 
 use super::{
@@ -350,7 +349,7 @@ impl Sessions {
                 Unforgotten::PutBack(before) if undone => before,
                 Unforgotten::PutBack(_) | Unforgotten::Waits => {
                     return Err(format!(
-                        "{error}; git forgot the others already, so the folder waits in {}, and the next daemon tries again",
+                        "{error}; the folder waits in {}, and the next daemon goes on with it",
                         deleted.display()
                     ));
                 }
@@ -413,10 +412,7 @@ impl Sessions {
                 Aside::Checking { name } => {
                     put_back(&at, &root.join(name)).map_err(|error| error.to_string())
                 }
-                Aside::Deleted { name } => self
-                    .recover_deleted(&root.join(name), &at)
-                    .await
-                    .map(|()| self.sweep_later(at.clone())),
+                Aside::Deleted { name } => self.recover_deleted(&root.join(name), &at).await,
             };
             match recovered {
                 Ok(()) => {
@@ -429,7 +425,8 @@ impl Sessions {
         }
     }
 
-    /// Goes on with the delete of the folder from `path` left at `deleted`.
+    /// Goes on with the delete of the folder from `path` left at `deleted`, or
+    /// undoes one that had not begun and can't tell a session all it lost.
     async fn recover_deleted(&self, path: &Path, deleted: &Path) -> Result<(), String> {
         let left = left_of(deleted, path)
             .await
@@ -437,16 +434,21 @@ impl Sessions {
         // A session reopened since has its worktree there again, and what
         // its job says is of that one.
         let job = self.job_of(path).filter(|_| !left.back);
+        let recorded = job.as_ref().and_then(JobRecord::removed_worktree);
+        // Recorded before git forgets any, so none was forgotten: the
+        // repository of one is away, and the session would never get it back.
+        if left.begun && job.is_some() && recorded.is_none() {
+            return keep_undeleted(deleted, path).map_err(|error| error.to_string());
+        }
         let unforgotten = match left.begun || left.back {
             // What its job has recorded may be this delete's.
-            false => {
-                let recorded = job.as_ref().and_then(JobRecord::removed_worktree);
-                Unforgotten::PutBack(still_removed(recorded, &left.folder))
-            }
+            false => Unforgotten::PutBack(still_removed(recorded, &left.folder)),
             true => Unforgotten::Waits,
         };
         self.forget_folder(path, deleted, &left.folder, job.as_ref(), unforgotten)
-            .await
+            .await?;
+        self.sweep_later(deleted.to_owned());
+        Ok(())
     }
 
     /// Leaves the files of the deleted folder at `deleted`, which nothing
@@ -577,10 +579,8 @@ impl Sessions {
                 ),
             });
         }
-        if let (Folder::Leftover, Some(worktree)) =
-            (&found, job.and_then(|job| job.worktree.as_ref()))
-        {
-            if let Err(why) = no_longer_registered(path, worktree).await {
+        if let (Folder::Leftover, Some(job)) = (&found, job) {
+            if let Err(why) = no_longer_registered(path, job).await {
                 return unknown(why);
             }
         }
@@ -787,8 +787,10 @@ fn put_back(from: &Path, path: &Path) -> io::Result<()> {
 }
 
 fn refusal(unfit: Unfit) -> WorktreeRefusal {
+    // A client can't be sent one that isn't Unicode, nor then the list.
+    let shown = |path: PathBuf| PathBuf::from(path.to_string_lossy().into_owned());
     match unfit {
-        Unfit::HoldsRepository(path) => WorktreeRefusal::HoldsRepository { path },
+        Unfit::HoldsRepository(path) => WorktreeRefusal::HoldsRepository { path: shown(path) },
         Unfit::Unreadable(error) => WorktreeRefusal::Unreadable { error },
         Unfit::InWorktree(path, why) => WorktreeRefusal::InWorktree {
             path,
@@ -798,21 +800,24 @@ fn refusal(unfit: Unfit) -> WorktreeRefusal {
 }
 
 /// Refuses a folder at `path` that is no worktree itself while git still
-/// keeps the `worktree` a session had there: git would not add it back, and
-/// may hold commits for it that nobody would be told of.
-async fn no_longer_registered(
-    path: &Path,
-    worktree: &SessionWorktree,
-) -> Result<(), WorktreeRefusal> {
+/// keeps the worktree `job`'s session had there: git would not add it back,
+/// and may hold commits for it that nobody would be told of.
+async fn no_longer_registered(path: &Path, job: &JobRecord) -> Result<(), WorktreeRefusal> {
+    let Some(worktree) = &job.worktree else {
+        return Ok(());
+    };
     // One whose `.git` file is still there names what git kept, and that is
     // gone.
     if path.join(".git").exists() {
         return Ok(());
     }
     let origin = &worktree.origin;
-    // It was a folder of worktrees, of repositories below its origin that
-    // nothing names here.
-    if !crate::worktree::in_repository(origin).await {
+    // It was a folder of worktrees, of repositories below its origin: git
+    // keeps none at the folder itself.
+    let was_folder = matches!(job.removed_worktree(), Some(Removed::Folder(_)))
+        || !crate::worktree::in_repository(origin).await
+            && crate::worktree::holds_repositories(origin);
+    if was_folder {
         return Ok(());
     }
     let error = match crate::worktree::lists(origin, path).await {

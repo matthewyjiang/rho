@@ -26,7 +26,7 @@
 //! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fmt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -41,6 +41,7 @@ mod aside;
 mod bring_back;
 mod folder;
 mod forget;
+mod left;
 mod mounts;
 mod opening;
 mod repository;
@@ -51,12 +52,13 @@ mod unowned;
 
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
 pub(crate) use bring_back::ToBringBack;
-pub(crate) use folder::{identify, left_of, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
+pub(crate) use folder::{identify, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
 pub(crate) use forget::{forget_all, NotForgotten};
+pub(crate) use left::left_of;
 pub(crate) use opening::{is_opening_in, opening, Opening};
 pub(crate) use repository::{
-    for_restore, git_dir_of, in_repository, lists, merge_origin, place_in_repository, present,
-    tip_of,
+    for_restore, git_dir_of, holds_repositories, in_repository, lists, merge_origin,
+    place_in_repository, present, tip_of,
 };
 pub(crate) use size::size;
 pub(crate) use unowned::{read, unowned, Unowned};
@@ -329,7 +331,7 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
     if !remotes.lines().any(|remote| remote == REMOTE) {
         return Ok(None);
     }
-    let listed = remote(
+    let listed = supervised(
         repository,
         "ls-remote",
         ["ls-remote", "--symref", REMOTE, "HEAD"],
@@ -368,7 +370,7 @@ async fn fetch_branch(repository: &Path, branch: &str) -> Result<(), WorktreeErr
         REMOTE,
         refspec.as_str(),
     ];
-    remote(repository, "fetch", fetch).await.map(drop)
+    supervised(repository, "fetch", fetch).await.map(drop)
 }
 
 fn no_default(repository: &Path) -> WorktreeError {
@@ -574,54 +576,82 @@ pub(crate) async fn restore(
     checkout: Checkout,
 ) -> Result<(), WorktreeError> {
     let origin = &worktree.origin;
-    let path = worktree.path.as_os_str();
-    let branch: &OsStr = worktree.branch.as_ref();
-    let object = format!("{commit}^{{commit}}");
-    let exists = ["rev-parse", "--verify", "--quiet", object.as_str()];
-    let head;
-    let commit: &OsStr = match answered(origin, "rev-parse", exists).await? {
-        Some(_) => commit.as_ref(),
+    let add = add_back(
+        origin,
+        /*git_dir*/ None,
+        &worktree.branch,
+        commit,
+        &worktree.path,
+        checkout,
+    )
+    .await?;
+    let args = ["worktree", "add"].map(OsString::from).into_iter();
+    succeeded(origin, "worktree add", args.chain(add.args)).await?;
+    std::fs::create_dir_all(cwd).map_err(|error| WorktreeError::Io {
+        path: cwd.to_path_buf(),
+        error,
+    })
+}
+
+/// How `git worktree add` adds a worktree back.
+struct AddBack {
+    /// What to pass it, after its options.
+    args: Vec<OsString>,
+    /// What it then checks out.
+    commit: String,
+}
+
+/// How to add back a worktree of the repository at `origin` as [`restore`]
+/// says. Git is told that the repository is `git_dir` when that is given,
+/// and else finds it.
+async fn add_back(
+    origin: &Path,
+    git_dir: Option<&Path>,
+    branch: &str,
+    commit: &str,
+    path: &Path,
+    checkout: Checkout,
+) -> Result<AddBack, WorktreeError> {
+    let told = |args: &[&str]| match git_dir {
+        Some(git_dir) => folder::in_git_dir(git_dir, args),
+        None => args.iter().map(OsString::from).collect(),
+    };
+    let commit_of = |name: &str| {
+        let object = format!("{name}^{{commit}}");
+        let verify = told(&["rev-parse", "--verify", "--quiet", &object]);
+        answered(origin, "rev-parse", verify)
+    };
+    let commit = match commit_of(commit).await? {
+        Some(commit) => commit,
         None => {
-            head = succeeded(origin, "rev-parse", ["rev-parse", "HEAD"]).await?;
+            let head = succeeded(origin, "rev-parse", told(&["rev-parse", "HEAD"])).await?;
             tracing::warn!(
-                branch = %worktree.branch,
+                %branch,
                 missing = %commit,
                 %head,
                 "git no longer has the commit a session worktree was removed at; \
                  adding it back at the origin's HEAD"
             );
-            head.as_ref()
+            head
         }
     };
-    let args: Vec<&OsStr> = match checkout {
-        Checkout::Branch => {
-            let reference = format!("refs/heads/{}", worktree.branch);
-            let verify = ["rev-parse", "--verify", "--quiet", reference.as_str()];
-            match answered(origin, "rev-parse", verify).await? {
-                Some(_) => vec!["worktree".as_ref(), "add".as_ref(), path, branch],
-                // Deleted since, as merged branches often are.
-                None => vec![
-                    "worktree".as_ref(),
-                    "add".as_ref(),
-                    "-b".as_ref(),
-                    branch,
-                    path,
-                    commit,
-                ],
-            }
-        }
-        Checkout::Detached => vec![
-            "worktree".as_ref(),
-            "add".as_ref(),
-            "--detach".as_ref(),
-            path,
+    let path = path.as_os_str().to_owned();
+    Ok(match checkout {
+        Checkout::Branch => match commit_of(&format!("refs/heads/{branch}")).await? {
+            Some(tip) => AddBack {
+                args: vec![path, branch.into()],
+                commit: tip,
+            },
+            // Deleted since, as merged branches often are.
+            None => AddBack {
+                args: vec!["-b".into(), branch.into(), path, commit.clone().into()],
+                commit,
+            },
+        },
+        Checkout::Detached => AddBack {
+            args: vec!["--detach".into(), path, commit.clone().into()],
             commit,
-        ],
-    };
-    succeeded(origin, "worktree add", args).await?;
-    std::fs::create_dir_all(cwd).map_err(|error| WorktreeError::Io {
-        path: cwd.to_path_buf(),
-        error,
+        },
     })
 }
 
@@ -704,11 +734,12 @@ async fn answered(
     }
 }
 
-/// [`succeeded`] for a git command that asks a remote, so may wait on the
-/// network or on a person. It runs in a process tree of its own, which on
-/// Unix has no terminal, so ssh cannot stop it asking for a passphrase or a
-/// host key; dropping the future kills the whole tree, ssh included.
-async fn remote(
+/// [`succeeded`] for a git command that must not outlive its caller: one that
+/// asks a remote, so may wait on the network or on a person, or one that
+/// checks out files. It runs in a process tree of its own, which on Unix has
+/// no terminal, so ssh cannot stop it asking for a passphrase or a host key;
+/// dropping the future kills the whole tree, ssh included.
+async fn supervised(
     dir: &Path,
     action: &str,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
