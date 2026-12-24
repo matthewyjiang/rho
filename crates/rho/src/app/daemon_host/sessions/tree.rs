@@ -1,24 +1,35 @@
-//! A loaded session's conversation tree (`rho/session/tree`) and what
+//! A session's conversation tree (`rho/session/tree`) and what
 //! rewinding one of its workspace checkpoints would do
 //! (`rho/session/rewind/preview`), so a client can offer
 //! [`rho_protocol::SessionChange::SelectNode`] and
 //! [`rho_protocol::SESSION_REWIND`] without reading the
-//! session's files. Both change nothing. The preview reads between the
-//! session's turns; the tree is answered during one too, without its
-//! checkpoints, so that no client offers a rewind then.
+//! session's files. Both change nothing. The preview reads a loaded session
+//! between its turns. The tree is answered during a turn too, and for a
+//! session the daemon has not loaded, from its file, which loads nothing;
+//! either without its checkpoints, so that no client offers a rewind then.
+
+use std::io;
 
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, SessionCapability, SessionRewindPreviewParams,
     SessionRewindPreviewResponse, SessionTreeParams, SessionTreeResponse, TreeNodeId,
 };
+use rho_sdk::SessionId;
 
-use super::{SessionJob, Sessions};
+use super::{
+    capabilities,
+    inspect::not_loaded,
+    keyed_locks::KeyedLocks,
+    open_failed::open_failed,
+    reopen::{not_found, parse_session, saved_file, unknown_engine},
+    LoadedSession, SessionJob, Sessions,
+};
 use crate::{
     app::{
         session_events::row_user_message_id,
         session_runtime::{
-            ListCheckpoints, RewindError, RewindPreview, RewoundConversation, TreeRow,
-            WorkspaceRewind,
+            rows_in_file, ListCheckpoints, RewindError, RewindPreview, RewoundConversation,
+            TreeRow, WorkspaceRewind,
         },
     },
     session::{
@@ -27,6 +38,7 @@ use crate::{
             AuditResult, CheckpointFileBudgetExceeded, RestoreClassification, RestorePlanEntry,
             UntrackedEffect, UntrackedEffectKind, WorkspaceCheckpointSummary,
         },
+        KeptByAgent,
     },
 };
 
@@ -37,14 +49,42 @@ use crate::{
 /// How much of a prompt a tree row carries.
 const PROMPT_CHARS: usize = 200;
 
+/// One lock per session whose tree is read from its file, so that many
+/// requests for a large one hold it in memory once, not once each.
+pub(super) type FileReads = KeyedLocks<SessionId>;
+
 impl Sessions {
     pub(in crate::app::daemon_host) async fn tree(
         &self,
         params: SessionTreeParams,
     ) -> Result<SessionTreeResponse, RpcError> {
-        let session = self
-            .loaded_for(&params.session, SessionCapability::Rewind)
-            .await?;
+        self.refuse_when_stopping()?;
+        let id = parse_session(&params.session)?;
+        let loaded = self.loaded().get(&id).cloned();
+        let rows = match loaded {
+            Some(session) => {
+                session.require(SessionCapability::Rewind)?;
+                self.loaded_rows(&session).await?
+            }
+            None => None,
+        };
+        let rows = match rows {
+            Some(rows) => rows,
+            None => self.rows_from_file(&id).await?,
+        };
+        let current = rows
+            .iter()
+            .find(|row| row.item.active)
+            .map(|row| node_to_wire(&row.item.id));
+        Ok(SessionTreeResponse::new(
+            rows.into_iter().map(row_to_wire).collect(),
+            current,
+        ))
+    }
+
+    /// The rows of loaded `session`'s tree, or `None` once it closed, as
+    /// when it was unloaded meanwhile.
+    async fn loaded_rows(&self, session: &LoadedSession) -> Result<Option<Vec<TreeRow>>, RpcError> {
         // A turn of its own, or another job writing it.
         let written = || matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_));
         let checkpoints = if written() {
@@ -65,23 +105,40 @@ impl Sessions {
                     ErrorCode::InternalError,
                     format!("could not read the session's tree: {error:#}"),
                 )
-            })?
-            .ok_or_else(super::inspect::not_loaded)?;
+            })?;
         // A turn that started meanwhile: its prompt may be in the rows, and
         // a client that hears of it must not rewind from them.
         if written() {
-            for row in &mut rows {
+            for row in rows.iter_mut().flatten() {
                 row.checkpoints.clear();
             }
         }
-        let current = rows
-            .iter()
-            .find(|row| row.item.active)
-            .map(|row| node_to_wire(&row.item.id));
-        Ok(SessionTreeResponse::new(
-            rows.into_iter().map(row_to_wire).collect(),
-            current,
-        ))
+        Ok(rows)
+    }
+
+    /// The rows of the tree session `id`, which the daemon has not loaded,
+    /// has in its file, none with checkpoints. It waits only for another
+    /// such read of the session, not for a load, an unload or a run that has
+    /// it, and holds none of those up: one that loads it meanwhile changes
+    /// nothing in the answer. An agent runtime's session is refused as a
+    /// loaded one is, and as a reopen refuses it when this rho does not know
+    /// the runtime.
+    async fn rows_from_file(&self, id: &SessionId) -> Result<Vec<TreeRow>, RpcError> {
+        let _only_read = self.tree_reads.lock(id).await;
+        let file = saved_file(&self.rho_home, id).await?;
+        let home = self.rho_home.clone();
+        let read = tokio::task::spawn_blocking(move || rows_in_file(&home, &file)).await;
+        read.map_err(anyhow::Error::from)
+            .flatten()
+            .map_err(|error| match error.downcast_ref::<io::Error>() {
+                // Deleted since the index named it.
+                Some(gone) if gone.kind() == io::ErrorKind::NotFound => not_found(id),
+                _ => open_failed(error),
+            })?
+            .map_err(|KeptByAgent(runtime)| match runtime {
+                Some(runtime) => capabilities::rho_only(runtime, SessionCapability::Rewind),
+                None => unknown_engine(id),
+            })
     }
 
     pub(in crate::app::daemon_host) async fn rewind_preview(
@@ -95,7 +152,7 @@ impl Sessions {
         let runtime = session.engine.lock().await;
         let runtime = runtime
             .as_ref()
-            .ok_or_else(super::inspect::not_loaded)?
+            .ok_or_else(not_loaded)?
             .rho_for(SessionCapability::Rewind)?;
         let RewindPreview {
             tip,

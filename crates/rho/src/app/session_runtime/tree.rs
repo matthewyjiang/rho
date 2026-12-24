@@ -14,6 +14,7 @@
 
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{Arc, OnceLock},
 };
 
@@ -22,9 +23,10 @@ use crate::{
     config::Config,
     prompt::model_prompts::ModelPromptProblem,
     session::{
+        read_saved_tree,
         tree::{NodeId, SessionTreeItem},
         workspace_checkpoint::WorkspaceCheckpointSummary,
-        Session as StoredSession, TreeReader,
+        KeptByAgent, Session as StoredSession, TreeReader,
     },
 };
 
@@ -39,6 +41,15 @@ pub(crate) struct TreeRow {
     /// later row, and lists here still. Without the ones too old to
     /// rewind.
     pub(crate) checkpoints: Vec<WorkspaceCheckpointSummary>,
+}
+
+impl TreeRow {
+    fn without_checkpoints(item: SessionTreeItem) -> Self {
+        Self {
+            item,
+            checkpoints: Vec::new(),
+        }
+    }
 }
 
 /// Whether [`SavedTree::rows`] reads the turns' workspace checkpoints, or
@@ -85,11 +96,10 @@ impl SavedTree {
             let items = tree.turn_items()?;
             // As the loop below leaves them, without holding up a save.
             if checkpoints.is_empty() {
-                let row = |item| TreeRow {
-                    item,
-                    checkpoints: Vec::new(),
-                };
-                return Ok(items.into_iter().map(row).collect());
+                return Ok(items
+                    .into_iter()
+                    .map(TreeRow::without_checkpoints)
+                    .collect());
             }
             let row_of: HashMap<&NodeId, usize> = items
                 .iter()
@@ -116,6 +126,21 @@ impl SavedTree {
                 .collect())
         })
     }
+}
+
+/// The rows of the tree the session file at `path`, under `rho_home`,
+/// holds, whoever has the session open or nobody, each without checkpoints,
+/// as only an open session rewinds (see [`read_saved_tree`]).
+pub(crate) fn rows_in_file(
+    rho_home: &Path,
+    path: &Path,
+) -> anyhow::Result<Result<Vec<TreeRow>, KeptByAgent>> {
+    let tree = match read_saved_tree(rho_home, path)? {
+        Ok(tree) => tree,
+        Err(kept) => return Ok(Err(kept)),
+    };
+    let items = tree.turn_items()?.into_iter();
+    Ok(Ok(items.map(TreeRow::without_checkpoints).collect()))
 }
 
 /// Why [`SessionRuntime::select_node`] left the conversation where it was.
