@@ -4,6 +4,7 @@
 //! manager, which `user_scope` shares.
 
 use std::{
+    ffi::OsStr,
     io,
     path::Path,
     process::{Command, Stdio},
@@ -172,9 +173,18 @@ pub(super) fn launchd_domain() -> String {
 /// Runs `program` with `args`, a request to a service manager. The error
 /// names the command and carries what it printed.
 pub(super) fn run_manager_command(program: &str, args: &[&str]) -> io::Result<()> {
-    let ran = format!("{program} {}", args.join(" "));
-    let output = Command::new(program)
-        .args(args)
+    run_manager_request(Command::new(program).args(args))
+}
+
+/// Runs `request`, as [`run_manager_command`] does, in the environment it
+/// sets.
+pub(super) fn run_manager_request(request: &mut Command) -> io::Result<()> {
+    let ran = std::iter::once(request.get_program())
+        .chain(request.get_args())
+        .map(OsStr::to_string_lossy)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let output = request
         .stdin(Stdio::null())
         .output()
         .map_err(|error| io::Error::new(error.kind(), format!("could not run `{ran}`: {error}")))?;
