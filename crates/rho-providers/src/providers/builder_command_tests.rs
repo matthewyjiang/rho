@@ -61,11 +61,11 @@ fn command_host(
     .with_auth(CustomHostAuth::Command)])
     .unwrap();
     let command = Arc::new(Numbered {
-        // A new key per host, so no earlier case's cached credential is kept.
-        key: vec![format!("{api:?} {endpoint}")],
+        key: vec!["numbered".to_owned()],
         runs: AtomicUsize::new(0),
     });
-    register_credential_command("composer", command.clone());
+    // Each case's endpoint is new, so no earlier case's credential is kept.
+    register_credential_command("composer", endpoint.as_str(), command.clone());
     let provider = ProviderBuilder::new(
         ProviderBuildOptions::new("composer", "local-model", ReasoningLevel::Off)
             .unwrap()
@@ -120,12 +120,12 @@ async fn answer(stream: &mut TcpStream, status: &str, extra: &str) -> (String, O
 
 // Covers: a custom host's credential command must reach the wire on each API
 // a custom host speaks, run once more when the host answers 401, and never
-// follow a redirect to another origin.
+// go along on a redirect to another host.
 // Owner: provider builder (client policy and credential) through the SDK
 // streaming API and HTTP wire.
 #[allow(clippy::await_holding_lock)]
 #[tokio::test]
-async fn command_credentials_refresh_on_401_and_stay_on_their_origin() {
+async fn command_credentials_refresh_on_401_and_stay_on_their_host() {
     let _lock = crate::provider::custom_provider_registry_test_lock();
     for (api, path) in [
         (OpenAiCompatibleApi::Responses, "/responses"),
@@ -160,32 +160,37 @@ async fn command_credentials_refresh_on_401_and_stay_on_their_origin() {
         OpenAiCompatibleApi::ChatCompletions,
     ] {
         let configured = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // Another host on this machine: `localhost` rather than 127.0.0.1.
         let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Url::parse(&format!("http://{}", configured.local_addr().unwrap())).unwrap();
         let location = format!(
-            "location: http://{}/v1\r\n",
-            elsewhere.local_addr().unwrap()
+            "location: http://localhost:{}/v1\r\n",
+            elsewhere.local_addr().unwrap().port()
         );
         let (_, provider) = command_host(api, endpoint);
         let (reached, mut reached_elsewhere) = tokio::sync::oneshot::channel();
-        let other_origin = tokio::spawn(async move {
+        let other_host = tokio::spawn(async move {
             let (mut stream, _) = elsewhere.accept().await.unwrap();
-            reached.send(()).unwrap();
-            answer(&mut stream, "400 Bad Request", "").await;
+            let head = String::from_utf8_lossy(&read_complete_http_request(&mut stream).await)
+                .to_ascii_lowercase();
+            reached
+                .send(head.lines().any(|line| line.starts_with("authorization:")))
+                .unwrap();
+            let refused =
+                "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            stream.write_all(refused.as_bytes()).await.unwrap();
         });
         let server = async {
             let (mut stream, _) = configured.accept().await.unwrap();
             answer(&mut stream, "307 Temporary Redirect", &location).await;
         };
-        let (sent, ()) = tokio::join!(send_one_turn(provider.as_ref()), server);
-        // Had the redirect been followed, the turn would end only after the
-        // other origin answered, which it does after saying it was reached.
-        assert!(!sent, "{api:?}");
-        assert!(
-            reached_elsewhere.try_recv().is_err(),
-            "{api:?} followed the redirect"
-        );
-        other_origin.abort();
+        tokio::join!(send_one_turn(provider.as_ref()), server);
+        other_host.abort();
+        // A followed redirect ends the turn only once the other host has
+        // answered, which it does after saying what it was sent.
+        if let Ok(carried) = reached_elsewhere.try_recv() {
+            assert!(!carried, "{api:?} carried the token to another host");
+        }
     }
     crate::provider::reset_custom_openai_compatible_providers_for_tests();
 }

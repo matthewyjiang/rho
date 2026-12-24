@@ -15,6 +15,7 @@ pub mod meta_token;
 pub mod ollama_device;
 pub mod openrouter_oauth;
 pub mod provider_credentials;
+pub mod single_flight;
 pub mod xai_oauth;
 pub mod xai_token;
 

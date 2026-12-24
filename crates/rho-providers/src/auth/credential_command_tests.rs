@@ -36,81 +36,58 @@ impl CredentialCommand for Scripted {
         &self.key
     }
 
-    fn run(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send + '_>> {
+    fn run(&self) -> BoxFuture<'_, Result<Vec<u8>, String>> {
         let run = self.runs.fetch_add(1, Ordering::SeqCst);
         let answer = self.answers[run.min(self.answers.len() - 1)];
         Box::pin(async move { Ok(answer.as_bytes().to_vec()) })
     }
 }
 
-/// Header names and values, in order.
-type Sent = Vec<(String, String)>;
-
-fn sent(issued: &IssuedCredential) -> Sent {
-    issued
-        .headers()
-        .iter()
-        .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
-        .collect()
-}
-
-// Covers: an answer must become sensitive headers, or be refused with an
-// error and a `Debug` that never quote it.
+// Covers: an answer must become a token, or be refused with an error, and
+// neither the error nor `Debug` may quote it.
 // Owner: credential command answer reader.
 #[test]
-fn an_answer_becomes_headers_or_is_refused_without_quoting_it() {
+fn an_answer_becomes_a_token_or_is_refused_without_quoting_it() {
     let bearer = format!(r#"{{"token": " {SECRET} "}}"#);
-    let named = format!(r#"{{"headers": {{"X-Api-Key": "{SECRET}", "X-Team": "a"}}}}"#);
     let expiring = format!(r#"{{"token": "{SECRET}", "expires_at": "2026-12-23T18:00:00Z"}}"#);
-    let both = format!(r#"{{"token": "{SECRET}", "headers": {{"X-Api-Key": "{SECRET}"}}}}"#);
-    let reserved = format!(r#"{{"headers": {{"Host": "{SECRET}"}}}}"#);
+    let headers = format!(r#"{{"headers": {{"X-Api-Key": "{SECRET}"}}}}"#);
     let bad_expiry = format!(r#"{{"token": "{SECRET}", "expires_at": "{SECRET}"}}"#);
     let unknown = format!(r#"{{"token": "{SECRET}", "{SECRET}": 1}}"#);
-    let control = format!(r#"{{"headers": {{"X-Api-Key": "{SECRET}\n"}}}}"#);
-    let too_many = format!(
-        r#"{{"headers": {{{}}}}}"#,
-        (0..17)
-            .map(|n| format!(r#""X-{n}": "{SECRET}""#))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
-    let bearer_header = vec![("authorization".to_owned(), format!("Bearer {SECRET}"))];
-    let cases: Vec<(&str, &str, Result<Sent, &str>)> = vec![
-        ("token", &bearer, Ok(bearer_header.clone())),
+    let control = format!(r#"{{"token": "{SECRET}\n{SECRET}"}}"#);
+    let not_one = "it printed something other than one JSON object of `token` and `expires_at`";
+    let unsendable = "its `token` is empty or holds a character a header can't";
+    let cases: Vec<(&str, &str, Result<&str, &str>)> = vec![
+        ("token", &bearer, Ok(SECRET)),
+        ("token with expiry", &expiring, Ok(SECRET)),
+        ("empty token", r#"{"token": " "}"#, Err(unsendable)),
+        ("control character", &control, Err(unsendable)),
         (
-            "headers",
-            &named,
-            Ok(vec![
-                ("x-api-key".to_owned(), SECRET.to_owned()),
-                ("x-team".to_owned(), "a".to_owned()),
-            ]),
+            "no token",
+            r#"{"expires_at": "2026-12-23T18:00:00Z"}"#,
+            Err(not_one),
         ),
-        ("token with expiry", &expiring, Ok(bearer_header)),
-        ("empty token", r#"{"token": " "}"#, Err("its `token` is empty or holds a character a header can't")),
-        ("both", &both, Err("it printed both `token` and `headers`")),
-        ("neither", r#"{"expires_at": "2026-12-23T18:00:00Z"}"#, Err("it printed neither `token` nor `headers`")),
-        ("no headers", r#"{"headers": {}}"#, Err("its `headers` must set 1 to 16 headers")),
-        ("too many headers", &too_many, Err("its `headers` must set 1 to 16 headers")),
-        ("reserved header", &reserved, Err("its `headers` set one rho writes itself, such as Host or Content-Type")),
-        ("control character", &control, Err("a value in its `headers` holds a character a header can't")),
-        ("bad expiry", &bad_expiry, Err("its `expires_at` is not an RFC 3339 time")),
-        ("unknown field", &unknown, Err("it printed something other than one JSON object of `token` or `headers`, and `expires_at`")),
-        ("not JSON", SECRET, Err("it printed something other than one JSON object of `token` or `headers`, and `expires_at`")),
+        ("headers", &headers, Err(not_one)),
+        (
+            "bad expiry",
+            &bad_expiry,
+            Err("its `expires_at` is not an RFC 3339 time"),
+        ),
+        ("unknown field", &unknown, Err(not_one)),
+        ("not JSON", SECRET, Err(not_one)),
     ];
     for (case, stdout, expected) in cases {
         let parsed = IssuedCredential::parse(stdout.as_bytes());
         if let Ok(issued) = &parsed {
             assert!(
                 !format!("{issued:?}").contains(SECRET),
-                "{case}: Debug shows the value"
-            );
-            assert!(
-                issued.headers().values().all(HeaderValue::is_sensitive),
-                "{case}"
+                "{case}: Debug shows the token"
             );
         }
         assert_eq!(
-            parsed.as_ref().map(sent).map_err(|why| *why),
+            parsed
+                .as_ref()
+                .map(|issued| issued.token())
+                .map_err(|why| *why),
             expected,
             "{case}"
         );
@@ -129,7 +106,7 @@ async fn a_credential_runs_again_only_when_it_expires_or_is_refused() {
         "expiring",
         &[expiring, r#"{"token": "second"}"#, r#"{"token": "third"}"#],
     );
-    let auth = CommandAuth::new("vllm", command.clone());
+    let auth = CommandAuth::new("vllm", "https://vllm.example/v1", command.clone());
 
     let first = auth.current_at(at(1_799_990_000)).await.unwrap();
     let again = auth.current_at(at(1_799_999_000)).await.unwrap();
@@ -137,10 +114,7 @@ async fn a_credential_runs_again_only_when_it_expires_or_is_refused() {
     assert_eq!(command.runs(), 1);
 
     let second = auth.current_at(at(1_799_999_980)).await.unwrap();
-    assert_eq!(
-        sent(&second),
-        vec![("authorization".to_owned(), "Bearer second".to_owned())]
-    );
+    assert_eq!(second.token(), "second");
     assert_eq!(
         command.runs(),
         2,
@@ -164,42 +138,48 @@ async fn a_credential_runs_again_only_when_it_expires_or_is_refused() {
 }
 
 // Covers: a config reload must keep the cached credential only while the
-// command is unchanged.
+// command and the host's `base_url` are unchanged, so a moved host never
+// gets the old host's token.
 // Owner: credential command registry.
 #[tokio::test]
-async fn a_reload_keeps_the_cache_only_for_the_same_command() {
+async fn a_reload_keeps_the_cache_only_for_the_same_command_and_host() {
     let provider = "credential-command-reload-test";
+    let (here, there) = ("https://here.example/v1", "https://there.example/v1");
     let answer = r#"{"token": "kept"}"#;
+    let run_current = || async {
+        credential_command(provider)
+            .unwrap()
+            .current()
+            .await
+            .unwrap();
+    };
     let kept = Scripted::new("same", &[answer]);
-    register_credential_command(provider, kept.clone());
-    credential_command(provider)
-        .unwrap()
-        .current()
-        .await
-        .unwrap();
+    register_credential_command(provider, here, kept.clone());
+    run_current().await;
 
-    register_credential_command(provider, Scripted::new("same", &[answer]));
-    credential_command(provider)
-        .unwrap()
-        .current()
-        .await
-        .unwrap();
+    register_credential_command(provider, here, Scripted::new("same", &[answer]));
+    run_current().await;
     assert_eq!(
         kept.runs(),
         1,
-        "the same key keeps the first command and its credential"
+        "the same command and host keep the credential"
+    );
+
+    let moved = Scripted::new("same", &[answer]);
+    register_credential_command(provider, there, moved.clone());
+    run_current().await;
+    assert_eq!(
+        (kept.runs(), moved.runs()),
+        (1, 1),
+        "another base_url starts over"
     );
 
     let replaced = Scripted::new("other", &[answer]);
-    register_credential_command(provider, replaced.clone());
-    credential_command(provider)
-        .unwrap()
-        .current()
-        .await
-        .unwrap();
+    register_credential_command(provider, there, replaced.clone());
+    run_current().await;
     assert_eq!(
-        (kept.runs(), replaced.runs()),
+        (moved.runs(), replaced.runs()),
         (1, 1),
-        "another key starts over"
+        "another command starts over"
     );
 }

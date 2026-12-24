@@ -3,30 +3,49 @@
 //! credential helpers do. `config.toml` is the only file that sets a
 //! provider, so no project, plugin or repository can name one.
 //!
-//! rho runs it as it runs a forge adapter: the program and its arguments,
-//! no shell, the base environment and nothing else, from the user's home,
-//! with empty input, and stopped after [`DEADLINE`]. The model never runs
-//! it, and what it prints is read by `rho_providers` and kept in memory
-//! only, never logged.
+//! rho runs it as it runs a forge adapter ([`ProgramRunner`]): the program
+//! and its arguments, no shell, the base environment of the user's login
+//! shell and nothing else, from the user's home, with empty input, in a
+//! process group of its own that is killed after [`CREDENTIAL_LIMITS`]'s
+//! deadline. rho never offers the command to the model as a tool, and what
+//! it prints is read by `rho_providers` and kept in memory only, never
+//! logged.
 
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
+use futures_util::future::BoxFuture;
+use rho_protocol::ClientEnvironment;
 use rho_providers::auth::credential_command::{register_credential_command, CredentialCommand};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::{
+    app::user_login::{Origin, UserLogin},
+    client_variables::ClientVariables,
     config::ForgeProgram,
     executable::{find_on, is_executable_file},
     process_tree::{supervised_output_capped, CappedError, OutputCaps},
     session_environment::Ambient,
 };
 
-/// How long one run may take.
-const DEADLINE: Duration = Duration::from_secs(30);
+/// How long a program may run and how much of what it prints rho reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RunLimits {
+    /// Past this, the program and everything it started are killed.
+    pub(crate) deadline: Duration,
+    /// One byte more of standard output kills it too.
+    pub(crate) output_max_bytes: usize,
+}
 
-/// The most bytes rho reads of what it prints: a credential is far smaller.
-const OUTPUT_MAX_BYTES: usize = 64 << 10;
+/// A credential command's limits: a credential is far smaller than 64 KiB.
+pub(crate) const CREDENTIAL_LIMITS: RunLimits = RunLimits {
+    deadline: Duration::from_secs(30),
+    output_max_bytes: 64 << 10,
+};
 
 /// `auth = { command = [...] }` as read. Only `config.toml` holds
 /// providers, so only the user names this program.
@@ -68,85 +87,129 @@ impl CredentialCommandConfig {
     }
 
     /// The program and its arguments, as configured.
+    #[cfg(test)]
     pub(crate) fn command(&self) -> &[String] {
         &self.command
     }
 
-    /// The command, ready for `rho_providers` to run.
-    fn runner(&self) -> CommandRunner {
-        CommandRunner {
-            config: self.clone(),
+    /// The command, ready to run with `login`'s environment.
+    fn runner(&self, login: Arc<UserLogin>) -> ProgramRunner {
+        ProgramRunner {
+            command: self.command.clone(),
+            program: self.program.clone(),
+            login,
+            limits: CREDENTIAL_LIMITS,
         }
     }
 
-    /// Sets it as custom host `provider`'s credential command. An unchanged
-    /// one keeps its cached credential.
-    pub(crate) fn register(&self, provider: &str) {
-        register_credential_command(provider, Arc::new(self.runner()));
+    /// Sets it as the credential command of custom host `provider` at
+    /// `base_url`. One whose command and `base_url` are unchanged keeps its
+    /// cached credential.
+    pub(crate) fn register(&self, provider: &str, base_url: &str) {
+        let runner = self.runner(UserLogin::of_this_process());
+        register_credential_command(provider, base_url, Arc::new(runner));
     }
 }
 
-/// Runs a [`CredentialCommandConfig`] in this process's base environment.
-pub(crate) struct CommandRunner {
-    config: CredentialCommandConfig,
+/// Runs a program the user named for something it prints, such as a
+/// credential, as a forge adapter runs: found and run with the environment
+/// of the user's login shell (`login`), so a daemon started with a shorter
+/// `PATH` finds what the user's terminal does.
+pub(crate) struct ProgramRunner {
+    /// The program as configured, then its arguments.
+    command: Vec<String>,
+    program: ForgeProgram,
+    login: Arc<UserLogin>,
+    limits: RunLimits,
 }
 
-impl CredentialCommand for CommandRunner {
+impl CredentialCommand for ProgramRunner {
     fn key(&self) -> &[String] {
-        self.config.command()
+        &self.command
     }
 
-    fn run(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send + '_>> {
-        Box::pin(self.run_in(Ambient::ThisProcess))
+    fn run(&self) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(self.run_once())
     }
 }
 
-impl CommandRunner {
-    /// Runs it once in `environment`'s base set. Errors name the program
-    /// and how it ended, never what it printed.
-    async fn run_in(&self, environment: Ambient) -> Result<Vec<u8>, String> {
-        let home = crate::paths::home_dir_from_env(|name| environment.read_os(name))
-            .filter(|home| home.is_absolute())
-            .ok_or("no home folder (HOME) is set")?;
-        let program = self.program_in(&environment, &home).ok_or_else(|| {
-            let named = String::from(self.config.program.clone());
-            format!("there's no program {named} that rho may run")
-        })?;
+impl ProgramRunner {
+    /// Runs it once and hands back its standard output. Errors name the
+    /// program and how it ended, never what it printed on either stream.
+    pub(crate) async fn run_once(&self) -> Result<Vec<u8>, String> {
+        let (environment, home, program) = self.find().await?;
         let mut command = Command::new(&program);
         // First: it clears the environment.
         environment.apply_base(&mut command, crate::child_env::rho_home().as_deref());
         command
-            .args(&self.config.command[1..])
+            .args(&self.command[1..])
             .current_dir(&home)
             .kill_on_drop(true);
         let caps = OutputCaps {
-            stdout: OUTPUT_MAX_BYTES,
+            stdout: self.limits.output_max_bytes,
             stderr_tail: 0,
         };
+        // Its own process group (a job on Windows), killed whole when the
+        // deadline drops the run.
         let run = supervised_output_capped(&mut command, Vec::new(), caps);
-        match tokio::time::timeout(DEADLINE, run).await {
+        let shown = program.display();
+        match tokio::time::timeout(self.limits.deadline, run).await {
             Ok(Ok(output)) if output.status.success() => Ok(output.stdout),
             Ok(Ok(output)) => Err(match output.status.code() {
-                Some(code) => format!("{} exited with status {code}", program.display()),
-                None => format!("{} was stopped by a signal", program.display()),
+                Some(code) => format!("{shown} exited with status {code}"),
+                None => format!("{shown} was stopped by a signal"),
             }),
-            Ok(Err(CappedError::Io(error))) => {
-                Err(format!("couldn't run {}: {error}", program.display()))
-            }
+            Ok(Err(CappedError::Io(error))) => Err(format!("couldn't run {shown}: {error}")),
             Ok(Err(CappedError::TooLong)) => Err(format!(
-                "{} printed over {OUTPUT_MAX_BYTES} bytes (OUTPUT_MAX_BYTES)",
-                program.display()
+                "{shown} printed over {} bytes",
+                self.limits.output_max_bytes
             )),
             Err(_) => Err(format!(
-                "{} didn't finish within {} s",
-                program.display(),
-                DEADLINE.as_secs()
+                "{shown} didn't finish within {} s",
+                self.limits.deadline.as_secs()
             )),
         }
     }
 
-    fn program_in(&self, environment: &Ambient, home: &std::path::Path) -> Option<PathBuf> {
-        match &self.config.program {
+    /// The login environment, the home in it and the program found there.
+    /// When the environment kept from an earlier run lacks the program, the
+    /// login shell is asked anew, as the user may have just installed it.
+    async fn find(&self) -> Result<(Ambient, PathBuf, PathBuf), String> {
+        let (environment, origin) = self.login.environment_and_origin().await;
+        let found = self.find_in(&environment);
+        if found.is_ok() || origin != Origin::LoginShell {
+            return found;
+        }
+        let finds = |environment: &ClientEnvironment| self.find_in(environment).is_ok();
+        let (environment, _) = self.login.environment_finding(finds).await;
+        self.find_in(&environment)
+    }
+
+    fn find_in(
+        &self,
+        environment: &ClientEnvironment,
+    ) -> Result<(Ambient, PathBuf, PathBuf), String> {
+        let variables: ClientVariables = environment
+            .iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        let environment = Ambient::Client(Arc::new(variables));
+        let home = crate::paths::home_dir_from_env(|name| environment.read_os(name))
+            .filter(|home| home.is_absolute())
+            .ok_or("your login environment names no home folder (HOME)")?;
+        let program = self
+            .program_in(&environment, &home)
+            .ok_or_else(|| match &self.program {
+                ForgeProgram::Named(name) => {
+                    format!("{name} isn't on the PATH your login shell sets")
+                }
+                named => format!("there's no program {named} that rho may run"),
+            })?;
+        Ok((environment, home, program))
+    }
+
+    fn program_in(&self, environment: &Ambient, home: &Path) -> Option<PathBuf> {
+        match &self.program {
             ForgeProgram::At(path) => Some(path.clone()).filter(|path| is_executable_file(path)),
             ForgeProgram::InHome(rest) => {
                 Some(home.join(rest)).filter(|path| is_executable_file(path))

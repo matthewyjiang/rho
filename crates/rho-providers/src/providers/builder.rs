@@ -4,10 +4,7 @@ use rho_sdk::SecretString;
 use url::Url;
 
 use crate::{
-    auth::{
-        credential_command::same_origin_redirects, github_copilot_token::GitHubCopilotAuthManager,
-        xai_token::XaiAuthManager,
-    },
+    auth::{github_copilot_token::GitHubCopilotAuthManager, xai_token::XaiAuthManager},
     model::{models_dev::CatalogSdkAdapter, ModelError},
     openai_compatible_dialect::OpenAiCompatibleDialect,
     provider::{
@@ -237,19 +234,10 @@ impl ProviderBuilder {
         let runtime = descriptor.runtime;
         let provider_name = descriptor.name;
         let auth_kind = self.options.profile.auth_kind();
-        // A command's headers are not ones reqwest knows to drop when a
-        // redirect leaves the host, so they stay on the configured origin.
-        let redirects = match &self.credential {
-            ProviderCredential::OpenAiCompatible(CompatibleAuth::Command(_)) => {
-                Redirects::SameOrigin
-            }
-            _ => Redirects::Default,
-        };
         let client = provider_http_client(
             self.options.request_timeout,
             descriptor,
             self.options.endpoint.as_ref(),
-            redirects,
         )?;
         let endpoint = self.options.endpoint.map(|endpoint| endpoint.to_string());
 
@@ -386,27 +374,14 @@ fn auth_matches_mode(auth: &Auth, mode: OpenAiRuntimeAuth) -> bool {
     }
 }
 
-/// Which redirects a provider's client follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Redirects {
-    /// reqwest's: up to 10, dropping `Authorization` when the host changes.
-    Default,
-    /// Only those that stay on the origin of the URL redirected from.
-    SameOrigin,
-}
-
 fn provider_http_client(
     timeout: Option<Duration>,
     descriptor: &provider::ProviderDescriptor,
     endpoint: Option<&Url>,
-    redirects: Redirects,
 ) -> Result<reqwest::Client, ModelError> {
     let mut builder = crate::reqwest_client_builder().connect_timeout(CONNECT_TIMEOUT);
     if let Some(timeout) = timeout {
         builder = builder.timeout(timeout);
-    }
-    if redirects == Redirects::SameOrigin {
-        builder = builder.redirect(same_origin_redirects());
     }
     descriptor
         .endpoint_client(builder, endpoint)?

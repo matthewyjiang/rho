@@ -71,7 +71,7 @@ pub(crate) async fn post(
     }
 }
 
-/// A credential command's headers, run once more when the host answers `401`.
+/// A credential command's token, run once more when the host answers `401`.
 async fn post_command(
     http: &ResponsesHttpTransport<'_>,
     auth: &CommandAuth,
@@ -98,7 +98,7 @@ async fn post_command(
 }
 
 fn command_http_auth(issued: &IssuedCredential) -> ResponsesHttpAuth {
-    ResponsesHttpAuth::keyless().with_sensitive_headers(issued.headers())
+    ResponsesHttpAuth::api_key(issued.token())
 }
 
 async fn post_codex(

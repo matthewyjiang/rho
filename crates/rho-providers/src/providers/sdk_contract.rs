@@ -47,6 +47,12 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             "credential store operation failed",
             Retryability::Permanent,
         ),
+        // rho's own words, which never quote what the command printed.
+        ModelError::CredentialCommand(message) => ProviderError::new(
+            ProviderErrorKind::Authentication,
+            message,
+            Retryability::Permanent,
+        ),
         ModelError::Interrupted => ProviderError::interrupted("provider stream interrupted"),
         ModelError::StreamIdleTimeout { timeout } => ProviderError::new(
             ProviderErrorKind::Timeout,

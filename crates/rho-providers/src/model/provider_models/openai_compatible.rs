@@ -110,12 +110,8 @@ async fn fetch_with_mint(
     mint_url: &str,
     muse_env_key: Option<String>,
 ) -> Result<Vec<ProviderModelRecord>, ModelError> {
-    let mut builder = super::provider_models_client_builder();
-    if matches!(auth.auth_kind, ProviderAuthKind::Command { .. }) {
-        builder = builder.redirect(crate::auth::credential_command::same_origin_redirects());
-    }
     let client = descriptor
-        .endpoint_client(builder, Some(api_base))?
+        .endpoint_client(super::provider_models_client_builder(), Some(api_base))?
         .build()?;
     let models_url = Url::parse(&format!(
         "{}/models",

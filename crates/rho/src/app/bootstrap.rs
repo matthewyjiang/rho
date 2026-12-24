@@ -813,6 +813,7 @@ fn is_interactive_startup_unavailable_error(error: &ModelError) -> bool {
         error,
         ModelError::MissingCredentials(_)
             | ModelError::Credentials(_)
+            | ModelError::CredentialCommand(_)
             | ModelError::UnsupportedProvider(_)
     )
 }

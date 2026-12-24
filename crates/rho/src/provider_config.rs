@@ -420,11 +420,12 @@ impl ProviderConfigs {
     }
 
     /// Hands each custom host's credential command to the providers that
-    /// run it. One that didn't change keeps its cached credential.
+    /// run it. One whose command and `base_url` didn't change keeps its
+    /// cached credential.
     fn register_credential_commands(&self) {
         for (name, endpoint) in &self.custom {
             if let Some(auth) = &endpoint.auth {
-                auth.register(name);
+                auth.register(name, endpoint.base_url.as_str());
             }
         }
     }

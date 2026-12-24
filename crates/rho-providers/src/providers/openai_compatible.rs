@@ -26,7 +26,7 @@ pub enum CompatibleAuth {
     KimiOAuth(KimiAuthManager),
     MetaOAuth(MetaAuthManager),
     OllamaDevice(OllamaDeviceKey),
-    /// Headers a custom host's credential command prints.
+    /// The token a custom host's credential command prints.
     Command(CommandAuth),
 }
 
@@ -263,7 +263,7 @@ impl OpenAiCompatibleProvider {
     ) -> Result<reqwest::Response, ModelError> {
         let endpoint = format!("{}/chat/completions", self.api_base.trim_end_matches('/'));
         let (url, authorization) = match &auth {
-            RequestAuth::None | RequestAuth::Bearer(_) | RequestAuth::Issued(_) => (endpoint, None),
+            RequestAuth::None | RequestAuth::Bearer(_) => (endpoint, None),
             RequestAuth::OllamaDevice(key) => {
                 let url = url::Url::parse(&endpoint).map_err(|error| {
                     ModelError::InvalidResponse(format!("invalid chat completions URL: {error}"))
@@ -289,9 +289,6 @@ impl OpenAiCompatibleProvider {
                     authorization.expect("Ollama device auth resolves an Authorization header"),
                 );
             }
-            RequestAuth::Issued(issued) => {
-                request = request.headers(issued.headers().clone());
-            }
         }
         super::request_body::send(request, self.compression).await
     }
@@ -301,7 +298,6 @@ enum RequestAuth<'a> {
     None,
     Bearer(&'a str),
     OllamaDevice(&'a OllamaDeviceKey),
-    Issued(&'a IssuedCredential),
 }
 
 /// A credential a host may refuse with `401` and that is then replaced once.
@@ -317,7 +313,7 @@ impl RefreshableCredential for String {
 
 impl RefreshableCredential for Arc<IssuedCredential> {
     fn request_auth(&self) -> RequestAuth<'_> {
-        RequestAuth::Issued(self)
+        RequestAuth::Bearer(self.token())
     }
 }
 

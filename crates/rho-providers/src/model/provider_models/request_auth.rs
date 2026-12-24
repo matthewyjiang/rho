@@ -22,7 +22,7 @@ pub(super) enum ModelRequestAuth {
     None,
     Bearer(String),
     OllamaDevice(OllamaDeviceKey),
-    /// A credential command's headers, and the command to run again on `401`.
+    /// A credential command's token, and the command to run again on `401`.
     Command(CommandAuth, Arc<IssuedCredential>),
 }
 
@@ -128,7 +128,7 @@ pub(super) fn authorize_get(
     Ok(match auth {
         ModelRequestAuth::None => client.get(url),
         ModelRequestAuth::Bearer(token) => client.get(url).bearer_auth(token),
-        ModelRequestAuth::Command(_, issued) => client.get(url).headers(issued.headers().clone()),
+        ModelRequestAuth::Command(_, issued) => client.get(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key
                 .authorize_request("GET", url)
@@ -148,7 +148,7 @@ pub(super) fn authorize_post(
     Ok(match auth {
         ModelRequestAuth::None => client.post(url),
         ModelRequestAuth::Bearer(token) => client.post(url).bearer_auth(token),
-        ModelRequestAuth::Command(_, issued) => client.post(url).headers(issued.headers().clone()),
+        ModelRequestAuth::Command(_, issued) => client.post(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key
                 .authorize_request("POST", url)
