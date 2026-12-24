@@ -8,7 +8,8 @@
 //! because it is linked. A watched or shown one gets
 //! its detail when [`detail_due`] says so, else its summary, and its detail
 //! in the tick's second query when the summary moved; so does the PR a
-//! shown branch's lookup finds.
+//! shown branch's lookup finds. A listed one is read as often as a watched one
+//! until the forge has worked out whether it merges ([`merge_undetermined`]).
 //!
 //! Also what a client's show reads itself before it answers
 //! ([`show_reads`]).
@@ -32,10 +33,10 @@ use super::{
 /// reads it in full again although its summary did not change.
 ///
 /// Receipt: t3's `QUIET_REREAD_MS` (`PullRequestWatchReactor.ts:53`). The
-/// summary's change key misses a base-branch push that makes the PR
-/// conflict, and an edit to branch protection; this bounds how late such a
-/// wake can be. 6 details an hour per quiet watch; 25 watches are 150
-/// details, about 60 points an hour.
+/// summary misses an edit to branch protection that makes a check required;
+/// this bounds how late such a wake can be. 6 details an hour per quiet
+/// watch; 25 watches are 150 details, 102 points an hour at the 17 points
+/// for 25 measured on 2026-12-23 (`gh_query::DETAILS_PER_QUERY`).
 ///
 /// Also how long an observed default branch stops lookups of a session
 /// on it: past this, its lookup runs and observes the default again, at
@@ -162,8 +163,10 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             continue;
         };
         let snapshot = state.snapshots.get(pr);
+        let unsettled = cadence == Cadence::Listed && merge_undetermined(snapshot);
+        let period = if unsettled { Cadence::Watched } else { cadence };
         let is_due =
-            want.unasked || cadence.due(snapshot.and_then(|snapshot| snapshot.asked_at), now);
+            want.unasked || period.due(snapshot.and_then(|snapshot| snapshot.asked_at), now);
         let host = pr.repo.host.as_str();
         match cadence {
             Cadence::Linked => {
@@ -182,7 +185,9 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
                 }
             }
             Cadence::Listed => {
-                if want.linked {
+                // One a branch's lookup found is read by its number until
+                // it settles: the lookup itself may not be due.
+                if want.linked || unsettled {
                     let due = hosts.entry(host.to_owned()).or_default();
                     due.plan.links.push(pr.clone());
                 }
@@ -211,6 +216,19 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         details.sort_by(by_number);
     }
     hosts
+}
+
+/// Whether the last read of a PR found the forge still working out whether
+/// it merges, as for a while after each push to its base.
+///
+/// Receipt (2026-12-23, matthewyjiang/rho-ui, 17 and 18 open): a minute
+/// after a push to the base, 5 and 6 of them read so, among them those that
+/// conflict, and none 30 s later. At [`super::interest::LISTED_POLL`] a
+/// list would lose its conflicts for 5 minutes after each push.
+fn merge_undetermined(snapshot: Option<&Snapshot>) -> bool {
+    snapshot
+        .and_then(|snapshot| snapshot.summary.as_ref())
+        .is_some_and(PrSummary::merge_undetermined)
 }
 
 /// How long the poll loop sleeps between ticks at `now`: [`SHOWN_POLL`]
@@ -354,10 +372,22 @@ pub(super) fn moved_since_detail(snapshot: Option<&Snapshot>, summary: &PrSummar
 }
 
 /// Whether a detail whose summary was `last` reads as `summary` does: the
-/// same change key and state, so a detail read now would not differ in
-/// what either shows.
+/// same change key and state, and no other word on whether it merges, so a
+/// detail read now would not differ in what either shows. A review moves the
+/// change key.
+///
+/// A push to the base can make it conflict, which moves nothing in its
+/// change key. For a while after each such push the forge says of every pull
+/// request of that base that it has not worked the merge out: that is no
+/// word, or each push would read every detail again. Nor is an adapter's
+/// silence in one of the two.
 pub(super) fn reads_as(last: &PrSummary, summary: &PrSummary) -> bool {
-    last.change == summary.change && last.state == summary.state
+    let merge_moved = !summary.merge_undetermined()
+        && last
+            .mergeable
+            .zip(summary.mergeable)
+            .is_some_and(|(last, now)| last != now);
+    last.change == summary.change && last.state == summary.state && !merge_moved
 }
 
 /// Orders PRs by repository, then number.

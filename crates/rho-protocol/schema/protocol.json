@@ -17791,6 +17791,28 @@
         "id": {
           "$ref": "#/$defs/PullRequestId"
         },
+        "mergeable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestMergeable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether it merges into its base. `undetermined` while the forge\nworks that out, as for a moment after a push to the base: show\nnothing then. Absent once it merged or closed, when a forge adapter\ndoes not say, and from a daemon that does not send it."
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestReview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its review is. Absent as `mergeable` is."
+        },
         "rollup": {
           "$ref": "#/$defs/PullRequestRollup",
           "description": "Its checks, rolled up."
@@ -17802,7 +17824,7 @@
           "type": "string"
         },
         "updated_at": {
-          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail.",
+          "description": "The forge's timestamp of its last update. When it, `head_oid`, or\n`rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer\ndetail; so it does when `mergeable` says something else than the last\ndetail did, other than `undetermined`.",
           "type": "string"
         },
         "url": {

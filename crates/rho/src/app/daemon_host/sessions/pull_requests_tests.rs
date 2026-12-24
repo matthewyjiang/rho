@@ -52,7 +52,7 @@ fn linked(read: Option<(wire::PullRequestRollup, &str)>) -> wire::LinkedPullRequ
     let mut linked = wire::LinkedPullRequest::new(id.clone(), url, origin, NOW / 1000);
     linked.summary = read.map(|(rollup, updated_at)| {
         let state = wire::PullRequestState::Open;
-        wire::PullRequestSummary::new(
+        let mut summary = wire::PullRequestSummary::new(
             id,
             "Widgets",
             url,
@@ -60,7 +60,10 @@ fn linked(read: Option<(wire::PullRequestRollup, &str)>) -> wire::LinkedPullRequ
             rollup,
             "1a2b3c4d5e6f",
             updated_at,
-        )
+        );
+        summary.mergeable = Some(wire::PullRequestMergeable::Clean);
+        summary.review = Some(wire::PullRequestReview::None);
+        summary
     });
     linked
 }

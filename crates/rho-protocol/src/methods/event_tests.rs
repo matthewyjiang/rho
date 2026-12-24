@@ -11,9 +11,10 @@ use crate::{
     methods::{
         AgentRuntime, AnswerStop, BranchLookup, BranchPullRequest, BrowserDriver, BrowserState,
         BrowserTab, ContextHandoff, HandoffSide, LinkedPullRequest, ModelRef, PermissionMode,
-        PermissionModeChange, PullRequestId, PullRequestLinkOrigin, PullRequestRollup,
-        PullRequestState, PullRequestSummary, SessionBrowser, SessionMark, SessionPullRequests,
-        StartedSessionDefaults, TurnError, TurnErrorKind, TurnOutcome,
+        PermissionModeChange, PullRequestId, PullRequestLinkOrigin, PullRequestMergeable,
+        PullRequestReview, PullRequestRollup, PullRequestState, PullRequestSummary, SessionBrowser,
+        SessionMark, SessionPullRequests, StartedSessionDefaults, TurnError, TurnErrorKind,
+        TurnOutcome,
     },
 };
 
@@ -705,4 +706,42 @@ fn status_only(status: ToolStatus) -> ToolCallUpdate {
         locations: None,
         display: None,
     }
+}
+
+// Covers: a summary's `mergeable` and `review` between versions: one from a
+// daemon that sends neither reads as neither said, and this client, older
+// than a daemon that sends a value or a field it does not know, still reads
+// the rest. Otherwise every pull request vanishes from the list of whoever
+// updates one side first.
+// Owner: protocol wire types.
+#[test]
+fn a_summary_reads_from_an_older_and_a_newer_daemon() {
+    let older = json!({
+        "id": { "host": "github.com", "owner": "acme", "name": "widgets", "number": 7 },
+        "title": "Add widgets",
+        "url": "https://github.com/acme/widgets/pull/7",
+        "state": "open",
+        "rollup": "passing",
+        "head_oid": "abc123",
+        "updated_at": "2026-11-23T10:00:00Z",
+    });
+    let mut newer = older.clone();
+    newer["mergeable"] = json!("queued");
+    newer["review"] = json!("approved");
+    newer["from_a_newer_daemon"] = json!(true);
+    let summary = PullRequestSummary::new(
+        PullRequestId::new("github.com", "acme", "widgets", 7),
+        "Add widgets",
+        "https://github.com/acme/widgets/pull/7",
+        PullRequestState::Open,
+        PullRequestRollup::Passing,
+        "abc123",
+        "2026-11-23T10:00:00Z",
+    );
+    let mut told = summary.clone();
+    told.mergeable = Some(PullRequestMergeable::Unknown);
+    told.review = Some(PullRequestReview::Approved);
+
+    let read = [older, newer].map(|sent| serde_json::from_value::<PullRequestSummary>(sent).ok());
+    assert_eq!(read, [Some(summary), Some(told)]);
 }

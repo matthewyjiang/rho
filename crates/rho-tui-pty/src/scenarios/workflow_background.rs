@@ -118,8 +118,8 @@ fn retry_planned_run(harness: &mut PtyHarness) -> Result<()> {
     fs::write(
         &config,
         original_config.replacen(
-            "[behavior]\n",
-            "[behavior]\npermission_mode = \"auto\"\n",
+            "permission_mode = \"bypass\"\n",
+            "permission_mode = \"auto\"\n",
             1,
         ),
     )?;
@@ -142,14 +142,7 @@ fn retry_planned_run(harness: &mut PtyHarness) -> Result<()> {
     let response = format!("workflow fixture completion incorporated {run_id}");
     harness.wait_for_text(&response, STREAM)?;
     wait_for_turn_completion_after(harness, &response)?;
-    fs::write(
-        &config,
-        original_config.replacen(
-            "[behavior]\n",
-            "[behavior]\npermission_mode = \"bypass\"\n",
-            1,
-        ),
-    )?;
+    fs::write(&config, &original_config)?;
 
     harness.set_phase("watch_ready_run_without_launching");
     harness.submit_text("/workflow")?;

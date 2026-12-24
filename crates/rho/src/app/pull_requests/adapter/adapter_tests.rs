@@ -10,7 +10,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     forge_adapter::{read_description, read_detail, read_summary},
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
-    ClientEnvironment, PullRequestDetail, PullRequestReview, PullRequestRollup, PullRequestTrouble,
+    ClientEnvironment, PullRequestDetail, PullRequestMergeable, PullRequestReview,
+    PullRequestRollup, PullRequestSummary, PullRequestTrouble,
 };
 use rho_sdk::SessionId;
 use serde_json::{json, Value};
@@ -31,7 +32,7 @@ use crate::{
             model::{BranchId, CheckStatus, FetchPlan, Found, PrId, PrState, RepoId},
             record::LinkOrigin,
             registry::ForgeRegistry,
-            service::{Detailed, PullRequests},
+            service::{Detailed, PullRequests, Snapshot},
             target,
         },
         user_login::{Login, UserLogin},
@@ -1197,5 +1198,50 @@ fn what_an_adapter_leaves_out_is_sent_as_not_said() {
             ),
             (rollup, review, counts, incomplete)
         );
+    }
+}
+
+// Covers: a list is told how an adapter's open pull request stands as its
+// summary says, and nothing of one whose summary doesn't say, or merged.
+// Otherwise a list shows a conflict or an approval that is not there.
+// Owner: forge adapters
+#[test]
+fn a_list_is_told_how_an_adapters_pull_request_stands() {
+    let stands = json!({ "mergeable": "conflicting", "review": "approved" });
+    let mut merged = stands.clone();
+    merged["state"] = json!("merged");
+    let conflicting = Some(PullRequestMergeable::Conflicting);
+    for (more, expected) in [
+        (stands, (conflicting, Some(PullRequestReview::Approved))),
+        (json!({}), (None, None)),
+        (merged, (None, None)),
+    ] {
+        let read = read_summary(answer(1, more.clone()).to_string().as_bytes()).unwrap();
+        let read = summary(About::This(&pr(1)), read, &offers(true, &[])).unwrap();
+        let sent = PullRequestSummary::from(&read);
+        assert_eq!((sent.mergeable, sent.review), expected, "{more}");
+    }
+}
+
+// Covers: a detail an adapter read before its forge had worked the merge out
+// no longer answers once the summary says how it merges, so a watch hears of
+// the conflict and a panel agrees with its row. One whose detail never says
+// still answers, or each tick would read it again.
+// Owner: forge adapters
+#[test]
+fn a_detail_read_too_early_to_say_whether_it_merges_is_read_again() {
+    let offers = offers(true, &[]);
+    let conflicting = answer(1, json!({ "mergeable": "conflicting" }));
+    for (detailed, answers) in [
+        (json!({ "mergeable": "undetermined" }), false),
+        (json!({}), true),
+    ] {
+        let read = read_detail(answer(1, detailed.clone()).to_string().as_bytes()).unwrap();
+        let mut snapshot = Snapshot::default();
+        snapshot.saw_detail(detail(&pr(1), read, &offers).unwrap(), NOW);
+        let read = read_summary(conflicting.to_string().as_bytes()).unwrap();
+        snapshot.saw_summary(summary(About::This(&pr(1)), read, &offers).unwrap(), NOW);
+
+        assert_eq!(snapshot.answer().is_some(), answers, "{detailed}");
     }
 }

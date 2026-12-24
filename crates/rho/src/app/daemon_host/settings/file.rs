@@ -38,6 +38,11 @@ impl Contents {
         Self::settled(crate::settled_file::read(path))
     }
 
+    /// [`Self::read`], of a client's settings rather than `config.toml`.
+    pub(super) fn read_client(path: &Path) -> Self {
+        Self::settled(crate::settled_file::read_client(path))
+    }
+
     /// [`Self::read`], waiting out a save without blocking the thread.
     pub(super) async fn read_async(path: &Path) -> Self {
         Self::settled(crate::settled_file::read_async(path).await)

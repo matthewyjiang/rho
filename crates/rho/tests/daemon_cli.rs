@@ -302,6 +302,11 @@ mod serve_again;
 #[path = "support/serve_http.rs"]
 mod serve_http;
 
+// Unix: it holds the daemon's reads up with the FIFOs `upgrade` makes.
+#[cfg(unix)]
+#[path = "support/daemon_start_config.rs"]
+mod start_config;
+
 // Unix: it holds turns open with the FIFOs `upgrade` makes.
 #[cfg(unix)]
 #[path = "support/daemon_skew.rs"]

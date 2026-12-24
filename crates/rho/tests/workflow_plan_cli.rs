@@ -13,6 +13,9 @@ const CONFIG: &str = r#"[model]
 provider = "xai"
 model = "grok-fixture"
 auth = "xai-oauth"
+
+[behavior]
+permission_mode = "bypass"
 "#;
 
 const COMMAND_WORKFLOW: &str = r#"def build(inputs):

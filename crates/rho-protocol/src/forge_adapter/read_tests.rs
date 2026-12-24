@@ -52,6 +52,8 @@ fn absent_and_null_fields_take_their_defaults() {
         updated_at: None,
         opened_at: None,
         merged_at: None,
+        mergeable: None,
+        review: None,
     };
     let detail = Detail {
         summary: summary.clone(),
@@ -94,6 +96,15 @@ fn absent_and_null_fields_take_their_defaults() {
         assert_eq!(read_summary(&text(&answer)), Ok(summary.clone()));
         assert_eq!(read_detail(&text(&answer)), Ok(detail.clone()));
     }
+
+    // `undetermined` is said, unlike an absent one, and is written once.
+    let said = with(smallest_summary(), json!({ "mergeable": "undetermined" }));
+    let read = read_detail(&text(&said)).expect("a detail");
+    let written = serde_json::to_string(&read).expect("JSON");
+    assert_eq!(
+        (read.summary.mergeable, read_detail(written.as_bytes())),
+        (Some(Mergeable::Undetermined), Ok(read))
+    );
 
     let status = read_status(br#"{"accounts": [{"login": "a"}, {"login": "b", "active": null}]}"#)
         .expect("a status");
