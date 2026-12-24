@@ -8,6 +8,8 @@
 use rho_protocol::{ApprovalAsk, ApprovalSource, Operation, PathScope};
 use rho_sdk::CapabilityKind;
 
+use crate::agent::AgentRuntime;
+
 use super::render::{
     format_direct_invocation, sanitize_controls, session_control_details, title, title_doing,
     Actor, ApprovalDetails, ApprovalPrompt,
@@ -20,13 +22,19 @@ impl ApprovalPrompt {
             ApprovalSource::BuiltInTool { name } => Actor::BuiltInTool(name),
             ApprovalSource::HostTool { name } => Actor::HostTool(name),
             ApprovalSource::Rho => Actor::Rho,
-            ApprovalSource::ExternalAgent { runtime } => Actor::ExternalAgent(runtime),
+            ApprovalSource::ExternalAgent { runtime } => {
+                Actor::ExternalAgent(match runtime.parse::<AgentRuntime>() {
+                    Ok(known) => known.display_name(),
+                    // One this rho does not know goes by its id.
+                    Err(_) => runtime,
+                })
+            }
             // `Unknown`, or a source a newer daemon sends.
             _ => Actor::Rho,
         };
         let title = match &ask.operation {
             // An agent's own tool, which its details name.
-            Operation::AgentTool { .. } => title_doing(actor, "use its tool"),
+            Operation::AgentTool { .. } => title_doing(actor, "use a tool"),
             operation => title(actor, kind(operation)),
         };
         Self {

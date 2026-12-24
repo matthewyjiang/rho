@@ -29,9 +29,7 @@
 //! where Esc cancels it. An approval that takes the composer meanwhile
 //! keeps it, and `/mcp login` shows the login again.
 
-use rho_protocol::{
-    ClientError, ErrorCode, LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget,
-};
+use rho_protocol::{ErrorCode, LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget};
 use rho_providers::{
     auth::{
         browser::{self, BrowserAvailability},
@@ -47,6 +45,7 @@ use rho_providers::{
 
 use super::{
     daemon_events::LoginUpdate,
+    daemon_failure::DaemonFailure,
     login::{KeyLogin, RemovedLogin},
     login_presentation,
     model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},
@@ -134,11 +133,16 @@ impl App {
                         self.finish_proxy_login(target, lists, sign_in.base, terminal)
                             .await?;
                     }
-                    Err(error) => self.proxy_login_error(
-                        sign_in
-                            .login
-                            .key_failure(&self.info.services.config_repository, &error),
-                    ),
+                    Err(error) => {
+                        let refusal = error
+                            .downcast_ref::<DaemonFailure>()
+                            .and_then(DaemonFailure::error_code);
+                        self.proxy_login_error(
+                            sign_in
+                                .login
+                                .key_failure(&self.info.services.config_repository, refusal),
+                        );
+                    }
                 }
                 Ok(())
             }
@@ -172,24 +176,18 @@ impl App {
             }
             Err(error) => {
                 let provider = &login.target.provider;
-                let refusal = error.downcast_ref::<ClientError>();
-                let reason = match refusal {
-                    Some(ClientError::Rpc { error, .. }) => {
-                        let reason = format!("could not save the {provider} key: {}", error.message);
-                        self.undo_login_host(&login, reason)
-                    }
+                let failure = error.downcast_ref::<DaemonFailure>();
+                let reason = if failure.is_some_and(DaemonFailure::was_unanswered) {
                     // The daemon may still save the key, which must not go
                     // to the address the host had before.
-                    Some(_) => format!(
+                    format!(
                         "could not confirm that the {provider} key was saved; sign in again: {error:#}"
-                    ),
-                    // It was never asked.
-                    None => {
-                        let reason = format!("could not save the {provider} key: {error:#}");
-                        self.undo_login_host(&login, reason)
-                    }
+                    )
+                } else {
+                    let reason = format!("could not save the {provider} key: {error:#}");
+                    self.undo_login_host(&login, reason)
                 };
-                if refusal.and_then(ClientError::error_code) == Some(ErrorCode::KeyRefused) {
+                if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::KeyRefused) {
                     self.retry_key(login, typed, reason);
                 } else {
                     self.fail_sign_in("login failed", reason);

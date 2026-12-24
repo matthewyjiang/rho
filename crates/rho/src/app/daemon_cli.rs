@@ -141,30 +141,29 @@ fn monitor_failure(failure: rho_protocol::MonitorFailure) -> String {
 #[error("could not reach the rho daemon: {reason}; see https://matthewyjiang.github.io/rho/daemon")]
 pub(crate) struct Unreachable {
     reason: String,
-    /// What the daemon said when it refused the handshake over its
-    /// protocol version.
-    mismatch: Option<VersionMismatch>,
+    /// The handshake's failure, when a daemon was there but it failed.
+    handshake: Option<Box<ClientError>>,
 }
 
 impl Unreachable {
     fn new(reason: String) -> Self {
         Self {
             reason,
-            mismatch: None,
+            handshake: None,
         }
     }
 
-    fn of_connect(error: &daemon::ConnectError) -> Self {
+    fn of_connect(error: daemon::ConnectError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
     }
 
-    pub(super) fn of_spawn(error: &daemon::SpawnError) -> Self {
+    pub(super) fn of_spawn(error: daemon::SpawnError) -> Self {
         Self {
-            mismatch: error.version_mismatch(),
-            ..Self::new(error.to_string())
+            reason: error.to_string(),
+            handshake: error.into_handshake().map(Box::new),
         }
     }
 
@@ -176,7 +175,16 @@ impl Unreachable {
     /// What the daemon said when it refused the handshake over its
     /// protocol version, if that is why it was not reached.
     pub(super) fn mismatch(&self) -> Option<VersionMismatch> {
-        self.mismatch
+        match self.handshake()? {
+            ClientError::VersionMismatch(mismatch) => Some(*mismatch),
+            _ => None,
+        }
+    }
+
+    /// How the handshake with the daemon failed, if that is why it was not
+    /// reached.
+    pub(crate) fn handshake(&self) -> Option<&ClientError> {
+        self.handshake.as_deref()
     }
 }
 
@@ -227,7 +235,7 @@ pub(super) async fn connect_with(
     if reach == Reach::Running {
         return daemon::connect(&paths, connect_as.hello())
             .await
-            .map_err(|error| Unreachable::of_connect(&error));
+            .map_err(Unreachable::of_connect);
     }
     let executable = std::env::current_exe()
         .map_err(|error| Unreachable::new(format!("could not find the rho executable: {error}")))?;
@@ -245,7 +253,7 @@ async fn connect_starting(
     let spawner = daemon::ProcessSpawner::new(executable, run_from);
     daemon::connect_or_spawn(paths, connect_as.hello(), &CheckedSpawner(spawner))
         .await
-        .map_err(|error| Unreachable::of_spawn(&error))
+        .map_err(Unreachable::of_spawn)
 }
 
 /// Connects to this rho home's daemon once it answers again after a
@@ -262,7 +270,7 @@ pub(super) async fn connect_restarted(
     )
     .await
     {
-        Ok(connected) => connected.map_err(|error| Unreachable::of_connect(&error)),
+        Ok(connected) => connected.map_err(Unreachable::of_connect),
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),

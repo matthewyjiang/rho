@@ -77,12 +77,12 @@ impl Relink {
         let settings_changes = route_settings(&daemon);
         // A daemon that failed to come back resets the connections that
         // waited for it; the second try starts a new daemon.
-        let link = match daemon.link().await {
+        let link = match daemon.reach().await {
             Ok(link) => link,
-            Err(_) => daemon.link().await?,
+            Err(_) => daemon.reach().await?,
         };
         let settings = load_settings(&link).await;
-        match link.request::<SessionAttach>(&params).await {
+        match link.ask::<SessionAttach>(&params).await {
             Ok(response) => Ok(Reattached {
                 response,
                 relinked: Some(Relinked {
@@ -137,7 +137,7 @@ impl Relink {
                         after: None,
                         ..params
                     };
-                    let response = link.request::<SessionAttach>(&attach).await?;
+                    let response = link.ask::<SessionAttach>(&attach).await?;
                     Ok(Reattached {
                         response,
                         relinked: Some(Relinked {

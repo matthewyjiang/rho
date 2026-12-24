@@ -217,7 +217,7 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
     let mut memory_only = setup.clone();
     memory_only.without.insert(SessionPart::Saving);
     let forked = daemon
-        .request::<SessionFork>(&SessionForkParams {
+        .ask::<SessionFork>(&SessionForkParams {
             session: parent.clone(),
             environment: ClientEnvironment::of_this_process(),
             setup: memory_only,
@@ -226,7 +226,7 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
     let id = forked.session;
     let routed = daemon.route_channel(&id);
     let attached = daemon
-        .request::<SessionAttach>(&SessionAttachParams {
+        .ask::<SessionAttach>(&SessionAttachParams {
             session: id.clone(),
             after: None,
             environment: ClientEnvironment::of_this_process(),
@@ -251,7 +251,7 @@ async fn open(daemon: &Daemon, parent: &SessionId, setup: &SessionSetup) -> anyh
 
 async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow::Result<()> {
     daemon
-        .request::<SessionPrompt>(&SessionPromptParams {
+        .ask::<SessionPrompt>(&SessionPromptParams {
             session: id.clone(),
             content: vec![ContentBlock::Text { text: prompt }],
             timeout_ms: None,
@@ -266,7 +266,7 @@ async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow:
 
 async fn cancel(daemon: &Daemon, id: &SessionId) {
     let _ = daemon
-        .request::<SessionCancel>(&SessionCancelParams {
+        .ask::<SessionCancel>(&SessionCancelParams {
             session: id.clone(),
         })
         .await;
@@ -276,14 +276,14 @@ async fn cancel(daemon: &Daemon, id: &SessionId) {
 /// the daemon discards it once it is idle and nothing follows it.
 async fn delete(daemon: &Daemon, id: &SessionId) {
     if let Err(error) = daemon
-        .request::<SessionDelete>(&SessionDeleteParams {
+        .ask::<SessionDelete>(&SessionDeleteParams {
             session: id.clone(),
             unless_attached: false,
             work: rho_protocol::DeleteWork::Refuse,
         })
         .await
     {
-        tracing::debug!(%error, session = %id, "could not delete side chat fork");
+        tracing::debug!(?error, session = %id, "could not delete side chat fork");
     }
 }
 
@@ -390,7 +390,7 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
     };
     // A request that closed meanwhile needs no answer.
     let _ = daemon
-        .request::<SessionAnswer>(&SessionAnswerParams {
+        .ask::<SessionAnswer>(&SessionAnswerParams {
             session: id.clone(),
             request: request.id,
             answer,

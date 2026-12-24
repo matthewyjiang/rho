@@ -15,6 +15,7 @@ use std::time::Instant;
 use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
+    daemon_failure::DaemonFailure,
     daemon_prompt, drafts,
     during_turn::RunningTerminalError,
     pending_input::{AcceptedSteering, PendingInputAction},
@@ -113,8 +114,8 @@ impl App {
             // after a daemon restart, shows first.
             self.show_taken_daemon_views(terminal).await?;
             let ended = error
-                .downcast_ref::<rho_protocol::ClientError>()
-                .and_then(rho_protocol::ClientError::turn_ended);
+                .downcast_ref::<DaemonFailure>()
+                .and_then(DaemonFailure::turn_ended);
             match ended {
                 // The daemon refused the command itself, and its row says
                 // why: sent, as far as the composer goes.

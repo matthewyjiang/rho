@@ -42,7 +42,7 @@ impl DaemonSession {
         }
         tokio::spawn(async move {
             let _ = link
-                .request::<SessionSeenMethod>(&SessionSeenParams::new(session))
+                .ask::<SessionSeenMethod>(&SessionSeenParams::new(session))
                 .await;
         });
     }

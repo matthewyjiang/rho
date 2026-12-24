@@ -20,7 +20,6 @@ use super::{
     App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoiceModal, InlineChoicePending,
     UiPicker,
 };
-use crate::agent::AgentRuntime;
 
 /// A model to switch a session to, on `auth` when it names one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,9 +163,10 @@ impl App {
     /// keeps the conversation.
     fn handoff_from(&self, model: &ModelRef) -> Option<&ModelRef> {
         let current = &self.daemon_options.as_ref()?.model.current;
-        let on_rho = AgentRuntime::of_model_provider(&current.provider) == AgentRuntime::Rho;
-        (on_rho && current != model && self.info.session.daemon.has_conversation())
-            .then_some(current)
+        (self.session_engine.is_rho()
+            && current != model
+            && self.info.session.daemon.has_conversation())
+        .then_some(current)
     }
 
     /// The status line for a switch to `model` waiting for the running

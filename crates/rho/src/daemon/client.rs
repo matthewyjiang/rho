@@ -47,6 +47,14 @@ impl ConnectError {
             _ => None,
         }
     }
+
+    /// The handshake's failure, if that is what this is.
+    pub(crate) fn into_handshake(self) -> Option<ClientError> {
+        match self {
+            Self::Handshake(error) => Some(error),
+            Self::NotRunning | Self::Io { .. } => None,
+        }
+    }
 }
 
 /// What a `rho` process connects to the daemon as, which decides what its
