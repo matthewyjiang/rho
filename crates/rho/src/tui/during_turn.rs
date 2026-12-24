@@ -1,6 +1,6 @@
 //! Input and command handling while a model turn is running.
 //!
-//! Owns key routing, steering/follow-up queues, during-turn slash commands,
+//! Owns key routing, what Enter and the queue key send, during-turn slash commands,
 //! running picker/config overlays, and terminal event routing for the live
 //! turn loop.
 
@@ -242,7 +242,7 @@ impl App {
                 return Ok(());
             }
         }
-        // What the daemon runs as a prompt, a steer or a follow-up, takes
+        // What the daemon runs as a prompt, a steer or a queued message, takes
         // the composer's attachments with it.
         let media = self
             .input_ui
@@ -256,13 +256,24 @@ impl App {
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
                 {
-                    return self.queue_prompt(prompt, display_prompt, paste_segments, media);
+                    self.queue_prompt(QueuedPrompt {
+                        prompt,
+                        display_prompt,
+                        paste_segments,
+                        media,
+                    });
+                    return Ok(());
                 }
                 self.execute_command_during_turn(invocation, terminal)
                     .await?;
             }
             Err(_) if matches!(slash_word, Some(SlashWord::Command)) => {
-                return self.queue_prompt(prompt, display_prompt, paste_segments, media);
+                self.queue_prompt(QueuedPrompt {
+                    prompt,
+                    display_prompt,
+                    paste_segments,
+                    media,
+                });
             }
             Ok(None) | Err(_) => {
                 self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
@@ -298,6 +309,11 @@ impl App {
         if self.submission_waits_for_attachments() {
             return Ok(());
         }
+        // Queued, it would reach the model as text.
+        if self.input_ui.shell_mode().is_some() {
+            self.notify_status("! commands can't be queued; Enter runs them now");
+            return Ok(());
+        }
         // Queued, it would reach the session's runtime as a prompt.
         if let Ok(Some(invocation)) = commands::parse_command(self.input_ui.text()) {
             if self.refuse_command(&invocation) {
@@ -315,30 +331,12 @@ impl App {
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
-        self.queue_prompt(prompt, display_prompt, paste_segments, media)
-    }
-
-    pub(super) fn queue_prompt(
-        &mut self,
-        prompt: String,
-        display_prompt: String,
-        paste_segments: Vec<PasteSegment>,
-        media: Vec<super::ChatMedia>,
-    ) -> anyhow::Result<()> {
-        self.reset_input_history_navigation();
-        self.clear_submitted_input();
-        self.pending.push_follow_up(QueuedPrompt {
+        self.queue_prompt(QueuedPrompt {
             prompt,
             display_prompt,
             paste_segments,
             media,
         });
-        self.select_pending_recall_target();
-        self.pending_input_changed();
-        self.set_status(format!(
-            "queued message {} for after the current turn",
-            self.pending.queued_prompts().len()
-        ));
         Ok(())
     }
 
@@ -440,7 +438,13 @@ impl App {
             super::daemon_gate::CommandRoute::Prompt => {
                 // Raw arguments keep `/agents create`'s sub-action.
                 let prompt = format!("/{} {}", invocation.name, invocation.raw_args.trim());
-                return self.queue_prompt(prompt.clone(), prompt, Vec::new(), Vec::new());
+                self.queue_prompt(QueuedPrompt {
+                    display_prompt: prompt.clone(),
+                    prompt,
+                    paste_segments: Vec::new(),
+                    media: Vec::new(),
+                });
+                return Ok(());
             }
             super::daemon_gate::CommandRoute::Ui => {}
         }

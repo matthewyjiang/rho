@@ -104,11 +104,13 @@ pub(super) const PROCESS_RAIL_PEEK_STEPS: &[Step] = &[
 /// their row order is what fails if pending input ever moves back above active
 /// work: with the pre-fix layout the pending row sat above the process row.
 fn assert_pending_input_below_process_row(harness: &mut PtyHarness) -> Result<()> {
-    // The queued follow-up renders as a NEXT row in the pending-input panel.
+    // The queued follow-up has a row in the pending-input panel.
     let rows_of = |screen: &ScreenModel| {
         let rows = screen.rows_text();
         let process_row = rows.iter().position(|line| line.contains("⚙ sleep 60"));
-        let pending_row = rows.iter().position(|line| line.contains("NEXT"));
+        let pending_row = rows
+            .iter()
+            .position(|line| line.contains("1  queued follow up"));
         (process_row, pending_row)
     };
     harness.wait_for_screen("live process row and queued follow-up", SETTLE, |screen| {
@@ -154,7 +156,7 @@ pub(super) const PENDING_INPUT_BELOW_ACTIVITY_STEPS: &[Step] = &[
     Step::TypeText("queued follow up"),
     Step::Key(Key::AltEnter),
     Step::WaitText {
-        text: "1 follow-up",
+        text: "1  queued follow up",
         timeout: STREAM,
     },
     Step::Custom(assert_pending_input_below_process_row),

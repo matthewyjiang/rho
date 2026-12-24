@@ -84,6 +84,7 @@ impl DaemonSession {
             target,
             pending,
             logins: None,
+            unconfirmed: None,
             following: Following::Draft(Box::new(Draft {
                 options,
                 persistent_reasoning: false,

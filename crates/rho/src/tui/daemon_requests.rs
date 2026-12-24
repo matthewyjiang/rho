@@ -1,4 +1,4 @@
-//! Serial configuration and prompt requests on the attached connection.
+//! Configuration, prompt and control requests on the attached connection.
 //!
 //! The queues follow the session's [`Target`]. Before a new session opened,
 //! there is nothing to send a request about it to, so those are refused,
@@ -8,11 +8,11 @@
 //! queued meanwhile still applies, in order, on the new connection.
 //!
 //! Configure can wait for an active turn (including an approval) to end. Its
-//! response must never own the TUI event loop. Prompts share the queue so a
-//! later prompt cannot overtake a configuration change. Rewind previews
-//! share it too, so a preview sees the rows changes queued before it saved,
-//! such as a `!` command's context: one that overtook them would name a tip
-//! the rewind is then refused for. A prompt carries an
+//! response must never own the TUI event loop. Prompts share the queue
+//! (`in_turn`) so a later prompt cannot overtake a configuration change.
+//! Rewind previews share it too, so a preview sees the rows changes queued
+//! before it saved, such as a `!` command's context: one that overtook them
+//! would name a tip the rewind is then refused for. A prompt carries an
 //! idempotency key, so one a stopping daemon refused goes again on the
 //! restarted daemon without running twice (#1777). Cancel and answers
 //! deliberately bypass this queue, since they may unblock that change. MCP
@@ -22,9 +22,8 @@
 //! together; its other requests wait for the reads before them, and the
 //! reads after them wait for them.
 //!
-//! A change still queued here when the TUI quits is not sent: context from a
-//! `!` command that finished behind a change waiting for the turn is lost
-//! with the queue.
+//! A change still queued here when the TUI quits, as while the daemon
+//! restarts, is not sent.
 
 use std::{
     future::Future,
@@ -36,19 +35,19 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload, SessionInspect,
-        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
+        ConfigSet, SessionBackgroundStop, SessionHooksReload, SessionInspect, SessionMcpReload,
+        SessionRename,
     },
-    BackgroundItem, ClientEnvironment, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
-    ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams,
-    PromptAuthor, SessionBackgroundStopParams, SessionChange, SessionConfigureParams,
-    SessionHooksReloadParams, SessionId, SessionInspectParams, SessionInspectResponse,
-    SessionMcpReloadParams, SessionPromptParams, SessionRenameParams, SessionReport,
-    SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse, TreeNodeId,
+    BackgroundItem, ConfigNamespace, ConfigSetParams, ConfigSetResponse, ConfigWriter,
+    ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams, PromptAuthor,
+    SessionBackgroundStopParams, SessionChange, SessionHooksReloadParams, SessionId,
+    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionRenameParams,
+    SessionReport, SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
 use self::{
+    in_turn::{Configure, InTurn, Prompt, Request},
     jobs_follow::JobsFollow,
     reads::{Read, Reads},
 };
@@ -67,31 +66,10 @@ use crate::config::Config;
 pub(super) use settle::{Settle, SyncChange};
 
 mod calling_sessions;
+mod in_turn;
 mod jobs_follow;
 mod reads;
 mod settle;
-
-enum Request {
-    Configure(SessionChange, Asked, Option<Arc<Link>>, Unanswered),
-    Fence(oneshot::Sender<anyhow::Result<()>>),
-    /// `rho/session/rewind` of `checkpoint`, held to `tip`.
-    Rewind {
-        checkpoint: TreeNodeId,
-        tip: TreeNodeId,
-    },
-    /// `rho/session/rewind/preview` of `checkpoint`, asked for as `asked`
-    /// says.
-    RewindPreview {
-        checkpoint: TreeNodeId,
-        asked: PreviewAsked,
-    },
-    Prompt {
-        content: Vec<ContentBlock>,
-        author: PromptAuthor,
-        pinned: Option<Arc<Link>>,
-        result: oneshot::Sender<anyhow::Result<()>>,
-    },
-}
 
 /// Held by a change from when it is queued until it is answered.
 type Unanswered = Arc<()>;
@@ -186,39 +164,21 @@ where
         let answer = send(Arc::clone(&link), session).await;
         match &answer {
             Err(error) if error.error_code() == Some(ErrorCode::DaemonStopping) => {
-                target
-                    .wait_for(|target| match target {
-                        Target::Attached { link: current, .. } => !Arc::ptr_eq(current, &link),
-                        Target::Unopened | Target::Reconnecting | Target::Ended => true,
-                    })
-                    .await
-                    .ok()?;
+                moved_off(target, &link).await;
             }
             _ => return Some((link, answer)),
         }
     }
 }
 
-/// Persistent reasoning belongs to the current live session. Neither an
-/// opt-in nor a prompt relying on it may travel to a restarted daemon.
-async fn send_request<T, F, Fut>(
-    target: &mut watch::Receiver<Target>,
-    pinned: Option<Arc<Link>>,
-    mut send: F,
-) -> Option<(Arc<Link>, Result<T, DaemonFailure>)>
-where
-    F: FnMut(Arc<Link>, SessionId) -> Fut,
-    Fut: Future<Output = Result<T, DaemonFailure>>,
-{
-    let Some(pinned) = pinned else {
-        return on_attachment(target, send).await;
-    };
-    let (link, session) = attached(target).await?;
-    if !Arc::ptr_eq(&link, &pinned) {
-        return None;
-    }
-    let answer = send(Arc::clone(&link), session).await;
-    Some((link, answer))
+/// Waits until the session is no longer attached on `link`, or is gone.
+async fn moved_off(target: &mut watch::Receiver<Target>, link: &Arc<Link>) {
+    let _ = target
+        .wait_for(|target| match target {
+            Target::Attached { link: current, .. } => !Arc::ptr_eq(current, link),
+            Target::Unopened | Target::Reconnecting | Target::Ended => true,
+        })
+        .await;
 }
 
 /// What the TUI shows of a rewind of `checkpoint` the daemon answered
@@ -364,14 +324,13 @@ impl DaemonRequests {
     /// requests about the daemon go on `daemon`'s, and job reads also once
     /// following ended.
     pub(super) fn new(target: watch::Receiver<Target>, daemon: Arc<Daemon>) -> Self {
-        let (sender, mut requests) = mpsc::unbounded_channel();
+        let (sender, requests) = mpsc::unbounded_channel();
         let (views, receiver) = mpsc::unbounded_channel();
         let (control, mut control_requests) = mpsc::unbounded_channel();
         // Names these writes, so the daemon tells them from another
         // client's (see `ConfigSetParams::writer`).
         let writer = ConfigWriter::new(uuid::Uuid::new_v4().to_string());
         let mut control_target = target.clone();
-        let mut target = target;
         let control_views = views.clone();
         // Control requests bypass configure, which can wait for a turn to end.
         let control_task = tokio::spawn(async move {
@@ -530,140 +489,9 @@ impl DaemonRequests {
             }
         });
         let saved_rows = Arc::new(AtomicBool::new(false));
-        let saved = Arc::clone(&saved_rows);
         let picks = Arc::new(Mutex::new(SettingOrigins::default()));
-        let picked = Arc::clone(&picks);
-        let task = tokio::spawn(async move {
-            while let Some(request) = requests.recv().await {
-                match request {
-                    Request::Fence(done) => {
-                        let _ = done.send(Ok(()));
-                    }
-                    Request::Configure(change, asked, pinned, _unanswered) => {
-                        let failure = change_failure(&change);
-                        let saves_rows = matches!(
-                            change,
-                            SessionChange::Context { .. } | SessionChange::AddDirectory { .. }
-                        );
-                        let answer = send_request(&mut target, pinned, |link, session| {
-                            let change = change.clone();
-                            async move {
-                                link.ask::<SessionConfigure>(&SessionConfigureParams {
-                                    session,
-                                    change,
-                                })
-                                .await
-                            }
-                        })
-                        .await;
-                        let error = match answer {
-                            Some((link, answer)) => {
-                                link.fence().await;
-                                answer.err().map(|error| error.to_string())
-                            }
-                            None => Some(LOST.to_owned()),
-                        };
-                        if error.is_none() && saves_rows {
-                            saved.store(true, Ordering::Relaxed);
-                        }
-                        if let Asked::ByApp { made_on } = asked {
-                            if let (None, Some(made_on)) = (&error, made_on) {
-                                picked
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .choose(&change, made_on);
-                            }
-                            let _ = views.send(DaemonView::ConfigureFinished {
-                                refused: error.is_some(),
-                            });
-                        }
-                        if let Some(error) = error {
-                            let _ = views.send(DaemonView::Error(format!("{failure}: {error}")));
-                        }
-                        // OptionsChanged, not an optimistic local update, is
-                        // authoritative. The response describes the same change.
-                    }
-                    // What became of the files every client reads in the
-                    // notice the daemon sends; a conversation that moved on
-                    // since the preview is previewed again.
-                    Request::Rewind { checkpoint, tip } => {
-                        let answer = on_attachment(&mut target, |link, session| {
-                            let params =
-                                SessionRewindParams::new(session, checkpoint.clone(), tip.clone());
-                            async move { link.ask::<SessionRewind>(&params).await }
-                        })
-                        .await;
-                        let answer = match answer {
-                            Some((link, answer)) => {
-                                link.fence().await;
-                                Some(answer)
-                            }
-                            None => None,
-                        };
-                        if let Some(view) = rewind_view(answer, checkpoint) {
-                            let _ = views.send(view);
-                        }
-                    }
-                    Request::RewindPreview { checkpoint, asked } => {
-                        let answer = on_attachment(&mut target, |link, session| {
-                            let params =
-                                SessionRewindPreviewParams::new(session, checkpoint.clone());
-                            async move { link.ask::<SessionRewindPreview>(&params).await }
-                        })
-                        .await;
-                        // Fenced as a rewind is, so a turn's end read before
-                        // the answer reaches the App first, and does not
-                        // close the confirmation it opens.
-                        let answer = match answer {
-                            Some((link, answer)) => {
-                                link.fence().await;
-                                answer.map(Box::new).map_err(|error| error.to_string())
-                            }
-                            None => Err(LOST.to_owned()),
-                        };
-                        let _ = views.send(DaemonView::RewindPreview {
-                            checkpoint,
-                            asked,
-                            answer,
-                        });
-                    }
-                    // One key for every send of this prompt: a stopping
-                    // daemon may refuse a prompt its turn already saved,
-                    // and the restarted daemon then answers with that turn
-                    // instead of running the prompt again.
-                    Request::Prompt {
-                        content,
-                        author,
-                        pinned,
-                        result,
-                    } => {
-                        let key = IdempotencyKey::new(uuid::Uuid::new_v4().to_string());
-                        let answer = send_request(&mut target, pinned, |link, session| {
-                            let params = SessionPromptParams {
-                                session,
-                                content: content.clone(),
-                                timeout_ms: None,
-                                environment: ClientEnvironment::of_this_process(),
-                                idempotency_key: Some(key.clone()),
-                                grant: None,
-                                author,
-                            };
-                            async move {
-                                let answer = link.ask::<SessionPrompt>(&params).await;
-                                link.fence().await;
-                                answer
-                            }
-                        })
-                        .await;
-                        let response = match answer {
-                            Some((_, answer)) => answer.map(|_| ()).map_err(anyhow::Error::new),
-                            None => Err(anyhow::anyhow!(LOST)),
-                        };
-                        let _ = result.send(response);
-                    }
-                }
-            }
-        });
+        let in_turn = InTurn::new(target, views, Arc::clone(&saved_rows), Arc::clone(&picks));
+        let task = tokio::spawn(in_turn.run(requests));
         Self {
             sender,
             views: receiver,
@@ -676,8 +504,8 @@ impl DaemonRequests {
         }
     }
 
-    /// How many changes the daemon has yet to answer. It has at most the
-    /// first; dropping this drops the rest.
+    /// How many changes the daemon has yet to answer. One from before the
+    /// message queue has at most the first; dropping this drops the rest.
     pub(super) fn unanswered_changes(&self) -> usize {
         Arc::strong_count(&self.unanswered) - 1
     }
@@ -798,12 +626,12 @@ impl DaemonRequests {
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(
+            .send(Request::Configure(Configure {
                 change,
-                Asked::ByApp { made_on },
+                asked: Asked::ByApp { made_on },
                 pinned,
-                Arc::clone(&self.unanswered),
-            ))
+                _unanswered: Arc::clone(&self.unanswered),
+            }))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -831,12 +659,12 @@ impl DaemonRequests {
     /// still shows as an error; nothing reports that it finished.
     pub(super) fn carry(&self, change: SessionChange) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(
+            .send(Request::Configure(Configure {
                 change,
-                Asked::AtLaunch,
-                /*pinned*/ None,
-                Arc::clone(&self.unanswered),
-            ))
+                asked: Asked::AtLaunch,
+                pinned: None,
+                _unanswered: Arc::clone(&self.unanswered),
+            }))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -850,23 +678,25 @@ impl DaemonRequests {
         Ok(answer)
     }
 
-    /// Queues a prompt; its answer arrives on the receiver. Whoever waits
+    /// Queues a prompt, named by `key`; its answer arrives on the receiver. Whoever waits
     /// on it must keep reading the session's detaches meanwhile: the prompt
     /// may wait behind a change that waits for the session to reattach.
     pub(super) fn prompt(
         &self,
         content: Vec<ContentBlock>,
         author: PromptAuthor,
+        key: IdempotencyKey,
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<()>>> {
         let (result, response) = oneshot::channel();
         self.sender
-            .send(Request::Prompt {
+            .send(Request::Prompt(Prompt {
                 content,
                 author,
+                key,
                 pinned,
                 result,
-            })
+            }))
             .map_err(|_| anyhow::anyhow!(LOST))?;
         Ok(response)
     }

@@ -51,27 +51,24 @@ impl App {
             Some(true) => self.report_persistent_reasoning(/*enabled*/ true),
             Some(false) if was_enabled => {
                 if self.pending_persistent_reasoning() != Some(false) {
-                    self.stop_pending_prompts();
+                    self.give_back_held_turns();
                 }
                 self.report_persistent_reasoning(/*enabled*/ false);
             }
             None if was_enabled => {
-                self.stop_pending_prompts();
+                self.give_back_held_turns();
                 self.set_status("persistent reasoning is off: unavailable");
             }
             Some(false) | None => {}
         }
     }
 
-    /// The request queue protects a prompt once submitted, but follow-ups
-    /// and prompts waiting on tool discovery have not reached it yet. Give
-    /// those back instead of running them after a refusal or a reset, or once
-    /// the daemon is gone. A workflow launch came from no composer, so a row
-    /// says that it did not start.
-    pub(super) fn stop_pending_prompts(&mut self) {
-        self.start_follow_ups = false;
-        // Queued after the held ones, which go above them.
-        self.restore_pending_work_to_input();
+    /// The request queue protects a prompt once submitted, but prompts
+    /// waiting on tool discovery have not reached it yet. Give those back
+    /// instead of running them after a refusal or a reset, or once the daemon
+    /// is gone. A workflow launch came from no composer, so a row says that it
+    /// did not start.
+    pub(super) fn give_back_held_turns(&mut self) {
         while let Some(held) = self.held_turns.pop_back() {
             match held.origin {
                 HeldOrigin::Composer => {

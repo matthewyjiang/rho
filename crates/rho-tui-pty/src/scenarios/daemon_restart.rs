@@ -7,6 +7,7 @@ use anyhow::{ensure, Result};
 use super::{
     assert_helpers::{wait_for_composer, wait_for_turn_completion_after},
     daemon_config::{close_config, open_category},
+    daemon_queue::queue,
     daemon_resume::write_daemon_config,
     model_prompts::{APPENDED, REPLACEMENT},
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
@@ -33,7 +34,8 @@ const IDLE_COMPOSER: &str = "Type a message";
 // Covers: when the daemon restarts in place, the TUI attached to it
 // reconnects without an error, keeps the conversation, and its next prompt
 // runs in the restarted daemon, as does one sent just before the restart,
-// once, and `/config` still saves and applies a
+// once, and a message queued behind a setting that waits for the turn's end,
+// with that setting, and `/config` still saves and applies a
 // TUI setting, which the restarted daemon knows only once the TUI
 // registers and reads its settings again; a TUI whose session had saved nothing yet,
 // which the restarted daemon cannot reopen, goes on in a new session that
@@ -125,6 +127,16 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             screen.matches("sent as it restarts").count() == 2 && !screen.contains("could not"),
             "the message and its reply do not show once each:\n{screen}"
         );
+
+        harness.set_phase("restart_with_a_setting_and_a_message_waiting");
+        harness.submit_text("fixture gated reply")?;
+        harness.wait_for_text("reply waiting for release", STREAM)?;
+        harness.inject_key(&Key::Alt('m'))?;
+        queue(&mut harness, 1, "queued over a restart")?;
+        restart()?;
+        harness.wait_for_text("fixture response: queued over a restart", STREAM)?;
+        harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
+        harness.wait_for_text("Plan ·", SETTLE)?;
 
         harness.set_phase("settings_after_restart");
         open_category(&mut harness, "display", "Zen mode")?;

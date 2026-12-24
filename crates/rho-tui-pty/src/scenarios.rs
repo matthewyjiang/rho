@@ -48,6 +48,7 @@ mod daemon_new_session_config;
 mod daemon_openapi_startup;
 mod daemon_options;
 mod daemon_prompt;
+mod daemon_queue;
 mod daemon_reports;
 mod daemon_restart;
 mod path_icons;
@@ -615,6 +616,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_switch::SCENARIO,
     #[cfg(unix)]
     daemon_leave::SCENARIO,
+    daemon_queue::SCENARIO,
     #[cfg(unix)]
     daemon_lazy_session::SCENARIO,
     daemon_new_session_config::SCENARIO,

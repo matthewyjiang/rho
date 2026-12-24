@@ -67,12 +67,22 @@ Use a multiline prompt when you need to paste or write a longer request. Type `@
 
 ### Interrupt, steer, reset, or quit
 
-- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, partial assistant output remains in the session, and queued prompts are restored to the composer, with their attachments, instead of running automatically.
+- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, and partial assistant output remains in the session. A steer the model has not read comes back to the message box with its attachments. [Queued messages](#queue-messages) stay in their list and wait for your next message.
 - Press `enter` while Rho is working to steer the run. Rho finishes every tool call from the current assistant turn, adds their results to context, then inserts the steering message before the next model request. Once applied, that text appears in the transcript as a user message. A steer carries the images and files you attached during the run ([attachments](/interactive-tui/attachments)).
-- Press `alt-enter` while Rho is working to queue a follow-up that starts after the current turn ends, instead of steering the live run. `ctrl-enter` does the same thing for terminals that bind `alt-enter` to fullscreen.
+- Press `alt-enter` while Rho is working to [queue a message](#queue-messages) that starts after the current turn, instead of steering the live run. `ctrl-enter` does the same thing for terminals that bind `alt-enter` to fullscreen.
 - Press `ctrl-r` to reset the conversation history. The next message starts a new [session](/sessions).
 - Press `ctrl-c` to clear the current input line.
 - Press `ctrl-c` twice to quit.
+
+### Queue messages
+
+A message you queue with `alt-enter` during a turn waits in the [daemon](/daemon#queued-messages) and gets a turn of its own, in order. It runs with the terminal closed too, and every terminal and app that shows the session lists the same messages above the message box, with who sent one when it wasn't you.
+
+After a turn that completed, the next message starts by itself. After you stop a turn, or it fails, the messages stay in the list under `Waiting for your next message`: what you send next runs first, and the rest follow. To go on with the first one, press `alt-up` and `enter`.
+
+`alt-up` takes a message back into the message box to edit, above anything you typed there. `Alt+Q` moves to the list to pick another one or remove it. A long paste comes back in full. When Rho can't run the first message, the line above the list says why.
+
+A `!` command can't be queued; `enter` runs it during the turn. With a daemon from before the queue, a message stays in the message box and the status line says `Restart Rho to queue messages`; run `rho daemon restart`.
 
 ### Keyboard shortcuts
 
@@ -80,7 +90,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 
 | Key | Action |
 | --- | --- |
-| `esc` | Abort the current response and restore queued work, or hide the command palette when it is open |
+| `esc` | Abort the current response, or hide the command palette when it is open |
 | `/` at start | Open the command palette |
 | `/help` | Open the keyboard shortcuts overlay |
 | `@` | Open workspace file path autocomplete |
@@ -95,10 +105,10 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
-| `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `alt-enter` | [Queue](#queue-messages) the composer contents as a message that runs after the current turn; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
 | `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
-| `alt-up` | Pull the most recent queued prompt back into the composer for editing |
-| `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
+| `alt-up` | Take a steer or [queued message](#queue-messages) back into the composer, above what it holds: the latest, or the first of those that wait for your next message |
+| `Alt+Q` | Move to the list of steers and [queued messages](#queue-messages): `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
 | `ctrl-r` | Search previous prompts, newest first. Type to filter, then `enter` recalls the prompt into the composer; `down` steps forward and back to your draft. Configurable as `search_prompt_history`. Start a new session with `/new`; `reset_conversation` has no default key |
 | `ctrl-f` | Find text in the transcript. See [Find in the transcript](/interactive-tui/transcript#find-in-the-transcript). Configurable as `search_transcript` |
 | `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
@@ -212,7 +222,7 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/help` | Show keyboard shortcuts and composer controls in a searchable overlay. |
 | `/exit` | Quit the TUI. |
 
-Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. Submitting a template during a running turn queues it as a follow-up, as any command the session runs is queued: the session expands it once the turn ends and runs it as its next prompt. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
+Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. Submitting a template during a running turn [queues it](#queue-messages), as any command the session runs is queued: the session expands it once its turn starts. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
 
 ### Pickers
 

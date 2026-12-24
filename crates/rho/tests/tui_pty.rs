@@ -569,7 +569,7 @@ fn type_during_compact() {
     assert_pass("type_during_compact");
 }
 
-// Covers: Enter during /compact queues a follow-up that starts after a failed compact.
+// Covers: Enter during /compact queues a message that starts once the compaction ended.
 // Owner: interactive TUI
 #[test]
 fn submit_during_compact() {
@@ -2122,8 +2122,16 @@ fn daemon_tui_switches_the_session_it_follows() {
     assert_pass("daemon_switch");
 }
 
-// Covers: a session is left while its turn runs, and its queued messages and
-// unsent text come back on return, after a kill and after a quit.
+// Covers: messages queued during a turn are listed in every terminal, held on
+// Stop, and run in order once the first is taken back and sent.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_lists_queued_messages_and_takes_the_first_back() {
+    assert_pass("daemon_queue");
+}
+
+// Covers: a session is left while its turn runs; its queued messages run, and
+// its unsent text comes back on return, after a kill and after a quit.
 // Owner: interactive TUI as a daemon client
 #[test]
 fn daemon_tui_leaves_a_running_session_and_keeps_unsent_text() {

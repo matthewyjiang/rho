@@ -452,7 +452,7 @@ You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/se
 
 Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
 
-Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
+[Queued messages](/interactive-tui#queue-messages) run while you are away. A message you sent into the running turn that the model hasn't read yet becomes unsent text when you leave or quit, and Rho says how many: `1 unsent message kept as draft`. It comes back above what you were typing, for you to send. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
 
 Rho refuses to leave while that would lose something, and says why:
 

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use anyhow::{ensure, Result};
 
 use super::{
-    config, daemon_resume::write_daemon_config, fixture_release::release_fixture, DEFAULT_SIZE,
-    SETTLE, STARTUP, STREAM,
+    config, daemon_queue::queue, daemon_resume::write_daemon_config,
+    fixture_release::release_fixture, DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
 use crate::{
     artifacts::ArtifactWriter,
@@ -19,7 +19,7 @@ use crate::{
 
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "daemon_leave",
-    "Leave a session mid-turn and find its queued message and draft on return",
+    "Leave a session mid-turn: its queued messages run, and its draft is there on return",
     DEFAULT_SIZE,
     &[],
     /*smoke*/ false,
@@ -31,20 +31,6 @@ const RELEASE_REPLY: &str = ".rho-fixture-release-reply";
 fn start_gated_turn(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("fixture gated reply")?;
     harness.wait_for_text("reply waiting for release", STREAM)
-}
-
-/// Queues `text` for after the turn.
-fn queue(harness: &mut PtyHarness, text: &str) -> Result<()> {
-    harness.type_text(text)?;
-    queue_typed(harness, text)
-}
-
-/// Queues `text`, which the message box holds.
-fn queue_typed(harness: &mut PtyHarness, text: &str) -> Result<()> {
-    harness.wait_for_text(text, SETTLE)?;
-    harness.settle_plain_text_input();
-    harness.inject_key(&Key::AltEnter)?;
-    harness.wait_for_text("pending input", SETTLE)
 }
 
 fn open_from_list(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
@@ -93,13 +79,12 @@ fn kill_once_saved(harness: &mut PtyHarness, home: &IsolatedHome, draft: &str) -
 }
 
 // Covers: `/new`, its key, `/resume` and the list of sessions leave a session
-// whose turn runs; a message queued there and one the turn has not read come
-// back above the message box, in order, and are not sent as well, while one the
-// model took is sent and does not come back; a draft comes back after the TUI
-// is killed, a new session's in its folder and a saved one's in that session
-// alone; a queue comes back as the draft after a quit, whose exit message
-// says so; and leaving with a message queued here and one unsent in the list
-// says both.
+// whose turn runs; a message queued there runs meanwhile, also after a quit;
+// one the turn has not read comes back in the message box and is not sent as
+// well, while one the model took is sent and does not come back; a draft comes
+// back after the TUI is killed, a new session's in its folder and a saved
+// one's in that session alone; and leaving with a message unsent in the list
+// says so.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -134,35 +119,22 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         let (first, _) = config::find_latest_session(&home)?;
         harness.submit_text("hello unread")?;
         harness.wait_for_text("pending input", SETTLE)?;
-        queue(&mut harness, "hello queued")?;
+        queue(&mut harness, 1, "hello queued")?;
         harness.submit_text("/new")?;
-        harness.wait_for_text("2 queued messages kept as draft", SETTLE)?;
+        harness.wait_for_text("1 unsent message kept as draft", SETTLE)?;
         harness.wait_for_text_gone("reply waiting for release", SETTLE)?;
         harness.wait_for_text_gone("hello queued", SETTLE)?;
         harness.submit_text("hello elsewhere")?;
         harness.wait_for_text("fixture response: hello elsewhere", STREAM)?;
         harness.wait_for_text("Type a message", SETTLE)?;
 
-        harness.set_phase("return_to_the_waiting_messages");
+        harness.set_phase("return_to_the_answered_message");
         release_fixture(&mut harness, RELEASE_REPLY)?;
         harness.submit_text(&format!("/resume {first}"))?;
-        harness.wait_for_text("hello queued", STREAM)?;
-        harness.wait_for_text_gone("Working", STREAM)?;
-        let rows = harness.screen().rows_text();
-        let waiting: Vec<_> = rows
-            .iter()
-            .filter_map(|row| {
-                ["hello unread", "hello queued"]
-                    .into_iter()
-                    .find(|text| row.contains(text))
-            })
-            .collect();
-        ensure!(
-            waiting == ["hello unread", "hello queued"],
-            "the messages came back as {waiting:?}"
-        );
+        harness.wait_for_text("fixture response: hello queued", STREAM)?;
+        harness.wait_for_text("hello unread", SETTLE)?;
         harness.inject_key(&Key::Ctrl('c'))?;
-        harness.wait_for_text_gone("hello queued", SETTLE)?;
+        harness.wait_for_text_gone("hello unread", SETTLE)?;
 
         harness.set_phase("leave_with_a_message_the_model_took");
         harness.submit_text("fixture mid-turn steer")?;
@@ -204,23 +176,19 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         open_from_list(&mut harness, "gated", /*working*/ true)?;
 
         harness.set_phase("quit_with_a_message_queued");
-        queue_typed(&mut harness, "hello later")?;
+        harness.inject_key(&Key::AltEnter)?;
+        harness.wait_for_text("1  hello later", SETTLE)?;
         // Unlike quit_with_exit_command, do not send Esc: it cancels a turn.
         harness.submit_text("/exit")?;
         let code = harness.wait_for_exit(STARTUP)?;
         ensure!(code == 0, "the busy session exited with code {code}");
-        harness.assert_raw_contains(b"1 queued message kept as draft")?;
         release_fixture(&mut harness, RELEASE_REPLY)?;
         harness = spawn(&resumed)?;
-        harness.wait_for_text("hello later", STREAM)?;
-        harness.wait_for_text_gone("fixture response: hello later", SETTLE)?;
+        harness.wait_for_text("fixture response: hello later", STREAM)?;
 
-        harness.set_phase("leave_with_a_message_queued_and_one_unsent_in_the_list");
-        harness.inject_key(&Key::Ctrl('c'))?;
-        // The turn before is over, and shows why it waited.
+        harness.set_phase("leave_with_a_message_unsent_in_the_list");
         harness.wait_for_text("Type a message", STREAM)?;
         start_gated_turn(&mut harness)?;
-        queue(&mut harness, "hello last")?;
         harness.inject_key(&Key::Ctrl('t'))?;
         harness.wait_for_text("Search  >", SETTLE)?;
         harness.inject_key(&Key::Tab)?;
@@ -235,10 +203,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text_gone("Prompt  >", SETTLE)?;
         harness.inject_key(&Key::Esc)?;
         pick(&mut harness, "elsewhere", /*working*/ false)?;
-        harness.wait_for_text(
-            "1 queued message and 1 unsent message kept as draft",
-            STREAM,
-        )?;
+        harness.wait_for_text("1 unsent message kept as draft", STREAM)?;
         release_fixture(&mut harness, RELEASE_REPLY)?;
         let code = harness.quit_with_ctrl_c()?;
         ensure!(code == 0, "the resumed session exited with code {code}");

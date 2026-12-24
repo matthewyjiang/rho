@@ -6,23 +6,20 @@
 //! job's state ([`super::daemon_transcript`]). While the job runs, or waits
 //! for input, the app loop hands the terminal to [`App::follow_daemon_turn`],
 //! which routes keys through `during_turn`, so Esc cancels, Enter queues a
-//! steer, which this sends to the daemon, and an open input request's prompt
+//! steer, which this sends to the daemon, as it does a message for the
+//! session's queue (`message_queue`), and an open input request's prompt
 //! takes its keys (`daemon_answers`). Quitting leaves the turn running in the
 //! daemon, which keeps the session.
 
 use std::time::Instant;
 
-use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
+use rho_protocol::{ErrorCode, PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
-    daemon_failure::DaemonFailure,
-    daemon_prompt,
-    daemon_session::CameBack,
-    drafts,
-    during_turn::RunningTerminalError,
-    pending_input::{AcceptedSteering, PendingInputAction},
-    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, StreamControl,
-    TurnPrompt,
+    daemon_failure::DaemonFailure, daemon_prompt, daemon_session::CameBack, drafts,
+    during_turn::RunningTerminalError, message_queue::RESTART_TO_QUEUE,
+    pending_input::AcceptedSteering, App, ChatMedia, DefaultTerminal, Entry, FrameScheduler,
+    PasteSegment, QueuedPrompt, StreamControl, TurnPrompt,
 };
 
 impl App {
@@ -145,33 +142,7 @@ impl App {
             // Why the prompt found no attachment, such as a failed reattach
             // after a daemon restart, shows first.
             self.show_taken_daemon_views(terminal).await?;
-            let ended = error
-                .downcast_ref::<DaemonFailure>()
-                .and_then(DaemonFailure::turn_ended);
-            match ended {
-                // The daemon refused the command itself, and its row says
-                // why: sent, as far as the composer goes.
-                Some(TurnOutcome::Failed { error })
-                    if error.kind == TurnErrorKind::Configuration =>
-                {
-                    if !turn.history.is_empty() {
-                        self.push_input_history(&turn.history);
-                    }
-                    self.reset_input_history_navigation();
-                    return Ok(());
-                }
-                // The daemon's rows say how the turn ended.
-                Some(
-                    TurnOutcome::Failed { .. }
-                    | TurnOutcome::Cancelled
-                    | TurnOutcome::TimedOut { .. },
-                ) => {}
-                // Not sent, or ended in a way this rho cannot show.
-                Some(_) | None => self.insert_entry(&Entry::Error(format!(
-                    "could not send the prompt: {error:#}"
-                ))),
-            }
-            self.give_back_turn(turn, media, paste_segments);
+            self.prompt_not_sent(&error, turn, media, paste_segments);
             return Ok(());
         }
         if !turn.history.is_empty() {
@@ -181,38 +152,42 @@ impl App {
         self.show_taken_daemon_views(terminal).await
     }
 
-    /// Sends the next queued follow-up once a turn completed armed
-    /// `start_follow_ups` and the composer is free. Reports whether anything
-    /// changed.
-    pub(super) async fn start_next_follow_up(
+    /// Says why the daemon did not run `turn` with `media`, and puts it back
+    /// in the composer as [`Self::send_daemon_turn`] says.
+    pub(super) fn prompt_not_sent(
         &mut self,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        // Another client's turn may run meanwhile; its end arms this again.
-        if !self.start_follow_ups
-            || self.input_ui.composer().blocks_held_turn_start()
-            || self.is_ui_busy()
-        {
-            return Ok(false);
+        error: &anyhow::Error,
+        turn: TurnPrompt,
+        media: Vec<ChatMedia>,
+        paste_segments: Vec<PasteSegment>,
+    ) {
+        let failure = error.downcast_ref::<DaemonFailure>();
+        match failure.and_then(DaemonFailure::turn_ended) {
+            // The daemon refused the command itself, and its row says
+            // why: sent, as far as the composer goes.
+            Some(TurnOutcome::Failed { error }) if error.kind == TurnErrorKind::Configuration => {
+                if !turn.history.is_empty() {
+                    self.push_input_history(&turn.history);
+                }
+                self.reset_input_history_navigation();
+                return;
+            }
+            // The daemon's rows say how the turn ended.
+            Some(
+                TurnOutcome::Failed { .. } | TurnOutcome::Cancelled | TurnOutcome::TimedOut { .. },
+            ) => {}
+            // It takes no message for later.
+            None if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::SessionBusy)
+                && !self.info.session.daemon.keeps_messages() =>
+            {
+                self.say_refused(RESTART_TO_QUEUE.to_owned());
+            }
+            // Not sent, or ended in a way this rho cannot show.
+            Some(_) | None => self.insert_entry(&Entry::Error(format!(
+                "could not send the prompt: {error:#}"
+            ))),
         }
-        self.start_follow_ups = false;
-        let Some(prompt) = self.pending.pop_follow_up() else {
-            return Ok(false);
-        };
-        self.pending_input_changed();
-        self.select_pending_recall_target();
-        let turn = TurnPrompt::standard(prompt.prompt.clone(), prompt.display_prompt.clone());
-        if let Err(error) = self.request_daemon_turn(&turn, &prompt.media).await {
-            self.show_taken_daemon_views(terminal).await?;
-            self.pending.push_follow_up_front(prompt);
-            self.pending_input_changed();
-            self.insert_entry(&Entry::Error(format!(
-                "could not send the queued message: {error:#}"
-            )));
-            return Ok(true);
-        }
-        self.show_taken_daemon_views(terminal).await?;
-        Ok(true)
+        self.give_back_turn(turn, media, paste_segments);
     }
 
     /// Starts a daemon turn of `turn` with `media`. Once this returns, what
@@ -302,7 +277,7 @@ impl App {
                         }
                         Err(RunningTerminalError::Terminal(error)) => return Err(error),
                     }
-                    self.send_daemon_pending_input().await;
+                    self.send_daemon_pending_input(terminal).await?;
                     self.pending_input_changed();
                     self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
@@ -349,37 +324,24 @@ impl App {
         }
     }
 
-    /// Sends what the pending panel asked for since: a steer to withdraw,
-    /// then the steers queued meanwhile. A steer the daemon refuses, and
-    /// every one queued after it, becomes a follow-up.
-    async fn send_daemon_pending_input(&mut self) {
-        if let Some(action) = self.pending.take_input_action() {
-            let id = match &action {
-                PendingInputAction::EditAccepted { id, .. }
-                | PendingInputAction::DiscardAccepted { id } => id.clone(),
-            };
-            let retraction = match self.info.session.daemon.unsteer(&id).await {
-                Ok(outcome) => steering_retraction(outcome),
-                Err(error) => Err(format!("{error:#}")),
-            };
-            self.finish_steering_retraction(action, retraction);
-        }
+    /// Sends what the pending panel asked for since, then the steers and
+    /// messages queued meanwhile. A steer the daemon refuses, as once its turn
+    /// ended, goes as a message instead, with every one after it.
+    async fn send_daemon_pending_input(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.carry_out_pending_input_action().await;
         while let Some(prompt) = self.pending.steering_prompts_mut().pop_front() {
-            match self
-                .info
-                .session
-                .daemon
-                .steer(prompt.prompt.clone(), &prompt.media)
-                .await
-            {
+            let daemon = &self.info.session.daemon;
+            match daemon.steer(prompt.prompt.clone(), &prompt.media).await {
                 Ok(id) => {
-                    self.pending
-                        .accepted_steering_mut()
-                        .push_back(AcceptedSteering {
-                            id,
-                            prompt,
-                            delivered: false,
-                        });
+                    let steer = AcceptedSteering {
+                        id,
+                        prompt,
+                        delivered: false,
+                    };
+                    self.pending.accepted_steering_mut().push_back(steer);
                     self.select_pending_recall_target();
                 }
                 Err(error) => {
@@ -387,14 +349,28 @@ impl App {
                         .chain(self.pending.steering_prompts_mut().drain(..))
                         .collect();
                     for prompt in unsent.into_iter().rev() {
-                        self.pending.push_follow_up_front(prompt);
+                        self.pending.outgoing_mut().push_front(prompt);
                     }
                     self.select_pending_recall_target();
-                    self.notify_status(format!("steer queued as follow-up: {error:#}"));
-                    return;
+                    self.notify_status(format!("sent as a message instead: {error:#}"));
                 }
             }
         }
+        self.send_outgoing_messages(terminal).await
+    }
+
+    /// Withdraws the steer `id`, for `edit_prompt` to go back in the message
+    /// box if there is one.
+    pub(super) async fn withdraw_steer(
+        &mut self,
+        id: rho_sdk::SteeringId,
+        edit_prompt: Option<QueuedPrompt>,
+    ) {
+        let retraction = match self.info.session.daemon.unsteer(&id).await {
+            Ok(outcome) => steering_retraction(outcome),
+            Err(error) => Err(format!("{error:#}")),
+        };
+        self.finish_steering_retraction(id, edit_prompt, retraction);
     }
 }
 

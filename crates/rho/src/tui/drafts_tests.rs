@@ -11,13 +11,13 @@ fn paste(start: usize, content: &str) -> DraftPaste {
     }
 }
 
-// Covers: queued messages come back above the message box as one text: each
+// Covers: steers come back above the message box as one text: each
 // paste marker and the cursor still sit where they did in their message, and
 // a `!` command below messages stays text instead of making them its command.
 // Owner: composer drafts
 #[test]
-fn queued_messages_join_the_draft_above_the_message_box() {
-    let queued = QueuedPrompt {
+fn unread_steers_join_the_draft_above_the_message_box() {
+    let steer = QueuedPrompt {
         prompt: "é body".into(),
         display_prompt: "é [1]".into(),
         paste_segments: vec![PasteSegment {
@@ -37,9 +37,9 @@ fn queued_messages_join_the_draft_above_the_message_box() {
         attachments: Arc::default(),
     };
 
-    assert_eq!(with_queued([], [], &message, &message), message);
+    assert_eq!(with_unsent([], [], &message, &message), message);
     assert_eq!(
-        with_queued([], [&queued], &message, &message).message,
+        with_unsent([], [&steer], &message, &message).message,
         DraftMessage {
             text: "é [1]\n\n!ls [2]".into(),
             cursor: 10,

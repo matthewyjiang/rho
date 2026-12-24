@@ -336,7 +336,7 @@ impl App {
             return;
         };
         if refused && matches!(change, SessionChange::PersistentReasoning { .. }) {
-            self.stop_pending_prompts();
+            self.give_back_held_turns();
         }
         if let SessionChange::Model { model, .. } = change {
             let requests = &mut self.daemon_option_requests;

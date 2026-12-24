@@ -267,6 +267,7 @@ impl App {
                     self.show_daemon_processes(asked, result);
                 }
                 DaemonView::Background(update) => self.show_background_update(update, terminal),
+                DaemonView::Queue(queue) => self.show_queue(queue),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
                 }
@@ -492,11 +493,8 @@ impl App {
     /// turn the daemon never closed leaves them; a session already at rest
     /// only tidies those.
     ///
-    /// Pending work settles as an in-process turn's does: an interrupted
-    /// turn hands it back to the composer; any other keeps steers it never
-    /// applied as follow-ups, and a completed one, or a `/compact` whose
-    /// compaction failed, arms the next follow-up, which the app loop sends
-    /// once the composer is free.
+    /// Steers the turn never read go back in the message box. The daemon
+    /// says what became of the messages that waited for the turn's end.
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
@@ -522,8 +520,9 @@ impl App {
             // Held for tool sources nothing loads now. Released, they would
             // start the daemon the person stopped.
             if !self.held_turns.is_empty() {
-                self.stop_pending_prompts();
+                self.give_back_held_turns();
             }
+            self.pending.hold_queue();
         }
         if !self.turn.is_provider_turn() {
             return;
@@ -533,36 +532,25 @@ impl App {
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
         let took = self.turn.elapsed_at(Instant::now());
-        if matches!(rest, Rest::Interrupted) {
-            self.restore_pending_work_to_input();
-        } else {
-            self.preserve_unapplied_steering_as_follow_ups();
-        }
-        self.clear_accepted_steering();
+        self.give_back_unread_steers();
         if let Some(end) = end.filter(|_| compact_turn.is_none()) {
             self.show_turn_end(end, took);
         }
         let (status, settled, notification) = match rest {
             Rest::Ready => {
                 self.end_provider_turn_ui();
-                let status = if self.pending.has_follow_ups() {
-                    self.start_follow_ups = true;
-                    format!(
-                        "running next queued message ({})",
-                        self.pending.follow_up_len()
-                    )
-                } else {
-                    "ready".to_owned()
-                };
+                // The next message's turn follows at once: only the last says
+                // it finished.
+                let finished = !self.pending.queue_runs_on();
                 (
-                    Some(status),
+                    Some("ready".to_owned()),
                     ProgramStatus::Done,
-                    Some(Notification::TurnFinished),
+                    finished.then_some(Notification::TurnFinished),
                 )
             }
             Rest::Interrupted => {
                 self.end_busy_ui();
-                // Said only here, after queued work is back in the composer:
+                // Said only here, after unread steers are back in the composer:
                 // a person told sooner could clear or type into it first
                 // (#2712).
                 (
@@ -573,11 +561,6 @@ impl App {
             }
             Rest::Failed { error } => {
                 self.end_busy_ui();
-                // A failed compaction still sends what waited for it, as a
-                // prompt "Compact, then send" parked.
-                if compact_turn.is_some() && self.pending.has_follow_ups() {
-                    self.start_follow_ups = true;
-                }
                 (
                     Some("error".to_owned()),
                     ProgramStatus::Error { message: error },

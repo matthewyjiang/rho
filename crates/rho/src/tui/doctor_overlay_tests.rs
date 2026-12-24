@@ -29,7 +29,7 @@ async fn opening_doctor_does_not_queue_model_context() {
     app.start_doctor_command().unwrap();
 
     assert!(app.pending.steering_prompts().is_empty());
-    assert!(app.pending.queued_prompts().is_empty());
+    assert!(app.pending.outgoing_mut().is_empty());
     assert!(matches!(
         app.input_ui.composer(),
         super::super::ComposerMode::Panel(super::super::PanelOverlay::Doctor(_))

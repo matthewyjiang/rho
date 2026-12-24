@@ -226,7 +226,7 @@ fn write_review_template(harness: &mut PtyHarness) -> Result<()> {
 
 // Covers: while a turn runs, the palette offers a template file written after
 // startup, Tab defers its placeholders, and Enter with arguments queues it as
-// a follow-up the daemon expands once the turn ends.
+// a message the daemon expands once the turn ends.
 // Owner: interactive TUI
 const PROMPT_TEMPLATE_DURING_TURN_STEPS: &[Step] = &[
     Step::WaitText {
@@ -249,7 +249,7 @@ const PROMPT_TEMPLATE_DURING_TURN_STEPS: &[Step] = &[
     Step::SubmitText("alpha \"beta gamma\""),
     Step::Phase("queued_template_runs_after_turn"),
     Step::WaitText {
-        text: "queued message 1",
+        text: "After this turn",
         timeout: SETTLE,
     },
     Step::Custom(|harness| {

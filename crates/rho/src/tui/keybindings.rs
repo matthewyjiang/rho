@@ -222,8 +222,8 @@ mod tests {
             .unwrap(),
             RunningKey::Handled
         );
-        assert_eq!(app.pending.queued_prompts().len(), 1);
-        assert_eq!(app.pending.queued_prompts()[0].prompt, "follow-up");
+        assert_eq!(app.pending.outgoing_mut().len(), 1);
+        assert_eq!(app.pending.outgoing_mut()[0].prompt, "follow-up");
         assert!(app.input_ui.text().is_empty());
 
         app.info.runtime.keybindings.queue_prompt = "ctrl+k".parse().unwrap();
@@ -236,8 +236,8 @@ mod tests {
             .unwrap(),
             RunningKey::Handled
         );
-        assert_eq!(app.pending.queued_prompts().len(), 2);
-        assert_eq!(app.pending.queued_prompts()[1].prompt, "later");
+        assert_eq!(app.pending.outgoing_mut().len(), 2);
+        assert_eq!(app.pending.outgoing_mut()[1].prompt, "later");
 
         app.input_ui.set_text("ignored".into());
         assert_eq!(
@@ -249,7 +249,7 @@ mod tests {
             RunningKey::Unbound
         );
         assert_eq!(app.input_ui.text(), "ignored");
-        assert_eq!(app.pending.queued_prompts().len(), 2);
+        assert_eq!(app.pending.outgoing_mut().len(), 2);
 
         assert_eq!(
             app.handle_configurable_running_key(
@@ -259,7 +259,7 @@ mod tests {
             .unwrap(),
             RunningKey::Handled
         );
-        assert_eq!(app.pending.queued_prompts().len(), 3);
+        assert_eq!(app.pending.outgoing_mut().len(), 3);
         assert!(app.input_ui.text().is_empty());
     }
 

@@ -264,9 +264,8 @@ impl App {
 
     /// Whether Up in an empty composer brings back the prompt of the turn
     /// under way. It does not for one another client sent, one that failed
-    /// before it was saved, which the composer has back already, or while a
-    /// queued message comes first. Nor for a turn a replay brought back,
-    /// whose prompt the replay does not name.
+    /// before it was saved, which the composer has back already, nor for a turn
+    /// a replay brought back, whose prompt the replay does not name.
     fn up_recalls_turn_prompt(&self) -> bool {
         let Some(start) = self.turn.current_turn_start() else {
             return false;
@@ -282,9 +281,7 @@ impl App {
                 Entry::User(text) => Some(text.trim()),
                 _ => None,
             });
-        !self.pending.has_follow_ups()
-            && prompt.is_some()
-            && prompt == self.input_ui.history().last().map(|sent| sent.trim())
+        prompt.is_some() && prompt == self.input_ui.history().last().map(|sent| sent.trim())
     }
 }
 

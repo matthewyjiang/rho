@@ -2,27 +2,33 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use rho_protocol::{QueuedMessage, SessionQueue};
 
 use super::*;
+use crate::presentation::label::plural;
 use crate::tui::{
     idle_input::HeldOrigin,
     message_history::render_user_entry,
     render::{display_width, truncate_one_line},
+    sent_message::sender_name,
     theme::Theme,
 };
 
+/// How many rows each of the held turns, the steers and the queue shows.
 const MAX_VISIBLE_ITEMS: usize = 3;
+
+const FOCUSED_HINT: &str = "  ↑↓ select · Enter edit · Backspace remove · Esc close";
 
 impl App {
     pub(in crate::tui) fn pending_input_height(&self) -> usize {
-        let held = self.held_turns.len().min(MAX_VISIBLE_ITEMS);
-        let count = self.pending_input_count();
-        let pending = if count == 0 {
-            0
-        } else {
-            1 + count.min(MAX_VISIBLE_ITEMS) + usize::from(self.pending.input_panel().focused)
+        // Under a header each.
+        let section = |count: usize| match count {
+            0 => 0,
+            count => 1 + count.min(MAX_VISIBLE_ITEMS),
         };
-        held + pending
+        let listed = section(self.pending.steers()) + section(self.pending.queue().messages.len());
+        let hint = usize::from(listed > 0 && self.pending.input_panel().focused);
+        self.held_turns.len().min(MAX_VISIBLE_ITEMS) + listed + hint
     }
 
     pub(in crate::tui) fn pending_input_lines(&mut self, width: usize) -> Vec<Line<'static>> {
@@ -33,41 +39,47 @@ impl App {
             return lines;
         }
         self.clamp_pending_input_selection(items.len());
-        let selected = self.pending.input_panel().selected;
-        let start = visible_start(selected, items.len(), MAX_VISIBLE_ITEMS);
-        let steering_count =
-            self.pending.accepted_steering().len() + self.pending.steering_prompts().len();
-        let hint = if self.pending.input_panel().focused {
-            "↑↓ select · enter edit · backspace discard · esc close".to_string()
-        } else {
+        let PendingInputPanel { focused, selected } = *self.pending.input_panel();
+        let keybindings = &self.info.runtime.keybindings;
+        // On the first header; with the keys, the panel's own go below.
+        let mut hint = (!focused).then(|| {
             format!(
                 "{} edit · {} manage",
-                self.info.runtime.keybindings.edit_pending_input,
-                self.info.runtime.keybindings.manage_pending_input
+                keybindings.edit_pending_input.chrome_label(),
+                keybindings.manage_pending_input.chrome_label()
             )
-        };
-        lines.push(pending_header_line(
-            width,
-            steering_count,
-            self.pending.queued_prompts().len(),
-            &hint,
-        ));
-        lines.extend(
-            items
-                .iter()
-                .skip(start)
-                .take(MAX_VISIBLE_ITEMS)
-                .enumerate()
-                .map(|(visible_index, item)| {
-                    self.pending_item_line(width, *item, start + visible_index == selected)
-                }),
-        );
-        if self.pending.input_panel().focused {
-            lines.push(Line::styled(
-                truncate_one_line(
-                    "  steer affects this run · next starts after this turn",
+        });
+        let (steers, messages) = items.split_at(self.pending.steers());
+        if !steers.is_empty() {
+            let header = format!("  pending input · {}", plural(steers.len(), "steer"));
+            lines.push(header_line(
+                width,
+                &header,
+                Theme::text_strong(),
+                hint.take(),
+            ));
+            for index in visible(selected, steers.len()) {
+                lines.push(self.pending_item_line(width, steers[index], index == selected));
+            }
+        }
+        if !messages.is_empty() {
+            let queue = self.pending.queue();
+            let (header, style) = queue_header(queue);
+            lines.push(header_line(width, &header, style, hint.take()));
+            // A steer is selected otherwise, and the first goes next.
+            let selected = selected.checked_sub(steers.len());
+            for index in visible(selected.unwrap_or(0), messages.len()) {
+                lines.push(message_line(
                     width,
-                ),
+                    index + 1,
+                    &queue.messages[index],
+                    selected == Some(index),
+                ));
+            }
+        }
+        if focused {
+            lines.push(Line::styled(
+                truncate_one_line(FOCUSED_HINT, width),
                 Theme::dim(),
             ));
         }
@@ -85,8 +97,8 @@ impl App {
                     "  ",
                     "HOLD",
                     match held.origin {
-                        HeldOrigin::Composer => "esc edit",
-                        HeldOrigin::WorkflowHub => "esc cancel",
+                        HeldOrigin::Composer => "Esc edit",
+                        HeldOrigin::WorkflowHub => "Esc cancel",
                     },
                     &held.turn.display,
                     Theme::warning(),
@@ -119,14 +131,9 @@ impl App {
                 &self.pending.steering_prompts()[index],
                 Theme::warning(),
             ),
-            PendingInputRef::FollowUp(index) => (
-                "NEXT",
-                "after turn",
-                &self.pending.queued_prompts()[index],
-                Theme::accent(),
-            ),
+            PendingInputRef::Queued(_) => unreachable!("the queue has rows of its own"),
         };
-        // A queued prompt shows its attachments as the composer labelled them.
+        // A steer shows its attachments as the composer labelled them.
         let prompt = render_user_entry(&prompt.display_prompt, &prompt.media);
         pending_item_line(
             width,
@@ -140,35 +147,80 @@ impl App {
     }
 }
 
-fn pending_header_line(
-    width: usize,
-    steering_count: usize,
-    follow_up_count: usize,
-    hint: &str,
-) -> Line<'static> {
-    let counts = [
-        (steering_count, "steer", "steers"),
-        (follow_up_count, "follow-up", "follow-ups"),
-    ]
-    .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, singular, plural)| count_label(count, singular, plural))
-    .collect::<Vec<_>>()
-    .join(" · ");
-    let left = format!("  pending input · {counts}");
-    let left_width = display_width(&left);
-    let hint_width = display_width(hint);
-    if left_width + hint_width + 2 <= width {
-        return Line::from(vec![
-            Span::styled(left, Theme::text_strong()),
-            Span::raw(" ".repeat(width - left_width - hint_width)),
-            Span::styled(hint.to_string(), Theme::dim()),
-        ]);
+/// What the queue waits for, and how many when not all show.
+fn queue_header(queue: &SessionQueue) -> (String, Style) {
+    if let Some(problem) = &queue.problem {
+        return (format!("  {problem}"), Theme::error());
     }
-    Line::styled(
-        truncate_one_line(&format!("{left}  {hint}"), width),
-        Theme::text_strong(),
-    )
+    let waits_for = if queue.held {
+        "Waiting for your next message"
+    } else {
+        "After this turn"
+    };
+    let count = queue.messages.len();
+    let header = if count > MAX_VISIBLE_ITEMS {
+        format!("  {waits_for} · {count} messages")
+    } else {
+        format!("  {waits_for}")
+    };
+    (header, Theme::text_strong())
+}
+
+/// `left`, with `hint` at the right end where both fit.
+fn header_line(width: usize, left: &str, style: Style, hint: Option<String>) -> Line<'static> {
+    let left_width = display_width(left);
+    let hint = hint.filter(|hint| left_width + display_width(hint) + 2 <= width);
+    let mut spans = vec![Span::styled(truncate_one_line(left, width), style)];
+    if let Some(hint) = hint {
+        spans.push(Span::raw(
+            " ".repeat(width - left_width - display_width(&hint)),
+        ));
+        spans.push(Span::styled(hint, Theme::dim()));
+    }
+    Line::from(spans)
+}
+
+/// Message `number` of the queue: who sent it unless the person did, the
+/// start of its text, and how many attachments it has.
+fn message_line(
+    width: usize,
+    number: usize,
+    message: &QueuedMessage,
+    selected: bool,
+) -> Line<'static> {
+    let marker = if selected { "▸ " } else { "  " };
+    let number = format!("{number}  ");
+    let sender = message.from.as_ref().and_then(sender_name);
+    let sender = sender.map(|name| format!("From {name} · "));
+    let attachments = match message.attachments {
+        0 => String::new(),
+        count => plural(count as usize, "attachment"),
+    };
+    let attachments = if message.text.is_empty() || attachments.is_empty() {
+        attachments
+    } else {
+        format!(" · {attachments}")
+    };
+    let left = width.saturating_sub(display_width(marker) + display_width(&number));
+    // At most half for who sent it, so what it says still shows.
+    let sender = sender.map(|sender| truncate_one_line(&sender, left / 2));
+    let left = left.saturating_sub(sender.as_deref().map_or(0, display_width));
+    let text = truncate_one_line(
+        &message.text,
+        left.saturating_sub(display_width(&attachments)),
+    );
+    let (marker_style, text_style) = if selected {
+        (Theme::accent(), Theme::text_strong())
+    } else {
+        (Theme::dim(), Theme::text())
+    };
+    Line::from(vec![
+        Span::styled(marker, marker_style),
+        Span::styled(number, Theme::dim()),
+        Span::styled(sender.unwrap_or_default(), Theme::dim()),
+        Span::styled(text, text_style),
+        Span::styled(truncate_one_line(&attachments, left), Theme::dim()),
+    ])
 }
 
 fn pending_item_line(
@@ -220,13 +272,9 @@ fn pending_item_line(
     ])
 }
 
-fn count_label(count: usize, singular: &str, plural: &str) -> String {
-    let label = if count == 1 { singular } else { plural };
-    format!("{count} {label}")
-}
-
-fn visible_start(selected: usize, count: usize, visible: usize) -> usize {
-    selected
-        .saturating_sub(visible.saturating_sub(1))
-        .min(count.saturating_sub(visible))
+/// The rows that show of `count`, `selected` among them.
+fn visible(selected: usize, count: usize) -> std::ops::Range<usize> {
+    let shown = count.min(MAX_VISIBLE_ITEMS);
+    let start = selected.saturating_sub(shown - 1).min(count - shown);
+    start..start + shown
 }

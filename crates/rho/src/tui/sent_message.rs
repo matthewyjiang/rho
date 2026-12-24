@@ -22,6 +22,40 @@ struct Sender {
     from: String,
 }
 
+impl Sender {
+    /// `None` for a kind a newer daemon sends: not the person's, naming no
+    /// sender.
+    fn of(origin: &MessageOrigin) -> Option<Self> {
+        match origin {
+            MessageOrigin::Session {
+                id, title, machine, ..
+            } => Some(Self {
+                name: title
+                    .as_deref()
+                    .and_then(placeholder)
+                    .unwrap_or_else(|| format!("session {}", short_id(id.as_str()))),
+                // Another machine's session by its qualified id, as the
+                // model's copy of the message names it.
+                from: match machine {
+                    Some(machine) => format!("from session {machine}:{id}"),
+                    None => format!("from session {id}"),
+                },
+            }),
+            // A notification, or a notice a newer daemon sends: rho's.
+            MessageOrigin::Rho { .. } => Some(Self {
+                name: "rho".to_owned(),
+                from: "from rho".to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The name of whoever wrote a message as `origin` says, as its card has it.
+pub(super) fn sender_name(origin: &MessageOrigin) -> Option<String> {
+    Sender::of(origin).map(|sender| sender.name)
+}
+
 /// The view of user message `text`, written by `origin`: the person's row
 /// with no origin; the notice live clients see for rho's restart turn;
 /// otherwise a card titled `<sender> · <first line>`, its first line alone
@@ -35,27 +69,7 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
             notice: RhoNotice::Restart,
             ..
         }) => return DaemonView::Notice(RESUME_NOTICE.to_owned()),
-        Some(MessageOrigin::Session {
-            id, title, machine, ..
-        }) => Some(Sender {
-            name: title
-                .as_deref()
-                .and_then(placeholder)
-                .unwrap_or_else(|| format!("session {}", short_id(id.as_str()))),
-            // Another machine's session by its qualified id, as the
-            // model's copy of the message names it.
-            from: match machine {
-                Some(machine) => format!("from session {machine}:{id}"),
-                None => format!("from session {id}"),
-            },
-        }),
-        // A notification, or a notice a newer daemon sends: rho's.
-        Some(MessageOrigin::Rho { .. }) => Some(Sender {
-            name: "rho".to_owned(),
-            from: "from rho".to_owned(),
-        }),
-        // A kind a newer daemon sends: not the person's, naming no sender.
-        Some(_) => None,
+        Some(origin) => Sender::of(origin),
     };
     let first = placeholder(&text).unwrap_or_default();
     let (title, subtitle) = match sender {

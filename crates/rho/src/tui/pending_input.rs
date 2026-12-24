@@ -1,5 +1,11 @@
-use super::{message_history, App, ComposerMode, Entry, InputSubmissionMode, QueuedPrompt};
+//! The panel above the message box: the steers the running turn has yet to
+//! take, and the messages that wait in the session's queue. Its keys take one
+//! back into the message box or remove it.
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rho_protocol::TurnId;
+
+use super::{message_history, App, ComposerMode, Entry, QueuedPrompt};
 
 #[derive(Debug)]
 pub(super) struct AcceptedSteering {
@@ -18,14 +24,15 @@ pub(super) struct PendingInputPanel {
 enum PendingInputRef {
     AcceptedSteering(usize),
     LocalSteering(usize),
-    FollowUp(usize),
+    /// A message of the queue.
+    Queued(usize),
 }
 
 #[derive(Debug)]
-enum PendingSelectionAnchor {
+pub(super) enum PendingSelectionAnchor {
     Accepted(rho_sdk::SteeringId),
     Local(usize),
-    FollowUp(usize),
+    Queued(TurnId),
 }
 
 #[derive(Debug)]
@@ -37,6 +44,8 @@ pub(super) enum PendingInputAction {
     DiscardAccepted {
         id: rho_sdk::SteeringId,
     },
+    EditQueued(TurnId),
+    RemoveQueued(TurnId),
 }
 
 impl App {
@@ -56,7 +65,7 @@ impl App {
             .manage_pending_input
             .matches(key)
         {
-            if self.pending_input_count() == 0 {
+            if self.pending.is_empty() {
                 self.notify_status("no pending input");
             } else {
                 self.pending.input_panel_mut().focused = !self.pending.input_panel().focused;
@@ -95,7 +104,7 @@ impl App {
             return true;
         }
 
-        let count = self.pending_input_count();
+        let count = self.pending.len();
         match (key.modifiers, key.code) {
             (_, KeyCode::Esc) => {
                 self.pending.input_panel_mut().focused = false;
@@ -126,21 +135,34 @@ impl App {
         true
     }
 
-    /// Shows what withdrawing the steer `action` names did.
+    /// Asks the daemon for what the panel's last key asked.
+    pub(super) async fn carry_out_pending_input_action(&mut self) {
+        match self.pending.take_input_action() {
+            None => {}
+            Some(PendingInputAction::EditAccepted { id, prompt }) => {
+                self.withdraw_steer(id, Some(prompt)).await;
+            }
+            Some(PendingInputAction::DiscardAccepted { id }) => {
+                self.withdraw_steer(id, /*edit_prompt*/ None).await;
+            }
+            Some(PendingInputAction::EditQueued(turn)) => self.edit_queued(&turn).await,
+            Some(PendingInputAction::RemoveQueued(turn)) => self.remove_queued(&turn).await,
+        }
+    }
+
+    /// Shows what withdrawing the steer `id` did, which `edit_prompt` goes
+    /// back in the message box for.
     pub(super) fn finish_steering_retraction(
         &mut self,
-        action: PendingInputAction,
+        id: rho_sdk::SteeringId,
+        edit_prompt: Option<QueuedPrompt>,
         result: Result<rho_sdk::SteeringRetraction, String>,
     ) {
-        let (id, edit_prompt) = match action {
-            PendingInputAction::EditAccepted { id, prompt } => (id, Some(prompt)),
-            PendingInputAction::DiscardAccepted { id } => (id, None),
-        };
         match result {
             Ok(rho_sdk::SteeringRetraction::Retracted) => {
                 let _ = self.take_accepted_steering(std::slice::from_ref(&id));
                 if let Some(prompt) = edit_prompt {
-                    self.restore_pending_prompt(prompt);
+                    self.give_back_prompt(prompt);
                     self.notify_status("editing retracted steer");
                 } else {
                     self.notify_status("steer discarded");
@@ -198,7 +220,7 @@ impl App {
         &mut self,
         ids: &[rho_sdk::SteeringId],
     ) -> Vec<QueuedPrompt> {
-        let selection = self.pending_selection_anchor();
+        let selection = self.pending_selection();
         let mut prompts = Vec::new();
         self.pending.accepted_steering_mut().retain(|entry| {
             if !ids.contains(&entry.id) {
@@ -212,53 +234,43 @@ impl App {
         prompts
     }
 
-    pub(super) fn clear_accepted_steering(&mut self) {
-        self.pending.accepted_steering_mut().clear();
-        self.pending.clear_input_action();
-        self.pending_input_changed();
-    }
-
+    /// Selects what the edit key takes back: the last steer, else the message
+    /// to go on with. That is the first that waits for the person, so that
+    /// sending it again keeps the order, and otherwise the last they sent.
     pub(super) fn select_pending_recall_target(&mut self) {
-        let accepted = self.pending.accepted_steering().len();
-        let local = self.pending.steering_prompts().len();
-        let follow_up = self.pending.queued_prompts().len();
-        if accepted + local + follow_up == 0 {
-            self.pending.input_panel_mut().focused = false;
-            self.pending.input_panel_mut().selected = 0;
-            return;
-        }
-        self.pending.input_panel_mut().selected = if local > 0 {
-            accepted + local - 1
-        } else if accepted > 0 {
-            accepted - 1
+        let steers = self.pending.steers();
+        let queue = self.pending.queue();
+        let target = if steers > 0 {
+            steers - 1
+        } else if queue.held {
+            0
         } else {
-            follow_up.saturating_sub(1)
+            let mut messages = queue.messages.iter();
+            messages
+                .rposition(|message| message.from.is_none())
+                .unwrap_or(queue.messages.len().saturating_sub(1))
         };
+        self.pending.input_panel_mut().selected = target;
     }
 
     pub(super) fn pending_input_changed(&mut self) {
-        let count = self.pending_input_count();
+        let count = self.pending.len();
         self.clamp_pending_input_selection(count);
         if count == 0 {
             self.pending.input_panel_mut().focused = false;
         }
     }
 
-    fn pending_input_count(&self) -> usize {
-        self.pending.accepted_steering().len()
-            + self.pending.steering_prompts().len()
-            + self.pending.queued_prompts().len()
-    }
-
     fn pending_input_refs(&self) -> Vec<PendingInputRef> {
         (0..self.pending.accepted_steering().len())
             .map(PendingInputRef::AcceptedSteering)
             .chain((0..self.pending.steering_prompts().len()).map(PendingInputRef::LocalSteering))
-            .chain((0..self.pending.queued_prompts().len()).map(PendingInputRef::FollowUp))
+            .chain((0..self.pending.queue().messages.len()).map(PendingInputRef::Queued))
             .collect()
     }
 
-    fn pending_selection_anchor(&self) -> Option<PendingSelectionAnchor> {
+    /// What the panel has selected, to select it again once its rows changed.
+    pub(super) fn pending_selection(&self) -> Option<PendingSelectionAnchor> {
         match self
             .pending_input_refs()
             .get(self.pending.input_panel().selected)?
@@ -269,11 +281,20 @@ impl App {
                 .get(*index)
                 .map(|entry| PendingSelectionAnchor::Accepted(entry.id.clone())),
             PendingInputRef::LocalSteering(index) => Some(PendingSelectionAnchor::Local(*index)),
-            PendingInputRef::FollowUp(index) => Some(PendingSelectionAnchor::FollowUp(*index)),
+            PendingInputRef::Queued(index) => {
+                let message = self.pending.queue().messages.get(*index)?;
+                Some(PendingSelectionAnchor::Queued(message.turn.clone()))
+            }
         }
     }
 
-    fn restore_pending_selection(&mut self, selection: Option<PendingSelectionAnchor>) {
+    /// Selects `selection` again while the panel has the keys. Without them
+    /// the edit key takes what it would after any change.
+    pub(super) fn restore_pending_selection(&mut self, selection: Option<PendingSelectionAnchor>) {
+        if !self.pending.input_panel().focused {
+            self.select_pending_recall_target();
+            return;
+        }
         let Some(selection) = selection else {
             return;
         };
@@ -286,11 +307,11 @@ impl App {
             PendingSelectionAnchor::Local(index) => {
                 Some(self.pending.accepted_steering().len() + index)
             }
-            PendingSelectionAnchor::FollowUp(index) => Some(
-                self.pending.accepted_steering().len()
-                    + self.pending.steering_prompts().len()
-                    + index,
-            ),
+            PendingSelectionAnchor::Queued(turn) => {
+                let mut messages = self.pending.queue().messages.iter();
+                let index = messages.position(|message| message.turn == turn);
+                index.map(|index| self.pending.steers() + index)
+            }
         };
         if let Some(selected) = selected {
             self.pending.input_panel_mut().selected = selected;
@@ -305,18 +326,15 @@ impl App {
             .min(count.saturating_sub(1));
     }
 
-    fn recall_latest_pending_input(&mut self) {
-        if !self.composer_available_for_pending_edit() {
-            self.notify_status("clear the composer before editing pending input");
-            return;
-        }
+    pub(super) fn recall_latest_pending_input(&mut self) {
         self.select_pending_recall_target();
         self.edit_selected_pending_input();
     }
 
     fn edit_selected_pending_input(&mut self) {
-        if !self.composer_available_for_pending_edit() {
-            self.notify_status("clear the composer before editing pending input");
+        // Its place is taken, by a picker or a question.
+        if !matches!(self.input_ui.composer(), ComposerMode::Input) {
+            self.notify_status("return to the message box before editing pending input");
             return;
         }
         let Some(item) = self
@@ -337,15 +355,14 @@ impl App {
             }
             PendingInputRef::LocalSteering(index) => {
                 if let Some(prompt) = self.pending.steering_prompts_mut().remove(index) {
-                    self.restore_pending_prompt(prompt);
+                    self.give_back_prompt(prompt);
                     self.notify_status("editing queued steer");
                 }
             }
-            PendingInputRef::FollowUp(index) => {
-                if let Some(prompt) = self.pending.remove_follow_up(index) {
-                    self.restore_pending_prompt(prompt);
-                    self.notify_status("editing queued follow-up");
-                }
+            PendingInputRef::Queued(index) => {
+                let turn = self.pending.queue().messages[index].turn.clone();
+                self.pending
+                    .set_input_action(Some(PendingInputAction::EditQueued(turn)));
             }
         }
         self.pending.input_panel_mut().focused = false;
@@ -370,34 +387,13 @@ impl App {
                 self.pending.steering_prompts_mut().remove(index);
                 self.notify_status("queued steer discarded");
             }
-            PendingInputRef::FollowUp(index) => {
-                self.pending.remove_follow_up(index);
-                self.notify_status("queued follow-up discarded");
+            PendingInputRef::Queued(index) => {
+                let turn = self.pending.queue().messages[index].turn.clone();
+                self.pending
+                    .set_input_action(Some(PendingInputAction::RemoveQueued(turn)));
             }
         }
         self.pending_input_changed();
-    }
-
-    pub(super) fn composer_available_for_pending_edit(&self) -> bool {
-        matches!(self.input_ui.composer(), ComposerMode::Input)
-            && !self.input_ui.has_pending_draft()
-            && self.input_ui.paste_segments().is_empty()
-    }
-
-    pub(super) fn restore_pending_prompt(&mut self, prompt: QueuedPrompt) {
-        self.input_ui.set_shell_mode(None);
-        self.input_ui.set_text(prompt.display_prompt);
-        self.input_ui.set_paste_segments(prompt.paste_segments);
-        for media in prompt.media {
-            // Restore the owned model payload; image previews are optional
-            // presentation state, so cancellation never needs to retain them.
-            self.input_ui.push_ready_attachment(media, None);
-        }
-        self.input_ui
-            .set_submission_mode(InputSubmissionMode::ParseCommands);
-        self.input_ui.set_cursor(self.input_char_len());
-        self.reset_input_history_navigation();
-        self.input_changed();
     }
 }
 

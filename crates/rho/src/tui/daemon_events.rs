@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use rho_protocol::{
     display::{Presentation, ToolCard},
     InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
-    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, TurnId,
-    TurnOutcome,
+    MessageOrigin, Replay, SessionEvent, SessionId, SessionQueue, SteerId, ToolCallUpdate,
+    ToolContent, TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
@@ -210,6 +210,8 @@ pub(super) enum DaemonView {
     },
     /// The session's background work, for `/background`.
     Background(BackgroundUpdate),
+    /// The messages that wait in the session's queue, all of them.
+    Queue(SessionQueue),
     /// The daemon's settings, read once the session attached and again on
     /// each reconnect, or why they could not be read.
     SettingsLoaded(Result<Box<super::daemon_settings::DaemonSettings>, String>),
@@ -721,6 +723,9 @@ impl DaemonEvents {
             SessionEvent::Background { work } => {
                 vec![DaemonView::Background(BackgroundUpdate::Work(work))]
             }
+            // Nor what waits.
+            SessionEvent::Queue(_) if self.replay_end.is_some() => Vec::new(),
+            SessionEvent::Queue(queue) => vec![DaemonView::Queue(*queue)],
             // The TUI shows the turn's state and the background rail; the
             // daemon's own wake turns arrive as turns.
             SessionEvent::Activity { .. } => Vec::new(),

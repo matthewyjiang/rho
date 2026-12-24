@@ -177,6 +177,7 @@ mod mcp_resource;
 mod mcp_source;
 mod media_attach;
 mod message_history;
+mod message_queue;
 mod message_render;
 mod model_actions;
 mod model_cycle;
@@ -295,6 +296,7 @@ mod tool_search;
 mod tree_actions;
 mod triggers_view;
 mod turn_prompt;
+mod unread_steers;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -653,8 +655,6 @@ struct App {
     left_side_chats: HashMap<String, side_chat::SideChat>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
-    /// Set when a settled `/compact` made the queued prompts runnable.
-    start_follow_ups: bool,
     /// Explicit all/pinned choice from the scope-toggle key. `None` means
     /// prefer pinned, falling back to all when no pin has auth.
     model_picker_scope_override: Option<model_picker::ModelPickerScope>,

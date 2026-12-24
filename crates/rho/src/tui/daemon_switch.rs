@@ -11,9 +11,8 @@
 //!
 //! A turn under way goes on in the daemon, its open approvals and questions
 //! with it, which show again on return. What only this TUI holds comes back
-//! on return too: the unsent text, with the queued messages above it
-//! (`drafts`), and the side chat. Nothing sends in a session that is not
-//! followed. A switch that would lose something else is refused, and says
+//! on return too: the unsent text (`drafts`) and the side chat. The messages
+//! that wait in the session's queue run on in the daemon (`message_queue`). A switch that would lose something else is refused, and says
 //! what to do first ([`App::ensure_nothing_lost`]).
 
 use std::path::PathBuf;
@@ -40,7 +39,6 @@ impl App {
         self.clear_message_box();
         self.input_ui.set_command_palette_dismissed(false);
         self.clamp_command_selection();
-        self.start_follow_ups = false;
         self.pending_input_changed();
         self.reset_streams();
         self.end_busy_ui();
@@ -117,14 +115,13 @@ impl App {
     }
 
     /// Follows `opened` instead of the session followed now, whose unsent
-    /// text and queued messages become its draft. Returns how many messages
-    /// were queued.
+    /// text becomes its draft. Returns how many messages were not sent.
     fn leave_for(&mut self, opened: DaemonSession) -> usize {
         self.join_folder_draft();
         self.keep_draft();
         // Part of the draft now.
         self.drafts.aside = None;
-        let queued = self.queued_messages();
+        let unsent = self.unsent_messages();
         self.held_turns.clear();
         self.pending = Default::default();
         let side_chat = self.take_side_chat();
@@ -144,7 +141,7 @@ impl App {
         }
         self.leave_draft();
         tokio::spawn(left.detach());
-        queued
+        unsent
     }
 
     /// Follows `target` in place of the daemon session followed now, or
@@ -168,17 +165,17 @@ impl App {
         }
         let opened = followed.open_sibling(target).await?;
         // Boxed: it holds the most of any step, and runs inside a turn's.
-        let queued = Box::pin(self.follow_opened(opened, terminal)).await?;
+        let unsent = Box::pin(self.follow_opened(opened, terminal)).await?;
         // Those of the list this was picked from: one line says both.
-        let unsent = self.keep_leftovers();
-        match kept_as_draft(queued, unsent) {
+        let unsent = unsent + self.keep_leftovers();
+        match kept_as_draft(unsent) {
             Some(kept) => self.set_status(kept),
             None => self.set_status(done),
         }
         Ok(())
     }
 
-    /// Returns how many queued messages the session left keeps as its draft.
+    /// Returns how many unsent messages the session left keeps as its draft.
     async fn follow_opened(
         &mut self,
         opened: DaemonSession,
@@ -189,7 +186,7 @@ impl App {
             "the turn is ending; try again in a moment"
         );
         self.info.session.session_id = opened.saved_id().map(str::to_owned);
-        let queued = self.leave_for(opened);
+        let unsent = self.leave_for(opened);
         self.drop_daemon_inputs();
         let workspace = self.info.session.daemon.workspace().to_path_buf();
         if workspace != self.info.runtime.cwd {
@@ -223,7 +220,7 @@ impl App {
             self.report_resting_herdr_state().await;
         }
         self.sync_herdr_session().await;
-        Ok(queued)
+        Ok(unsent)
     }
 
     /// Points what this TUI resolves against its workspace at `workspace`,
