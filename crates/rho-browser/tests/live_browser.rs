@@ -553,6 +553,108 @@ async fn a_resized_tab_lays_out_and_draws_at_its_new_size() {
     );
 }
 
+// Covers: a page that keeps changing while its frames wait for their acks,
+// then comes to rest, shows where it did: the acks bring its last draw.
+// Otherwise a person who scrolls over a slow link is left looking at an old
+// scroll position, and clicks on what is no longer there.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_watcher_that_acks_late_still_gets_the_pages_last_draw() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let fit = Fit {
+        max_width: 640,
+        max_height: 400,
+    };
+    let mut screencast = within(Screencast::start(
+        browser.connection(),
+        tab.page().target_id(),
+        fit,
+        60,
+    ))
+    .await
+    .unwrap();
+    // More draws than the browser sends unacked, a rest, and one last change,
+    // so that no earlier draw passes for it; answers with the time before it.
+    let changes = "(async () => {
+        const drawn = async (times) => {
+            for (let n = 0; n < times; n++) await new Promise(requestAnimationFrame);
+        };
+        const paint = (red) => { document.body.style.background = `rgb(${red}, 0, 0)`; };
+        for (let n = 0; n < 20; n++) { paint(n * 10); await drawn(2); }
+        await drawn(10);
+        const at = Date.now();
+        paint(255);
+        await drawn(4);
+        return at;
+    })()";
+    let last_change = within(tab.page().call(&Evaluate {
+        expression: changes.to_owned(),
+        context_id: None,
+        return_by_value: true,
+        await_promise: true,
+        timeout: None,
+    }))
+    .await
+    .unwrap()
+    .result
+    .value
+    .and_then(|at| at.as_u64())
+    .expect("the page should say when it last changed");
+
+    let last_draw = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = screencast.next().await.expect("the tab should stay open");
+            if frame.at >= last_change {
+                break;
+            }
+            screencast.ack(frame.ack).await.unwrap();
+        }
+    })
+    .await;
+    screencast.stop().await;
+    within(browser.close()).await.unwrap();
+
+    assert!(last_draw.is_ok(), "the page's last draw never came");
+}
+
+// Covers: the browser says when it drew a frame on the clock that keeps a
+// screencast's frames in order. If a new browser drops or renames it, late
+// frames are shown again and nothing else says so.
+// Owner: screencast, end to end
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_frame_carries_its_monotonic_draw_time() {
+    let profile = tempfile::tempdir().unwrap();
+    let browser = launch(&profile).await;
+    let tab = blank_tab(&browser).await;
+    let mut events = tab.page().events();
+    within(tab.page().call(&page::StartScreencast {
+        format: page::ImageFormat::Jpeg,
+        quality: 60,
+        max_width: 640,
+        max_height: 400,
+        send_last_frame: true,
+    }))
+    .await
+    .unwrap();
+
+    let frame = within(async {
+        loop {
+            let event = events.recv().await.expect("the tab should stay open");
+            if let Some(frame) = event.parse::<page::ScreencastFrame>() {
+                return frame.unwrap();
+            }
+        }
+    })
+    .await;
+    within(browser.close()).await.unwrap();
+
+    assert!(frame.metadata.monotonic_timestamp.is_some());
+}
+
 async fn blank_tab(browser: &Browser) -> Tab {
     let connection = browser.connection();
     let context = within(connection.call(&target::CreateBrowserContext {}))
