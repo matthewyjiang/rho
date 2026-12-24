@@ -186,7 +186,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             }
             Cadence::Listed => {
                 // One a branch's lookup found is read by its number until
-                // it settles: the lookup itself is not due.
+                // it settles: the lookup itself may not be due.
                 if want.linked || unsettled {
                     let due = hosts.entry(host.to_owned()).or_default();
                     due.plan.links.push(pr.clone());
