@@ -59,7 +59,10 @@ fn end_if_refused(result: TurnResult) -> TurnResult {
             let dropped_calls = content.len() < blocks;
             let response = ModelResponse::Assistant(content);
             if response.protocol_issue().is_some() {
-                return Err(RequestFailure::boxed(content_filtered(None), capture));
+                return Err(RequestFailure::boxed(
+                    content_filtered(/*diagnostic*/ None),
+                    capture,
+                ));
             }
             if dropped_calls {
                 // Its positions may name a dropped call, which a replay rejects.

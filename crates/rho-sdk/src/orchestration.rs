@@ -348,7 +348,7 @@ async fn execute_turn_loop(
             // have changed history since the automatic compaction policy check.
             let messages = core.project_request(&runtime, &history, &tool_specs);
             let estimate = core.advance_request_context(&history, &messages.context, &tool_specs);
-            let error = match request_valid_response(
+            let mut error = match request_valid_response(
                 request_scope,
                 &messages.messages,
                 &tool_specs,
@@ -399,8 +399,14 @@ async fn execute_turn_loop(
                             error = %recovery_error,
                             "context overflow compaction failed"
                         );
-                        if matches!(recovery_error, Error::Cancelled | Error::Interrupted { .. }) {
-                            return control.terminate(core, history, recovery_error).await;
+                        match recovery_error {
+                            Error::Cancelled | Error::Interrupted { .. } => {
+                                return control.terminate(core, history, recovery_error).await;
+                            }
+                            // Nothing will make room here later either, so why
+                            // says more than that the request was too large.
+                            Error::Provider(why) if !why.is_retryable() => error.error = why,
+                            _ => {}
                         }
                     }
                 }

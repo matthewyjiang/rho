@@ -300,7 +300,7 @@ impl RunReporter {
         self.sink.status.output_tokens = usage.output_tokens;
         match outcome.stop_reason() {
             rho_sdk::StopReason::Refusal => {
-                self.sink.status.result = Some(outcome.text().to_owned());
+                self.sink.set_result(outcome.text().to_owned());
                 return self.sink.finish_error(crate::usage::CONTENT_FILTERED);
             }
             rho_sdk::StopReason::MaxTokens => {

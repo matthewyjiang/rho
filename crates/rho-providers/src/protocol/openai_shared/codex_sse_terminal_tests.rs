@@ -153,9 +153,13 @@ fn incomplete_responses_end_the_turn_or_fail_with_their_reason() {
                 .map_err(|error| error.to_string());
             (stop, result)
         };
-        assert_eq!(run(true), (expected_stop, expected), "{reason} {events:?}");
         assert_eq!(
-            run(false),
+            run(/*listener*/ true),
+            (expected_stop, expected),
+            "{reason} {events:?}"
+        );
+        assert_eq!(
+            run(/*listener*/ false),
             (None, failed(reason)),
             "silent {reason} {events:?}"
         );

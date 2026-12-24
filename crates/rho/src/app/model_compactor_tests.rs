@@ -1,10 +1,6 @@
 use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
-use rho_providers::{
-    model::{ModelError, ProviderReportedErrorKind},
-    providers::sdk_contract::provider_error_from_model_error,
-};
 use rho_sdk::{
     model::{
         ContentBlock, Message, ModelEvent, ModelIdentity, ModelResponse, ModelStopReason,
@@ -208,14 +204,8 @@ async fn a_content_filter_stops_compaction_after_one_request() {
     let cases = [
         (
             "native",
-            // As the provider words it, which the compactor recognises.
-            scripted(vec![unused()]).with_native_compactions([Err(
-                provider_error_from_model_error(ModelError::ProviderReported {
-                    kind: ProviderReportedErrorKind::InvalidResponse,
-                    error_type: "response_incomplete".into(),
-                    message: "incomplete response returned, reason: content_filter".into(),
-                }),
-            )]),
+            scripted(vec![unused()])
+                .with_native_compactions([Err(crate::usage::content_filtered())]),
         ),
         (
             "summary",
@@ -241,7 +231,7 @@ async fn a_content_filter_stops_compaction_after_one_request() {
 
         assert!(
             matches!(&error, rho_sdk::Error::Provider(error)
-                if crate::usage::is_content_filtered(error) && !error.is_retryable()),
+                if error.message() == super::SUMMARY_FILTERED && !error.is_retryable()),
             "{name}: {error:?}"
         );
         assert_eq!(provider.recorded_requests().len(), 1, "{name}");

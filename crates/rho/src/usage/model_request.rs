@@ -16,6 +16,16 @@ const EVENT_CAPACITY: usize = 16;
 /// SDK and the providers word that failure the same.
 pub(crate) const CONTENT_FILTERED: &str = "the provider's content filter stopped the answer";
 
+/// The failure of a request the provider's content filter stopped, which is
+/// never sent again by itself.
+pub(crate) fn content_filtered() -> ProviderError {
+    ProviderError::new(
+        ProviderErrorKind::InvalidResponse,
+        CONTENT_FILTERED,
+        Retryability::Permanent,
+    )
+}
+
 /// Whether `error` says so. No error kind does, so the message tells.
 pub(crate) fn is_content_filtered(error: &ProviderError) -> bool {
     error.message() == CONTENT_FILTERED
@@ -134,11 +144,7 @@ pub(crate) async fn send_recorded_with(
     let (mut result, (usage, failed_attempts, refused)) =
         tokio::join!(provider_call, collect_usage);
     if refused && !cancellation.is_cancelled() {
-        result = Err(ProviderError::new(
-            ProviderErrorKind::InvalidResponse,
-            CONTENT_FILTERED,
-            Retryability::Permanent,
-        ));
+        result = Err(content_filtered());
     }
     let outcome = match &result {
         Ok(_) => ProviderRequestOutcome::Completed,
@@ -168,3 +174,7 @@ pub(crate) async fn send_recorded_with(
     *next_attempt_index += 1;
     result.map(|response| (response, usage))
 }
+
+#[cfg(test)]
+#[path = "model_request_tests.rs"]
+mod tests;

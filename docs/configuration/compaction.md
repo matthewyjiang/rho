@@ -19,6 +19,8 @@ If the provider rejects a request as larger than the model's context window, Rho
 
 When the model provider can't be reached, an automatic compaction, overflow recovery included, waits and asks again as any model request does, up to [`provider_max_retries`](/configuration#behavior) times. `/compact` and `/handoff` ask once.
 
+When the provider's content filter stops a compaction, Rho does not send the conversation again, to that model or to another summary source, and the session stays as it was. If it is too full to go on, switch to another model, go back to an earlier point with `/tree`, or start a new session. A switch asks the model you leave for the summary first; if its filter stops that one too, the [summarizer model](#summarizer-model), if set, or the model you switch to, if Rho runs it, writes it.
+
 While background tool jobs run, automatic compaction and overflow recovery summarize only the history before the earliest running tool call. That call and everything after it stay as they are, so the job's result still lines up with its call when it arrives. Compaction is skipped when nothing new sits before that call: the job started in the conversation's first reply, or that history was already compacted while the same jobs ran.
 
 Changes saved through the daemon, from `/config` or a hand edit of `config.toml`, reach every loaded session before its next model turn. Edits during a model turn or compaction wait for that operation to finish. Applying settings keeps the current provider-calibrated context estimate.
