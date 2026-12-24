@@ -45,7 +45,8 @@ async fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
 }
 
 // Covers: the user's hooks file may be a link, as into a dotfiles folder, and
-// stays one, but a project's never leads an edit to another file.
+// stays one until it is deleted, also when it leads nowhere, but a project's
+// file is never written through one.
 // Owner: hooks files.
 #[cfg(unix)]
 #[tokio::test]
@@ -74,4 +75,11 @@ async fn only_the_users_hooks_are_written_through_a_link() {
         Err(ErrorCode::InvalidParams)
     );
     assert_eq!(fs::read_to_string(&kept).unwrap(), "version = 1 # mine\n");
+
+    fs::remove_file(&kept).unwrap();
+    assert_eq!(
+        edit(&store, &store.user(), Replacement::Delete).await,
+        Ok(())
+    );
+    assert!(!store.user.is_symlink());
 }

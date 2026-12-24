@@ -15,7 +15,10 @@
 //! process replaces the file in between. A text editor takes no lock; its
 //! save in that window is a conflict too, and stays.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 
@@ -142,7 +145,14 @@ impl HooksStore {
                 );
                 text_file::saved(path, replaced)
             }
-            Replacement::Delete if current.bytes.is_none() => Ok(()),
+            // Already gone. A link that leads nowhere is still there to delete.
+            Replacement::Delete
+                if path
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(())
+            }
             Replacement::Delete => text_file::remove(path, current.bytes.as_deref()),
         };
         written?;
@@ -161,7 +171,8 @@ impl HooksTarget {
     }
 
     /// Refuses new text for a project's file that is itself a link: a project
-    /// may come from anyone, and could have the edit land in the user's.
+    /// may come from anyone, and could have the edit land in the user's. Its
+    /// `.rho` folder may be one, as when checkouts share it.
     fn refuse_project_link(&self) -> Result<(), RpcError> {
         match self {
             Self::Project { path, .. } if path.is_symlink() => Err(text_file::invalid(format!(
