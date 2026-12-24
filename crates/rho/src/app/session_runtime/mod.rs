@@ -123,7 +123,8 @@ use saved_settings::SettingsPolicy;
 pub(crate) use session_tools::{NoTools, SessionTools};
 pub(crate) use settings::SettingChangeError;
 pub(crate) use started_sessions::{
-    ChildChoice, ChoiceEditor, StartedMode, StartedModel, StartedSessionDefaults, StartedSessions,
+    ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedModel, StartedSessionDefaults,
+    StartedSessions,
 };
 pub(crate) use switch::{resolve_switch_reasoning, ModelSwitch};
 #[cfg(test)]

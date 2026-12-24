@@ -20,7 +20,7 @@ use super::{
 use crate::{
     app::{
         daemon_host::wire::session_to_wire,
-        session_runtime::{ChildChoice, ChoiceEditor, StartedMode, StartedSessions},
+        session_runtime::{ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions},
     },
     caller_context::ModeCap,
     permission::PermissionMode,
@@ -108,9 +108,9 @@ impl Local {
         }
     }
 
-    fn save(&self, next: ChildChoice) -> anyhow::Result<()> {
+    fn save(&self, next: ChildChoice, write: ChoiceWrite) -> anyhow::Result<()> {
         match &self.record {
-            Record::Rho(editor) => editor.save(next),
+            Record::Rho(editor) => editor.save(next, write),
             Record::Agent { folder, file, .. } => {
                 // Pin only the writer lease during a refresh. A background
                 // copy is neither a client visit nor a queued mode change.
@@ -294,17 +294,9 @@ impl Sessions {
             }
             let (view, refresh) = projection.view(local.read(), local.starter());
             if let Some(next) = refresh {
-                match (&local.record, &local.starter) {
-                    (
-                        Record::Rho(editor),
-                        Some(LocalStarter::New(_) | LocalStarter::Explicit(_)),
-                    ) => {
-                        editor.seed(next);
-                    }
-                    _ => local
-                        .save(next)
-                        .context("could not keep the starter's choice")?,
-                }
+                local
+                    .save(next, ChoiceWrite::Refresh)
+                    .context("could not keep the starter's choice")?;
             }
             Ok(view)
         })
@@ -345,7 +337,7 @@ impl Sessions {
             let local = &session.choice;
             let ((value, source), refresh) = projection.view(local.read(), local.starter());
             if let Some(next) = refresh {
-                if let Err(error) = local.save(next) {
+                if let Err(error) = local.save(next, ChoiceWrite::Refresh) {
                     tracing::warn!(session = %session.id, %error, "could not refresh the child settings copy");
                 }
             }

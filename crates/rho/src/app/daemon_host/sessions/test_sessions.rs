@@ -336,6 +336,7 @@ pub(super) async fn opened_unadded(
     (
         record,
         OpenedSession {
+            freshness: super::Freshness::New,
             local_starter: parent
                 .and_then(|job| sessions.jobs.runs_under(job))
                 .map(|owner| super::choices::LocalStarter::New(owner.session)),

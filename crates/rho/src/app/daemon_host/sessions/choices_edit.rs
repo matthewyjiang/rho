@@ -17,7 +17,7 @@ use crate::{
     agent::AgentRuntime,
     app::{
         session_options::reasoning_from_wire,
-        session_runtime::{config_in_mode, ChildChoice, StartedModel},
+        session_runtime::{config_in_mode, ChildChoice, ChoiceWrite, StartedModel},
     },
     permission::PermissionMode,
 };
@@ -151,7 +151,7 @@ impl Sessions {
             let next = edit.apply(&sessions, &session)?;
             session
                 .choice
-                .save(next)
+                .save(next, ChoiceWrite::Edit)
                 .map_err(|error| store_failed("save child settings", &error))?;
             sessions.publish_choices();
             Ok(session.feed.options())

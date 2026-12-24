@@ -284,6 +284,7 @@ pub(super) struct OpenWith {
 
 /// A session, open, and the config it runs with.
 pub(super) struct OpenedSession {
+    pub(super) freshness: super::Freshness,
     pub(super) local_starter: Option<super::choices::LocalStarter>,
     /// What runs its turns.
     pub(super) engine: Engine,
@@ -584,6 +585,10 @@ async fn open_runtime(
     // which a client's setup, never saved, could not: a prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
+    let freshness = match &opening {
+        Opening::New { .. } | Opening::Fork(_) => super::Freshness::New,
+        Opening::Saved(_) => super::Freshness::Reopened,
+    };
     let local_starter = starter
         .clone()
         .map(|id| super::choices::LocalStarter::for_opening(id, &opening));
@@ -638,6 +643,7 @@ async fn open_runtime(
             };
             let turns = acp_turns::open(opening, external, (opener, started), tools)?;
             return Ok(OpenedSession {
+                freshness,
                 local_starter,
                 engine: Engine::Acp(Box::new(turns)),
                 config,
@@ -823,6 +829,7 @@ async fn open_runtime(
         }
     };
     Ok(OpenedSession {
+        freshness,
         local_starter,
         engine: Engine::Rho(Box::new(runtime)),
         config,
