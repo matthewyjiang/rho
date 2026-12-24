@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use rho_protocol::{
@@ -11,8 +12,7 @@ use rho_protocol::{
     ToolContent, ToolKind, ToolStatus,
 };
 use rho_sdk::{
-    model, tool::ToolMetadata, ContextEstimate, ProviderErrorKind, ProviderStreamResetReason,
-    RunEvent, SteeringId, ToolCompletion, UserInput,
+    model, tool::ToolMetadata, ContextEstimate, RunEvent, SteeringId, ToolCompletion, UserInput,
 };
 
 use super::{
@@ -20,6 +20,7 @@ use super::{
     cards,
     message_ids::{fresh_message_id, user_message_id, ChunkKind, MessageStream},
     named_call, opened_call, plan_entries,
+    provider_retry::provider_retry,
     replay::{saved_message_id, SavedTurn},
     script_surfaces::ScriptSurfaces,
     status_update, steer_to_wire, text_content, tools, user_content, CallIds, FeedEvent,
@@ -141,6 +142,10 @@ pub(crate) struct LiveEvents {
     /// text, or a hosted tool's card. A reset discards a response only when
     /// its attempt showed one.
     attempt_streamed: bool,
+    /// The wait before a retry the run last announced, until the next reset
+    /// takes it: its own, or, as a compaction's retry has none, a later one,
+    /// which [`provider_retry`] tells apart.
+    retry_wait: Option<Duration>,
     /// Each steer the daemon recorded that has not applied, by the id the
     /// run accepted it under. The run's end clears it.
     steers: HashMap<SteeringId, Noted>,
@@ -252,6 +257,7 @@ impl LiveEvents {
             compaction: None,
             messages: MessageStream::default(),
             attempt_streamed: false,
+            retry_wait: None,
             steers: HashMap::new(),
             applied_unseen: HashMap::new(),
             late_steers: Vec::new(),
@@ -630,11 +636,14 @@ impl LiveEvents {
             // Comes before its reset, so the `ProviderRetry` that says what
             // the turn is doing follows it. A compaction's retry has no reset
             // and no `ProviderRetry`: only this notice tells of its wait.
-            // NEXT_MAJOR(rho-protocol): carry the retry number, its maximum and the wait on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
-            RunEvent::ProviderRetryScheduled { .. } => retry_wait::long_wait_notice(event)
-                .map(|text| WireEvent::Notice { text })
-                .into_iter()
-                .collect(),
+            // NEXT_MAJOR(rho-protocol): carry the retry number and its maximum on SessionEvent::ProviderRetry, send it for a compaction's retries too, and stop sending them as a notice.
+            RunEvent::ProviderRetryScheduled { wait, .. } => {
+                self.retry_wait = Some(*wait);
+                retry_wait::long_wait_notice(event)
+                    .map(|text| WireEvent::Notice { text })
+                    .into_iter()
+                    .collect()
+            }
             RunEvent::ProviderStreamReset { reason, .. } => {
                 // The retried response proposes its calls again, and streams
                 // them again: the cards its streamed arguments opened close.
@@ -648,7 +657,7 @@ impl LiveEvents {
                 discarded
                     .into_iter()
                     .chain(streamed.then_some(WireEvent::ResponseDiscarded))
-                    .chain([provider_retry(reason)])
+                    .chain([provider_retry(reason, self.retry_wait.take())])
                     .collect()
             }
             RunEvent::ProviderRequestRetry => vec![WireEvent::ProviderRetry {
@@ -925,29 +934,6 @@ fn finished_update(
             .output()
             .and_then(|output| tools::finished_locations(output, cwd)),
         display,
-    }
-}
-
-/// The retry that follows a stream reset for `reason`.
-fn provider_retry(reason: &ProviderStreamResetReason) -> WireEvent {
-    let (reason, retry_after) = match reason {
-        ProviderStreamResetReason::RetryableFailure {
-            kind: ProviderErrorKind::RateLimit,
-            retry_after,
-        } => (RetryReason::RateLimit, *retry_after),
-        ProviderStreamResetReason::RetryableFailure { retry_after, .. } => {
-            (RetryReason::ProviderError, *retry_after)
-        }
-        ProviderStreamResetReason::InvalidResponse => (RetryReason::InvalidResponse, None),
-        ProviderStreamResetReason::ContextOverflow => (RetryReason::ContextOverflow, None),
-        // `ProviderStreamResetReason` is non-exhaustive. A reason a newer
-        // SDK adds is still the provider failing a request, and a client
-        // that shows it so says no more than it knows.
-        _ => (RetryReason::ProviderError, None),
-    };
-    WireEvent::ProviderRetry {
-        reason,
-        retry_after_ms: retry_after.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
     }
 }
 

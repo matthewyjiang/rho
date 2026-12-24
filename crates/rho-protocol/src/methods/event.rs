@@ -263,7 +263,8 @@ pub enum SessionEvent {
     /// output sends [`Self::ResponseDiscarded`] first.
     ProviderRetry {
         reason: RetryReason,
-        /// How long the provider said to wait before the next request.
+        /// How long the turn waits, from this event, before it asks again.
+        /// Absent when no wait is scheduled.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
     },

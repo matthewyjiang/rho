@@ -21361,7 +21361,7 @@
               "$ref": "#/$defs/RetryReason"
             },
             "retry_after_ms": {
-              "description": "How long the provider said to wait before the next request.",
+              "description": "How long the turn waits, from this event, before it asks again.\nAbsent when no wait is scheduled.",
               "format": "uint64",
               "minimum": 0,
               "type": [

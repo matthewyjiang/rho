@@ -51,6 +51,7 @@ mod live;
 mod message_ids;
 mod origins;
 pub(crate) mod outcome;
+mod provider_retry;
 mod replay;
 mod script_surfaces;
 #[cfg(test)]

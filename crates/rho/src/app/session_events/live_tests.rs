@@ -869,11 +869,11 @@ fn a_discarded_response_drops_what_it_proposed() {
 }
 
 // Covers: each time the run asks the provider again, clients hear why and
-// how long the provider said to wait, and a wait long enough to look like a
-// hang says which retry it is for and how long it lasts. A stream reset
-// discards the response first only when its attempt streamed some: an attempt
-// that failed before streaming, as one that could not connect, restarted
-// nothing.
+// how long the run waits first, whatever the provider asked for, and a wait
+// long enough to look like a hang says which retry it is for and how long it
+// lasts. A stream reset discards the response first only when its attempt
+// streamed some: an attempt that failed before streaming, as one that could
+// not connect, restarted nothing.
 // Owner: session event live mapping
 #[test]
 fn a_retry_says_why() {
@@ -908,19 +908,25 @@ fn a_retry_says_why() {
             vec![retry(RetryReason::RequestFailed, None)],
         ),
         (
-            "rate limited",
-            vec![],
+            "rate limited, for longer than the run waits",
+            vec![scheduled(1, 300)],
             reset(ProviderStreamResetReason::RetryableFailure {
                 kind: ProviderErrorKind::RateLimit,
-                retry_after: Some(Duration::from_secs(5)),
+                retry_after: Some(Duration::from_secs(7_200)),
             }),
-            vec![retry(RetryReason::RateLimit, Some(5_000))],
+            vec![retry(RetryReason::RateLimit, Some(300_000))],
         ),
         (
-            "could not connect",
-            vec![],
+            "could not connect, and the provider named no wait",
+            vec![scheduled(2, 2)],
             unavailable(),
-            vec![retry(RetryReason::ProviderError, None)],
+            vec![retry(RetryReason::ProviderError, Some(2_000))],
+        ),
+        (
+            "a malformed response after a compaction's retry",
+            vec![scheduled(1, 1)],
+            reset(ProviderStreamResetReason::InvalidResponse),
+            vec![retry(RetryReason::InvalidResponse, None)],
         ),
         (
             "context overflow",
@@ -930,29 +936,37 @@ fn a_retry_says_why() {
         ),
         (
             "failed mid-stream",
-            vec![delta("partial")],
+            vec![delta("partial"), scheduled(1, 1)],
             unavailable(),
             vec![
                 WireEvent::ResponseDiscarded,
-                retry(RetryReason::ProviderError, None),
+                retry(RetryReason::ProviderError, Some(1_000)),
             ],
         ),
         (
             "failed after a hosted search",
-            vec![SessionEvent::Run(RunEvent::WebSearch {
-                detail: "rho docs".into(),
-            })],
+            vec![
+                SessionEvent::Run(RunEvent::WebSearch {
+                    detail: "rho docs".into(),
+                }),
+                scheduled(1, 1),
+            ],
             unavailable(),
             vec![
                 WireEvent::ResponseDiscarded,
-                retry(RetryReason::ProviderError, None),
+                retry(RetryReason::ProviderError, Some(1_000)),
             ],
         ),
         (
             "the retry of a streamed response could not connect",
-            vec![delta("partial"), unavailable()],
+            vec![
+                delta("partial"),
+                scheduled(1, 1),
+                unavailable(),
+                scheduled(2, 2),
+            ],
             unavailable(),
-            vec![retry(RetryReason::ProviderError, None)],
+            vec![retry(RetryReason::ProviderError, Some(2_000))],
         ),
         (
             "a wait too short to look like a hang",
