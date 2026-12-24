@@ -1,4 +1,4 @@
-use super::jpeg_size;
+use super::{jpeg_size, Order};
 use base64::Engine;
 use pretty_assertions::assert_eq;
 
@@ -55,5 +55,37 @@ fn a_frames_size_is_the_one_its_jpeg_states() {
     ];
     for (case, image, expected) in cases {
         assert_eq!(jpeg_size(&image), expected, "{case}");
+    }
+}
+
+// Covers: a frame that comes after one drawn later is skipped, and the frames
+// of a browser that does not say when it drew them never are. Without it a
+// page that came to rest is left showing the picture before its last, or an
+// older browser's view freezes.
+// Owner: screencast frame order
+#[test]
+fn a_frame_drawn_before_the_last_one_is_skipped() {
+    let cases = [
+        (
+            "swapped",
+            vec![Some(1.0), Some(3.0), Some(2.0), Some(4.0)],
+            vec![true, true, false, true],
+        ),
+        (
+            "two late, then the same time again",
+            vec![Some(3.0), Some(1.0), Some(2.0), Some(3.0)],
+            vec![true, false, false, true],
+        ),
+        (
+            "a frame without a time keeps the newest",
+            vec![Some(3.0), None, Some(2.0)],
+            vec![true, true, false],
+        ),
+        ("no times", vec![None, None], vec![true, true]),
+    ];
+    for (case, drawn, expected) in cases {
+        let mut order = Order::default();
+        let taken: Vec<_> = drawn.into_iter().map(|at| order.take(at)).collect();
+        assert_eq!(taken, expected, "{case}");
     }
 }
