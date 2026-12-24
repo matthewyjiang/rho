@@ -262,9 +262,9 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
     }
 }
 
-// Covers: a file that did not load when it was first read, be it no TOML or
-// have a mistyped key, says nothing of its mode, so the save that repairs it
-// is waited for as on a first read.
+// Covers: a file that was no TOML when it was first read, or had a mistyped
+// key, says nothing of its mode, so the save that repairs it is waited for as
+// on a first read.
 // Owner: settled file reads
 #[test]
 fn a_file_first_read_broken_may_still_miss_its_mode() {

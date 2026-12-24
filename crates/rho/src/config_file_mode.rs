@@ -1,14 +1,14 @@
 //! The permission mode a settings file's text names, for
 //! [`crate::settled_file`].
 
-use super::{load::check_loads, ConfigDocument};
+use super::{load::has_valid_entries, ConfigDocument};
 use crate::permission::PermissionMode;
 
 /// What a settings file's text says of the permission mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileMode {
-    /// It names none that can be read and does not load, so one may be
-    /// missing, as with a mistyped key.
+    /// It names none that can be read, and has a mistyped key or a wrong
+    /// value, or is no TOML, so one may be missing.
     Unknown,
     /// Nothing, so sessions open in the default mode.
     Unset,
@@ -28,7 +28,7 @@ pub(crate) fn permission_mode_in(text: &[u8]) -> FileMode {
         .get("behavior.permission_mode")
         .or_else(|| doc.get("permission_mode"));
     match mode {
-        None if check_loads(&doc).is_err() => FileMode::Unknown,
+        None if !has_valid_entries(&doc) => FileMode::Unknown,
         None => FileMode::Unset,
         Some(mode) if mode.as_str() == Some(PermissionMode::default().as_str()) => {
             FileMode::Default
@@ -36,3 +36,7 @@ pub(crate) fn permission_mode_in(text: &[u8]) -> FileMode {
         Some(_) => FileMode::Stricter,
     }
 }
+
+#[cfg(test)]
+#[path = "config_file_mode_tests.rs"]
+mod tests;

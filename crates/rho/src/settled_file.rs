@@ -58,8 +58,7 @@ const STEP: Duration = Duration::from_millis(50);
 /// The last look at a settings file whose text counted.
 struct Settled {
     look: Look,
-    /// What the last text that names a permission mode, or loads without one,
-    /// says of it.
+    /// What the last text that said something of the permission mode said.
     mode: ModeBefore,
 }
 
@@ -76,7 +75,8 @@ struct Look {
 /// What this process knows of the permission mode a file had.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModeBefore {
-    /// Nothing: a `config.toml` it has read no text of that names one or loads.
+    /// Nothing: it has not read this `config.toml` yet, or only texts that
+    /// are [`FileMode::Unknown`].
     Unknown,
     /// It was stricter than the default.
     Stricter,
@@ -396,8 +396,8 @@ fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
     SETTLED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Takes `look` as the last one. A text that names no mode and does not load
-/// says nothing of it, so the mode stays as known `before`.
+/// Takes `look` as the last one. The mode stays as known `before` when its
+/// text says nothing of it.
 fn remember(path: &Path, look: &Look, before: ModeBefore) {
     let mut settled = settled();
     let key = key(path);
