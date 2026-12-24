@@ -48,7 +48,7 @@ use std::sync::Arc;
 
 use crate::{
     session_environment::{Ambient, SessionEnvironment},
-    workspace::ProjectTrusts,
+    workspace::{ProjectTrust, ProjectTrusts},
 };
 
 pub(crate) use catalog::{
@@ -401,11 +401,22 @@ pub fn discover_for_cwd(
     let catalog = HookCatalog::discover(rho_home.as_deref(), Some(&project_root), trust.hooks)?;
     if let Some(skipped) = catalog.skipped_untrusted() {
         report(format!(
-            "ignoring {} because this workspace is not trusted; set {TRUST_PROJECT_HOOKS_ENV}=1 to load it",
+            "project hooks are off ({}); set behavior.trust_project_hooks = true in config.toml, or {TRUST_PROJECT_HOOKS_ENV}=1",
             crate::paths::display(&skipped.path)
         ));
     }
     Ok(catalog)
+}
+
+/// Whether the project containing `cwd` has a hooks file that reads and
+/// defines a hook, for telling a person that it does not run.
+pub(crate) fn project_defines_hooks(cwd: &std::path::Path) -> bool {
+    let read = catalog::HooksFileRead::project(&project_root(cwd), ProjectTrust::Untrusted);
+    matches!(
+        read.outcome,
+        catalog::HooksFileOutcome::Untrusted { definitions, .. }
+            if definitions.iter().any(|hook| hook.enabled)
+    )
 }
 
 /// The hooks files a session in `cwd` would load under `trust`, each with

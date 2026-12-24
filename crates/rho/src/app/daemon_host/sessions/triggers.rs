@@ -331,7 +331,9 @@ impl Sessions {
     ) -> Result<wire::SessionId, RpcError> {
         let query = SessionNewQuery::from(SessionNewParams {
             cwd: folder,
-            environment: untrusting(self.login.environment().await),
+            // Hooks follow the setting, for an agent's trigger as far as its
+            // session trusts them.
+            environment: untrusting(self.login.environment().await).knowing_hooks_setting(),
             agent: None,
             setup: SessionSetup {
                 idle_wake: IdleWake::Turn,

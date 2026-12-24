@@ -273,6 +273,7 @@ pub(super) enum PanelOverlay {
     Background(Box<super::background_view::BackgroundView>),
     Sessions(Box<super::sessions_view::SessionsView>),
     Triggers(Box<super::triggers_view::TriggersView>),
+    PullRequest(Box<super::pull_request_view::PullRequestView>),
 }
 
 impl ComposerMode {
@@ -559,6 +560,8 @@ pub(super) enum Entry {
     /// An A2UI surface, under the card of the `ui` call that showed it.
     Surface(super::surface::SurfaceEntry),
     Notice(String),
+    /// Like a notice, about something that waits for the person.
+    Alert(String),
     Changelog(Box<crate::changelog::ChangelogDisplay>),
     Error(String),
 }

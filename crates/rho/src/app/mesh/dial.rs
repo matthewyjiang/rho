@@ -23,8 +23,8 @@ use std::fmt;
 
 use reqwest::StatusCode;
 use rho_protocol::{
-    BridgeUrl, Client, ClientError, ClientHello, ClientInfo, DaemonId, DaemonIdentity, LinkOpener,
-    Notifications,
+    BridgeUrl, Client, ClientError, ClientHello, ClientInfo, DaemonId, DaemonIdentity,
+    HandshakeOptions, LinkOpener, Notifications,
 };
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value};
@@ -304,7 +304,8 @@ async fn handshake<S>(
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let (handshake, io) = Client::handshake_with_io(stream, hello());
+    let options = HandshakeOptions::default().with_hooks_setting();
+    let (handshake, io) = Client::handshake_with_io_options(stream, hello(), options);
     parts.spawn(io);
     let handshaken = budget.bound(DialStop::Hello, handshake).await;
     let (client, notifications, answered) = match handshaken {

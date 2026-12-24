@@ -63,8 +63,8 @@ struct State {
     /// arrive on the reader thread in order, so a session's events never
     /// race its route.
     routes: HashMap<Scope, Vec<Subscriber>>,
-    /// Told of each target the browser pauses as it opens.
-    paused: Option<mpsc::UnboundedSender<Event>>,
+    /// Told of each target the browser pauses as it opens, and each frame.
+    attached: Option<mpsc::UnboundedSender<Event>>,
     /// The process watcher that owns the browser, if rho launched it.
     watcher: Watcher,
 }
@@ -151,11 +151,11 @@ impl Shared {
         stream
     }
 
-    pub(super) fn paused_targets(&self) -> mpsc::UnboundedReceiver<Event> {
-        let (paused, targets) = mpsc::unbounded_channel();
+    pub(super) fn attached_targets(&self) -> mpsc::UnboundedReceiver<Event> {
+        let (attached, targets) = mpsc::unbounded_channel();
         let mut state = self.lock();
         if state.closed.is_none() {
-            state.paused = Some(paused);
+            state.attached = Some(attached);
         }
         targets
     }
@@ -192,7 +192,7 @@ impl Shared {
             let _ = pending.reply.send(Reply::Closed(reason.clone()));
         }
         state.routes.clear();
-        state.paused = None;
+        state.attached = None;
         state.closed = Some(reason.clone());
         drop(state);
         self.ended.send_replace(Some(reason));
@@ -247,13 +247,19 @@ impl Shared {
             }
             Incoming::Event(event) => {
                 track_session(&mut state, &event);
+                // The browser doesn't pause a sandboxed `srcdoc` frame that
+                // moves to its own process. Of the other targets that aren't
+                // paused, rho attached to the tabs, and a running worker isn't
+                // the tab's own.
+                //
                 // Read from the raw event, so that one with a field this crate
                 // does not expect still reaches who lets the target go.
                 if event.method == AttachedToTarget::METHOD
-                    && event.params["waitingForDebugger"] == true
+                    && (event.params["waitingForDebugger"] == true
+                        || event.params["targetInfo"]["type"] == "iframe")
                 {
-                    if let Some(paused) = &state.paused {
-                        let _ = paused.send(event.clone());
+                    if let Some(attached) = &state.attached {
+                        let _ = attached.send(event.clone());
                     }
                 }
                 let scope = event.session.clone().map_or(Scope::Browser, Scope::Session);

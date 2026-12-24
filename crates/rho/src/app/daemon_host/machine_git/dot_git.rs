@@ -12,11 +12,16 @@
 //! SID. Only the repository's own config is read: an `origin` that only the
 //! global or system config names is not seen, nor a global config so broken
 //! git stops.
+//!
+//! The repositories a folder in no repository holds (`folder_repos`) are
+//! read the same way, with what their `origin`'s default branch is and when
+//! they were last used ([`Files::held`]).
 
 use std::{
     fs::Metadata,
     io::Read as _,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use rho_protocol::{
@@ -37,6 +42,27 @@ pub(super) struct Checkout {
     /// Its top, resolved, as `rev-parse --show-toplevel` names it.
     pub(super) top: PathBuf,
     pub(super) repo: GitRepo,
+}
+
+/// What a repository a folder holds says of itself, as [`Files::held`]
+/// reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Held {
+    pub(super) repo: GitRepo,
+    /// The branch `refs/remotes/origin/HEAD` names, as a clone or `git
+    /// remote set-head` kept it: `origin`'s default branch.
+    pub(super) origin_head: Option<String>,
+    /// When its `HEAD` or its index last changed, whichever is later: when
+    /// it was last used.
+    pub(super) used: Option<SystemTime>,
+}
+
+/// Where a work tree's repository keeps its files.
+struct Dirs {
+    /// Its own: `HEAD` and the index.
+    git_dir: PathBuf,
+    /// The one its repository's worktrees share: refs and config.
+    common_dir: PathBuf,
 }
 
 /// Variables in git's environment that change what it finds or reads: a
@@ -81,6 +107,39 @@ impl Files {
     /// find; `None` when git would find none, as for a folder that is gone
     /// or is a file, which git cannot start in.
     pub(super) fn read(self, folder: &Path) -> Result<Option<Checkout>, AskGit> {
+        Ok(self.read_dirs(folder)?.map(|(checkout, _)| checkout))
+    }
+
+    /// What the repository at `top`, which has a `.git` of its own, says
+    /// of itself, as [`Self::read`] reads it, with its `origin`'s default
+    /// branch and when it was last used; `None` when it is gone.
+    pub(super) fn held(self, top: &Path) -> Result<Option<Held>, AskGit> {
+        let Some((Checkout { repo, .. }, dirs)) = self.read_dirs(top)? else {
+            return Ok(None);
+        };
+        let origin_head =
+            read_small(&dirs.common_dir.join("refs/remotes/origin/HEAD")).and_then(|text| {
+                let GitHead::Branch { reference } = head_as_written(&text)? else {
+                    return None;
+                };
+                reference
+                    .strip_prefix("refs/remotes/origin/")
+                    .map(str::to_owned)
+            });
+        let used = ["HEAD", "index"]
+            .into_iter()
+            .filter_map(|file| std::fs::metadata(dirs.git_dir.join(file)).ok())
+            .filter_map(|metadata| metadata.modified().ok())
+            .max();
+        Ok(Some(Held {
+            repo,
+            origin_head,
+            used,
+        }))
+    }
+
+    /// [`Self::read`], with where the repository keeps its files.
+    fn read_dirs(self, folder: &Path) -> Result<Option<(Checkout, Dirs)>, AskGit> {
         let real = match canonical(folder) {
             Ok(real) => real,
             Err(error) if is_missing(&error) => return Ok(None),
@@ -110,7 +169,11 @@ impl Files {
 
 /// The work tree at `top` (its metadata `top_metadata`), whose `.git` is
 /// `dot_git`, as git reads it once its search found `.git` there.
-fn checkout(top: &Path, top_metadata: &Metadata, dot_git: &Metadata) -> Result<Checkout, AskGit> {
+fn checkout(
+    top: &Path,
+    top_metadata: &Metadata,
+    dot_git: &Metadata,
+) -> Result<(Checkout, Dirs), AskGit> {
     let dot_git_path = top.join(".git");
     // Before reading anything another user could have put there.
     if !owned_by_me(top_metadata) || !is_mine(&dot_git_path)? {
@@ -179,10 +242,17 @@ fn checkout(top: &Path, top_metadata: &Metadata, dot_git: &Metadata) -> Result<C
     if !(linked || not_bare) || !format_known || config.extensions || !work_tree_here {
         return Err(AskGit);
     }
-    Ok(Checkout {
+    let checkout = Checkout {
         top: top.to_path_buf(),
         repo: GitRepo::new(Some(head), config.origin_url),
-    })
+    };
+    Ok((
+        checkout,
+        Dirs {
+            git_dir,
+            common_dir,
+        },
+    ))
 }
 
 /// The path a git pointer file at `path` holds after `tag`, as git reads

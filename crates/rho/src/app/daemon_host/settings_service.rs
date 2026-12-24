@@ -184,7 +184,7 @@ impl SettingsService for DaemonHost {
     }
 
     async fn list_hooks(&self, params: HooksListParams) -> Result<HooksListResponse, RpcError> {
-        configured::hooks(params)
+        configured::hooks(params, self.sessions.settings()).await
     }
 
     async fn read_hooks_file(
@@ -213,6 +213,14 @@ impl SettingsService for DaemonHost {
         params: HooksConfigSetParams,
     ) -> Result<HooksConfigSetResponse, RpcError> {
         hooks_config::set(&self.hooks_store, params).await
+    }
+
+    async fn set_hooks_trust(
+        &self,
+        params: HooksTrustSetParams,
+    ) -> Result<HooksTrustSetResponse, RpcError> {
+        self.sessions.set_hooks_trust(params.trusted).await?;
+        Ok(HooksTrustSetResponse::default())
     }
 
     async fn read_instructions_file(

@@ -6,7 +6,7 @@ use rho_protocol::{
         SharedEffect, SharedItem, SharedMachine, SharedSettings, SharedSetup, SharedStatus,
         SharedUnavailable, SharedValue, CONVERSATION_MODEL,
     },
-    DaemonId, DaemonIdentity, LinkGrant, LinkState, LinkedMachine, SettingSpec,
+    DaemonId, DaemonIdentity, LinkState, LinkedMachine, SettingSpec,
 };
 use serde::Serialize;
 
@@ -15,7 +15,7 @@ use crate::app::mesh::vouch::full_grant;
 
 /// The shared setup as this machine's daemon last told it, with the
 /// machines linked with this one, their names safe to write to a terminal.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct View {
     pub(super) setup: SharedSetup,
     pub(super) labels: Labels,
@@ -93,7 +93,7 @@ pub(crate) enum Allows {
     /// Something this rho has no name for: it must be updated first.
     Unknown,
     /// This machine can't use the value beside its own settings, as when
-    /// that would lose a sign-in they name.
+    /// that would discard how its Auto classifier decides.
     Unusable,
 }
 
@@ -142,12 +142,35 @@ impl Waiting {
     }
 }
 
+/// Whether a linked machine syncs, as far as this one knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Syncs {
+    Yes,
+    No,
+    /// It is connected, and its rho can't.
+    NeedsUpdate,
+    /// It hasn't said since the two connected, if they are.
+    Unknown,
+}
+
 /// Whether `machine` is connected, or may be within moments.
 pub(crate) fn is_near(machine: &LinkedMachine) -> bool {
     matches!(
         machine.state,
         LinkState::Online { .. } | LinkState::Connecting
     )
+}
+
+/// Whether this machine lets `machine` do less than a new link may, so it
+/// takes no settings that come by way of it.
+pub(crate) fn restricted_here(machine: &LinkedMachine) -> bool {
+    full_grant(&machine.may_here).is_err()
+}
+
+/// Whether `machine` is known to let this one do less than a new link may,
+/// so it takes none of this one's settings.
+pub(crate) fn restricted_there(machine: &LinkedMachine) -> bool {
+    (machine.may_there.as_ref()).is_some_and(|grant| full_grant(grant).is_err())
 }
 
 /// How many settings need a person here, by what they need.
@@ -236,20 +259,29 @@ impl View {
             .collect()
     }
 
-    /// Whether the machine `id` syncs, as far as it said; `None` when it
-    /// hasn't.
-    pub(crate) fn syncs(&self, id: &DaemonId) -> Option<bool> {
-        if self.setup.machines.iter().any(|m| m.writer.machine == *id) {
-            return Some(true);
+    pub(crate) fn syncs(&self, id: &DaemonId) -> Syncs {
+        let setup = &self.setup;
+        if setup.machines.iter().any(|m| m.writer.machine == *id) {
+            Syncs::Yes
+        } else if setup.not_syncing.contains(id) {
+            Syncs::No
+        } else if setup.needs_update.contains(id) {
+            Syncs::NeedsUpdate
+        } else {
+            Syncs::Unknown
         }
-        self.setup.not_syncing.contains(id).then_some(false)
     }
 
-    /// Whether the machine `id` told this one all it has to: its settings,
-    /// or that it doesn't sync.
+    /// Whether the machine `id` told this one all it can: its settings, or
+    /// that it doesn't sync.
     pub(super) fn told(&self, id: &DaemonId) -> bool {
-        self.setup.not_syncing.contains(id)
-            || (self.setup.machines.iter()).any(|m| m.writer.machine == *id && m.received)
+        match self.syncs(id) {
+            Syncs::Yes => {
+                (self.setup.machines.iter()).any(|m| m.writer.machine == *id && m.received)
+            }
+            Syncs::No | Syncs::NeedsUpdate => true,
+            Syncs::Unknown => false,
+        }
     }
 
     /// The settings no machine shared yet, which this one could: not those
@@ -279,17 +311,16 @@ impl View {
     /// both sync, each is sent every shared setting, and none it passes on
     /// is taken here.
     pub(crate) fn restricted(&self) -> impl Iterator<Item = &LinkedMachine> {
-        (self.linked().iter()).filter(|machine| full_grant(&machine.may_here).is_err())
+        (self.linked().iter()).filter(|machine| restricted_here(machine))
     }
 
-    /// The linked machines that don't sync yet, and could: neither they nor
-    /// this one restricts the other.
+    /// The linked machines that don't sync yet, and could: their rho can, as
+    /// far as known, and neither they nor this one restricts the other.
     pub(crate) fn could_join(&self) -> impl Iterator<Item = &LinkedMachine> {
         (self.linked().iter()).filter(|machine| {
-            let full = |grant: &LinkGrant| full_grant(grant).is_ok();
-            full(&machine.may_here)
-                && machine.may_there.as_ref().is_none_or(full)
-                && self.syncs(&machine.identity.id) != Some(true)
+            !restricted_here(machine)
+                && !restricted_there(machine)
+                && matches!(self.syncs(&machine.identity.id), Syncs::No | Syncs::Unknown)
         })
     }
 

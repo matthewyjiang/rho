@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::client_variables::ClientVariables;
+use rho_protocol::ClientEnvironment;
+
+use crate::client_variables::{self, ClientVariables};
 
 /// Environment variable that grants a workspace's project hooks.
 pub const TRUST_PROJECT_HOOKS_ENV: &str = "RHO_TRUST_PROJECT_HOOKS";
@@ -25,6 +27,15 @@ pub enum ProjectTrust {
 }
 
 impl ProjectTrust {
+    /// The word of `config`'s setting on projects' hooks, for a session whose
+    /// client says nothing of them ([`HooksSaid`]).
+    pub(crate) fn of_hooks_setting(config: &crate::config::Config) -> Self {
+        match config.trust_project_hooks {
+            Some(true) => Self::Trusted,
+            Some(false) | None => Self::Untrusted,
+        }
+    }
+
     fn from_env(value: Option<&str>) -> Self {
         if value == Some("1") {
             Self::Trusted
@@ -35,6 +46,40 @@ impl ProjectTrust {
 
     pub const fn is_trusted(self) -> bool {
         matches!(self, Self::Trusted)
+    }
+}
+
+/// What whoever opens or prompts a session, or lists the hooks one would
+/// load, says of its project's hooks. [`Self::decide`] is the one rule for
+/// whether they are trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HooksSaid {
+    /// Whether it trusts them: what its `RHO_TRUST_PROJECT_HOOKS` says, or
+    /// no when it sends none and may not know Rho's setting, as its own
+    /// switch may be off.
+    Trust(ProjectTrust),
+    /// Nothing, knowing that Rho's setting then decides.
+    Nothing,
+}
+
+impl HooksSaid {
+    pub(crate) fn of(environment: &ClientEnvironment) -> Self {
+        let sent = client_variables::find(environment.iter(), TRUST_PROJECT_HOOKS_ENV)
+            .filter(|value| !value.is_empty());
+        match sent {
+            None if environment.knows_hooks_setting() => Self::Nothing,
+            sent => Self::Trust(ProjectTrust::from_env(sent)),
+        }
+    }
+
+    /// Whether the hooks are trusted: as said, or `otherwise`, which is the
+    /// setting's word ([`ProjectTrust::of_hooks_setting`]) where a
+    /// session opens, and an open session's own trust where it is prompted.
+    pub(crate) fn decide(self, otherwise: ProjectTrust) -> ProjectTrust {
+        match self {
+            Self::Trust(trust) => trust,
+            Self::Nothing => otherwise,
+        }
     }
 }
 
@@ -67,7 +112,8 @@ impl ProjectTrusts {
         openapi: ProjectTrust::Untrusted,
     };
 
-    /// The trust the environment `read` reads grants.
+    /// The trust the variables `read` reads grant. Whether a session's hooks
+    /// are trusted without one is [`HooksSaid::decide`]'s to say.
     pub fn read(read: impl Fn(&str) -> Option<String>) -> Self {
         let trust = |name| ProjectTrust::from_env(read(name).as_deref());
         Self {
@@ -89,10 +135,19 @@ impl ProjectTrusts {
             .collect()
     }
 
-    /// Makes `variables` grant exactly this trust, whatever they granted.
+    /// Makes `variables` grant exactly this trust, whatever they granted,
+    /// but for hooks: these may be trusted by Rho's setting, which the
+    /// variable would outlive in the session's children. So it only loses a
+    /// value that grants them, and [`HooksSaid`] says whether they are
+    /// trusted.
     pub(crate) fn set_in(self, variables: &mut ClientVariables) {
         for (variable, trust) in self.by_variable() {
             match trust {
+                _ if variable == TRUST_PROJECT_HOOKS_ENV => {
+                    if ProjectTrust::from_env(variables.get(variable)).is_trusted() {
+                        variables.remove(variable);
+                    }
+                }
                 ProjectTrust::Trusted => variables.insert(variable.to_owned(), "1".to_owned()),
                 ProjectTrust::Untrusted => variables.remove(variable),
             }

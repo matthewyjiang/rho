@@ -185,6 +185,7 @@ impl App {
             } else if self.daemon_rail.shows_runs()
                 // Lists every session's jobs, which change with no turn here.
                 || self.sessions_view_open()
+                || self.pull_request_list_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
                 || self.triggers_view_open()
@@ -349,6 +350,9 @@ impl App {
         }
         let now = Instant::now();
         let timeout = self.input_ui.paste_burst().poll_timeout(now, idle_timeout);
+        let timeout = self
+            .pull_request_view_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
         let timeout = self
             .pull_requests_due_in(now)
             .map_or(timeout, |due| due.min(timeout));
@@ -675,7 +679,9 @@ impl App {
         changed |= self.refresh_triggers_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();
+        changed |= self.refresh_pull_request_view();
         changed |= self.apply_finished_ui_tasks();
+        self.reveal_moved_pull_request(terminal);
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
             self.turn.start_loading_if_needed();

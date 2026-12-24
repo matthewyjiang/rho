@@ -1645,6 +1645,22 @@ fn pull_request_at_launch() {
     assert_pass("pull_request_at_launch");
 }
 
+// Covers: `/pr` merges only what it showed, once, after a pause; keeps and
+// sends a comment; links and unlinks.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_view() {
+    assert_pass("pull_request_view");
+}
+
+// Covers: `/pr` lists the pull requests of the sessions a session started,
+// and unlinks one from the session its question names.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_list() {
+    assert_pass("pull_request_list");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]

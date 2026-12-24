@@ -4,18 +4,23 @@
 
 use rho_protocol::{
     methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
-    ClientEnvironment, ConfigGetParams, ConfigRegisterParams, ConfigSchemaParams, ModelListParams,
+    ClientEnvironment, ConfigGetParams, ConfigRegisterParams, ConfigSchemaParams, DaemonFeature,
+    ModelListParams,
 };
 use tokio::sync::mpsc;
 
 use super::{
     daemon_events::DaemonView,
     daemon_settings::{tui_client, DaemonSettings, ListedModels, SettingsNamespace},
+    sync_state::{SyncReading, SyncUpdate},
 };
-use crate::app::daemon_client::{Daemon, Link, SettingsChange};
+use crate::app::{
+    daemon_client::{Daemon, Link, SettingsChange},
+    machines_sync::View,
+};
 
-/// Routes `rho/config/changed` and `rho/model/changed` to the receiver
-/// this returns, replacing any earlier route.
+/// Routes `rho/config/changed`, `rho/model/changed` and
+/// `rho/shared/changed` to the receiver this returns, replacing any earlier route.
 pub(super) fn route_settings(daemon: &Daemon) -> mpsc::UnboundedReceiver<SettingsChange> {
     let (sender, changes) = mpsc::unbounded_channel();
     daemon.route_settings(sender);
@@ -23,11 +28,21 @@ pub(super) fn route_settings(daemon: &Daemon) -> mpsc::UnboundedReceiver<Setting
 }
 
 impl DaemonView {
+    /// The card that says the project's hooks are off, as a line that says
+    /// where to see them.
+    pub(super) fn hooks_off(self) -> Self {
+        match self {
+            Self::Card(card) => Self::Notice(format!("{}. See /hooks", card.title)),
+            other => other,
+        }
+    }
+
     /// The view of what the settings route carried.
     pub(super) fn of_settings(change: SettingsChange) -> Self {
         match change {
             SettingsChange::Config(changed) => Self::SettingsChanged(Box::new(changed)),
             SettingsChange::Models(list) => Self::ModelsChanged(Box::new(list)),
+            SettingsChange::Shared => Self::Sync(SyncUpdate::Changed),
         }
     }
 }
@@ -65,22 +80,30 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
     let model_list = ModelListParams {
         environment: ClientEnvironment::of_this_process(),
     };
-    let (tui, schema, agent, models) = tokio::join!(
+    // Read whether or not this machine syncs, which subscribes it to when
+    // that changes. A failure is shown in `/config` and `/machines`.
+    let sync = async {
+        if !link.names(DaemonFeature::SharedSetup) {
+            return SyncReading::Unsupported;
+        }
+        match View::read(link.client()).await {
+            Ok(view) => SyncReading::Read(Box::new(view)),
+            Err(error) => SyncReading::Failed(error.to_string()),
+        }
+    };
+    let (tui, schema, agent, models, sync) = tokio::join!(
         tui,
         link.ask::<ConfigSchemaAnswered>(&ConfigSchemaParams {}),
         link.ask::<ConfigGet>(&agent_get),
         link.ask::<ModelListMethod>(&model_list),
+        sync,
     );
     let tui = tui?;
     let models = match models {
         Ok(list) => ListedModels::Listed(list),
         Err(error) => ListedModels::Unlisted(error.to_string()),
     };
-    Ok(DaemonSettings::new(
-        schema?,
-        tui_specs,
-        agent?.into(),
-        tui.into(),
-        models,
-    ))
+    let mut settings = DaemonSettings::new(schema?, tui_specs, agent?.into(), tui.into(), models);
+    settings.set_sync(sync);
+    Ok(settings)
 }

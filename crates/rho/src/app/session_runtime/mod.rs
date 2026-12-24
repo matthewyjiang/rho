@@ -40,6 +40,7 @@ use crate::{
     added_dirs::AddedDirs,
     app::{agent_binding::BoundAgent, session_assembly::BuiltSession},
     config::{Config, ConversationModel},
+    display_transcript::NotificationRow,
     permission::PermissionMode,
     tools::mcp::config::McpConfig,
 };
@@ -243,6 +244,8 @@ pub(crate) struct SessionRuntime {
     /// because hosts such as T3 Code discard live updates while a load is in
     /// flight.
     opening_notices: Vec<String>,
+    /// A card the next turn shows the person, for the same reason.
+    opening_card: Option<Box<NotificationRow>>,
     /// The problems with other models' prompt files already reported.
     reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
     /// Child notice binding kept between prompts, since children outlive them.
@@ -267,6 +270,11 @@ impl SessionRuntime {
     /// Reports `notice`, if any, with the next turn.
     pub(crate) fn notice_with_next_turn(&mut self, notice: Option<String>) {
         self.opening_notices.extend(notice);
+    }
+
+    /// Shows the person `row` with the next turn. No model reads it.
+    pub(crate) fn card_with_next_turn(&mut self, row: NotificationRow) {
+        self.opening_card = Some(Box::new(row));
     }
 
     /// A runtime for `opened`.
@@ -308,6 +316,7 @@ impl SessionRuntime {
             title: TitleState::Unasked,
             unsaved_compaction: false,
             opening_notices: Vec::new(),
+            opening_card: None,
             reported_model_prompts: Vec::new(),
             held_notices: None,
             child_questions: None,

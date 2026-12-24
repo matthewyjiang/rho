@@ -115,6 +115,7 @@ pub(in crate::tui) fn render_entry_with_options(
         | crate::tui::Entry::Reasoning(_)
         | crate::tui::Entry::Surface(_)
         | crate::tui::Entry::Notice(_)
+        | crate::tui::Entry::Alert(_)
         | crate::tui::Entry::Changelog(_)
         | crate::tui::Entry::Error(_) => lines
             .first()
@@ -131,6 +132,7 @@ pub(in crate::tui) fn render_entry_with_options(
         | Entry::Tool(_)
         | Entry::Notice(_)
         | Entry::Changelog(_)
+        | Entry::Alert(_)
         | Entry::Error(_) => TRANSCRIPT_LEADING_GUTTER,
     };
     padded.extend(

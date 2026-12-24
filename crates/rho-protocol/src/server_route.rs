@@ -28,6 +28,8 @@ pub(crate) struct Connection {
     streams: HostStreams,
     state: Handshake,
     limits_environment: Option<ClientEnvironment>,
+    /// What its accepted hello said ([`HelloQuery::hooks_setting`]).
+    knows_hooks_setting: bool,
 }
 
 /// Where a connection's handshake stands.
@@ -76,7 +78,7 @@ pub(crate) enum Route {
         bridged: Option<Caller>,
     },
     /// The service answers it for this caller, in its own task or as its
-    /// [`crate::server_calls::Schedule`] says. Boxed for
+    /// [`crate::server_read::Schedule`] says. Boxed for
     /// `clippy::large_enum_variant`: a call can carry a session's setup.
     Call(Box<ServiceCall>, Caller),
     /// A request the service answers in its own task, after which the
@@ -99,6 +101,7 @@ impl Connection {
             streams,
             state: Handshake::AwaitingHello,
             limits_environment: None,
+            knows_hooks_setting: false,
         }
     }
 
@@ -154,7 +157,11 @@ impl Connection {
                         Ok(Route::Export(call, caller.for_call()))
                     }
                     SESSION_ATTACH => {
-                        let query = decode_params::<SessionAttachQueried>(params)?;
+                        let mut query = decode_params::<SessionAttachQueried>(params)?;
+                        if self.knows_hooks_setting {
+                            let environment = &mut query.params.environment;
+                            *environment = std::mem::take(environment).knowing_hooks_setting();
+                        }
                         declared.permit_setup(&query.params.setup)?;
                         Ok(Route::Stream(StreamRequest::Attach(AttachRequest::Attach(
                             Box::new(query),
@@ -224,7 +231,10 @@ impl Connection {
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)
                         .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),
                     method => {
-                        let call = ServiceCall::decode(method, params)?;
+                        let mut call = ServiceCall::decode(method, params)?;
+                        if self.knows_hooks_setting {
+                            call.know_hooks_setting();
+                        }
                         match &call {
                             ServiceCall::ConfigureSession(params) => {
                                 declared.permit_change(&params.change)?
@@ -300,6 +310,11 @@ impl Connection {
             .and_then(|params| params.get("host_info"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        // Read leniently as well: only `true` says so.
+        let knows_hooks_setting = params
+            .as_ref()
+            .and_then(|params| params.get("hooks_setting"))
+            == Some(&Value::Bool(true));
         // Read leniently too: a value that is not a string names nothing.
         let generation = params
             .as_ref()
@@ -368,6 +383,7 @@ impl Connection {
         }
         let host_reader = reads_host.then(|| caller.for_call());
         let bridged = caller.is_bridged().then(|| caller.for_call());
+        self.knows_hooks_setting = knows_hooks_setting;
         self.state = Handshake::Ready(declared, caller);
         Ok(Route::Hello {
             answer: Box::new(answer),
@@ -376,6 +392,129 @@ impl Connection {
             compression,
             bridged,
         })
+    }
+}
+
+impl ServiceCall {
+    /// Marks the environment of a call that opens or prompts a session, or
+    /// lists the hooks one would load, as from a client that knows the
+    /// daemon's hooks setting ([`HelloQuery::hooks_setting`]).
+    fn know_hooks_setting(&mut self) {
+        let environment = match self {
+            Self::NewSession(query) => &mut query.params.environment,
+            Self::ForkSession(params) => &mut params.environment,
+            Self::PromptSession(query) => &mut query.params.environment,
+            Self::ControlAct(params) => &mut params.environment,
+            Self::ListHooks(params) => &mut params.environment,
+            Self::Status
+            | Self::Stop
+            | Self::Restart
+            | Self::Replace(_)
+            | Self::PromptSent(_)
+            | Self::CancelSession(_)
+            | Self::SteerSession(_)
+            | Self::UnsteerSession(_)
+            | Self::AnswerSession(_)
+            | Self::AnswerQuestion(_)
+            | Self::AnswerQuestionByAgent(_)
+            | Self::HoldSession(_)
+            | Self::SurfaceAction(_)
+            | Self::ConfigureSession(_)
+            | Self::InheritStartedSessions(_)
+            | Self::SessionMcp(_)
+            | Self::SessionMcpCatalog(_)
+            | Self::SessionMcpResource(_)
+            | Self::SessionMcpComplete(_)
+            | Self::SessionMcpReload(_)
+            | Self::SessionProcesses(_)
+            | Self::ListSessionBackground
+            | Self::SessionBackgroundStop(_)
+            | Self::SessionBackgroundHold(_)
+            | Self::SessionBackgroundEnded(_)
+            | Self::ListSessionPullRequests(_)
+            | Self::ShowSessionPullRequest(_)
+            | Self::LinkSessionPullRequest(_)
+            | Self::UnlinkSessionPullRequest(_)
+            | Self::InspectSession(_)
+            | Self::ReportSession(_)
+            | Self::SessionTree(_)
+            | Self::SessionHistory(_)
+            | Self::SessionToolOutput(_)
+            | Self::PreviewSessionRewind(_)
+            | Self::RewindSession(_)
+            | Self::ReloadSessionHooks(_)
+            | Self::RefreshSessionCommands(_)
+            | Self::ListSessions(_)
+            | Self::ListSessionsDetailed(_)
+            | Self::ListOwnedSessions(_)
+            | Self::SearchSessions(_)
+            | Self::RenameSession(_)
+            | Self::MarkSession(_)
+            | Self::SeeSession(_)
+            | Self::DeleteSession(_)
+            | Self::PruneWorktrees(_)
+            | Self::ListWorktrees(_)
+            | Self::DeleteWorktrees(_)
+            | Self::SaveTrigger(_)
+            | Self::RemoveTrigger(_)
+            | Self::PauseTrigger(_)
+            | Self::RunTrigger(_)
+            | Self::ListRuntimes(_)
+            | Self::ReadLimits(_, _)
+            | Self::ReadUsageHistory(_)
+            | Self::ListProviders(_)
+            | Self::MonitorGet(_)
+            | Self::MonitorValidate(_)
+            | Self::MonitorEnable(_)
+            | Self::GetCliProxyApi(_)
+            | Self::SetCliProxyApi(_)
+            | Self::SaveAuthKey(_)
+            | Self::LogoutAuth(_)
+            | Self::ListAuths(_)
+            | Self::ListMcpServers(_)
+            | Self::GetMcpStatus(_)
+            | Self::GetMcpConfig(_)
+            | Self::SetMcpConfig(_)
+            | Self::SetMcpSecret(_)
+            | Self::DeleteMcpSecret(_)
+            | Self::ProbeMcpServer(_)
+            | Self::ReadHooksFile(_)
+            | Self::WriteHooksFile(_)
+            | Self::GetHooksConfig(_)
+            | Self::SetHooksConfig(_)
+            | Self::SetHooksTrust(_)
+            | Self::ListAgents(_)
+            | Self::SetAgentModel(_)
+            | Self::ReadAgentFile(_)
+            | Self::WriteAgentFile(_)
+            | Self::DeleteAgentFile(_)
+            | Self::ListPlugins(_)
+            | Self::InstallPlugin(_)
+            | Self::UpdatePlugins(_)
+            | Self::SetPluginEnabled(_)
+            | Self::RemovePlugin(_)
+            | Self::CancelLogin(_)
+            | Self::CompleteMcpLogin(_)
+            | Self::ChooseStore(_)
+            | Self::ConfigSchema
+            | Self::RegisterConfig(_)
+            | Self::SetConfig(_)
+            | Self::GetConfigTable(_)
+            | Self::SetConfigTable(_)
+            | Self::RefreshModels(_)
+            | Self::GlobalFiles(_)
+            | Self::Skills(_)
+            | Self::SharedStart(_)
+            | Self::SharedStop(_)
+            | Self::SharedSet(_)
+            | Self::SharedOnlyHere(_)
+            | Self::SharedFollow(_)
+            | Self::Sync(_)
+            | Self::Browser(_)
+            | Self::Mesh(_)
+            | Self::Host(_) => return,
+        };
+        *environment = std::mem::take(environment).knowing_hooks_setting();
     }
 }
 

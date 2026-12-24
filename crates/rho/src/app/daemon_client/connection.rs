@@ -22,10 +22,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::Method, BuildSkew, Client, ClientError, ConfigChangedParams, DaemonFeature,
-    DaemonInfo, DaemonNotification, DetachReason, EntryId, JobChangedParams, LoginId, LoginOutcome,
-    LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications, Seq, SessionEvent,
-    SessionId,
+    display::NotificationSubject, methods::Method, BuildSkew, Client, ClientError,
+    ConfigChangedParams, DaemonFeature, DaemonInfo, DaemonNotification, DetachReason, EntryId,
+    JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList,
+    ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -56,6 +56,8 @@ pub(crate) enum Routed {
         event: SessionEvent,
         after_entry: Option<EntryId>,
         origin: Option<MessageOrigin>,
+        /// What a card is about. Boxed for `clippy::large_enum_variant`.
+        subject: Option<Box<NotificationSubject>>,
     },
     /// The daemon ended the session's attachment.
     Detached(DetachReason),
@@ -88,6 +90,8 @@ pub(crate) enum SettingsChange {
     Config(ConfigChangedParams),
     /// `rho/model/changed`: the whole model list.
     Models(ModelList),
+    /// `rho/shared/changed`: what this machine syncs is to be read again.
+    Shared,
 }
 
 /// Where the router sends what it reads. Shared across connections, so a
@@ -418,6 +422,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: params.event,
                 after_entry: None,
                 origin: None,
+                subject: None,
             },
         ),
         DaemonNotification::SessionEventEnvelope(envelope) => (
@@ -427,6 +432,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 event: envelope.params.event,
                 after_entry: envelope.after_entry,
                 origin: envelope.origin,
+                subject: envelope.notification.map(|info| Box::new(info.subject)),
             },
         ),
         DaemonNotification::SessionDetached(params) => {
@@ -460,6 +466,12 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
         DaemonNotification::ModelsChanged(list) => {
             if let Some(settings) = &routes.settings {
                 let _ = settings.send(SettingsChange::Models(list));
+            }
+            return;
+        }
+        DaemonNotification::SharedChanged(_) => {
+            if let Some(settings) = &routes.settings {
+                let _ = settings.send(SettingsChange::Shared);
             }
             return;
         }

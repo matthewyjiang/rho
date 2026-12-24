@@ -284,6 +284,10 @@ mod machines_tui;
 #[cfg(unix)]
 #[path = "support/daemon_machines_sync.rs"]
 mod machines_sync;
+// Unix: it runs on those machines too, at a PTY.
+#[cfg(unix)]
+#[path = "support/daemon_tui_sync.rs"]
+mod tui_sync;
 // Windows: setup registers the bridge as a task there, through the real
 // Task Scheduler; `machines` covers systemd's and launchd's stand-ins.
 #[cfg(windows)]
@@ -328,6 +332,11 @@ mod skew;
 #[cfg(unix)]
 #[path = "support/daemon_hooks.rs"]
 mod hooks;
+
+// Unix: its hooks and its `gh` are shell scripts.
+#[cfg(unix)]
+#[path = "support/daemon_hooks_trust.rs"]
+mod hooks_trust;
 
 // Unix: its hooks are shell scripts, and it reads `/proc`.
 #[cfg(unix)]

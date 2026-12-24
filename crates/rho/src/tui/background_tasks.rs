@@ -36,6 +36,12 @@ pub(super) enum TaskId {
     ExternalLoginCheck(super::external_login::ExternalLogin),
     /// An ask for the session's pull requests.
     PullRequests,
+    /// `/pr` reading the pull request it shows.
+    PullRequestShow,
+    /// `/pr` reading the pull requests of the sessions under this one.
+    PullRequestList,
+    /// What the person asked for in `/pr`.
+    PullRequestAct,
     UsageLimits(Option<rho_protocol::LimitsSectionId>),
     DoctorProbe(DoctorProbeId),
     InfoRuntimes,
@@ -52,13 +58,18 @@ pub(super) enum TaskId {
 
 /// A finished task's result, routed to its feature by the dispatch point.
 pub(super) enum TaskOutput {
-    Ui(UiOutput),
+    /// Boxed for `clippy::large_enum_variant`: it can carry a session's pull
+    /// requests.
+    Ui(Box<UiOutput>),
     Session(SessionOutput),
 }
 
 /// Results that only touch overlays and chrome, safe during a running turn.
 pub(super) enum UiOutput {
     PullRequests(Result<super::pull_requests::Asked, JoinError>),
+    PullRequestShow(Result<super::pull_request_view::Shown, JoinError>),
+    PullRequestList(Result<super::pull_request_view::ListRead, JoinError>),
+    PullRequestAct(Result<Box<super::pull_request_view::Ended>, JoinError>),
     UsageLimits(Option<rho_protocol::LimitsSectionId>, LimitsFetchResult),
     DoctorProbe(DoctorProbeOutcome),
     InfoRuntimes(Result<Vec<String>, JoinError>),
@@ -82,7 +93,7 @@ pub(super) enum SessionOutput {
 
 impl From<UiOutput> for TaskOutput {
     fn from(output: UiOutput) -> Self {
-        Self::Ui(output)
+        Self::Ui(Box::new(output))
     }
 }
 
@@ -286,7 +297,7 @@ impl App {
             let TaskOutput::Ui(output) = output else {
                 unreachable!("only Ui outputs are accepted");
             };
-            changed |= self.apply_ui_output(output);
+            changed |= self.apply_ui_output(*output);
         }
         changed
     }
@@ -300,7 +311,7 @@ impl App {
         let mut changed = false;
         while let Some(output) = self.tasks.take_next_finished(|_| true) {
             changed |= match output {
-                TaskOutput::Ui(output) => self.apply_ui_output(output),
+                TaskOutput::Ui(output) => self.apply_ui_output(*output),
                 TaskOutput::Session(output) => self.apply_session_output(output, terminal).await?,
             };
         }
@@ -311,6 +322,9 @@ impl App {
     fn apply_ui_output(&mut self, output: UiOutput) -> bool {
         match output {
             UiOutput::PullRequests(result) => self.apply_pull_requests(result),
+            UiOutput::PullRequestShow(result) => self.apply_pull_request_show(result),
+            UiOutput::PullRequestList(result) => self.apply_pull_request_list(result),
+            UiOutput::PullRequestAct(result) => self.apply_pull_request_act(result),
             UiOutput::UsageLimits(id, result) => self.apply_limits_fetch(id, result),
             UiOutput::DoctorProbe(outcome) => self.apply_doctor_probe(&outcome),
             UiOutput::InfoRuntimes(result) => self.apply_info_runtimes_result(result),

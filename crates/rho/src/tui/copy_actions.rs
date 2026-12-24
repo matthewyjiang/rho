@@ -38,6 +38,7 @@ impl App {
                 | Entry::Tool(_)
                 | Entry::Surface(_)
                 | Entry::Notice(_)
+                | Entry::Alert(_)
                 | Entry::Changelog(_)
                 | Entry::Error(_) => {}
             }
