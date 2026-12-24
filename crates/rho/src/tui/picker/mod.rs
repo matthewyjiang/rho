@@ -160,7 +160,7 @@ pub(super) struct UiPicker {
     config_page: Option<crate::tui::settings_screen::ConfigPage>,
     /// What went wrong with the last action here, shown in place of the
     /// selected row's detail until the selection moves. Boxed, like
-    /// `overlay_chrome`.
+    /// `overlay_options`.
     error: Option<Box<PickerDetail>>,
     parent: Option<Box<UiPicker>>,
     /// Boxed, like `overlay_options`, to keep the struct within the same

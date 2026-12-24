@@ -11,6 +11,7 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
+use self::catalog::Chosen;
 use super::{settings_screen::ConfigPage, App, ComposerMode, Entry};
 
 #[derive(Default)]
@@ -18,7 +19,8 @@ pub(super) struct ChildSessions {
     defaults: StartedSessionDefaults,
     source: Option<StartedSessionsSource>,
     source_title: Option<String>,
-    runtimes: Vec<RuntimeInfo>,
+    /// None until the daemon listed them.
+    runtimes: Option<Vec<RuntimeInfo>>,
     saving: bool,
 }
 
@@ -109,10 +111,10 @@ impl App {
         self.child_sessions.defaults = Default::default();
         self.child_sessions.source = None;
         self.child_sessions.source_title = None;
-        self.child_sessions.runtimes.clear();
         if self.showing_child_sessions() {
+            // The replayed defaults refresh the page. Refreshing it before them
+            // would move the cursor off the row in force.
             self.read_child_catalog();
-            self.refresh_open_config_page();
         }
     }
 
@@ -125,9 +127,12 @@ impl App {
                 if state.source.as_ref() == Some(&source) {
                     return;
                 }
-                state.source_title = None;
+                let moved = state.source.as_ref().map(|s| &s.session) != Some(&source.session);
+                if moved {
+                    state.source_title = None;
+                }
                 state.source = Some(source);
-                if open {
+                if open && state.source_title.is_none() {
                     self.read_source_title();
                 }
             }
@@ -137,10 +142,9 @@ impl App {
                 }
                 state.source_title = title;
             }
-            Update::Runtimes(Ok(list)) => state.runtimes = list,
+            Update::Runtimes(Ok(list)) => state.runtimes = Some(list),
             Update::Runtimes(Err(reason)) => {
-                state.runtimes.clear();
-                self.insert_entry(&Entry::Error(format!("could not list runtimes: {reason}")));
+                self.show_settings_error(format!("could not list runtimes: {reason}"));
             }
             Update::Saved(result) => {
                 state.saving = false;
@@ -163,6 +167,18 @@ impl App {
         if self.child_sessions.saving {
             return;
         }
+        let edit = match edit {
+            // The row in force keeps a floating alias, not today's listed id.
+            Edit::Model { runtime, model }
+                if Chosen::saved(&self.child_sessions.defaults).is(runtime, model.as_ref()) =>
+            {
+                Edit::Model {
+                    runtime,
+                    model: self.child_sessions.defaults.model.clone(),
+                }
+            }
+            edit => edit,
+        };
         match self.info.session.daemon.edit_child_sessions(edit) {
             Ok(()) => {
                 self.child_sessions.saving = true;

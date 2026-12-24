@@ -152,26 +152,23 @@ impl App {
     /// Rebuilds a config page so its rows show the current settings.
     /// Filter, selected row, and parent carry over. Pickers without a
     /// [`ConfigPage`], or whose page is gone, return unchanged.
-    pub(super) fn refreshed_config_page(&mut self, stale: UiPicker) -> UiPicker {
-        let Some(fresh) = stale
+    pub(super) fn refreshed_config_page(&mut self, mut stale: UiPicker) -> UiPicker {
+        let Some(mut fresh) = stale
             .config_page()
             .and_then(|page| self.config_page_picker(&page))
         else {
             return stale;
         };
-        Self::restore_config_page(stale, fresh)
-    }
-
-    fn restore_config_page(mut stale: UiPicker, mut fresh: UiPicker) -> UiPicker {
-        // A live refresh must never clear a search and make Enter apply an
-        // unrelated value, especially while there are no matches.
-        let selected = stale
-            .selected_item()
-            .and_then(|old| fresh.items.iter().position(|item| item.value == old.value));
-        fresh.filter = std::mem::take(&mut stale.filter);
-        fresh.select_first_match();
-        if let Some(index) = selected.filter(|i| fresh.matching_indices().contains(i)) {
-            fresh.selected = index;
+        let selected = stale.selected_item().map(|item| item.value.clone());
+        let filter = std::mem::take(&mut stale.filter);
+        match selected {
+            Some(selected) => Self::restore_picker_position(&mut fresh, &selected, filter),
+            // Clearing a search without a match would make Enter apply a row
+            // the person never saw selected.
+            None => {
+                fresh.filter = filter;
+                fresh.select_first_match();
+            }
         }
         fresh.keep_error_of(&mut stale);
         match stale.take_parent() {
@@ -202,18 +199,17 @@ impl App {
         let Some(page) = picker.config_page() else {
             return;
         };
-        let Some(fresh) = self.config_page_picker(&page) else {
-            if matches!(page, ConfigPage::ChildSessions(Some(_))) {
-                self.close_value_page();
-            } else {
-                self.reopen_config_root("");
+        if self.config_page_picker(&page).is_none() {
+            match page {
+                ConfigPage::ChildSessions(_) => self.close_value_page(),
+                _ => self.reopen_config_root(""),
             }
             return;
-        };
+        }
         let ComposerMode::Picker(stale) = self.input_ui.take_composer() else {
             unreachable!("checked above");
         };
-        let fresh = Self::restore_config_page(stale, fresh);
+        let fresh = self.refreshed_config_page(stale);
         self.input_ui.set_composer(ComposerMode::Picker(fresh));
     }
 
@@ -227,7 +223,7 @@ impl App {
         }
         match row {
             ConfigRow::ChildPage { field } => {
-                self.open_config_page(ConfigPage::ChildSessions(Some(field)))
+                self.open_config_page(ConfigPage::ChildSessions(Some(field)));
             }
             ConfigRow::ChildEdit { edit } => self.save_child_choice(edit),
             // Child pages stack on the page they open from, so Esc returns

@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use rho_protocol::{
     methods::{RuntimeList, SessionConfigure, SessionList, SessionStartedInherit},
     ClientEnvironment, RuntimeListParams, SessionChange, SessionConfigureParams, SessionListParams,
@@ -7,6 +9,9 @@ use tokio::sync::watch;
 
 use super::{Edit, Lookup, Update};
 use crate::tui::daemon_requests::{on_attachment, Target, LOST};
+
+/// The daemon's largest page of sessions.
+const PAGE: u32 = 1000;
 
 impl Edit {
     // The control queue bypasses ordinary configuration: an earlier model
@@ -52,40 +57,47 @@ impl Edit {
 
 impl Lookup {
     pub(in crate::tui) async fn read(self, target: &mut watch::Receiver<Target>) -> Update {
-        if let Self::Title(id) = self {
-            let result = on_attachment(target, |link, _| {
-                let id = id.clone();
-                async move {
-                    let mut params = SessionListParams {
-                        cwd: None,
-                        cursor: None,
-                        limit: None,
-                    };
-                    loop {
-                        let page = link.request::<SessionList>(&params).await?;
-                        if let Some(found) = page.sessions.into_iter().find(|s| s.session == id) {
-                            return Ok(found.title.filter(|s| !s.trim().is_empty()));
-                        }
-                        let Some(cursor) = page.next_cursor else {
-                            return Ok(None);
+        match self {
+            Self::Title(id) => {
+                let result = on_attachment(target, |link, _| {
+                    let id = id.clone();
+                    async move {
+                        let mut params = SessionListParams {
+                            cwd: None,
+                            cursor: None,
+                            limit: NonZeroU32::new(PAGE),
                         };
-                        params.cursor = Some(cursor);
+                        loop {
+                            let page = link.request::<SessionList>(&params).await?;
+                            if let Some(found) = page.sessions.into_iter().find(|s| s.session == id)
+                            {
+                                return Ok(found.title.filter(|s| !s.trim().is_empty()));
+                            }
+                            let Some(cursor) = page.next_cursor else {
+                                return Ok(None);
+                            };
+                            params.cursor = Some(cursor);
+                        }
                     }
-                }
-            })
-            .await;
-            return Update::Title(id, result.and_then(|(_, answer)| answer.ok()).flatten());
+                })
+                .await;
+                Update::Title(id, result.and_then(|(_, answer)| answer.ok()).flatten())
+            }
+            Self::Runtimes => {
+                let result = on_attachment(target, |link, _| async move {
+                    link.request::<RuntimeList>(&RuntimeListParams::new(
+                        ClientEnvironment::of_this_process(),
+                    ))
+                    .await
+                })
+                .await;
+                Update::Runtimes(match result {
+                    Some((_, answer)) => {
+                        answer.map(|list| list.runtimes).map_err(|e| e.to_string())
+                    }
+                    None => Err(LOST.to_owned()),
+                })
+            }
         }
-        let result = on_attachment(target, |link, _| async move {
-            link.request::<RuntimeList>(&RuntimeListParams::new(
-                ClientEnvironment::of_this_process(),
-            ))
-            .await
-        })
-        .await;
-        Update::Runtimes(match result {
-            Some((_, answer)) => answer.map(|list| list.runtimes).map_err(|e| e.to_string()),
-            None => Err(LOST.to_owned()),
-        })
     }
 }

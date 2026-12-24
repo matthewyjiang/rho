@@ -4,7 +4,7 @@ use rho_protocol::{
 };
 
 use super::{
-    catalog::{runtime_label, Catalog},
+    catalog::{runtime_label, Catalog, Chosen},
     Edit, Field,
 };
 use crate::{
@@ -65,36 +65,25 @@ fn level_label(level: Option<ReasoningLevel>) -> &'static str {
 }
 
 fn models(catalog: &Catalog<'_>, saved: &StartedSessionDefaults) -> Vec<PickerItem> {
-    let current = saved.runtime.filter(|r| *r != AgentRuntime::Rho);
-    let ids = saved
-        .model
-        .as_ref()
-        .map(|m| crate::app::ModelIds::new(&m.provider, &m.model));
+    let chosen = Chosen::saved(saved);
     catalog
-        .options()
+        .options(saved)
         .into_iter()
         .map(|option| {
             let runtime = option.runtime;
             let section = (runtime.is_some() || option.model.is_some())
                 .then(|| runtime_label(runtime.unwrap_or(AgentRuntime::Rho)).into_owned());
-            let selected = current == runtime
-                && match (runtime, &ids, &option.model) {
-                    (None, Some(ids), Some(model)) => ids.is(&model.provider, &model.model),
-                    _ => saved.model == option.model,
-                };
+            let selected = chosen.is(runtime, option.model.as_ref());
             let search_terms = option
                 .model
                 .iter()
                 .map(|m| format!("{}/{}", m.provider, m.model))
+                // Several runtimes have a "Default".
+                .chain(section.clone())
                 .collect();
             let edit = Edit::Model {
                 runtime,
-                // Enter on a floating alias keeps the alias, not today's listed id.
-                model: if selected {
-                    saved.model.clone()
-                } else {
-                    option.model
-                },
+                model: option.model,
             };
             PickerItem {
                 section,
@@ -142,7 +131,7 @@ impl App {
             models: settings
                 .filter(|s| s.unlisted_models().is_none())
                 .map(|s| s.models()),
-            runtimes: &state.runtimes,
+            runtimes: state.runtimes.as_deref(),
             default_model: default_model.as_ref(),
         };
         let active = catalog.active(saved);
@@ -245,6 +234,17 @@ impl App {
         } else {
             active
                 .unavailable
+                .or_else(|| {
+                    let mode = saved.permission_mode?;
+                    let runtime = saved.runtime.unwrap_or(AgentRuntime::Rho);
+                    (!catalog.takes(saved, mode)).then(|| {
+                        format!(
+                            "{} can't run in {} mode now.",
+                            runtime_label(runtime),
+                            mode_label(Some(mode))
+                        )
+                    })
+                })
                 .or_else(|| live.then(|| "Applies to new child sessions".into()))
         };
         Some(

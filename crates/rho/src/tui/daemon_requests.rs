@@ -518,9 +518,14 @@ impl DaemonRequests {
                         });
                     }
                     Change::ChildSessions(edit) => {
-                        let result = edit.send(&mut control_target).await;
-                        let _ =
-                            control_views.send(DaemonView::ChildSessions(Update::Saved(result)));
+                        // A daemon that can't apply it during a turn answers
+                        // after the turn, which must not hold up the queue.
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        tokio::spawn(async move {
+                            let result = edit.send(&mut target).await;
+                            let _ = views.send(DaemonView::ChildSessions(Update::Saved(result)));
+                        });
                     }
                     Change::Rename(title) => {
                         let answer = on_attachment(&mut control_target, |link, session| {

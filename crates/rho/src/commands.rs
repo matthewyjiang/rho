@@ -324,7 +324,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         id: CommandId::ChildSessions,
         name: "child-sessions",
         usage: "/child-sessions",
-        description: "Settings for child sessions",
+        description: "settings for child sessions",
         argument_choices: &[],
     },
     CommandSpec::alias("clear", "/clear", "alias for /new", CommandId::New),

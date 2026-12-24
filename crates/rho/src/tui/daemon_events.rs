@@ -23,6 +23,8 @@
 //! call's last card, which a call cut off shows as interrupted, and why a
 //! turn failed, which its job state leaves out.
 
+mod shown;
+
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -30,12 +32,13 @@ use std::{
 
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolCardStatus},
-    ContentBlock, InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt,
-    MessageId, MessageOrigin, PlanEntry, PlanStatus, Replay, SessionEvent, SessionId, SteerId,
-    ToolCallId as WireCallId, ToolCallUpdate, ToolContent, ToolStatus, TurnId, TurnOutcome,
+    InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
+    MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
+    ToolCallUpdate, ToolContent, ToolStatus, TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
+use self::shown::{card_text, todo_list, user_text};
 use super::{
     activity::ProviderRetryHint,
     compaction_display::CompactionUiOutcome,
@@ -52,7 +55,7 @@ use super::{
 use crate::{
     app::streamed_reply::{MissingReply, StreamedReply},
     cache_warm::WarmProgress,
-    tools::todo::{TodoItem, TodoList, TodoStatus},
+    tools::todo::TodoList,
 };
 
 /// Why the daemon did not answer a report.
@@ -942,58 +945,9 @@ fn steering_id(id: &SteerId) -> Option<SteeringId> {
     id.ok()
 }
 
-/// A user message's blocks as the transcript shows them, one per line.
-fn user_text(content: &[ContentBlock]) -> String {
-    content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.clone()),
-            ContentBlock::Image { mime_type, .. } => Some(format!("[image: {mime_type}]")),
-            // As saved: the resource fenced in the text the model saw.
-            ContentBlock::Resource { text, .. } => Some(text.clone()),
-            ContentBlock::ResourceLink { name, uri, .. } => Some(format!("[{name}: {uri}]")),
-            // Only a prompt carries context; a user message never holds it.
-            ContentBlock::Context { .. } => None,
-            // `Unknown`, or a block a newer daemon sends.
-            _ => None,
-        })
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The plan as the TUI's checklist; `None` while it is empty.
-fn todo_list(entries: &[PlanEntry]) -> Option<TodoList> {
-    let todos: Vec<_> = entries
-        .iter()
-        .map(|entry| TodoItem {
-            content: entry.content.clone(),
-            status: match entry.status {
-                PlanStatus::Pending => TodoStatus::Pending,
-                PlanStatus::InProgress => TodoStatus::InProgress,
-                PlanStatus::Completed => TodoStatus::Completed,
-                // `Unknown`, or a status a newer daemon sends.
-                _ => TodoStatus::Pending,
-            },
-        })
-        .collect();
-    (!todos.is_empty()).then_some(TodoList { todos })
-}
-
 /// Says the session's live title changed.
 fn title_notice(title: &str) -> DaemonView {
     DaemonView::Notice(format!("session titled: {title}"))
-}
-
-/// A card shown outside the conversation, as a notice: its title, then its
-/// body.
-fn card_text(title: String, plain: &str) -> String {
-    let body = plain.trim();
-    if body.is_empty() {
-        title
-    } else {
-        format!("{title}\n{body}")
-    }
 }
 
 #[cfg(test)]
