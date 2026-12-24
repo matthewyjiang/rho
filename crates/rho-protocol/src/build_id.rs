@@ -6,12 +6,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The wire schema a build speaks (#1776). Each rho 3.x release only adds to
-/// the protocol of the one before, and CI checks it, but an addition does
-/// not raise the protocol version, which stays at 0.1. So of two builds of
-/// one version, one can have additions the other lacks, and this tells at
-/// the handshake that they differ. What the daemon has beyond an earlier
-/// one, it names in [`crate::HelloAnswer::features`].
+/// The wire schema a build speaks (#1776). From rho 3.32.0 on, each release
+/// only adds to the protocol of the one before, and CI checks it, but an
+/// addition does not raise the protocol version, which stays at 0.1. So of
+/// two builds of one version, one can have additions the other lacks, and
+/// this tells at the handshake that they differ.
 ///
 /// It changes when the wire schema, `schema/protocol.json`, changes in
 /// anything but its documentation and layout. It has no order: two ids say

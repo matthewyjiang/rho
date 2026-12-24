@@ -207,7 +207,7 @@ fn may_declare(role: ClientRole, capability: ClientCapability) -> bool {
 /// tune the sessions they run. A role is declared, not authenticated, so a
 /// gate keeps a client to its part; it stops no process that opens the
 /// socket or reads the credential store or `config.toml` itself. Custom
-/// per-method permissions may come after the beta (#1810).
+/// per-method permissions may come later (#1810).
 ///
 /// Every host call needs `answer` too ([`HostCall::handles`]): host calls
 /// read and write the user's files and read their environment, which may

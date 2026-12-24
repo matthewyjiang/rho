@@ -4,8 +4,8 @@ The versioned JSON-RPC protocol between the [Rho](https://github.com/matthewyjia
 daemon and its frontends: the Rho TUI, Rho UI, the `rho acp` adapter, and MCP.
 
 - Newline-delimited JSON-RPC 2.0 over any `AsyncRead`/`AsyncWrite` stream.
-- Each rho 3.x release only adds to the protocol of the one before, and CI
-  checks it: a released field, method or value stays as it is.
+- Within a protocol major, 0 included, each rho release from 3.32.0 on only
+  adds to the protocol of the one before, and CI checks it.
 - Every connection starts with `rho/hello`. While the protocol's major is 0,
   peers are compatible only when their protocol versions are equal, so the
   version stays put and an addition does not raise it. From major 1 on, they
