@@ -29,6 +29,8 @@ mod login;
 mod seen;
 #[path = "support/tui_pty_session_calls.rs"]
 mod session_calls;
+#[path = "support/tui_pty_setup_failed_login.rs"]
+mod setup_failed_login;
 #[path = "support/tui_pty_setup_resume.rs"]
 mod setup_resume;
 

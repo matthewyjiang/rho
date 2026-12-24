@@ -1,15 +1,10 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use ratatui::layout::Rect;
 use rho_providers::auth::login_prompt::LoginPrompt;
 
 use super::*;
 use crate::tui::{
-    custom_provider_login::CustomHostStep,
-    login::SecretInput,
-    tests::{codex_login_target, test_app},
-    text_input::TextInput,
-    ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
+    tests::test_app, ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 /// The content column stays centred and never runs past the terminal, so a
@@ -19,12 +14,13 @@ fn the_content_column_is_centred_and_bounded() {
     let cases = [(30_u16, 30_u16), (74, 74), (200, CONTENT_WIDTH)];
 
     for (terminal_width, expected_width) in cases {
-        let column = content_column(Rect {
+        let area = Rect {
             x: 0,
             y: 0,
             width: terminal_width,
             height: 24,
-        });
+        };
+        let column = content_column(area, /*top_padding*/ 0);
         assert_eq!(column.width, expected_width, "width at {terminal_width}");
         assert!(
             column.x + column.width <= terminal_width,
@@ -109,7 +105,7 @@ fn setup_copy_button_hits_painted_origin_not_session_composer() {
         width: 80,
         height: 24,
     };
-    let origin = setup_composer_origin(area, SetupStep::SignIn);
+    let origin = app.setup_layout(area).expect("setup is open").body;
     let frame = app.composer_frame(origin.width as usize, origin.height as usize);
     let hit = frame.copy_hit.expect("copy button");
     let column = origin.x.saturating_add(hit.columns.start as u16 + 1);
@@ -132,74 +128,5 @@ fn setup_copy_button_hits_painted_origin_not_session_composer() {
         ),
         None,
         "session composer rect must not steal the setup copy hit"
-    );
-}
-
-fn composer_has_skip_hint(composer: &ComposerMode) -> bool {
-    setup_skip_hint(composer).is_some()
-}
-
-// Covers: pending login must not also advertise Esc-to-skip
-// Owner: setup screen
-#[test]
-fn setup_skip_footer_omits_while_login_pending() {
-    let cases = [
-        (
-            "pending login",
-            ComposerMode::InteractivePending(pending_login()),
-            false,
-        ),
-        (
-            "secret input",
-            ComposerMode::SecretInput(SecretInput::new(codex_login_target())),
-            false,
-        ),
-        (
-            "custom host",
-            ComposerMode::TextInput(TextInput::custom_host(
-                CustomHostStep::Name {
-                    api: rho_providers::provider::OpenAiCompatibleApi::ChatCompletions,
-                },
-                String::new(),
-            )),
-            false,
-        ),
-        ("plain composer", ComposerMode::Input, true),
-        (
-            "login picker",
-            ComposerMode::Picker(crate::tui::provider_picker::login_group_picker(
-                crate::tui::provider_picker::LoginPurpose::RhoModels,
-            )),
-            true,
-        ),
-    ];
-    for (label, composer, expected) in cases {
-        assert_eq!(
-            composer_has_skip_hint(&composer),
-            expected,
-            "skip footer at {label}"
-        );
-    }
-}
-
-// Covers: cancelling a pending login must restore the skip-setup footer with the picker
-// Owner: setup screen
-#[test]
-fn cancelling_pending_login_restores_setup_skip_footer() {
-    let mut app = test_app();
-    app.enter_setup(SetupStep::SignIn);
-    app.input_ui
-        .set_composer(ComposerMode::InteractivePending(pending_login()));
-    assert_eq!(
-        composer_has_skip_hint(app.input_ui.composer()),
-        false,
-        "pending"
-    );
-    app.handle_interactive_pending_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .unwrap();
-    assert_eq!(
-        composer_has_skip_hint(app.input_ui.composer()),
-        true,
-        "after cancel"
     );
 }
