@@ -46,14 +46,17 @@ nothing else. The user reads and edits it too.
   survive. Read it before a full rewrite, and when an edit fails
   because its text changed.
 - Keep it under 64 KiB: Rho UI's brief panel won't show a bigger one.
-  Check its size with the shell in any turn you change it, and condense
-  it well before the limit, so one read still shows it whole. Before you
-  condense it, read all of it, in parts if a read comes back cut. Never
-  drop a standing decision, a constraint, or anything the user wrote:
-  - A finished workstream becomes one line with its pull requests.
-  - A superseded decision keeps its line, cut to the decision and what
-    replaced it.
-  - Long status narration goes.
+  Check its size with the shell in any turn you change it. Don't trim it
+  before it reaches 56 KiB. Then condense it once, to about 20 KiB:
+  - Read all of it first, in parts if a read comes back cut. Copy it
+    with the shell to a new `brief-archive-<date>.md` beside it (add `-2`
+    if that name is taken). Name every archive at the top of the brief.
+  - Keep every section and its line format, with all that is open or
+    still binds, even past 20 KiB: open requests in the user's words,
+    standing decisions and constraints, what waits on the user, a line
+    per workstream. The rest lives in the archive, the user's exact words
+    included. Look there before you say something was never asked or
+    decided.
 
 ## Workstreams
 
