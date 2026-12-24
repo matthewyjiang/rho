@@ -16,7 +16,7 @@ use toml_edit::{Array, Item, Value};
 use super::{
     document::decode_table,
     entries::{self, ChangeError},
-    provider_config::PartialEndpointConfig,
+    provider_config::{PartialBedrockConfig, PartialEndpointConfig},
     Config, ConfigDocument, ConfigError, ConfigWarning, ForgeConfig, ForgeHost,
 };
 use crate::model_aliases::ModelAliases;
@@ -24,8 +24,9 @@ use crate::model_aliases::ModelAliases;
 /// A table `rho/config/table/*` edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditableTable {
-    /// `[providers.ollama]` by `ollama`, and each `[providers.custom.<name>]`
-    /// by its name.
+    /// `[providers.ollama]` by `ollama`, `[providers.aws-bedrock]` (its AWS
+    /// profile and region) by `aws-bedrock`, and each
+    /// `[providers.custom.<name>]` by its name.
     Providers,
     /// `[model.aliases]`, each alias's target string by its name.
     ModelAliases,
@@ -37,6 +38,9 @@ pub(crate) enum EditableTable {
 
 const PROVIDERS: &str = "providers";
 const OLLAMA: &str = "ollama";
+const AWS_BEDROCK: &str = "aws-bedrock";
+/// The built-in providers with an entry of their own in the table.
+const BUILTIN_ENTRIES: [&str; 2] = [OLLAMA, AWS_BEDROCK];
 const CUSTOM_PROVIDERS: [&str; 2] = [PROVIDERS, "custom"];
 const ALIASES: [&str; 2] = ["model", "aliases"];
 const FORGES: [&str; 1] = ["forges"];
@@ -71,6 +75,7 @@ impl EditableTable {
     fn entry_path(self, key: &str) -> Vec<&str> {
         match self {
             Self::Providers if key == OLLAMA => vec![PROVIDERS, OLLAMA],
+            Self::Providers if key == AWS_BEDROCK => vec![PROVIDERS, AWS_BEDROCK],
             Self::Providers => entries::entry_path(&CUSTOM_PROVIDERS, key),
             Self::ModelAliases => entries::entry_path(&ALIASES, key),
             Self::Forges => entries::entry_path(&FORGES, key),
@@ -109,8 +114,10 @@ fn table_entries(doc: &ConfigDocument, table: EditableTable) -> Vec<TableEntry> 
             // as `[providers.ollama]`.
             let mut providers = entries::keyed_entries(doc, &CUSTOM_PROVIDERS);
             providers.retain(|name, _| !is_builtin_provider(name));
-            if let Some(ollama) = doc.get_at(&[PROVIDERS, OLLAMA]) {
-                providers.insert(OLLAMA.to_owned(), entries::to_json(ollama));
+            for builtin in BUILTIN_ENTRIES {
+                if let Some(entry) = doc.get_at(&[PROVIDERS, builtin]) {
+                    providers.insert(builtin.to_owned(), entries::to_json(entry));
+                }
             }
             keyed(providers)
         }
@@ -164,11 +171,17 @@ fn apply(
 ) -> Result<(), String> {
     match (table, change) {
         (EditableTable::Providers, TableChange::Put { key, .. } | TableChange::Remove { key })
-            if key != OLLAMA && is_builtin_provider(key) =>
+            if !BUILTIN_ENTRIES.contains(&key.as_str()) && is_builtin_provider(key) =>
         {
             Err(format!(
-                "`{key}` is a built-in provider, which only `ollama` has a profile for; name a custom provider something else"
+                "`{key}` is a built-in provider, which only `ollama` and `aws-bedrock` have a profile for; name a custom provider something else"
             ))
+        }
+        (EditableTable::Providers, TableChange::Put { key, value }) if key == AWS_BEDROCK => {
+            let item = entries::to_item(value)?;
+            decode_table::<PartialBedrockConfig>(&item)?;
+            doc.set_item_at(&table.entry_path(key), Some(item));
+            Ok(())
         }
         (EditableTable::Providers, TableChange::Put { key, value }) => {
             let item = entries::to_item(value)?;

@@ -97,7 +97,7 @@ fn credential_error(message: impl Into<String>) -> ModelError {
     ModelError::Credentials(message.into())
 }
 
-pub(super) fn parse_process_output(stdout: &[u8]) -> Result<AwsCredentials, ModelError> {
+pub(crate) fn parse_process_output(stdout: &[u8]) -> Result<AwsCredentials, ModelError> {
     let output: ProcessOutput = serde_json::from_slice(stdout)
         .map_err(|_| credential_error("the AWS CLI did not print version 1 credentials JSON"))?;
     if output.version != 1 {
@@ -125,7 +125,7 @@ pub(super) fn parse_process_output(stdout: &[u8]) -> Result<AwsCredentials, Mode
 
 /// The CLI arguments that export `profile`'s credentials, or those of the
 /// profile the environment selects.
-pub(super) fn export_arguments(profile: Option<&str>) -> Vec<&str> {
+pub(crate) fn export_arguments(profile: Option<&str>) -> Vec<&str> {
     let mut arguments = vec!["configure", "export-credentials", "--format", "process"];
     if let Some(profile) = profile {
         arguments.extend(["--profile", profile]);
@@ -136,12 +136,7 @@ pub(super) fn export_arguments(profile: Option<&str>) -> Vec<&str> {
 /// The error for an export that exited unsuccessfully, with what the CLI
 /// printed and how to sign in.
 pub(super) fn export_failure(profile: Option<&str>, stderr: &[u8]) -> ModelError {
-    let stderr = String::from_utf8_lossy(stderr);
-    let mut detail = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
-    if let Some((cut, _)) = detail.char_indices().nth(STDERR_LIMIT) {
-        detail.truncate(cut);
-        detail.push('…');
-    }
+    let detail = stderr_detail(stderr);
     let (flag, login) = match profile {
         Some(profile) => (
             format!(" --profile {profile}"),
@@ -149,14 +144,13 @@ pub(super) fn export_failure(profile: Option<&str>, stderr: &[u8]) -> ModelError
         ),
         None => (String::new(), "aws sso login".to_owned()),
     };
-    let detail = detail.trim_end_matches('.');
     let detail = if detail.is_empty() {
         String::new()
     } else {
         format!(": {detail}")
     };
     credential_error(format!(
-        "`aws configure export-credentials{flag}` failed{detail}. Sign in to the AWS profile, for example with `{login}`, or set [providers.aws-bedrock] profile"
+        "`aws configure export-credentials{flag}` failed{detail}. Sign in to the AWS profile, for example with `{login}`, or choose another with /login aws-bedrock"
     ))
 }
 
@@ -265,45 +259,98 @@ impl AwsCliCredentials {
                     .ok_or_else(|| credential_error("no canned credentials left"));
             }
         };
-        let mut command = tokio::process::Command::new(program);
-        command.args(export_arguments(self.profile.as_deref()));
-        for (name, value) in self.env.variables() {
-            match value {
-                Some(value) => {
-                    command.env(name, value);
-                }
-                // The caller's AWS settings replace this process's, but the
-                // CLI still needs a home and a PATH when the caller's
-                // environment does not say.
-                None if name.starts_with("AWS_") => {
-                    command.env_remove(name);
-                }
-                None => {}
-            }
-        }
-        command
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        let output = tokio::time::timeout(EXPORT_TIMEOUT, command.output())
-            .await
-            .map_err(|_| {
-                credential_error(
-                    "`aws configure export-credentials` did not finish within 60 seconds",
-                )
-            })?
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => credential_error(
-                    "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests",
-                ),
-                _ => credential_error(format!("could not run the AWS CLI: {error}")),
-            })?;
+        let output = run_cli(
+            program,
+            &self.env,
+            &export_arguments(self.profile.as_deref()),
+            EXPORT_TIMEOUT,
+        )
+        .await?;
         if !output.status.success() {
             return Err(export_failure(self.profile.as_deref(), &output.stderr));
         }
         parse_process_output(&output.stdout)
     }
+}
+
+/// A command for the AWS CLI at `program`, without a shell, stdin closed,
+/// with `env`'s AWS settings in place of this process's. Killed when
+/// dropped.
+pub(crate) fn cli_command(
+    program: &std::ffi::OsStr,
+    env: &AwsEnvironment,
+    arguments: &[&str],
+) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command.args(arguments);
+    for (name, value) in env.variables() {
+        match value {
+            Some(value) => {
+                command.env(name, value);
+            }
+            // The caller's AWS settings replace this process's, but the
+            // CLI still needs a home and a PATH when the caller's
+            // environment does not say.
+            None if name.starts_with("AWS_") => {
+                command.env_remove(name);
+            }
+            None => {}
+        }
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    command
+}
+
+/// Runs the AWS CLI at `program` with `arguments` (see [`cli_command`])
+/// to its end, within `timeout`. A missing CLI and a timeout are
+/// credentials errors that say so; the exit status is the caller's to read.
+pub(crate) async fn run_cli(
+    program: &std::ffi::OsStr,
+    env: &AwsEnvironment,
+    arguments: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, ModelError> {
+    let shown = arguments
+        .iter()
+        .take_while(|argument| !argument.starts_with('-'))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    tokio::time::timeout(timeout, cli_command(program, env, arguments).output())
+        .await
+        .map_err(|_| {
+            credential_error(format!(
+                "`aws {shown}` did not finish within {} seconds",
+                timeout.as_secs()
+            ))
+        })?
+        .map_err(spawn_error)
+}
+
+/// Why the AWS CLI could not be started.
+pub(crate) fn spawn_error(error: std::io::Error) -> ModelError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => credential_error(
+            "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests",
+        ),
+        _ => credential_error(format!("could not run the AWS CLI: {error}")),
+    }
+}
+
+/// What the CLI printed on stderr, on one line and at most
+/// [`STDERR_LIMIT`] characters, without a final period.
+pub(crate) fn stderr_detail(stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut detail = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((cut, _)) = detail.char_indices().nth(STDERR_LIMIT) {
+        detail.truncate(cut);
+        detail.push('…');
+    }
+    detail.trim_end_matches('.').to_owned()
 }
 
 #[cfg(test)]

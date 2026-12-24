@@ -133,6 +133,7 @@ mod proxy_monitor;
 mod request_band;
 mod request_focus;
 pub(crate) use inline_prompt_input::InlinePromptInput;
+mod bedrock_login;
 mod inline_shell;
 mod inline_shell_config;
 mod jobs_view;

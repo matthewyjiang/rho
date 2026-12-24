@@ -139,7 +139,19 @@ impl Logins {
         let slot = self.claim(LoginKey::Auth(target.auth), &login, &cancel)?;
         let (relay, stream) = login_relay();
         tracing::info!(auth = target.auth, "login started");
-        tokio::spawn(run(target, flow, cancel, relay, slot, sessions));
+        if target.signs_in_through_aws_cli() {
+            tokio::spawn(super::aws_login::run(
+                target.auth,
+                target.credentials,
+                flow,
+                cancel,
+                relay,
+                slot,
+                sessions,
+            ));
+        } else {
+            tokio::spawn(run(target, flow, cancel, relay, slot, sessions));
+        }
         Ok((AuthLoginResponse { login }, stream))
     }
 
@@ -335,6 +347,17 @@ struct LoginAuth {
 }
 
 impl LoginAuth {
+    /// Whether it is an AWS login, which signs in through the AWS CLI
+    /// (`aws_login.rs`) rather than the provider's own flow.
+    fn signs_in_through_aws_cli(&self) -> bool {
+        matches!(
+            self.descriptor
+                .auth_mode(self.auth)
+                .map(|mode| mode.auth_kind),
+            Some(provider::ProviderAuthKind::AwsCli { .. })
+        )
+    }
+
     /// Checks that `auth` takes an interactive login whose credential the
     /// daemon's sessions would read, and that the daemon can reach the
     /// store it would save it in. Loads the config and its store first, as
@@ -367,7 +390,10 @@ impl LoginAuth {
         )?;
         // The credential is saved only once the provider approved, so a
         // store that would not take it is refused before the user is asked.
-        credential_writes::refuse_unreachable_store(credentials.as_ref())?;
+        // An AWS login saves none.
+        if !matches!(mode.auth_kind, provider::ProviderAuthKind::AwsCli { .. }) {
+            credential_writes::refuse_unreachable_store(credentials.as_ref())?;
+        }
         Ok(Self {
             auth: mode.id,
             provider_label,

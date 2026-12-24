@@ -99,7 +99,8 @@ pub(super) async fn load(
         }
         ProviderAuthKind::CodexOAuth { .. }
         | ProviderAuthKind::GithubCopilotDevice { .. }
-        | ProviderAuthKind::XaiOAuth { .. } => Err(ModelError::UnsupportedProvider(format!(
+        | ProviderAuthKind::XaiOAuth { .. }
+        | ProviderAuthKind::AwsCli { .. } => Err(ModelError::UnsupportedProvider(format!(
             "auth mode '{}'",
             mode.id
         ))),

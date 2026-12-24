@@ -26,6 +26,7 @@ pub const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
 pub const MINIMAX_API_KEY_ACCOUNT: &str = "provider:minimax:api-key";
 pub const TYPESAFE_API_KEY_ACCOUNT: &str = "provider:typesafe:api-key";
 pub const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
+pub const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
 /// Auth profile id meaning "this provider needs no credential".
 pub const KEYLESS_AUTH: &str = "none";
@@ -613,11 +614,19 @@ impl ProviderDescriptor {
 
     /// Off until its `[providers.<name>]` table is configured.
     ///
-    /// Bedrock needs no Rho login, since AWS credentials come from the AWS
-    /// chain, so the table is what turns it on. Until then it is neither
-    /// refreshed nor listed, and no AWS endpoint is contacted.
+    /// `/login aws-bedrock` writes the table, with the AWS profile and
+    /// region it chose, and `/logout` removes it; it can also be written by
+    /// hand. Until then Bedrock is neither refreshed nor listed, and no AWS
+    /// endpoint is contacted.
     pub fn enabled_by_config_table(self) -> bool {
         self.runtime == ProviderRuntime::Bedrock
+    }
+
+    /// Whether `/login` records this provider's login in its
+    /// `[providers.<name>]` config table, which `/logout` removes: Ollama's
+    /// endpoint, or Bedrock's AWS profile and region.
+    pub fn records_login_in_config(self) -> bool {
+        self.collects_login_endpoint() || self.enabled_by_config_table()
     }
 
     /// Auth mode used for unattended model discovery.

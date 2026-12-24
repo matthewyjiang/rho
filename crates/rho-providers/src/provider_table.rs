@@ -8,17 +8,17 @@ use super::{
     AuthMode, BearerCredentialAcquisition, BrowserOAuthFlow, CatalogConstruction,
     CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi,
     OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor, ProviderId, ProviderModelRefreshKind,
-    ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT,
-    GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT, KIMI_CODE_API_BASE, KIMI_TOKENS_ACCOUNT,
-    META_API_BASE, META_API_KEY_ACCOUNT, META_MUSE_TOKENS_ACCOUNT, MINIMAX_API_BASE,
-    MINIMAX_API_KEY_ACCOUNT, MISTRAL_API_BASE, MISTRAL_API_KEY_ACCOUNT, MOONSHOT_API_BASE,
-    MOONSHOT_API_KEY_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE,
-    OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE,
-    OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE, OPENCODE_GO_API_KEY_ACCOUNT,
-    OPENROUTER_API_BASE, OPENROUTER_API_KEY_ACCOUNT, OPENROUTER_OAUTH_KEY_ACCOUNT,
-    POOLSIDE_API_BASE, POOLSIDE_API_KEY_ACCOUNT, QWEN_TOKEN_PLAN_API_BASE,
-    QWEN_TOKEN_PLAN_API_KEY_ACCOUNT, TYPESAFE_API_BASE, TYPESAFE_API_KEY_ACCOUNT,
-    XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT, AWS_BEDROCK_API_KEY_ACCOUNT,
+    CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT,
+    KIMI_CODE_API_BASE, KIMI_TOKENS_ACCOUNT, META_API_BASE, META_API_KEY_ACCOUNT,
+    META_MUSE_TOKENS_ACCOUNT, MINIMAX_API_BASE, MINIMAX_API_KEY_ACCOUNT, MISTRAL_API_BASE,
+    MISTRAL_API_KEY_ACCOUNT, MOONSHOT_API_BASE, MOONSHOT_API_KEY_ACCOUNT, OLLAMA_API_BASE,
+    OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT,
+    OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE, OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE,
+    OPENCODE_GO_API_KEY_ACCOUNT, OPENROUTER_API_BASE, OPENROUTER_API_KEY_ACCOUNT,
+    OPENROUTER_OAUTH_KEY_ACCOUNT, POOLSIDE_API_BASE, POOLSIDE_API_KEY_ACCOUNT,
+    QWEN_TOKEN_PLAN_API_BASE, QWEN_TOKEN_PLAN_API_KEY_ACCOUNT, TYPESAFE_API_BASE,
+    TYPESAFE_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
@@ -186,18 +186,38 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         catalog_reasoning: CatalogReasoningPolicy::Unknown,
         default_model: Some("claude-sonnet-4-5"),
     },
-    // Off until `[providers.aws-bedrock]` is configured. The keyless mode means
-    // Rho stores nothing: requests sign with credentials from the AWS CLI.
+    // Off until `[providers.aws-bedrock]` is configured, which `/login
+    // aws-bedrock` writes. AWS login stores nothing: requests sign with what
+    // `aws configure export-credentials` prints for the chosen profile.
     ProviderDescriptor {
         id: ProviderId::Bedrock,
         runtime: ProviderRuntime::Bedrock,
         name: "aws-bedrock",
         display_name: "AWS Bedrock",
-        auth_modes: &[AuthMode {
-            id: "none",
-            login_label: "AWS credentials",
-            auth_kind: ProviderAuthKind::None,
-        }],
+        auth_modes: &[
+            AuthMode {
+                id: "aws-login",
+                login_label: "AWS login",
+                auth_kind: ProviderAuthKind::AwsCli {
+                    missing_message: "AWS Bedrock is not set up; run /login aws-bedrock in the TUI",
+                },
+            },
+            // Receipt: Bedrock API keys are sent as `Authorization: Bearer
+            // <key>` and the AWS SDKs read them from AWS_BEARER_TOKEN_BEDROCK;
+            // they work on Bedrock and Bedrock Runtime actions, so on
+            // ListInferenceProfiles and the Messages API both (AWS Bedrock
+            // user guide, "Use an API key").
+            AuthMode {
+                id: "aws-bedrock-api-key",
+                login_label: "Bedrock API key",
+                auth_kind: ProviderAuthKind::ApiKey {
+                    env_var: "AWS_BEARER_TOKEN_BEDROCK",
+                    account: AWS_BEDROCK_API_KEY_ACCOUNT,
+                    entry_label: "Bedrock API key",
+                    missing_message: "missing Bedrock API key; run /login aws-bedrock in the TUI or set AWS_BEARER_TOKEN_BEDROCK as a CI/dev override",
+                },
+            },
+        ],
         model_source: ProviderModelSource::CachedProviderModels,
         model_refresh: Some(ProviderModelRefreshKind::Bedrock),
         model_id_codec: ModelIdCodec::Plain,

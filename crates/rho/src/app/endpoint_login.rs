@@ -1,4 +1,5 @@
-//! The login record of a host logged in through its endpoint (Ollama).
+//! The login record of a host logged in through its endpoint (Ollama), or
+//! through its config table (Bedrock's AWS profile and region).
 //!
 //! `[providers.<name>]` records that login, with or without a key. Every
 //! login path records it and every logout path forgets it, so this module is
@@ -32,14 +33,18 @@ pub(crate) fn with_disk_login<'a>(
         .map(|chosen| &chosen.provider)
         .filter(|provider| {
             rho_providers::provider::provider_descriptor(provider)
-                .is_some_and(|descriptor| descriptor.collects_login_endpoint())
+                .is_some_and(|descriptor| descriptor.records_login_in_config())
         })
     else {
         return Ok(Cow::Borrowed(config));
     };
+    let descriptor = *rho_providers::provider::provider_descriptor(provider)
+        .expect("filtered to a known provider above");
     let on_disk = ConfigRepository::new(Some(config_path.to_path_buf())).load()?;
     let mut login_config = config.clone();
-    login_config.providers.ollama = on_disk.providers.ollama;
+    login_config
+        .providers
+        .adopt_login(on_disk.providers, descriptor);
     login_config.providers.require_endpoint_login(provider)?;
     Ok(Cow::Owned(login_config))
 }
@@ -74,7 +79,7 @@ pub(crate) fn forget(
     repository: &ConfigRepository,
     descriptor: ProviderDescriptor,
 ) -> anyhow::Result<bool> {
-    if !descriptor.collects_login_endpoint()
+    if !descriptor.records_login_in_config()
         || repository
             .load()?
             .providers

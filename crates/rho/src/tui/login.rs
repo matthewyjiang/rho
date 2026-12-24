@@ -392,6 +392,19 @@ impl App {
             self.start_endpoint_onboarding(&target.provider);
             return Ok(());
         }
+        if provider::provider_descriptor(&target.provider)
+            .is_some_and(|descriptor| descriptor.enabled_by_config_table())
+        {
+            // An AWS login stores nothing, so it chooses no store.
+            let stores_a_key = ProviderAuthentication::method(&target.auth)
+                .is_ok_and(|method| matches!(method, AuthenticationMethod::ApiKey { .. }));
+            if stores_a_key
+                && self.begin_store_choice_if_needed(StoreChoiceNext::Provider(target.auth.clone()))
+            {
+                return Ok(());
+            }
+            return self.start_bedrock_login(target, terminal).await;
+        }
         if self.begin_store_choice_if_needed(StoreChoiceNext::Provider(target.provider.clone())) {
             return Ok(());
         }
@@ -404,7 +417,7 @@ impl App {
         ));
     }
 
-    async fn start_login_for_target(
+    pub(super) async fn start_login_for_target(
         &mut self,
         target: LoginTarget,
         terminal: &mut DefaultTerminal,
@@ -600,8 +613,9 @@ impl App {
 
 /// What a logout of a login target removed.
 pub(super) struct RemovedLogin {
-    /// It removed an endpoint login (Ollama), which signs out every auth
-    /// mode of that provider, keyless included.
+    /// It removed a login recorded in config (Ollama's endpoint, Bedrock's
+    /// AWS profile and region), which signs out every auth mode of that
+    /// provider, keyless included.
     pub(super) forgot_login: bool,
     /// It deleted stored credentials.
     pub(super) deleted: bool,

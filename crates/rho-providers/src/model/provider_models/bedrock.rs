@@ -17,6 +17,7 @@ use crate::{
     aws::{self, AwsEnvironment},
     credentials::CredentialStore,
     model::{ModelError, ReasoningCapabilities},
+    provider::{self, ProviderAuthKind},
     providers::bedrock::{anthropic_model_id, resolve_endpoint, BedrockAuth, SignedRequest},
 };
 
@@ -54,6 +55,7 @@ struct ProfileModel {
 
 pub(super) async fn fetch(
     provider: &str,
+    auth_mode: provider::AuthMode,
     endpoint: ProviderModelEndpoint<'_>,
     store: &dyn CredentialStore,
 ) -> Result<Vec<ProviderModelRecord>, ModelError> {
@@ -68,7 +70,11 @@ pub(super) async fn fetch(
         ModelError::InvalidResponse(format!("invalid Bedrock endpoint: {error}"))
     })?;
     let client = super::provider_models_client()?;
-    let auth = BedrockAuth::from_environment(env, profile.map(str::to_owned));
+    let auth = BedrockAuth::select(
+        env,
+        listing_api_key(auth_mode, store)?,
+        profile.map(str::to_owned),
+    );
     crate::model::models_dev::ensure_models_dev_catalog().await;
 
     let mut summaries = Vec::new();
@@ -100,6 +106,20 @@ pub(super) async fn fetch(
         }
     }
     Ok(records_from_profiles(provider, summaries))
+}
+
+/// The Bedrock API key the listing sends, for the API-key mode: its
+/// variable, else the saved key. `None` for an AWS login, which signs.
+pub(super) fn listing_api_key(
+    auth_mode: provider::AuthMode,
+    store: &dyn CredentialStore,
+) -> Result<Option<String>, ModelError> {
+    match auth_mode.auth_kind {
+        ProviderAuthKind::ApiKey { .. } => Ok(Some(
+            crate::auth::provider_credentials::load_api_key_for_mode(auth_mode.auth_kind, store)?,
+        )),
+        _ => Ok(None),
+    }
 }
 
 async fn get_with_retry(

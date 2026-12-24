@@ -5,9 +5,10 @@
 //! and the same JSON or SSE response. So the Anthropic provider builds and
 //! reads every request as usual, and this transport only sends it there,
 //! signed with SigV4 from the credentials `aws configure export-credentials`
-//! prints, or with a Bedrock API key from `AWS_BEARER_TOKEN_BEDROCK` when
-//! that is set. A request refused for expired or invalid credentials is
-//! signed again once with a fresh export.
+//! prints, or, signed in with a Bedrock API key (saved by `/login`, or in
+//! `AWS_BEARER_TOKEN_BEDROCK`), with that key as a bearer token. A request
+//! refused for expired or invalid credentials is signed again once with a
+//! fresh export.
 
 use std::time::SystemTime;
 
@@ -44,13 +45,26 @@ pub(crate) struct SignedRequest<'a> {
 }
 
 impl BedrockAuth {
-    /// The API key when the environment sets one, else credentials the AWS
-    /// CLI exports for `profile` (or the profile the environment selects).
-    pub(crate) fn from_environment(env: AwsEnvironment, profile: Option<String>) -> Self {
-        match env.get("AWS_BEARER_TOKEN_BEDROCK") {
-            Some(key) => Self::ApiKey(key.to_owned()),
+    /// `api_key` when the session signed in with a Bedrock API key, else
+    /// credentials the AWS CLI exports with `env` for `profile` (or the
+    /// profile the environment selects). The auth mode decides, not the
+    /// environment: an AWS login signs with SigV4 even when
+    /// `AWS_BEARER_TOKEN_BEDROCK` is set.
+    pub(crate) fn select(
+        env: AwsEnvironment,
+        api_key: Option<String>,
+        profile: Option<String>,
+    ) -> Self {
+        match api_key {
+            Some(key) => Self::ApiKey(key),
             None => Self::SigV4(AwsCliCredentials::new(env, profile)),
         }
+    }
+
+    /// Which kind it is, for tests and logs; never the secret.
+    #[cfg(test)]
+    pub(crate) fn is_api_key(&self) -> bool {
+        matches!(self, Self::ApiKey(_))
     }
 
     /// Sends `request` with authentication. When AWS refuses SigV4
@@ -144,17 +158,16 @@ pub(crate) struct BedrockTransport {
 impl BedrockTransport {
     /// `endpoint` is the configured runtime endpoint, whose host names the
     /// region (`bedrock-runtime.{region}.…`). Without one, the region comes
-    /// from `AWS_REGION` or `AWS_DEFAULT_REGION`. `profile` is the AWS
-    /// profile to export credentials for; `None` lets `AWS_PROFILE` choose.
+    /// from `AWS_REGION` or `AWS_DEFAULT_REGION` in `env`.
     pub(crate) fn new(
         client: reqwest::Client,
         endpoint: Option<Url>,
-        env: AwsEnvironment,
-        profile: Option<String>,
+        env: &AwsEnvironment,
+        auth: BedrockAuth,
     ) -> Result<Self, ModelError> {
-        let (runtime_base, region) = resolve_endpoint(endpoint, &env)?;
+        let (runtime_base, region) = resolve_endpoint(endpoint, env)?;
         Ok(Self {
-            auth: BedrockAuth::from_environment(env, profile),
+            auth,
             client,
             runtime_base,
             region,

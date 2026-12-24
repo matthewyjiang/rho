@@ -80,11 +80,11 @@ async fn explains_a_missing_or_failing_cli() {
                 Some("work"),
                 b"\nThe SSO session associated with this profile has expired.\n",
             ))),
-            Err("`aws configure export-credentials --profile work` failed: The SSO session associated with this profile has expired. Sign in to the AWS profile, for example with `aws sso login --profile work`, or set [providers.aws-bedrock] profile".to_owned()),
+            Err("`aws configure export-credentials --profile work` failed: The SSO session associated with this profile has expired. Sign in to the AWS profile, for example with `aws sso login --profile work`, or choose another with /login aws-bedrock".to_owned()),
         ),
         (
             Err(message(export_failure(None, b""))),
-            Err("`aws configure export-credentials` failed. Sign in to the AWS profile, for example with `aws sso login`, or set [providers.aws-bedrock] profile".to_owned()),
+            Err("`aws configure export-credentials` failed. Sign in to the AWS profile, for example with `aws sso login`, or choose another with /login aws-bedrock".to_owned()),
         ),
     ];
     for (index, (actual, expected)) in cases.into_iter().enumerate() {

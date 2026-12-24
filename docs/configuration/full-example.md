@@ -89,7 +89,7 @@ connection = "api" # api or mcp; missing API credentials do not switch transport
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 
-# [providers.aws-bedrock] # turns on AWS Bedrock; credentials come from `aws configure export-credentials`
+# [providers.aws-bedrock] # turns on AWS Bedrock; `/login aws-bedrock` writes it
 # region = "us-west-2" # optional; else AWS_REGION or AWS_DEFAULT_REGION
 # profile = "work" # optional AWS CLI profile; else AWS_PROFILE or default
 

@@ -227,6 +227,7 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
         ProviderAuthKind::None => "None",
         ProviderAuthKind::ApiKey { .. } => "API Key",
         ProviderAuthKind::OllamaDeviceKey { .. } => "Device Key",
+        ProviderAuthKind::AwsCli { .. } => "AWS login",
         ProviderAuthKind::CodexOAuth { .. }
         | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }
@@ -541,7 +542,7 @@ fn provider_uses_static_catalog(provider: &str) -> bool {
 
 fn unavailable_model_error(provider: &str, model: &str) -> ModelSelectionError {
     let collects_login_endpoint = provider::provider_descriptor(provider)
-        .is_some_and(|descriptor| descriptor.collects_login_endpoint());
+        .is_some_and(|descriptor| descriptor.records_login_in_config());
     let hint = if collects_login_endpoint {
         // Rho refreshes such a host only after its /login, which also refreshes.
         "Run /login for this provider to set it up and refresh its models."

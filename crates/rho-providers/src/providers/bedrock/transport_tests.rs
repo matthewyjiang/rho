@@ -21,7 +21,8 @@ struct Reply {
 #[derive(Debug, PartialEq)]
 struct Seen {
     line: String,
-    /// The access key id the request was signed with, and its scope.
+    /// The access key id the request was signed with, and its scope, or
+    /// `bearer <key>` for a Bedrock API key.
     signed_by: Option<String>,
     version: Option<String>,
     beta: Option<String>,
@@ -66,6 +67,9 @@ async fn serve(replies: Vec<Reply>) -> (Url, tokio::task::JoinHandle<Vec<Seen>>)
             seen.push(Seen {
                 line: head.lines().next().unwrap().to_owned(),
                 signed_by: header("authorization").and_then(|value| {
+                    if let Some(key) = value.strip_prefix("Bearer ") {
+                        return Some(format!("bearer {key}"));
+                    }
                     let credential = value.strip_prefix("AWS4-HMAC-SHA256 Credential=")?;
                     let (key_id, scope) = credential.split_once('/')?;
                     let (_date, scope) = scope.split_once('/')?;
@@ -192,6 +196,41 @@ async fn sends_the_messages_body_to_the_runtime_signed_for_the_region() {
                 }]
             ),
             "{beta:?}"
+        );
+    }
+}
+
+// Covers: a Bedrock API key goes as `Authorization: Bearer <key>` on the
+// same Messages request, unsigned, and a refusal is not retried (there are
+// no credentials to export again).
+// Owner: Bedrock transport
+#[tokio::test]
+async fn an_api_key_is_sent_as_a_bearer_token_instead_of_signing() {
+    let body = json!({"model": "global.anthropic.claude-haiku-5-5", "max_tokens": 5});
+    for (reply, expected) in [
+        (sse_reply("hi"), Ok("hi".to_owned())),
+        (refused("ExpiredTokenException"), Err("http 403".to_owned())),
+    ] {
+        let (base, server) = serve(vec![reply]).await;
+        let client = crate::reqwest_client_builder().build().unwrap();
+        let transport = BedrockTransport::at(
+            client,
+            base,
+            "us-west-2",
+            BedrockAuth::select(AwsEnvironment::default(), Some("test-key".into()), None),
+        );
+        let response = transport
+            .messages(serde_json::to_vec(&body).unwrap(), "2023-06-01", None)
+            .await
+            .unwrap();
+        let text = streamed_text(response).await;
+        let seen = server.await.unwrap();
+        assert_eq!(text, expected);
+        assert_eq!(
+            seen.iter()
+                .map(|seen| seen.signed_by.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("bearer test-key")]
         );
     }
 }

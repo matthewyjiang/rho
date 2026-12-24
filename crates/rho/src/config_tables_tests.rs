@@ -265,3 +265,54 @@ fn a_refused_save_gives_only_places_the_file_has() {
         )])
     );
 }
+
+// Covers: `aws-bedrock` maps to `[providers.aws-bedrock]`, as `ollama` maps
+// to its own table, so a frontend can set Bedrock's profile and region: a
+// put writes and lists it, one the loader would refuse (a profile that reads
+// as a flag, a field it does not know) is refused by entry, and a remove
+// turns Bedrock off.
+// Owner: config tables.
+#[test]
+fn aws_bedrock_has_a_profile_of_its_own() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    let written = applied(
+        "",
+        EditableTable::Providers,
+        &[put(
+            "aws-bedrock",
+            json!({"profile": "work", "region": "us-west-2"}),
+        )],
+    );
+    assert_eq!(
+        written,
+        "[providers.aws-bedrock]\nprofile = \"work\"\nregion = \"us-west-2\"\n"
+    );
+    let doc = ConfigDocument::parse(&written).unwrap();
+    assert_eq!(
+        table_entries(&doc, EditableTable::Providers),
+        [TableEntry::new(
+            "aws-bedrock".into(),
+            json!({"profile": "work", "region": "us-west-2"})
+        )]
+    );
+    for refused in [
+        json!({"profile": "--debug"}),
+        json!({"region": "us-west-2", "access_key": "x"}),
+    ] {
+        let mut doc = ConfigDocument::parse(&written).unwrap();
+        let result = apply_table_changes(
+            &mut doc,
+            EditableTable::Providers,
+            &[put("aws-bedrock", refused.clone())],
+        );
+        assert!(
+            format!("{:?}", result.err()).contains("aws-bedrock"),
+            "{refused}"
+        );
+        assert_eq!(doc.text(), written, "{refused}");
+    }
+    assert_eq!(
+        applied(&written, EditableTable::Providers, &[remove("aws-bedrock")]),
+        ""
+    );
+}

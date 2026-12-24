@@ -58,9 +58,41 @@ pub(super) fn repository() -> ConfigRepository {
 /// custom providers of the daemon's config.
 pub(super) async fn list(params: AuthListParams) -> Result<AuthListResponse, RpcError> {
     let credentials = client_credentials(&params.environment)?;
-    let (_, signed_in) = config_and_auths(credentials).await?;
+    let (config, mut signed_in) = config_and_auths(Arc::clone(&credentials)).await?;
+    signed_in.retain(|auth| !awaits_config_login(&config, auth));
+    // An AWS login stays signed in only while the AWS CLI exports its
+    // profile's credentials, so an expired SSO session offers it again.
+    if let Some(at) = signed_in.iter().position(|auth| is_aws_login(auth)) {
+        let profile = config
+            .providers
+            .bedrock_login()
+            .and_then(|(_, profile)| profile);
+        let cli = rho_providers::auth::aws_login::AwsLogin::for_store(credentials.as_ref());
+        if !cli.signed_in(profile).await {
+            signed_in.remove(at);
+        }
+    }
     Ok(AuthListResponse {
         auths: offered(&signed_in),
+    })
+}
+
+/// Whether `auth` stores nothing and counts as signed in only once its
+/// provider's config table records the login: an AWS login before
+/// `/login aws-bedrock`, or after `/logout`.
+pub(super) fn awaits_config_login(config: &Config, auth: &str) -> bool {
+    is_aws_login(auth)
+        && rho_providers::provider::resolve_auth_mode(auth)
+            .is_some_and(|(descriptor, _)| config.providers.awaits_endpoint_login(*descriptor))
+}
+
+/// Whether `auth` signs in through the AWS CLI.
+fn is_aws_login(auth: &str) -> bool {
+    rho_providers::provider::resolve_auth_mode(auth).is_some_and(|(_, mode)| {
+        matches!(
+            mode.auth_kind,
+            rho_providers::provider::ProviderAuthKind::AwsCli { .. }
+        )
     })
 }
 

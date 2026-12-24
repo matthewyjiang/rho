@@ -1,4 +1,8 @@
 //! `[providers.aws-bedrock]`, which turns the Bedrock provider on.
+//!
+//! `/login aws-bedrock` writes it, as Ollama's login writes its endpoint:
+//! the AWS profile and region of an AWS login, or the region of a Bedrock
+//! API key, which is saved in the credential store. `/logout` removes it.
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -75,7 +79,7 @@ impl BedrockConfig {
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PartialBedrockConfig {
+pub(crate) struct PartialBedrockConfig {
     region: Option<String>,
     profile: Option<String>,
 }
@@ -89,6 +93,61 @@ pub(super) struct PersistedBedrockConfig<'a> {
 }
 
 impl ProviderConfigs {
+    /// Takes `descriptor`'s login record from `on_disk`, the config file as
+    /// it is now, so a long-lived process builds against the login made or
+    /// removed since it loaded config. Other settings stay as they were.
+    pub(crate) fn adopt_login(
+        &mut self,
+        on_disk: Self,
+        descriptor: rho_providers::provider::ProviderDescriptor,
+    ) {
+        if descriptor.enabled_by_config_table() {
+            self.aws_bedrock = on_disk.aws_bedrock;
+        } else if descriptor.collects_login_endpoint() {
+            self.ollama = on_disk.ollama;
+        }
+    }
+
+    /// Records an AWS login: Bedrock signs as `profile` (the one the
+    /// environment selects when `None`) in `region`. Refuses a profile or
+    /// region that cannot be one, as loading the table would.
+    pub(crate) fn set_bedrock_aws_login(
+        &mut self,
+        profile: Option<&str>,
+        region: &str,
+    ) -> Result<(), ConfigError> {
+        self.aws_bedrock = Some(BedrockConfig::resolve(PartialBedrockConfig {
+            region: Some(region.to_owned()),
+            profile: profile.map(str::to_owned),
+        })?);
+        Ok(())
+    }
+
+    /// Records the region a Bedrock API key's requests go to, keeping any
+    /// profile an AWS login recorded.
+    pub(crate) fn set_bedrock_region(&mut self, region: &str) -> Result<(), ConfigError> {
+        let profile = self
+            .aws_bedrock
+            .as_ref()
+            .and_then(|bedrock| bedrock.profile.clone());
+        self.aws_bedrock = Some(BedrockConfig::resolve(PartialBedrockConfig {
+            region: Some(region.to_owned()),
+            profile,
+        })?);
+        Ok(())
+    }
+
+    /// The region and profile `[providers.aws-bedrock]` records, when it
+    /// exists.
+    pub(crate) fn bedrock_login(&self) -> Option<(Option<&str>, Option<&str>)> {
+        self.aws_bedrock.as_ref().map(|bedrock| {
+            (
+                bedrock.region.as_ref().map(|(region, _)| region.as_str()),
+                bedrock.profile(),
+            )
+        })
+    }
+
     /// The AWS CLI profile `provider` signs as, when it is Bedrock and its
     /// table names one.
     pub(crate) fn aws_profile(&self, provider: &str) -> Option<&str> {

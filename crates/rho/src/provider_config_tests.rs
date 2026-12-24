@@ -630,3 +630,102 @@ fn aws_bedrock_is_off_until_its_table_is_configured() {
         }
     }
 }
+
+// Covers: Bedrock's login record. An AWS login records its profile and
+// region, an API key's region keeps that profile, `rho login` with neither
+// records an empty table, a bad profile or region is refused, a long-lived
+// config adopts the file's record, and logout forgets the table.
+// Owner: provider config
+#[test]
+fn bedrock_login_is_recorded_in_its_table_and_forgotten_on_logout() {
+    let bedrock = *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap();
+    let mut configs = ProviderConfigs::default();
+    assert!(configs.awaits_endpoint_login(bedrock));
+    assert_eq!(configs.bedrock_login(), None);
+
+    // Each step, then the record it leaves.
+    type Step = fn(&mut ProviderConfigs) -> bool;
+    type Record = Option<(Option<&'static str>, Option<&'static str>)>;
+    let steps: [(&str, Step, Record); 7] = [
+        (
+            "rho login records an empty table",
+            |configs| {
+                configs
+                    .record_login(
+                        *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                    )
+                    .unwrap()
+            },
+            Some((None, None)),
+        ),
+        (
+            "an AWS login records its profile and region",
+            |configs| {
+                configs
+                    .set_bedrock_aws_login(Some("work"), "us-west-2")
+                    .is_ok()
+            },
+            Some((Some("us-west-2"), Some("work"))),
+        ),
+        (
+            "a recorded login is not recorded over",
+            |configs| {
+                !configs
+                    .record_login(
+                        *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                    )
+                    .unwrap()
+            },
+            Some((Some("us-west-2"), Some("work"))),
+        ),
+        (
+            "an API key's region keeps the profile",
+            |configs| configs.set_bedrock_region("eu-west-1").is_ok(),
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "a profile that reads as a flag is refused",
+            |configs| {
+                configs
+                    .set_bedrock_aws_login(Some("--debug"), "us-west-2")
+                    .is_err()
+            },
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "a region that is not one is refused",
+            |configs| {
+                configs
+                    .set_bedrock_region("eu-west-1.example.test")
+                    .is_err()
+            },
+            Some((Some("eu-west-1"), Some("work"))),
+        ),
+        (
+            "logout forgets the table",
+            |configs| {
+                configs.forget_login(
+                    *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
+                )
+            },
+            None,
+        ),
+    ];
+    for (name, step, expected) in steps {
+        assert!(step(&mut configs), "{name}");
+        assert_eq!(configs.bedrock_login(), expected, "{name}");
+        assert_eq!(
+            configs.awaits_endpoint_login(bedrock),
+            expected.is_none(),
+            "{name}"
+        );
+    }
+    assert!(!configs.forget_login(bedrock));
+
+    let mut on_disk = ProviderConfigs::default();
+    on_disk.set_bedrock_aws_login(None, "ap-south-1").unwrap();
+    configs.adopt_login(on_disk, bedrock);
+    assert_eq!(configs.bedrock_login(), Some((Some("ap-south-1"), None)));
+    configs.adopt_login(ProviderConfigs::default(), bedrock);
+    assert!(configs.awaits_endpoint_login(bedrock));
+}

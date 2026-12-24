@@ -722,6 +722,10 @@ fn auth_mode_has_credentials(
                 || credential_value_is_usable(&tokens.identity_token)
         })),
         ProviderAuthKind::OllamaDeviceKey { .. } => ollama_device_signed_in(store),
+        // Nothing is stored: the AWS CLI holds the login, and whether
+        // Bedrock is set up is its config table's to say, as an Ollama
+        // endpoint's is.
+        ProviderAuthKind::AwsCli { .. } => Ok(true),
     }
 }
 

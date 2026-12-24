@@ -152,12 +152,16 @@ fn failure_kind(error: &anyhow::Error) -> TurnErrorKind {
 /// those config identifiers and how to fix them, offering the provider's
 /// other keyed auth modes as `--auth` fixes.
 fn authentication_message(provider: &str, auth: &str) -> String {
-    // Bedrock has no login: its credentials come from the AWS CLI.
-    if rho_providers::provider::provider_descriptor(provider)
-        .is_some_and(|descriptor| descriptor.enabled_by_config_table())
-    {
+    // An AWS login's credentials come from the AWS CLI, whose session may
+    // have lapsed since; `/login` checks them and signs in again.
+    if rho_providers::provider::resolve_auth_mode(auth).is_some_and(|(_, mode)| {
+        matches!(
+            mode.auth_kind,
+            rho_providers::provider::ProviderAuthKind::AwsCli { .. }
+        )
+    }) {
         return format!(
-            "authentication failed for {provider}: the AWS CLI could not export credentials; run `aws configure export-credentials` (with `--profile` if [providers.{provider}] sets one) to see why, then sign in, for example with `aws sso login`"
+            "authentication failed for {provider}: the AWS CLI could not export credentials for the profile; run /login {provider} to sign in again, or `aws configure export-credentials` to see why"
         );
     }
     let alternatives = rho_providers::provider::provider_descriptor(provider)

@@ -8,7 +8,8 @@ use super::{setting::ConfigError, Config};
 
 #[path = "provider_config_bedrock.rs"]
 mod bedrock;
-use bedrock::{BedrockConfig, PartialBedrockConfig, PersistedBedrockConfig};
+pub(crate) use bedrock::PartialBedrockConfig;
+use bedrock::{BedrockConfig, PersistedBedrockConfig};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProviderConfigs {
@@ -201,7 +202,7 @@ impl ProviderConfigs {
             Some(descriptor) if self.awaits_endpoint_login(*descriptor) => {
                 Err(rho_providers::model::ModelError::missing_credentials(
                     if descriptor.enabled_by_config_table() {
-                        "AWS Bedrock is off; add [providers.aws-bedrock] to config.toml"
+                        "AWS Bedrock is not set up; run /login aws-bedrock in the TUI"
                     } else {
                         "not logged in to Ollama; run /login ollama in the TUI"
                     },
@@ -215,12 +216,20 @@ impl ProviderConfigs {
     /// endpoint and none is recorded yet, at its default API base. Logins that
     /// collect no URL (`rho login`, ACP sign-in) call this. Returns whether
     /// anything changed.
+    ///
+    /// Bedrock gets an empty table, which turns it on with the region and
+    /// profile the AWS environment selects; `/login aws-bedrock` records
+    /// both itself.
     pub(crate) fn record_login(
         &mut self,
         descriptor: rho_providers::provider::ProviderDescriptor,
     ) -> anyhow::Result<bool> {
-        if !self.awaits_endpoint_login(descriptor) || descriptor.enabled_by_config_table() {
+        if !self.awaits_endpoint_login(descriptor) {
             return Ok(false);
+        }
+        if descriptor.enabled_by_config_table() {
+            self.aws_bedrock = Some(BedrockConfig::default());
+            return Ok(true);
         }
         let rho_providers::provider::ProviderRuntime::OpenAiCompatible {
             default_api_base, ..
@@ -238,6 +247,9 @@ impl ProviderConfigs {
         &mut self,
         descriptor: rho_providers::provider::ProviderDescriptor,
     ) -> bool {
+        if descriptor.enabled_by_config_table() {
+            return self.aws_bedrock.take().is_some();
+        }
         descriptor.collects_login_endpoint() && self.ollama.take().is_some()
     }
 

@@ -497,7 +497,7 @@ async fn fetch_model_records(
             anthropic::fetch_compatible(provider, api_base, store).await?
         }
         Some(ProviderModelRefreshKind::Bedrock) => {
-            bedrock::fetch(provider, endpoint, store).await?
+            bedrock::fetch(provider, auth_mode, endpoint, store).await?
         }
         None => return Err(ModelError::UnsupportedProvider(provider.to_string())),
     };

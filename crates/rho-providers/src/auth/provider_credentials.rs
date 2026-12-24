@@ -73,9 +73,18 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
             ProviderRuntime::Anthropic => Ok(ProviderCredential::AnthropicApiKey(
                 SecretString::new(load_anthropic_api_key(self.store.as_ref())?),
             )),
-            ProviderRuntime::Bedrock => Ok(ProviderCredential::Aws(
-                AwsEnvironmentCredential::from_lookup(|name| self.store.environment_variable(name)),
-            )),
+            ProviderRuntime::Bedrock => {
+                let environment = AwsEnvironmentCredential::from_lookup(|name| {
+                    self.store.environment_variable(name)
+                });
+                Ok(ProviderCredential::Aws(match selected.auth_kind {
+                    // AWS_BEARER_TOKEN_BEDROCK, else the saved key.
+                    ProviderAuthKind::ApiKey { .. } => environment.with_api_key(
+                        load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
+                    ),
+                    _ => environment,
+                }))
+            }
             ProviderRuntime::Google => Ok(ProviderCredential::GoogleApiKey(SecretString::new(
                 load_provider_api_key_auth("google", self.store.as_ref())?,
             ))),
@@ -152,7 +161,8 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                     }
                     ProviderAuthKind::CodexOAuth { .. }
                     | ProviderAuthKind::GithubCopilotDevice { .. }
-                    | ProviderAuthKind::XaiOAuth { .. } => {
+                    | ProviderAuthKind::XaiOAuth { .. }
+                    | ProviderAuthKind::AwsCli { .. } => {
                         return Err(ModelError::UnsupportedProvider(provider.into()));
                     }
                 };

@@ -13,7 +13,7 @@ use crate::{
     },
     providers::{
         anthropic::AnthropicProvider,
-        bedrock::BedrockTransport,
+        bedrock::{BedrockAuth, BedrockTransport},
         github_copilot::GitHubCopilotProvider,
         google::{GoogleProvider, API_BASE as GOOGLE_API_BASE},
         openai::{auth::Auth, OpenAiProvider},
@@ -215,14 +215,28 @@ pub enum ProviderCredential {
 
 /// The AWS settings of the party a Bedrock provider signs for: the
 /// `AWS_*` variables, plus `HOME` and `PATH`. The AWS CLI exports
-/// credentials with them on the first request, and they are cached.
-pub struct AwsEnvironmentCredential(crate::aws::AwsEnvironment);
+/// credentials with them on the first request, and they are cached. With a
+/// Bedrock API key, requests carry the key instead and the CLI is not run.
+pub struct AwsEnvironmentCredential {
+    environment: crate::aws::AwsEnvironment,
+    api_key: Option<SecretString>,
+}
 
 impl AwsEnvironmentCredential {
     /// Reads each AWS variable through `lookup`, such as
     /// `|name| std::env::var(name).ok()` for this process.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
-        Self(crate::aws::AwsEnvironment::read(lookup))
+        Self {
+            environment: crate::aws::AwsEnvironment::read(lookup),
+            api_key: None,
+        }
+    }
+
+    /// Sends `key`, a Bedrock API key, as a bearer token instead of signing
+    /// requests with AWS credentials.
+    pub fn with_api_key(mut self, key: String) -> Self {
+        self.api_key = Some(SecretString::new(key));
+        self
     }
 }
 
@@ -309,13 +323,20 @@ impl ProviderBuilder {
                 );
                 Ok(Arc::new(provider))
             }
-            (ProviderRuntime::Bedrock, ProviderCredential::Aws(AwsEnvironmentCredential(env))) => {
-                let transport = BedrockTransport::new(
-                    client.clone(),
-                    endpoint_url,
-                    env,
+            (
+                ProviderRuntime::Bedrock,
+                ProviderCredential::Aws(AwsEnvironmentCredential {
+                    environment,
+                    api_key,
+                }),
+            ) => {
+                let auth = BedrockAuth::select(
+                    environment.clone(),
+                    api_key.map(SecretString::into_secret),
                     self.options.aws_profile,
-                )?;
+                );
+                let transport =
+                    BedrockTransport::new(client.clone(), endpoint_url, &environment, auth)?;
                 Ok(Arc::new(AnthropicProvider::new_bedrock(
                     self.options.model,
                     client,

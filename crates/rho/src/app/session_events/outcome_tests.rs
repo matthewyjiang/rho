@@ -255,8 +255,13 @@ fn an_authentication_failure_names_the_way_to_log_in() {
         ),
         (
             "aws-bedrock",
-            "none",
-            "authentication failed for aws-bedrock: the AWS CLI could not export credentials; run `aws configure export-credentials` (with `--profile` if [providers.aws-bedrock] sets one) to see why, then sign in, for example with `aws sso login`",
+            "aws-login",
+            "authentication failed for aws-bedrock: the AWS CLI could not export credentials for the profile; run /login aws-bedrock to sign in again, or `aws configure export-credentials` to see why",
+        ),
+        (
+            "aws-bedrock",
+            "aws-bedrock-api-key",
+            "authentication failed for aws-bedrock (auth: aws-bedrock-api-key); run /login aws-bedrock or pass --auth aws-login",
         ),
     ] {
         assert_eq!(

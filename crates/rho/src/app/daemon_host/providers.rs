@@ -144,6 +144,8 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
             ("Device login", false)
         }
         ProviderAuthKind::MetaOAuth { .. } => ("Subscription", false),
+        // Picks a profile of the AWS CLI, signing in to it when needed.
+        ProviderAuthKind::AwsCli { .. } => ("AWS login", true),
         ProviderAuthKind::XaiOAuth { .. }
         | ProviderAuthKind::KimiOAuth { .. }
         | ProviderAuthKind::BearerCredential { .. } => ("Account", false),

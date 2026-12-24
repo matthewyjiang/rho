@@ -301,6 +301,14 @@ impl UiPicker {
         Self::new(title, items, PickerAction::LoginFlow(Box::new(target)))
     }
 
+    pub(in crate::tui) fn bedrock_login(
+        title: impl Into<String>,
+        items: Vec<PickerItem>,
+        step: crate::tui::bedrock_login::BedrockStep,
+    ) -> Self {
+        Self::new(title, items, PickerAction::BedrockLogin(Box::new(step)))
+    }
+
     pub(in crate::tui::picker) fn new(
         title: impl Into<String>,
         items: Vec<PickerItem>,

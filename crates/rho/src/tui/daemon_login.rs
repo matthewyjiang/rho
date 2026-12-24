@@ -589,7 +589,7 @@ impl App {
     fn login_to_remove(&self, target: &LoginTarget) -> RemovedLogin {
         let forgot_login = rho_providers::provider::provider_descriptor(&target.provider)
             .is_some_and(|descriptor| {
-                descriptor.collects_login_endpoint()
+                descriptor.records_login_in_config()
                     && self
                         .info
                         .services
