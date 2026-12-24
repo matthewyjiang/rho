@@ -846,8 +846,8 @@ async fn open_runtime(
 /// agent it was saved as, refused when that agent is gone, so a reopen never
 /// runs a session as another agent (#1661), on the runtime that runs its
 /// turns. It runs the agent's current
-/// tools and model with the instructions the session was created
-/// with (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
+/// tools and model with the instructions its conversation runs
+/// on (see [`agent_reopen::reopened`]). A session `/agent:` rebound binds
 /// the root it was rebound from; the runtime then binds the child again
 /// under that root's tools, with the child's own instructions. A runtime's
 /// session agent runs its current definition, as it does a session a
