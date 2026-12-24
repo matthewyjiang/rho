@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,8 @@ pub(crate) struct StoredSnapshotDelta {
     appended_history: Vec<Message>,
     provider: ModelIdentity,
     compaction: CompactionState,
-    metadata: BTreeMap<String, String>,
+    /// Shared between nodes that save the same, see [`Self::share_metadata`].
+    metadata: Arc<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_cache_key: Option<String>,
 }
@@ -109,7 +110,14 @@ impl StoredSnapshotDelta {
 
     pub(super) fn replace_metadata(&mut self, entries: &[(&str, &str)]) {
         for &(key, value) in entries {
-            self.metadata.insert(key.to_owned(), value.to_owned());
+            Arc::make_mut(&mut self.metadata).insert(key.to_owned(), value.to_owned());
+        }
+    }
+
+    /// Holds metadata equal to `earlier`'s once for both.
+    pub(super) fn share_metadata(&mut self, earlier: &Self) {
+        if self.metadata == earlier.metadata {
+            self.metadata = Arc::clone(&earlier.metadata);
         }
     }
 
@@ -138,7 +146,7 @@ impl StoredSnapshotDelta {
             appended_history,
             provider: current.provider().clone(),
             compaction: current.compaction().clone(),
-            metadata: current.metadata().clone(),
+            metadata: Arc::new(current.metadata().clone()),
             prompt_cache_key: current.prompt_cache_key().map(str::to_owned),
         })
     }
@@ -176,7 +184,7 @@ impl StoredSnapshotDelta {
             self.provider.clone(),
             self.compaction.clone(),
         );
-        for (key, value) in &self.metadata {
+        for (key, value) in self.metadata.iter() {
             snapshot = snapshot.with_metadata(key.clone(), value.clone());
         }
         if let Some(prompt_cache_key) = &self.prompt_cache_key {

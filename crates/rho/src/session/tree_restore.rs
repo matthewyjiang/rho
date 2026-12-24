@@ -1,5 +1,6 @@
 use std::{borrow::Cow, collections::HashSet};
 
+use rho_providers::model::Message;
 use rho_sdk::SessionSnapshot;
 
 use super::super::snapshot_delta::{SnapshotDeltaBase, SnapshotReplay};
@@ -20,13 +21,15 @@ pub(super) struct ReplayState {
 }
 
 impl super::SessionTree {
-    pub(super) fn insert_explicit_node(&mut self, node: SessionNode) -> anyhow::Result<()> {
+    pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
         if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
             anyhow::bail!("commit node '{}' cannot store compaction facts", node.id);
         }
         if node.parent_id.is_none() && !self.nodes.is_empty() {
             anyhow::bail!("session node '{}' creates a disconnected root", node.id);
         }
+        // Before display rows and the active state copy the node's messages.
+        self.share_with_parent(&mut node)?;
         let node = node.resolve_display(self.display_row_format())?;
         let state = match (&node.parent_id, &node.transition) {
             (None, StoredStateTransition::Snapshot { snapshot }) => {
@@ -78,6 +81,32 @@ impl super::SessionTree {
             }
         };
         self.insert_restored_node(node, state)
+    }
+
+    /// Lets `node` share the memory of what it repeats from its parent. Read
+    /// from the file, it holds a copy of its own; in a live save its messages
+    /// mostly share already.
+    fn share_with_parent(&mut self, node: &mut SessionNode) -> anyhow::Result<()> {
+        let Some(parent_id) = &node.parent_id else {
+            return Ok(());
+        };
+        let Some(parent) = self.nodes.get(parent_id) else {
+            return Ok(());
+        };
+        match (&mut node.transition, parent.transition()) {
+            (
+                StoredStateTransition::SnapshotDelta { delta },
+                StoredStateTransition::SnapshotDelta { delta: earlier },
+            ) => delta.share_metadata(earlier),
+            (StoredStateTransition::SnapshotDelta { .. }, _) => {}
+            (StoredStateTransition::Snapshot { snapshot }, _) => {
+                self.ensure_active_state()?;
+                let earlier = self.parent_snapshot(parent_id)?;
+                let history = share_messages(snapshot.history(), earlier.history());
+                **snapshot = SnapshotReplay::new(snapshot, history).into_snapshot();
+            }
+        }
+        Ok(())
     }
 
     /// Keep one growable history during JSONL replay and across saves instead
@@ -282,4 +311,44 @@ impl super::SessionTree {
             }
         }
     }
+}
+
+/// `history` with each message that `earlier` holds too taken from there, so
+/// that both share its content. A compaction keeps messages in order, so each
+/// search starts after the last match.
+fn share_messages(history: &[Message], earlier: &[Message]) -> Vec<Message> {
+    let mut rest = earlier;
+    history
+        .iter()
+        .map(|message| {
+            if let (Message::ToolResult(new), [Message::ToolResult(old), after @ ..]) =
+                (message, rest)
+            {
+                // Taken for the stub of an elided result, which stands in its
+                // place: searching for each one would make a long history
+                // quadratic. Where a provider reuses call ids it can be a kept
+                // result instead, which then stays a copy.
+                if new.id == old.id && new != old {
+                    rest = after;
+                    return message.clone();
+                }
+            }
+            match rest.iter().position(|old| is_same(old, message)) {
+                Some(index) => {
+                    let shared = rest[index].clone();
+                    rest = &rest[index + 1..];
+                    shared
+                }
+                None => message.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Whether both messages reach a model as the same bytes. `==` ignores the
+/// key order of a tool call's arguments, which requests keep.
+fn is_same(old: &Message, new: &Message) -> bool {
+    old == new
+        && (matches!(new, Message::ToolResult(_))
+            || serde_json::to_vec(old).ok() == serde_json::to_vec(new).ok())
 }
