@@ -44,7 +44,7 @@ pub use internal_agent::{
 
 #[path = "config_document.rs"]
 mod document;
-pub(crate) use document::{ConfigDocument, SaveError};
+pub(crate) use document::{ConfigDocument, SaveError, SavedChange};
 
 #[path = "config_entries.rs"]
 pub(crate) mod entries;

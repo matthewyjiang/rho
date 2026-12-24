@@ -38,6 +38,22 @@ impl SaveError {
     }
 }
 
+/// What a save changed in the file: the text it replaced, and its own. An
+/// entry someone else had already set the same way is in both.
+#[derive(Debug)]
+pub(crate) struct SavedChange {
+    pub(super) before: String,
+    pub(super) after: String,
+}
+
+impl SavedChange {
+    /// Takes the change out of the file at `path` again, keeping what
+    /// anyone else saved before or since. A file that is gone stays gone.
+    pub(crate) fn take_back(&self, path: &Path) -> Result<(), SaveError> {
+        save_change(path, &self.after, &self.before, IfGone::Leave, |_| Ok(())).map(drop)
+    }
+}
+
 /// What a change does when there is no file, once a save under way is over.
 #[derive(Clone, Copy)]
 pub(super) enum IfGone {
@@ -53,25 +69,24 @@ pub(super) enum IfGone {
 /// now, once `check` accepts the outcome. A save that lands while this one
 /// is under way starts it over, so each turn of the loop is another
 /// writer's save, waited out first ([`settled_file`]). Returns the document
-/// the file then held.
+/// the file then held, and what this changed in it.
 pub(super) fn save_change(
     path: &Path,
     from: &str,
     to: &str,
     if_gone: IfGone,
     check: impl Fn(&ConfigDocument) -> Result<(), String>,
-) -> Result<ConfigDocument, SaveError> {
+) -> Result<(ConfigDocument, SavedChange), SaveError> {
     loop {
         let found = settled_file::read(path).map_err(|error| match error.kind() {
             io::ErrorKind::ResourceBusy => SaveError::Saving,
             _ => SaveError::Read(error),
         })?;
-        let now = match (&found, if_gone) {
-            (Some(text), _) => text,
-            (None, IfGone::Create) => "",
-            (None, IfGone::Leave) => return parse(""),
-        };
-        let next = if now == from {
+        let now = found.as_deref().unwrap_or_default();
+        let gone = found.is_none() && matches!(if_gone, IfGone::Leave);
+        let next = if gone {
+            String::new()
+        } else if now == from {
             to.to_owned()
         } else {
             let doc = changed(from, to, now)?;
@@ -80,7 +95,11 @@ pub(super) fn save_change(
         };
         if next == now || settled_file::replace(path, found.as_deref(), &next)? == Replacement::Done
         {
-            return parse(&next);
+            let change = SavedChange {
+                before: now.to_owned(),
+                after: next,
+            };
+            return Ok((parse(&change.after)?, change));
         }
     }
 }

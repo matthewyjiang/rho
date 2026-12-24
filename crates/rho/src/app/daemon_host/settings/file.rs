@@ -12,7 +12,7 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError, SettingEntry, SettingKey
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::{ConfigDocument, SaveError},
+    config::{ConfigDocument, SaveError, SavedChange},
     config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
     toml_text::TomlProblem,
 };
@@ -118,8 +118,8 @@ pub(super) struct Edit {
     /// The file as it was read; the change edits it in place, and
     /// [`Edit::write`] makes it what the file then holds.
     pub(super) doc: ConfigDocument,
-    /// `doc` as [`Edit::write`] found it, once the file may hold its change.
-    saved: Option<ConfigDocument>,
+    /// What [`Edit::write`] changed in the file, or may have.
+    saved: Option<SavedChange>,
 }
 
 impl Edit {
@@ -164,14 +164,18 @@ impl Edit {
         &mut self,
         check: impl Fn(&ConfigDocument) -> Result<(), String>,
     ) -> Result<(), RpcError> {
-        let now = self
+        let (now, change) = self
             .doc
             .save(&self.path, check)
             .inspect_err(|error| {
-                self.saved = error.may_have_saved().then(|| self.doc.clone());
+                // Which of someone's entries were in the file already is not
+                // known then; their whole version is in the file the error
+                // names.
+                self.saved = error.may_have_saved().then(|| self.doc.planned_change());
             })
             .map_err(|error| write_error(&self.path, &error))?;
-        self.saved = Some(std::mem::replace(&mut self.doc, now));
+        self.doc = now;
+        self.saved = Some(change);
         Ok(())
     }
 
@@ -182,7 +186,8 @@ impl Edit {
     }
 
     /// Takes back the change after [`Self::write`] saved it, keeping what
-    /// anyone else saved since the file was opened.
+    /// anyone else saved since the file was opened, also an entry they set to
+    /// the same as the change did.
     pub(super) fn take_back(&self) -> Result<(), RpcError> {
         let Some(saved) = &self.saved else {
             return Ok(());
@@ -198,7 +203,9 @@ fn write_error(path: &Path, error: &SaveError) -> RpcError {
         // As for any other change the settings cannot take: a client names
         // the file itself.
         SaveError::Unusable(_) => error.to_string(),
-        _ => format!("could not write {}: {error}", path.display()),
+        SaveError::Read(_) | SaveError::Saving | SaveError::Replace(_) | SaveError::Overlap(_) => {
+            format!("could not write {}: {error}", path.display())
+        }
     };
     RpcError::new(save_error_code(error), message)
 }

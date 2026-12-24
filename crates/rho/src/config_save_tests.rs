@@ -82,11 +82,13 @@ fn a_change_lands_on_what_someone_else_saved_meanwhile() {
             None => Ok(()),
         });
 
-        let saved = saved.map(|doc| doc.text()).map_err(|error| match error {
-            SaveError::Overlap(key) => Some(key),
-            SaveError::Unusable(_) => None,
-            error => panic!("{}: {error}", case.name),
-        });
+        let saved = saved
+            .map(|(doc, _)| doc.text())
+            .map_err(|error| match error {
+                SaveError::Overlap(key) => Some(key),
+                SaveError::Unusable(_) => None,
+                error => panic!("{}: {error}", case.name),
+            });
         let expected = case.after.map_err(|key| key.map(str::to_owned));
         let left = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
@@ -122,7 +124,7 @@ fn undoing_a_change_tells_a_file_that_is_gone_from_one_being_saved() {
         std::fs::write(&path, &read).unwrap();
         let mut doc = ConfigDocument::parse(&read).unwrap();
         doc.set_item_at(&["mcp"], None);
-        doc.save(&path, |_| Ok(())).unwrap();
+        let (_, change) = doc.save(&path, |_| Ok(())).unwrap();
         std::fs::remove_file(&path).unwrap();
         let mut saves = saved_back.map(|text| (path.clone(), text));
         crate::settled_file::clock::on_pause(move |_| {
@@ -131,8 +133,29 @@ fn undoing_a_change_tells_a_file_that_is_gone_from_one_being_saved() {
             }
         });
 
-        doc.take_back(&path).unwrap();
+        change.take_back(&path).unwrap();
 
         assert_eq!(std::fs::read_to_string(&path).ok(), left, "{name}");
     }
+}
+
+// Covers: undoing a change leaves an entry that someone had already set to
+// the same by hand when rho saved, and takes out what rho wrote beside it.
+// Owner: settings file saves
+#[test]
+fn undoing_a_change_leaves_an_entry_someone_else_wrote_too() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    std::fs::write(&path, READ).unwrap();
+    let mut doc = ConfigDocument::parse(READ).unwrap();
+    doc.set_value("theirs_too", "same".into());
+    doc.set_value("rhos", "new".into());
+    let theirs = format!("theirs_too = \"same\"\n{READ}");
+    std::fs::write(&path, &theirs).unwrap();
+    let (saved, change) = doc.save(&path, |_| Ok(())).unwrap();
+    assert!(saved.get("rhos").is_some());
+
+    change.take_back(&path).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
 }

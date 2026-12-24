@@ -14,8 +14,8 @@ use crate::toml_text::{self, TomlProblem};
 
 #[path = "config_save.rs"]
 mod save;
-pub(crate) use save::SaveError;
 use save::{save_change, IfGone};
+pub(crate) use save::{SaveError, SavedChange};
 
 /// A parsed TOML file that keeps everything the user wrote.
 #[derive(Clone, Debug, Default)]
@@ -121,23 +121,29 @@ impl ConfigDocument {
     /// Saves to `path` what was edited since this document was read from
     /// there. An edit someone else saved meanwhile stays: see
     /// [`save_change`], which `check` goes to. Returns the document the file
-    /// then held; when nothing was edited, nothing is saved, and that is the
-    /// one read.
+    /// then held and what the save changed in it; when nothing was edited,
+    /// nothing is saved, and that is the one read.
     pub(crate) fn save(
         &self,
         path: &Path,
         check: impl Fn(&Self) -> Result<(), String>,
-    ) -> Result<Self, SaveError> {
+    ) -> Result<(Self, SavedChange), SaveError> {
         if !self.is_edited() {
-            return Ok(self.clone());
+            let change = SavedChange {
+                before: self.source().to_owned(),
+                after: self.source().to_owned(),
+            };
+            return Ok((self.clone(), change));
         }
         save_change(path, self.source(), &self.text(), IfGone::Create, check)
     }
 
-    /// Takes back at `path` what [`Self::save`] saved there, keeping what
-    /// anyone else saved since. A file that is gone stays gone.
-    pub(crate) fn take_back(&self, path: &Path) -> Result<(), SaveError> {
-        save_change(path, &self.text(), self.source(), IfGone::Leave, |_| Ok(())).map(drop)
+    /// The change [`Self::save`] was to make to the text this was read from.
+    pub(crate) fn planned_change(&self) -> SavedChange {
+        SavedChange {
+            before: self.source().to_owned(),
+            after: self.text(),
+        }
     }
 
     /// The item at `key`, if the file sets it.
