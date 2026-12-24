@@ -6,6 +6,7 @@ use crossterm::event::{Event, KeyEventKind};
 use crate::herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
+use super::notifications::Notification;
 use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
 use super::questionnaire::Attention;
 use super::{
@@ -86,8 +87,10 @@ impl App {
         if let Some(note) = self.info.services.config_upgrade_note.take() {
             self.insert_entry(&super::Entry::Notice(note));
         }
+        if let Some(problem) = super::Theme::problem(&self.info.services.settings.theme) {
+            self.insert_entry(&super::Entry::Error(problem));
+        }
         self.start_catalog_hydrate();
-        self.start_github_pr_fetch();
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.
@@ -134,6 +137,7 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels()?;
+            needs_redraw |= self.read_jobs_unfollowed(terminal);
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -174,6 +178,7 @@ impl App {
                 || self.history.images().has_pending()
                 || self.loading_active()
                 || self.side_chat_busy()
+                || self.input_ui.request_awaits_keys()
             {
                 Duration::from_millis(100)
             } else if self.daemon_rail.shows_runs()
@@ -191,8 +196,12 @@ impl App {
             // About to wait for the user: a turn that finished since the
             // last wait notifies now, once per batch of turns, and the
             // terminal hears the resting status at the same moment.
-            let notification = self.notifier.take_ready();
-            self.send_notification(notification);
+            if let Some(notification) = self.notifier.take_ready() {
+                self.send_notification(notification);
+            }
+            if self.notifier.take_seen(self.exclusive.shows_session()) {
+                self.info.session.daemon.mark_seen();
+            }
             let resting = self.resting_program_status();
             self.report_program_status(resting);
             let redraw_on_timeout = self.animation_active(Instant::now());
@@ -270,6 +279,7 @@ impl App {
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
         self.notifier.observe_focus(&event);
+        self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
                 if resize {
@@ -283,7 +293,9 @@ impl App {
                     self.agent_rail.clear_pointer_state();
                     self.process_panel.clear_pointer_state();
                     self.workflow_panel.clear_pointer_state();
-                    self.handle_key(key, terminal).await?;
+                    if !self.settle_request_key(key, Instant::now()) {
+                        self.handle_key(key, terminal).await?;
+                    }
                 }
                 Event::Paste(text) => {
                     self.input_ui.cancel_pointer_click_sequence();
@@ -337,6 +349,9 @@ impl App {
         let now = Instant::now();
         let timeout = self.input_ui.paste_burst().poll_timeout(now, idle_timeout);
         let timeout = self
+            .pull_requests_due_in(now)
+            .map_or(timeout, |due| due.min(timeout));
+        let timeout = self
             .history
             .copy_notice()
             .and_then(|notice| notice.visible_until().checked_duration_since(now))
@@ -357,6 +372,7 @@ impl App {
 
     pub(super) fn animation_active(&self, now: Instant) -> bool {
         self.loading_active()
+            || self.input_ui.request_awaits_keys()
             || self.transcript_search_indexing()
             || self.exclusive_should_redraw(now)
             || self.agent_rail.is_active()
@@ -406,11 +422,14 @@ impl App {
         self.confirm_herdr_claim(key, session.as_ref(), delivery);
     }
 
-    /// Writes a notification unless config turned them off or Herdr, which
-    /// already shows pane state, owns them.
-    fn send_notification(&self, bytes: Option<Vec<u8>>) {
-        let enabled = self.info.runtime.notifications && !self.info.services.herdr.is_enabled();
-        if let Some(bytes) = bytes.filter(|_| enabled) {
+    /// Notifies an unfocused terminal, naming the session, unless config
+    /// turned notifications off or Herdr, which already shows pane state,
+    /// owns them.
+    fn send_notification(&self, notification: Notification) {
+        if !self.info.runtime.notifications || self.info.services.herdr.is_enabled() {
+            return;
+        }
+        if let Some(bytes) = self.notifier.encode(notification, &self.session_name()) {
             super::notifications::write_to_terminal(&bytes);
         }
     }
@@ -496,8 +515,7 @@ impl App {
     /// A prompt now blocks the agent on the user: notify an unfocused
     /// terminal and show the wait in Herdr and the terminal's program status.
     pub(super) async fn wait_for_user(&mut self, wait: UserWait) {
-        let notification = self.notifier.user_wait(wait);
-        self.send_notification(notification);
+        self.send_notification(Notification::Wait(wait));
         let block = UserBlock::Prompt(wait);
         self.report_program_status(block.program_status());
         self.report_herdr_state(HerdrState::Blocked, Some(block.message()))
@@ -530,7 +548,7 @@ impl App {
     }
 
     fn resting_wait(&self) -> Option<UserBlock<'_>> {
-        let prompt = match self.input_ui.composer() {
+        let prompt = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => Some(UserWait::Approval),
             ComposerMode::Questionnaire(questionnaire) => match questionnaire.attention() {
                 Attention::User => Some(UserWait::Questionnaire),
@@ -571,14 +589,15 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.composer() {
+        let phase = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
             ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
                 ActivityPhase::WaitingForInput
             }
+            _ if self.turn.is_queued() => ActivityPhase::Queued,
             _ => self.turn.activity_phase(),
         };
-        let retry = match self.input_ui.composer() {
+        let retry = match self.input_ui.request_or_composer() {
             ComposerMode::Approval(_)
             | ComposerMode::Questionnaire(_)
             | ComposerMode::SecretAsk(_) => None,
@@ -587,7 +606,7 @@ impl App {
         ActivityStatus::from_parent_and_background(
             self.loading_active().then_some((phase, retry)),
             BackgroundCounts {
-                agent_count: self.agent_rail.count(),
+                agents: self.agent_rail.counts(),
                 job_count: self.process_panel.live_count(),
                 workflow_count: self.workflow_panel.live_count(),
             },
@@ -624,6 +643,7 @@ impl App {
         // The daemon's jobs and processes feed the rails as they arrive
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
+        self.refresh_pull_requests();
         changed |= self.apply_finished_ui_tasks();
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {

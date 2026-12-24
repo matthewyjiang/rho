@@ -32,6 +32,7 @@ pub(super) fn saved(texts: &[&str]) -> SavedTurn {
         .iter()
         .map(|text| ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string(*text).unwrap(),
                 row: 0,
@@ -870,6 +871,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     };
     let unsaved = |message| ProjectedMessage {
         message_origin: None,
+        output: None,
         origin: None,
         message,
         saved_at: None,
@@ -880,6 +882,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     let rows = [
         ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string("saved").unwrap(),
                 row: 0,

@@ -4,10 +4,12 @@
 //! [`TUI_SETTINGS`] with the same mechanics as the agent registry. Following a
 //! daemon session, the TUI registers them with the daemon, which stores them
 //! there and serves them back (see `daemon_settings`). `~/.rho/tui.toml` holds
-//! the theme and `[keybindings]` chords, which stay hand-edited. Missing files
-//! are the defaults.
+//! the theme, which `/theme` saves, and the `[keybindings]` chords, which stay
+//! hand-edited. Missing files are the defaults.
 
 use std::{collections::BTreeMap, path::Path};
+
+use anyhow::Context;
 
 use rho_protocol::{SettingChange, SettingEntry, SettingKey, SettingSpec};
 
@@ -16,6 +18,10 @@ use serde::Deserialize;
 use crate::config::{
     any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
     ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
+};
+use crate::config_writer::{
+    edit_lock::acquire_edit_lock, ensure_writable, link_destination,
+    replace_regular_file_atomically, write_bytes_atomically,
 };
 use crate::keybindings::{EditingMode, Keybindings};
 
@@ -144,6 +150,29 @@ impl TuiSettings {
         load_settings(TUI_SETTINGS, &doc, &mut settings, &mut Vec::new());
         settings
     }
+}
+
+/// Saves `id` as the `theme` of `tui.toml` under `rho_dir`, keeping the rest
+/// of the file as written, a link to it, and its permissions. A file that is
+/// not TOML, or is read-only, is an error and stays as it is.
+pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
+    let path = link_destination(&rho_dir.join("tui.toml"));
+    let shown = || crate::paths::display(&path);
+    let _lock = acquire_edit_lock(&path).with_context(shown)?;
+    let mut doc = ConfigDocument::read(&path)?;
+    let before = doc.text();
+    doc.set_value("theme", id.into());
+    let text = doc.text();
+    if text == before {
+        return Ok(());
+    }
+    if path.exists() {
+        ensure_writable(&path)
+            .and_then(|()| replace_regular_file_atomically(&path, text.as_bytes()))
+    } else {
+        write_bytes_atomically(&path, text.as_bytes())
+    }
+    .with_context(shown)
 }
 
 /// The `tui` setting the streaming shortcut changes without saving.

@@ -167,7 +167,7 @@ impl ToolCompletion {
         }
     }
 
-    /// The text-only model result. Delivery attaches successful output images.
+    /// The text-only model result. Delivery attaches the output's images.
     pub(crate) fn model_result(&self, name: &str, id: &str) -> crate::model::ToolResult {
         let content = match self {
             Self::Completed(output) => output.content().to_owned(),

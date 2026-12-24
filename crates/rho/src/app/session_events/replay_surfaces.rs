@@ -19,7 +19,7 @@ use rho_protocol::{
 use serde_json::Value;
 
 use super::{SavedTranscript, SavedTurn};
-use crate::tools::ui::{deletion, WholeSurface};
+use crate::tools::ui::{deletion, whole};
 
 /// The surfaces the saved turns' calls showed, to make surfaces whole from.
 #[derive(Clone)]
@@ -235,7 +235,7 @@ impl SavedSurfaces {
     /// The messages that build the surface `shown` as it stood after that
     /// call: only its deletion when the call left none. `None` when the
     /// call's own messages start it anew, nothing before them made it, or it
-    /// does not fit messages ([`WholeSurface::into_messages`]).
+    /// does not fit a message, as [`whole`] says.
     fn whole_after(&self, shown: &Shown<'_>) -> Option<Vec<Value>> {
         let call = &shown.update.id;
         if shown
@@ -260,11 +260,7 @@ impl SavedSurfaces {
         for (_, earlier) in calls.skip(before) {
             shaped.push(&earlier.messages);
             if earlier.messages.iter().any(creates) {
-                let left = WholeSurface::folded(shaped.into_iter().rev().flatten());
-                return match left {
-                    Some(whole) => whole.into_messages(),
-                    None => Some(vec![deletion(shown.surface)]),
-                };
+                return whole(shown.surface, shaped.into_iter().rev().flatten());
             }
         }
         None

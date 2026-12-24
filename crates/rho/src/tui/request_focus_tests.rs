@@ -1,0 +1,214 @@
+use pretty_assertions::assert_eq;
+use rho_sdk::{HostChoice, HostInputRequest, HostQuestion, SelectionMode};
+
+use super::*;
+use crate::tui::{
+    inline_shell::InlineShellMode,
+    questionnaire::{QuestionnaireComposer, QuestionnaireResponseChannel},
+    tests::test_app,
+};
+
+fn confirm_form() -> ComposerMode {
+    let (reply, _) = tokio::sync::oneshot::channel();
+    let choices = ["yes", "no"].map(|name| HostChoice::new(name, name));
+    let question = HostQuestion::new("ok", "Publish?", choices.into(), SelectionMode::One).unwrap();
+    ComposerMode::Questionnaire(QuestionnaireComposer::new(
+        HostInputRequest::questionnaire("", vec![question]).unwrap(),
+        QuestionnaireResponseChannel::new(reply),
+    ))
+}
+
+fn free_text_form() -> ComposerMode {
+    let (reply, _) = tokio::sync::oneshot::channel();
+    let choices = vec![HostChoice::new("cost", "cost")];
+    let question = HostQuestion::new("why", "Why?", choices, SelectionMode::One)
+        .unwrap()
+        .allow_other();
+    ComposerMode::Questionnaire(QuestionnaireComposer::new(
+        HostInputRequest::questionnaire("", vec![question]).unwrap(),
+        QuestionnaireResponseChannel::new(reply),
+    ))
+}
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+// Covers: a key pressed before a request was drawn, or within the pause that
+// ends typing, never reaches it, and each such key starts the pause again;
+// after it the request answers to its keys.
+// Owner: pure key policy with an injected clock; a PTY cannot time keys
+// against the frame a request is first drawn in.
+#[test]
+fn keys_of_typing_under_way_never_reach_a_new_request() {
+    let mut app = test_app();
+    let drawn = Instant::now();
+    app.open_request(confirm_form());
+    let enter = key(KeyCode::Enter);
+
+    assert!(app.settle_request_key(enter, drawn + KEY_HOLD * 10));
+    app.input_ui.mark_request_drawn(drawn);
+    let nearly = KEY_HOLD - Duration::from_millis(1);
+    assert!(app.settle_request_key(enter, drawn + nearly));
+    assert!(app.settle_request_key(enter, drawn + nearly * 2));
+    assert!(!app.settle_request_key(enter, drawn + nearly * 2 + KEY_HOLD));
+}
+
+// Covers: text typed as a request opens, or that it has no use for, takes
+// the keyboard to the message box, unless another prompt was open, whose
+// text may be a password.
+// Owner: pure key policy with an injected clock.
+#[test]
+fn text_a_request_cannot_mean_goes_to_the_message_and_never_from_a_prompt() {
+    for (from_prompt, wait, ignored, in_message) in [
+        (false, Duration::ZERO, false, true),
+        (false, KEY_HOLD, false, true),
+        (true, Duration::ZERO, true, false),
+        (true, KEY_HOLD, true, false),
+    ] {
+        let mut app = test_app();
+        let drawn = Instant::now();
+        if from_prompt {
+            app.open_theme_picker().unwrap();
+        }
+        app.open_request(confirm_form());
+        app.input_ui.mark_request_drawn(drawn);
+
+        let used_up = app.settle_request_key(key(KeyCode::Char('h')), drawn + wait);
+
+        assert_eq!(
+            (
+                used_up,
+                matches!(app.input_ui.composer(), ComposerMode::Input)
+            ),
+            (ignored, in_message),
+            "from a prompt: {from_prompt}, after {wait:?}"
+        );
+    }
+}
+
+// Covers: a paste for a prompt that a request interrupted, which may be a
+// password, reaches neither the request nor the message; one for the message
+// reaches the message.
+// Owner: pure paste policy against an undrawn request, which a PTY cannot hit.
+#[test]
+fn a_paste_as_a_request_opens_never_answers_it() {
+    for (from_prompt, message) in [(true, ""), (false, "sk-123")] {
+        let mut app = test_app();
+        if from_prompt {
+            app.open_theme_picker().unwrap();
+        }
+        app.open_request(free_text_form());
+
+        app.apply_external_paste("sk-123");
+
+        assert_eq!(app.input_ui.text(), message, "from a prompt: {from_prompt}");
+        let ComposerMode::Questionnaire(form) = app.input_ui.request_or_composer() else {
+            panic!("the form stays open");
+        };
+        assert!(
+            !form.active_text_entry_active(),
+            "from a prompt: {from_prompt}"
+        );
+    }
+}
+
+// Covers: a dropped paste starts the pause again, also once it is over, so the
+// `Enter` meant to send the paste does not answer the request.
+// Owner: pure paste policy with an injected clock.
+#[test]
+fn enter_after_a_dropped_paste_never_answers() {
+    for waited in [KEY_HOLD / 2, KEY_HOLD * 2] {
+        let mut app = test_app();
+        app.open_theme_picker().unwrap();
+        app.open_request(confirm_form());
+        let drawn = Instant::now();
+        app.input_ui.mark_request_drawn(drawn);
+
+        let pasted = drawn + waited;
+        app.input_ui.mark_request_drawn(pasted);
+        assert!(app.settle_request_paste("sk-123", pasted));
+
+        let enter = key(KeyCode::Enter);
+        let soon = pasted + KEY_HOLD / 2 + Duration::from_millis(1);
+        assert!(app.settle_request_key(enter, soon), "after {waited:?}");
+    }
+}
+
+// Covers: `Tab` right after a letter typed into a form, still pending as a
+// paste burst, is the form's: that letter is no draft to go to.
+// Owner: paste burst timing, which a PTY cannot hold open.
+#[test]
+fn an_answer_being_typed_is_no_draft() {
+    let mut app = test_app();
+    app.open_request(free_text_form());
+    let drawn = Instant::now();
+    app.input_ui.mark_request_drawn(drawn);
+    let now = drawn + KEY_HOLD;
+
+    assert!(!app.settle_request_key(key(KeyCode::Char('h')), now));
+    assert!(app.handle_paste_burst_key_at(key(KeyCode::Char('h')), now));
+
+    assert!(!app.input_ui.message_below_request());
+    assert!(!app.settle_request_key(key(KeyCode::Tab), now));
+    assert!(app.input_ui.composer().is_request());
+}
+
+// Covers: `Tab` in a `!` command completes its path, so the `Enter` after it
+// does not answer the request above.
+// Owner: pure key policy
+#[test]
+fn tab_in_shell_mode_stays_in_the_command() {
+    for (shell, in_message) in [
+        (Some(InlineShellMode::ExcludeFromContext), true),
+        (None, false),
+    ] {
+        let mut app = test_app();
+        app.input_ui.set_shell_mode(shell);
+        app.input_ui.set_text("cat src/ma".into());
+        app.open_request(confirm_form());
+        app.input_ui.mark_request_drawn(Instant::now() - KEY_HOLD);
+
+        app.handle_request_tab(key(KeyCode::Tab));
+
+        let message_has_keyboard = matches!(app.input_ui.composer(), ComposerMode::Input);
+        assert_eq!(message_has_keyboard, in_message, "shell mode: {shell:?}");
+    }
+}
+
+// Covers: once a form takes keys, a letter or paste it has no field for pauses
+// its countdown wherever the text goes; one within the pause was not for it.
+// Owner: pure key policy with an injected clock.
+#[test]
+fn text_a_form_cannot_use_still_pauses_its_countdown() {
+    for from_prompt in [false, true] {
+        for paste in [false, true] {
+            for (wait, running) in [(Duration::ZERO, true), (KEY_HOLD, false)] {
+                let mut app = test_app();
+                let drawn = Instant::now();
+                if from_prompt {
+                    app.open_theme_picker().unwrap();
+                }
+                app.open_request(confirm_form());
+                app.input_ui.mark_request_drawn(drawn);
+                let ComposerMode::Questionnaire(form) = app.input_ui.request_or_composer_mut()
+                else {
+                    panic!("the form is open");
+                };
+                form.count_down_to_fallback(Duration::from_secs(60), drawn);
+
+                if paste {
+                    app.settle_request_paste("later", drawn + wait);
+                } else {
+                    app.settle_request_key(key(KeyCode::Char('l')), drawn + wait);
+                }
+
+                assert_eq!(
+                    app.questionnaire_timeout_running(),
+                    running,
+                    "from a prompt: {from_prompt}, paste: {paste}, after {wait:?}"
+                );
+            }
+        }
+    }
+}

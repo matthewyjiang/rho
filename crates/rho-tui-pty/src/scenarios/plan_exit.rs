@@ -178,6 +178,10 @@ const QUEUED_CYCLE_STEPS: &[Step] = &[
         text: "Plan ready. How should Rho continue?",
         timeout: STREAM,
     },
+    Step::WaitText {
+        text: "Enter next",
+        timeout: STREAM,
+    },
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "Optional feedback for the plan",
@@ -250,6 +254,10 @@ pub(super) const IDLE_COMPLETION_SCENARIO: Scenario = Scenario::new(
             text: "Plan ready. How should Rho continue?",
             timeout: STREAM,
         },
+        Step::WaitText {
+            text: "Enter next",
+            timeout: STREAM,
+        },
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Optional feedback for the plan",
@@ -291,6 +299,10 @@ const APPROVE_STEPS: &[Step] = &[
         text: "Plan ready. How should Rho continue?",
         timeout: STREAM,
     },
+    Step::WaitText {
+        text: "Enter next",
+        timeout: STREAM,
+    },
     Step::Custom(assert_plan_collapsed),
     Step::Key(Key::Ctrl('o')),
     Step::WaitText {
@@ -328,6 +340,10 @@ pub(super) const KEEP_SCENARIO: Scenario = Scenario::new(
         Step::SubmitText("fixture plan exit"),
         Step::WaitText {
             text: "Plan ready. How should Rho continue?",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Enter next",
             timeout: STREAM,
         },
         Step::Key(Key::Down),
@@ -371,6 +387,10 @@ pub(super) const FAILED_SCENARIO: Scenario = Scenario::new(
         Step::SubmitText("fixture plan exit fail"),
         Step::WaitText {
             text: "Plan ready. How should Rho continue?",
+            timeout: STREAM,
+        },
+        Step::WaitText {
+            text: "Enter next",
             timeout: STREAM,
         },
         Step::Key(Key::Enter),
