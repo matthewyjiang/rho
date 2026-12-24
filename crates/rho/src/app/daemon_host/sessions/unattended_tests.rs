@@ -1,0 +1,332 @@
+use std::{path::PathBuf, sync::Arc};
+
+use pretty_assertions::assert_eq;
+use serde_json::json;
+use tempfile::TempDir;
+
+use super::*;
+use crate::{
+    app::{
+        daemon_host::jobs::{StarterNotice, TurnEnd, WorkLeft},
+        daemon_host::{
+            jobs::{JobId, JobRegistry, JobStore, TurnRecord, WordChange},
+            sessions::{
+                pull_request_wake::watch_for_tests,
+                test_sessions::{load, opened_unadded, Load},
+            },
+        },
+        peer_sessions::{PeerEvent, PeerNotice, PeerTurnEnd},
+        pull_requests::ScriptedForge,
+    },
+    caller_context::{Access, Scope, Workspaces},
+    workspace::ProjectTrust,
+};
+
+fn environment(variables: &[(&str, &str)]) -> ClientEnvironment {
+    variables
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// A session's trust in its project's hooks and plugins alone.
+const TRUSTED: ProjectTrusts = ProjectTrusts {
+    hooks: ProjectTrust::Trusted,
+    agents: ProjectTrust::Untrusted,
+    plugins: ProjectTrust::Trusted,
+    openapi: ProjectTrust::Untrusted,
+};
+
+/// The setup of a client that takes the daemon's turns and brings an MCP
+/// server with a secret.
+fn setup() -> SessionSetup {
+    serde_json::from_value(json!({
+        "idle_wake": "turn",
+        "without": ["questions"],
+        "surfaces": "drawn",
+        "session_secret_asks": "shown",
+        "mcp_servers": [{
+            "transport": "stdio",
+            "name": "tracker",
+            "command": "tracker",
+            "env": {"TRACKER_TOKEN": "s3cret"},
+        }],
+    }))
+    .expect("a setup")
+}
+
+fn session_job(opening: Option<SavedOpening>) -> JobRecord {
+    JobRecord {
+        opening,
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), SessionId::new())
+    }
+}
+
+// Covers: a session saved with its job reopens in the login shell's
+// environment with exactly the trust it had, whichever way the shell's own
+// differs, with its last turn's grant in place of one the shell carries,
+// and asking and drawing only what it did. A miss gives an unattended
+// session a right nobody gave it, or drops one a trigger relies on.
+// Owner: daemon opening of a session with no client.
+#[test]
+fn a_saved_session_opens_with_the_rights_it_had() {
+    let saved = SavedOpening::of_setup(&setup(), TRUSTED, PermissionMode::Supervised);
+    let grant = CallerContext {
+        depth: 2,
+        scope: Scope::of(
+            Access::Write,
+            Workspaces::Only(vec![PathBuf::from("/work")]),
+        ),
+    };
+    let login = environment(&[
+        ("PATH", "/login/bin"),
+        ("RHO_TRUST_PROJECT_AGENTS", "1"),
+        ("RHO_TRUST_PROJECT_HOOKS", "0"),
+        ("RHO_SESSION_DEPTH", "0"),
+    ]);
+
+    let with = saved.open_with(&login, grant.clone()).expect("it opens");
+
+    let environment = &with.environment;
+    assert_eq!(
+        (
+            environment.project_trusts(),
+            CallerContext::from_env(|name| environment.read_os(name)).unwrap(),
+            environment.read("PATH"),
+            with.grant,
+            with.setup,
+        ),
+        (
+            TRUSTED,
+            grant.clone(),
+            Some("/login/bin".to_owned()),
+            grant,
+            SessionSetup {
+                mcp_servers: Vec::new(),
+                ..setup()
+            },
+        )
+    );
+}
+
+// Covers: what the job's file keeps of a session's opening holds nothing of
+// its client's MCP servers, whose settings may hold secrets, and reads back
+// as it was; one that names something this rho does not know, or says
+// nothing of a right, counts as none, and the rest of the job survives. A
+// miss puts a token on disk, or opens a session with a right it never had.
+// Owner: daemon opening of a session with no client.
+#[test]
+fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
+    let saved = SavedOpening::of_setup(&setup(), TRUSTED, PermissionMode::Supervised);
+    let job = session_job(Some(saved.clone()));
+    let written = serde_json::to_value(&job).unwrap();
+    assert_eq!(
+        written["opening"],
+        json!({
+            "idle_wake": "turn",
+            "child_threads": "daemon",
+            "questions": false,
+            "surfaces": "drawn",
+            "session_secret_asks": "shown",
+            "project_trust": {
+                "hooks": "trusted",
+                "agents": "untrusted",
+                "plugins": "trusted",
+                "openapi": "untrusted",
+            },
+            "permission_mode": "supervised",
+        })
+    );
+
+    let read = |change: fn(&mut serde_json::Value)| {
+        let mut written = written.clone();
+        change(&mut written);
+        let read: JobRecord = serde_json::from_value(written).expect("the job reads");
+        assert_eq!(read.id, job.id);
+        read.opening
+    };
+    assert_eq!(
+        [
+            read(|_| {}),
+            // As a job an earlier daemon wrote.
+            read(|job| {
+                job.as_object_mut().unwrap().remove("opening");
+            }),
+            read(|job| job["opening"]["network"] = json!("open")),
+            read(|job| job["opening"]["project_trust"]["tasks"] = json!("trusted")),
+            read(|job| job["opening"]["permission_mode"] = json!("reckless")),
+            read(|job| {
+                let trust = job["opening"]["project_trust"].as_object_mut().unwrap();
+                trust.remove("hooks");
+            }),
+        ],
+        [Some(saved), None, None, None, None, None]
+    );
+}
+
+// Covers: the daemon opens by itself a session that takes the turns it
+// starts, as its client asked or as one that reports to its starter, and
+// none whose client did not ask, whose host runs its children, or that has
+// nothing saved. A miss starts turns in a session whose client never takes
+// them, or leaves a worker's news unread.
+// Owner: daemon opening of a session with no client.
+#[test]
+fn only_a_session_that_takes_daemon_turns_opens_with_no_client() {
+    let opening = |idle_wake, child_threads| {
+        let setup = SessionSetup {
+            idle_wake,
+            child_threads,
+            ..SessionSetup::default()
+        };
+        Some(SavedOpening::of_setup(
+            &setup,
+            TRUSTED,
+            PermissionMode::Supervised,
+        ))
+    };
+    let asked = || opening(IdleWake::Turn, ChildThreads::Daemon);
+    let reporting = |opening| JobRecord {
+        reports_to: Some(Addressed::Here(SessionId::new())),
+        ..session_job(opening)
+    };
+    let quiet = || opening(IdleWake::Never, ChildThreads::Daemon);
+    let cases = [
+        ("asked", session_job(asked()), Ok(())),
+        ("reports", reporting(quiet()), Ok(())),
+        (
+            "did not ask",
+            session_job(quiet()),
+            Err(NotUnattended::TakesNoTurns),
+        ),
+        (
+            "its host runs its children",
+            session_job(opening(IdleWake::Turn, ChildThreads::Host)),
+            Err(NotUnattended::TakesNoTurns),
+        ),
+        (
+            "nothing saved",
+            reporting(None),
+            Err(NotUnattended::NothingSaved),
+        ),
+    ];
+    for (case, job, expected) in cases {
+        assert_eq!(SavedOpening::of_job(&job).map(|_| ()), expected, "{case}");
+    }
+}
+
+// Covers: a session that opened in a more permissive mode than it was last
+// in, as when the configured default is looser now, is put back in the one
+// it had, and one that opened stricter stays so. A miss lets an edit of the
+// config loosen a session nobody watches.
+// Owner: daemon opening of a session with no client.
+#[tokio::test]
+async fn a_session_opens_in_no_looser_a_mode_than_it_had() {
+    use PermissionMode::{Bypass, Plan, Supervised};
+    let cases = [
+        (Bypass, Plan, Plan),
+        (Bypass, Supervised, Supervised),
+        (Plan, Bypass, Plan),
+    ];
+    for (opens_in, had, expected) in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let provider = Arc::new(crate::app::session_runtime::HangUntilCancel);
+        let (_, mut opened) = opened_unadded(
+            &sessions,
+            &root,
+            Load::Saved,
+            provider,
+            /*parent*/ None,
+        )
+        .await;
+        let Engine::Rho(runtime) = &mut opened.engine else {
+            panic!("a session on Rho's loop");
+        };
+        runtime
+            .set_permission_mode(opens_in, &opened.config)
+            .await
+            .unwrap();
+
+        let held = opened.held_within(ModeCap(had)).await.expect("it opens");
+
+        let Engine::Rho(runtime) = &held.engine else {
+            panic!("a session on Rho's loop");
+        };
+        assert_eq!(
+            runtime.permission_mode(),
+            expected,
+            "opens in {opens_in:?}, was in {had:?}"
+        );
+    }
+}
+
+// Covers: news for a session the daemon cannot open tells the session it
+// reports to why, once however much news comes, and the session's job shows
+// it as a turn that failed. A miss leaves a worker stopped with nobody
+// told, or tells its lead of every check.
+// Owner: daemon opening of a session with no client.
+#[tokio::test]
+async fn a_starter_hears_once_that_its_session_could_not_be_opened() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let forge = ScriptedForge::new();
+    let sessions = Sessions::new(
+        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+        home.path(),
+        forge.clone(),
+    );
+    let starter = load(&sessions, &root, Load::Waking).await;
+    let inbox = starter.peer_wake.inbox().expect("the starter hears");
+    // As an earlier daemon left it: nothing saved to open it with.
+    let job = session_job(/*opening*/ None);
+    let (id, session) = (job.id.clone(), job.subject.session().unwrap().clone());
+    sessions.jobs.register(job).unwrap();
+    sessions.jobs.set_reports_to(&id, Some(&starter.address()));
+    let turn = TurnRecord::starting(/*key*/ None);
+    sessions
+        .jobs
+        .start_turn(&id, turn, CallerContext::ROOT)
+        .unwrap();
+    sessions
+        .jobs
+        .end_turn(
+            &id,
+            TurnEnd::Completed,
+            None,
+            StarterNotice::Nothing,
+            WordChange::Keep,
+            WorkLeft::Nothing,
+        )
+        .unwrap();
+    watch_for_tests(&forge, &sessions.pull_requests.inbox(&session, root.path())).await;
+
+    let mut told = Vec::new();
+    for (minutes, failed) in [(1, ["ci"].as_slice()), (2, &["ci", "lint"])] {
+        sessions
+            .pull_requests
+            .fail_checks_for_tests(&forge, failed, minutes)
+            .await;
+        sessions.wake_for_pull_requests(&session).await;
+        let mut taken = inbox.take();
+        told.push(taken.notices.clone());
+        inbox.commit(&mut taken);
+    }
+
+    let error = NotUnattended::NothingSaved.to_string();
+    let notice = PeerNotice {
+        session: Addressed::Here(session),
+        from: None,
+        name: None,
+        event: PeerEvent::TurnEnded(PeerTurnEnd::Failed {
+            error: error.clone(),
+        }),
+    };
+    assert_eq!(told, [vec![notice], Vec::new()]);
+    assert_eq!(
+        sessions.jobs.get(&id).unwrap().state,
+        crate::app::daemon_host::jobs::JobState::Ended(TurnEnd::Failed(error))
+    );
+}

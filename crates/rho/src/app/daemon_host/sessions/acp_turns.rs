@@ -552,7 +552,7 @@ impl AcpTurns {
                     "could not keep the mode an approved plan moved the agent to"
                 );
             }
-            view.session.feed.update_options(self.options());
+            view.session.update_options(self.options());
         }
         if let Some(agent_session) = &status.runtime_session_id {
             self.agent_session = Some(agent_session.clone());

@@ -961,6 +961,9 @@ pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQues
 mod hops;
 pub(in crate::app::daemon_host) use hops::PeerHops;
 
+#[path = "registry_opening.rs"]
+mod opening;
+
 #[path = "registry_prompted.rs"]
 mod prompted;
 pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};

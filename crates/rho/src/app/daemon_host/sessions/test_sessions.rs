@@ -13,7 +13,10 @@ use rho_sdk::provider::ModelProvider;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use super::{background::SessionBackground, open::OpenedSession, LoadedSession, Owner, Sessions};
+use super::{
+    background::SessionBackground, open::OpenedSession, LoadedSession, Owner, SavedOpening,
+    Sessions,
+};
 use crate::{
     app::{
         daemon_host::jobs::{JobId, JobRecord, TurnRecord},
@@ -262,16 +265,19 @@ async fn opened(
 }
 
 /// `opened` as a loaded session of `sessions` on `job`, which its registry
-/// already records.
+/// already records, and which keeps what it opened with, as the daemon's
+/// `add` has it.
 fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
-    LoadedSession::new(
+    let session = LoadedSession::new(
         &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),
         opened,
         /*auths*/ &[],
         &sessions.wakes,
         &sessions.settings,
-    )
+    );
+    sessions.jobs.set_opening(job, SavedOpening::of(&session));
+    session
 }
 
 /// A session opened as [`load`] opens one, with the job record it runs
@@ -314,6 +320,15 @@ pub(super) async fn opened_unadded(
         }
     };
     let id = runtime.session_id().clone();
+    let idle_wake = match load {
+        Load::Waking | Load::WakingInOwnWorktree => wire::IdleWake::Turn,
+        Load::Saved
+        | Load::InOwnWorktree
+        | Load::Busy
+        | Load::Unsaved
+        | Load::Reporting
+        | Load::Asking => wire::IdleWake::Never,
+    };
     let mut record = JobRecord {
         parent: parent.cloned(),
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id)
@@ -340,7 +355,10 @@ pub(super) async fn opened_unadded(
             config,
             global: Arc::new(Config::with_test_model()),
             environment: SessionEnvironment::default(),
-            setup: rho_protocol::SessionSetup::default(),
+            setup: wire::SessionSetup {
+                idle_wake,
+                ..Default::default()
+            },
             owner: None,
             held_context: Default::default(),
             browser: None,

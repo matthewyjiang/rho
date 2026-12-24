@@ -41,6 +41,7 @@ use crate::{
         },
         mesh::addressed::Addressed,
     },
+    caller_context::ModeCap,
     session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
 };
 
@@ -65,7 +66,7 @@ impl Sessions {
         let loaded = self.loaded().get(&id).cloned();
         match loaded {
             Some(session) => Ok(session),
-            None => self.reopen(&id, with, first).await,
+            None => self.reopen(&id, with, first, /*within*/ None).await,
         }
     }
 
@@ -115,12 +116,14 @@ impl Sessions {
 
     /// Reopens saved session `id` from its file, with what `with` brings,
     /// and records its turns on the session's last job, or a new one when
-    /// no daemon has run it.
+    /// no daemon has run it. One no client opens runs in no more permissive
+    /// a mode than `within` (see `unattended.rs`).
     pub(super) async fn reopen(
         &self,
         id: &SessionId,
         with: &OpenWith,
         first: FirstTurn,
+        within: Option<ModeCap>,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         // This request brings its own opening, so one an unload kept for
         // pull request news goes (see `pull_request_wake`).
@@ -172,6 +175,11 @@ impl Sessions {
             },
         )
         .await?;
+        // Before it is added, which may start a turn.
+        let opened = match within {
+            Some(cap) => opened.held_within(cap).await?,
+            None => opened,
+        };
         let session = self.add(record, opened, first).await?;
         tracing::info!(session = %id, %job, "reopened session");
         Ok(session)

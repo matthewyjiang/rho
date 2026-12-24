@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
-    SessionPromptParams, SessionSetup, TurnId,
+    SessionPromptParams, TurnId,
 };
 use rho_sdk::model::Message;
 use tempfile::TempDir;
@@ -12,14 +12,14 @@ use tokio::{sync::mpsc, time::timeout};
 use super::super::{
     inputs::Asker,
     job_record::SessionJobRecord,
-    open::OpenWith,
+    pull_request_wake::watch_for_tests,
     reopen::FirstTurn,
     test_events::{approval, elicitation, plan, question},
     test_sessions::{
         insert, load, load_started, opened_unadded, opened_waking, prompts_shown, seen, until,
         Load, Seen, TEST_BUDGET,
     },
-    LoadedSession, Sessions,
+    LoadedSession, SavedOpening, Sessions,
 };
 use crate::{
     app::{
@@ -868,14 +868,15 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
     #[derive(Debug)]
     enum Child {
         Unloaded,
-        KeptForNews,
+        OpensForNews,
     }
-    for child in [Child::Unloaded, Child::KeptForNews] {
+    for child in [Child::Unloaded, Child::OpensForNews] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let forge = ScriptedForge::new();
         let sessions = Sessions::new(
             Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
-            ScriptedForge::new(),
+            forge.clone(),
         );
         let starter = load(&sessions, &root, Load::Waking).await;
         let session = rho_sdk::SessionId::new();
@@ -905,15 +906,11 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
             .unwrap();
         match child {
             Child::Unloaded => {}
-            Child::KeptForNews => {
-                let opening = OpenWith {
-                    environment: starter.environment.current(),
-                    setup: SessionSetup::default(),
-                    grant: CallerContext::ROOT,
-                };
-                sessions
-                    .pull_requests
-                    .keep_opening_for_tests(&session, opening);
+            Child::OpensForNews => {
+                let opening = SavedOpening::of(&starter);
+                sessions.jobs.set_opening(&id, opening);
+                let watching = sessions.pull_requests.inbox(&session, root.path());
+                watch_for_tests(&forge, &watching).await;
             }
         }
 
@@ -934,7 +931,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         };
         let expected = match child {
             Child::Unloaded => vec![stopped],
-            Child::KeptForNews => Vec::new(),
+            Child::OpensForNews => Vec::new(),
         };
         assert_eq!((told, again), (expected, Vec::new()), "{child:?}");
     }

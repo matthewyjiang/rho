@@ -33,7 +33,7 @@ use rho_protocol::{
 };
 
 use super::{
-    super::jobs::{Delivered, JobRegistry, StoppedWord, UntoldEnd, UntoldReport, Word},
+    super::jobs::{Delivered, JobId, JobRegistry, StoppedWord, UntoldEnd, UntoldReport, Word},
     LoadedSession, Sessions,
 };
 use crate::app::{
@@ -138,16 +138,23 @@ impl Sessions {
             &reach.outbox,
             self.jobs.all_remote_ends(continues),
         );
+        let news_opens = self.opened_by_news();
         let wakes = |session: &rho_sdk::SessionId| {
-            loaded.contains(session)
-                || continues(session)
-                || self.pull_requests.keeps_opening(session)
+            loaded.contains(session) || continues(session) || news_opens.contains(session)
         };
         for to in self.jobs.remote_reported_to() {
             let starter = Addressed::There(to.clone());
             for stopped in self.jobs.stop_words(&starter, wakes) {
                 hand_over_stop(&self.jobs, &reach.outbox, &to, stopped);
             }
+        }
+    }
+
+    /// Hands the end of job `job`'s last turn to the outbox of the machine
+    /// it is owed on, if any.
+    pub(super) fn hand_over_end(&self, job: &JobId) {
+        if let Some(reach) = MeshReach::get() {
+            hand_over_ends(&self.jobs, &reach.outbox, self.jobs.remote_ends(job));
         }
     }
 

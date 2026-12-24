@@ -459,7 +459,8 @@ async fn run_foreground(
     });
     let pull_request_polls = {
         let host = Arc::clone(&host);
-        tokio::spawn(async move { host.poll_pull_requests().await })
+        // The same grace: both leave a client time to come back.
+        tokio::spawn(async move { host.poll_pull_requests(unload_idle_after).await })
     };
     let worktree_prunes = {
         let host = Arc::clone(&host);

@@ -625,8 +625,8 @@ impl Sessions {
         let skip = |session: &SessionId| {
             others.iter().any(|other| other.id == *session) || self.restart_resumes.waits(session)
         };
-        let wakes =
-            |session: &SessionId| skip(session) || self.pull_requests.keeps_opening(session);
+        let news_opens = self.opened_by_news();
+        let wakes = |session: &SessionId| skip(session) || news_opens.contains(session);
         ends.extend(self.jobs.untold_ends(&starter_address, skip));
         stops.extend(self.jobs.stop_words(&starter_address, wakes));
         // Reports first: whatever else a session did came after its report.
