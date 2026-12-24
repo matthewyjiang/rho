@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{AgentRuntime, PermissionMode, SessionId};
 
-/// Make one change to a loaded session between its turns: a change sent
-/// during a turn, waiting for input included, waits for the turn to end,
-/// then applies (#1685). Changes apply in the order the daemon took them,
+/// Change a loaded session. With [`super::DaemonFeature::StartedSessionsInherit`],
+/// changes for sessions it starts need `answer` and apply immediately.
+/// Other changes during a turn, waiting for input included, wait for it to end,
+/// then apply (#1685) in the order the daemon took them,
 /// each before any turn a later prompt starts. The session keeps the change
 /// with its file, so it outlasts the daemon unloading the session. A
 /// session the daemon has not loaded is
@@ -37,7 +38,28 @@ pub struct SessionConfigureParams {
     pub change: SessionChange,
 }
 
-/// One change to a loaded session, applied between its turns: a setting, or
+/// Remove the loaded session's override and follow its starter again,
+/// immediately. Requires `answer` and [`super::DaemonFeature::StartedSessionsInherit`].
+/// Without a local starter this is [`crate::ErrorCode::InvalidParams`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): move SESSION_STARTED_INHERIT into SessionChange.
+///
+/// The wire's change list is closed in 1.x. Until then use this method.
+pub const SESSION_STARTED_INHERIT: &str = "rho/session/started/inherit";
+
+/// Params of [`SESSION_STARTED_INHERIT`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionStartedInheritParams {
+    pub session: SessionId,
+}
+
+/// Result of [`SESSION_STARTED_INHERIT`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionStartedInheritResponse {}
+
+/// One change to a loaded session: a setting, or
 /// an edit to its context or to where its conversation continues from. A setting's value must be one the session's
 /// [`SessionOptions`] offers; any other is [`crate::ErrorCode::InvalidParams`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -111,19 +133,15 @@ pub enum SessionChange {
     /// set it on each before its first turn; absent, they take the
     /// config's. A person's client sets it; no tool rho gives the model
     /// does. The sessions this session's subagents and workflow nodes start
-    /// take it too, and each session started under it keeps a copy as its
-    /// own choice, so the sessions that one starts open in `mode` as well,
-    /// until a person changes it there: changing it here later does not
-    /// change what sessions already started hand to the sessions they
-    /// start. `Unknown`, or `auto` while the config has
+    /// take it too. With [`super::DaemonFeature::StartedSessionsInherit`],
+    /// the whole choice follows the starter until a person changes any
+    /// part here. [`SESSION_STARTED_INHERIT`] removes that override.
+    /// `Unknown`, or `auto` while the config has
     /// no permission-classifier model, is
     /// [`crate::ErrorCode::InvalidParams`]. The session reports its choice as
     /// [`super::SessionEvent::StartedSessionDefaults`]. It is kept with the
     /// session apart from the session's own settings: setting it leaves the
     /// session following the config, or keeping its settings, as before.
-    /// Sent while the session's turn runs, it waits for that turn's end, as
-    /// every change does, so the sessions that turn starts meanwhile open
-    /// with the choice as it was.
     StartedSessionPermissionMode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<PermissionMode>,
@@ -140,8 +158,7 @@ pub enum SessionChange {
     /// fails the `new`. While the session keeps a saved choice this daemon
     /// cannot read, it is [`crate::ErrorCode::InvalidParams`]: a
     /// [`Self::StartedSessionPermissionMode`] replaces that choice first.
-    /// Sent while the session's turn runs, it waits for that turn's end, as
-    /// [`Self::StartedSessionPermissionMode`] does. They run on rho's own
+    /// They run on rho's own
     /// loop: it replaces a runtime [`Self::StartedSessionRuntime`] chose.
     StartedSessionModel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,7 +177,7 @@ pub enum SessionChange {
     /// choice with the model of another, and it is otherwise as
     /// [`Self::StartedSessionModel`], which `runtime` `rho` is the same as:
     /// carried down and kept with the session, reported as
-    /// [`StartedSessionDefaults`], and waiting for the turn under way.
+    /// [`StartedSessionDefaults`].
     /// `Unknown`, a model whose provider is not the runtime's, or one the
     /// runtime does not list, is [`crate::ErrorCode::InvalidParams`].
     ///
@@ -207,8 +224,7 @@ pub enum SessionChange {
     /// choice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so
     /// is any level while the session keeps a saved choice this daemon
     /// cannot read: a [`Self::StartedSessionPermissionMode`] replaces that
-    /// choice first. Sent while the session's turn runs, it waits for that
-    /// turn's end, as [`Self::StartedSessionPermissionMode`] does. A daemon
+    /// choice first. A daemon
     /// that does not name [`super::DaemonFeature::StartedSessionReasoning`]
     /// refuses it as an unknown change.
     ///
@@ -310,9 +326,21 @@ pub enum SessionChange {
     RuntimeOptions { options: BTreeMap<String, String> },
 }
 
-/// Result of [`SESSION_CONFIGURE`], once the change applied, after the turn
-/// under way, if any, ended: the change applies from the next turn, and
-/// these are the session's options with it. Every attached client also
+impl SessionChange {
+    /// These changes affect future children, never the running turn.
+    pub fn for_started_sessions(&self) -> bool {
+        matches!(
+            self,
+            Self::StartedSessionPermissionMode { .. }
+                | Self::StartedSessionModel { .. }
+                | Self::StartedSessionRuntime { .. }
+                | Self::StartedSessionReasoning { .. }
+        )
+    }
+}
+
+/// Result of [`SESSION_CONFIGURE`]: the session's options once the
+/// change applies. Every attached client also
 /// receives them as [`super::SessionEvent::OptionsChanged`] when they
 /// changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -343,6 +371,25 @@ pub struct SessionOptions {
 pub struct ModelRef {
     pub provider: String,
     pub model: String,
+}
+
+/// Whose choice the session follows or overrides. No `session` clears
+/// the source, for example when the starter is deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct StartedSessionsSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+    pub overridden: bool,
+}
+
+impl StartedSessionsSource {
+    pub fn new(session: Option<SessionId>, overridden: bool) -> Self {
+        Self {
+            session,
+            overridden,
+        }
+    }
 }
 
 /// What a person chose for the sessions a session starts through session

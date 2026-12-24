@@ -234,6 +234,11 @@ impl FeedState {
         let started =
             wire::SessionEvent::StartedSessionDefaults(self.started_session_defaults.clone());
         let engine = self.engine.map(super::super::capabilities::engine_event);
+        let source = self
+            .started_source
+            .session
+            .as_ref()
+            .map(|_| wire::SessionEvent::StartedSessionsSource(self.started_source.clone()));
         let runtime_options = self
             .runtime_options
             .clone()
@@ -247,6 +252,7 @@ impl FeedState {
         let state = 2
             + usize::from(persistent.is_some())
             + usize::from(engine.is_some())
+            + usize::from(source.is_some())
             + usize::from(runtime_options.is_some());
         // The boundary at the transcript's end goes on the event after it.
         let stamps = shifted(&self.transcript, from..self.transcript.len() + 1, state);
@@ -259,6 +265,7 @@ impl FeedState {
         let events = [agent, started]
             .into_iter()
             .chain(engine)
+            .chain(source)
             .chain(runtime_options)
             .chain(persistent)
             .map(FeedEvent::from)
