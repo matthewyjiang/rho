@@ -498,8 +498,12 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         if let Some(surfaces) = runtime.tools().surfaces() {
             surfaces.reset();
         }
+        let saved = saved_replay(&mut live, runtime, &session.job);
+        if let Some(surfaces) = runtime.tools().surfaces() {
+            surfaces.tell_waiting(crate::tools::ui::Found::Again);
+        }
         (
-            saved_replay(&mut live, runtime, &session.job),
+            saved,
             live.context_usage(
                 runtime.configured_context_window(),
                 runtime.context_estimate(),

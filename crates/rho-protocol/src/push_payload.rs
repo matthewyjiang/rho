@@ -110,45 +110,59 @@ impl PushContent {
     /// 20, each ending in `…`. The session, the request, the fingerprint
     /// and the choices are never cut, since an answer needs them.
     /// `None` when even that does not fit.
-    pub fn fit(mut self, max_bytes: usize) -> Option<Self> {
-        if self.size() <= max_bytes {
-            return Some(self);
-        }
-        for (field, floor) in [
-            (Field::Question, MIN_QUESTION_CHARS),
-            (Field::Title, MIN_TITLE_CHARS),
-        ] {
-            let chars: Vec<char> = self.text(field).chars().collect();
-            // The longest prefix that fits, by bisection on characters.
-            let (mut low, mut high) = (floor.min(chars.len()), chars.len());
-            while low < high {
-                let middle = (low + high).div_ceil(2);
-                *self.text(field) = shortened(&chars, middle);
-                if self.size() <= max_bytes {
-                    low = middle;
-                } else {
-                    high = middle - 1;
-                }
-            }
-            *self.text(field) = shortened(&chars, low);
-            if self.size() <= max_bytes {
-                return Some(self);
-            }
-        }
-        None
+    pub fn fit(self, max_bytes: usize) -> Option<Self> {
+        fitted(self, max_bytes)
     }
+}
 
-    /// The JSON's length in bytes.
-    fn size(&self) -> usize {
-        serde_json::to_vec(self).map_or(usize::MAX, |json| json.len())
-    }
-
+impl CutToFit for PushContent {
     fn text(&mut self, field: Field) -> &mut String {
         match field {
             Field::Question => &mut self.question,
             Field::Title => &mut self.title,
         }
     }
+}
+
+/// Content whose text [`fitted`] cuts. An implementor gives the text of
+/// each field; the rest of it is never cut.
+trait CutToFit: Serialize {
+    fn text(&mut self, field: Field) -> &mut String;
+
+    /// The JSON's length in bytes.
+    fn size(&self) -> usize {
+        serde_json::to_vec(self).map_or(usize::MAX, |json| json.len())
+    }
+}
+
+/// `content` with its text cut so its JSON is at most `max_bytes`, as
+/// [`PushContent::fit`] says; `None` when even that does not fit.
+fn fitted<C: CutToFit>(mut content: C, max_bytes: usize) -> Option<C> {
+    if content.size() <= max_bytes {
+        return Some(content);
+    }
+    for (field, floor) in [
+        (Field::Question, MIN_QUESTION_CHARS),
+        (Field::Title, MIN_TITLE_CHARS),
+    ] {
+        let chars: Vec<char> = content.text(field).chars().collect();
+        // The longest prefix that fits, by bisection on characters.
+        let (mut low, mut high) = (floor.min(chars.len()), chars.len());
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            *content.text(field) = shortened(&chars, middle);
+            if content.size() <= max_bytes {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        *content.text(field) = shortened(&chars, low);
+        if content.size() <= max_bytes {
+            return Some(content);
+        }
+    }
+    None
 }
 
 /// What an input request asked, as a short opaque token (22 characters of
@@ -208,8 +222,8 @@ impl fmt::Debug for PushContent {
     }
 }
 
-/// A [`PushContent`] sealed to a device's push key, as the notification
-/// carries it under its `rho` key.
+/// A [`PushContent`] or [`SurfacePushContent`] sealed to a device's push
+/// key, as the notification carries it under its `rho` key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SealedPush {
@@ -269,9 +283,14 @@ pub fn check_push_token(token: &str) -> Result<(), PushTokenError> {
 
 #[cfg(feature = "push-seal")]
 mod seal;
+mod surface;
+
+pub use surface::{SurfacePushContent, SURFACE_PUSH_CONTENT_VERSION};
 
 #[cfg(feature = "push-seal")]
-pub use seal::{open_push, seal_push, PushOpenError, PushSealError};
+pub use seal::{
+    open_push, open_surface_push, seal_push, seal_surface_push, PushOpenError, PushSealError,
+};
 
 #[cfg(test)]
 #[path = "push_payload_tests.rs"]

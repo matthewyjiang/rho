@@ -6,7 +6,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::app::push::{trigger::due_for, BridgeContext, Push, PushContext};
+use crate::app::{
+    daemon_host::settings::ConfigStore,
+    push::{trigger::due_for, BridgeContext, Push, PushContext},
+};
 
 /// Where a session's spells go to push.
 pub(super) struct SessionPush {
@@ -24,6 +27,16 @@ impl SessionPush {
             grace: None,
         }
     }
+}
+
+/// The grace period `settings` give; a config that does not load keeps the
+/// default.
+pub(super) async fn grace_period(settings: &ConfigStore) -> Duration {
+    let seconds = settings.agent_config().await.map_or(
+        crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
+        |config| config.push_grace_secs,
+    );
+    Duration::from_secs(seconds)
 }
 
 impl super::Sessions {
@@ -79,19 +92,14 @@ impl super::LoadedSession {
         }
         let due = due_for(&self.wire_id(), &started.request);
         let (waiting, titled) = (Arc::downgrade(self), Arc::downgrade(self));
-        // Read as the spell starts, so a change applies to the next one; a
-        // config that does not load keeps the default.
+        // Read as the spell starts, so a change applies to the next one.
         let settings = Arc::clone(&self.settings);
         let fixed = session_push.grace;
         let grace = async move {
-            if let Some(fixed) = fixed {
-                return fixed;
+            match fixed {
+                Some(fixed) => fixed,
+                None => grace_period(&settings).await,
             }
-            let seconds = settings.agent_config().await.map_or(
-                crate::app::push::trigger::DEFAULT_GRACE.as_secs(),
-                |config| config.push_grace_secs,
-            );
-            Duration::from_secs(seconds)
         };
         session_push.push.schedule(
             due,

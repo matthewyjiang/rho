@@ -3322,6 +3322,7 @@ fn job(id: &str, state: JobState) -> JobSummary {
         child: None,
         seen: Default::default(),
         prompted_by: None,
+        waiting: None,
     }
 }
 

@@ -64,6 +64,7 @@ pub(in crate::tui::sessions_view) fn job(
         child: None,
         seen: SessionSeen::new(state.ended().then_some(updated_at * 1000), None),
         prompted_by: Some(PromptedBy::Person),
+        waiting: None,
     }
 }
 

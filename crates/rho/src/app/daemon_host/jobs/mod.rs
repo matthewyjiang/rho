@@ -37,6 +37,7 @@ pub(super) use registry::{
     RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
     TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
+pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use registry::{KeptReport, UntoldReport};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
@@ -315,6 +316,11 @@ pub(super) struct JobRecord {
     /// see `registry_prompted.rs`. [`PersonWaits::No`] for other jobs.
     #[serde(default, skip_serializing_if = "PersonWaits::is_no")]
     pub(super) person_waits: PersonWaits,
+    /// What waits for the person on the surfaces of a session job's session,
+    /// and which of it they were pushed; empty for other jobs. See
+    /// `registry_waiting.rs`.
+    #[serde(default, skip_serializing_if = "WaitingOnSurfaces::is_empty")]
+    pub(super) waiting: WaitingOnSurfaces,
     /// How many hops a session job's session sent each peer it converses
     /// with since a person last prompted either of them (see
     /// `sessions/peer_hops.rs`), kept so a restart does not start the
@@ -623,6 +629,7 @@ impl JobRecord {
             next_input_request: first_input_request(),
             seen: rho_protocol::SessionSeen::default(),
             person_waits: PersonWaits::No,
+            waiting: WaitingOnSurfaces::default(),
             peer_hops: Vec::new(),
             opening: None,
             keeping: Keeping::Stored,

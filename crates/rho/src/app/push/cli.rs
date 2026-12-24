@@ -14,7 +14,7 @@ use super::{
     sender::Endpoints,
     setup::{self, ApnsSetup},
     trigger::{Category, Due},
-    BridgeContext, Delivery, PushContext, Sent,
+    BridgeContext, Delivery, Notification, PushContext, Sent,
 };
 use crate::{
     cli::DaemonPushCommand,
@@ -119,7 +119,8 @@ async fn test(device: Option<&str>) -> anyhow::Result<()> {
         question: "A test notification from rho daemon push test".to_owned(),
         choices: None,
     };
-    let deliveries = super::send_due(&due, "Push test", targets, sender.as_ref(), &context).await;
+    let sample = Notification::request(&due, "Push test");
+    let deliveries = super::send_to(&sample, targets, sender.as_ref(), &context).await;
     for Delivery { device, sent } in deliveries {
         println!("{device}: {}", describe(&sent));
     }

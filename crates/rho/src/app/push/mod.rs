@@ -3,9 +3,12 @@
 //!
 //! Off means off: with no setup ([`setup`]), [`Push`] holds nothing and
 //! opens no connection to Apple, and a spell builds no push: the feed's own
-//! check of its open requests is all a change costs. Once set up, each waiting spell of a session sends one
-//! notification per registered device, sealed to its key, after the grace
-//! period ([`trigger`]), through a [`PushSender`] ([`sender`]).
+//! check of its open requests is all a change costs. Once set up, each
+//! waiting spell of a session sends one notification per registered device,
+//! sealed to its key, after the grace period ([`trigger`]), through a
+//! [`PushSender`] ([`sender`]). What waits on a session's surfaces sends its
+//! own kind, which the session's job decides (`daemon_host::jobs`'s
+//! `registry_waiting.rs`).
 
 pub(crate) mod cli;
 pub(crate) mod fingerprint;
@@ -23,7 +26,9 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{seal_push, SealedPush, SessionId};
+use rho_protocol::{
+    seal_push, seal_surface_push, PushContent, SealedPush, SessionId, SurfacePushContent,
+};
 use serde_json::json;
 
 pub(crate) use sender::{PushSender, Sent, SharedSender};
@@ -42,7 +47,7 @@ pub(crate) struct Target {
 /// Where push finds its devices: those registered, a way to drop a dead
 /// one, and the machine's name. The daemon and `rho daemon push test` use
 /// [`BridgeContext`]; tests use memory. `targets`
-/// and `unregister` may block on the store, so [`send_due`] and its caller
+/// and `unregister` may block on the store, so [`send_to`] and its caller
 /// call them off the async workers.
 pub(crate) trait PushContext: Send + Sync + 'static {
     /// The devices registered for push now.
@@ -146,23 +151,81 @@ impl Push {
         let push = Arc::clone(self);
         Some(tokio::spawn(async move {
             tokio::time::sleep(grace.await).await;
-            let Some(sender) = push.sender() else {
+            if !push.is_on() {
                 return;
-            };
+            }
             if !still_waiting() {
                 tracing::debug!(session = %due.session.as_str(), "answered within the push grace period");
                 return;
             }
-            let targets = match read_targets(&context).await {
-                Ok(targets) => targets,
-                Err(error) => {
-                    tracing::warn!("could not read the devices registered for push: {error:#}");
-                    return;
-                }
-            };
             let title = title().unwrap_or_default();
-            send_due(&due, &title, targets, sender.as_ref(), &context).await;
+            push.send(&Notification::request(&due, &title), &context)
+                .await;
         }))
+    }
+
+    /// Sends `notification` to the devices `context` names now, if push is
+    /// on.
+    pub(crate) async fn send(&self, notification: &Notification, context: &Arc<dyn PushContext>) {
+        let Some(sender) = self.sender() else {
+            return;
+        };
+        match read_targets(context).await {
+            Ok(targets) => {
+                send_to(notification, targets, sender.as_ref(), context).await;
+            }
+            Err(error) => {
+                tracing::warn!("could not read the devices registered for push: {error:#}");
+            }
+        }
+    }
+}
+
+/// One notification, before it is sealed to a device.
+pub(crate) struct Notification {
+    session: SessionId,
+    /// What iOS picks the notification's actions by.
+    category: &'static str,
+    /// Which earlier notification it replaces: the last with the same.
+    collapse_id: String,
+    /// `None` when none fits: the device shows the clear alert alone.
+    content: Option<Content>,
+}
+
+/// What a device opens, by what the notification is about.
+enum Content {
+    Request(PushContent),
+    Surfaces(SurfacePushContent),
+}
+
+impl Notification {
+    /// About the request `due` names, of a session titled `title`.
+    pub(crate) fn request(due: &Due, title: &str) -> Self {
+        Self {
+            session: due.session.clone(),
+            category: due.category.aps(),
+            collapse_id: hashed_id(&due.session),
+            content: due.content(title).map(Content::Request),
+        }
+    }
+
+    /// About `question`, which waits on a surface of `session`, titled
+    /// `title`. It replaces an earlier one of its kind, never one about a
+    /// request, which may be answered from the lock screen.
+    pub(crate) fn surfaces(session: SessionId, title: &str, question: &str) -> Self {
+        let content = SurfacePushContent::new(session.clone(), title, question);
+        Self {
+            // No app offers an action for it: there is no request to answer.
+            category: "rho.surface",
+            collapse_id: crate::app::http_guard::sha256_hex(&format!(
+                "surfaces of {}",
+                session.as_str()
+            )),
+            content: content
+                .fit(rho_protocol::PUSH_CONTENT_MAX_BYTES)
+                .map(Content::Surfaces),
+            session,
+        }
     }
 }
 
@@ -215,26 +278,24 @@ pub(crate) struct Delivery {
     pub(crate) sent: Sent,
 }
 
-/// Sends `due`, titled `title`, to `targets`, and acts on each answer
+/// Sends `notification` to `targets`, and acts on each answer
 /// ([`report`]), dropping a dead registration off the async workers.
 /// Returns what became of each, for `rho daemon push test`.
-pub(crate) async fn send_due(
-    due: &Due,
-    title: &str,
+pub(crate) async fn send_to(
+    notification: &Notification,
     targets: Vec<Target>,
     sender: &dyn PushSender,
     context: &Arc<dyn PushContext>,
 ) -> Vec<Delivery> {
-    let content = due.content(title);
     let machine = context.machine();
     let mut deliveries = Vec::new();
     for target in targets {
-        let body = body(&machine, due, content.as_ref(), &target.key);
+        let body = body(&machine, notification, &target.key);
         let outgoing = sender::Outgoing {
             device_token: target.token.clone(),
             environment: target.environment,
             body,
-            collapse_id: hashed_id(&due.session),
+            collapse_id: notification.collapse_id.clone(),
         };
         let sent = sender.send(outgoing).await;
         report(&sent, &target, context).await;
@@ -279,30 +340,29 @@ async fn report(sent: &Sent, target: &Target, context: &Arc<dyn PushContext>) {
 /// The most bytes APNs takes in one notification.
 const APNS_MAX_BYTES: usize = 4096;
 
-/// The notification's JSON: the clear alert, and `content` sealed to
+/// The notification's JSON: the clear alert, and its content sealed to
 /// `key` under `rho`. The sealed part is left out when there is no content
 /// that fits, the key does not seal, or, as a last check, the whole would
 /// pass APNs's 4 KB, as with a very long machine name: the device then
 /// shows the clear alert alone rather than nothing.
-pub(crate) fn body(
-    machine: &str,
-    due: &Due,
-    content: Option<&rho_protocol::PushContent>,
-    key: &str,
-) -> String {
-    let sealed: Option<SealedPush> = content.and_then(|content| match seal_push(key, content) {
-        Ok(sealed) => Some(sealed),
-        Err(error) => {
-            tracing::warn!("could not seal a push to the device's key: {error}");
-            None
-        }
+fn body(machine: &str, notification: &Notification, key: &str) -> String {
+    let sealed = notification.content.as_ref().map(|content| match content {
+        Content::Request(content) => seal_push(key, content),
+        Content::Surfaces(content) => seal_surface_push(key, content),
+    });
+    let sealed: Option<SealedPush> = sealed.and_then(|sealed| {
+        sealed
+            .inspect_err(|error| {
+                tracing::warn!("could not seal a push to the device's key: {error}");
+            })
+            .ok()
     });
     let mut body = json!({
         "aps": {
             "alert": {"title": machine, "body": "Needs you"},
             "mutable-content": 1,
-            "category": due.category.aps(),
-            "thread-id": hashed_id(&due.session),
+            "category": notification.category,
+            "thread-id": hashed_id(&notification.session),
         }
     });
     if let Some(sealed) = sealed {
@@ -317,9 +377,9 @@ pub(crate) fn body(
     body.to_string()
 }
 
-/// The session's id as `apns-collapse-id` and `thread-id` carry it, at most
-/// 64 bytes: the id when it fits, else its SHA-256, so a newer push about
-/// it replaces an older and its pushes group.
+/// The session's id as `thread-id`, and a request's `apns-collapse-id`,
+/// carry it, at most 64 bytes: the id when it fits, else its SHA-256, so its
+/// pushes group and a newer one about a request replaces an older.
 fn hashed_id(session: &SessionId) -> String {
     let id = session.as_str();
     if id.len() <= 64 {

@@ -32,8 +32,8 @@ pub(crate) use notation::notation_note;
 pub(crate) use notation::notation_part;
 
 pub(crate) use host::{
-    children as surface_children, surface_processor, SurfaceAction, SurfaceContent, SurfaceHost,
-    SurfaceRequest, SurfaceViewer,
+    children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
+    SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
 };
 pub(crate) use whole::{deletion, whole_surface};
 
@@ -276,6 +276,7 @@ impl Tool for UiTool {
                     .map_err(invalid)?;
                 (content, None)
             };
+            let count = self.surfaces.showed(&content.surface);
             let shown = Arc::new(ShownSurface {
                 call: call_id.to_string(),
                 surface: content.surface.clone(),
@@ -287,10 +288,10 @@ impl Tool for UiTool {
             };
             let metadata = report(/*waiting*/ false)?;
             let Some(mut waiting) = waiting else {
-                return Ok(
-                    ToolOutput::text(json!({ "surfaceId": content.surface }).to_string())
-                        .metadata(metadata),
-                );
+                // The count says what the agent marked, so one that forgot
+                // the mark of a question sees it.
+                let result = json!({ "surfaceId": content.surface, "waiting": count });
+                return Ok(ToolOutput::text(result.to_string()).metadata(metadata));
             };
             // The user has to see the surface to act on it, so clients get
             // it now, while the call still runs.

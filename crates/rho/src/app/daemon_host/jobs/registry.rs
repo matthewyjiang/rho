@@ -976,6 +976,10 @@ pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
 mod seen;
 pub(in crate::app::daemon_host) use seen::JobListing;
 
+#[path = "registry_waiting.rs"]
+mod waiting;
+pub(in crate::app::daemon_host) use waiting::{Grace, Pushes, WaitingOnSurfaces};
+
 #[path = "registry_starter.rs"]
 mod starter;
 pub(in crate::app::daemon_host) use starter::{

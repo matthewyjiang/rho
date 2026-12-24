@@ -43,6 +43,17 @@ impl SessionMark {
     pub(super) fn decode(column: Option<String>) -> Option<Self> {
         serde_json::from_str(&column?).ok()
     }
+
+    /// Whether it keeps a session last active at `active_at` out of the
+    /// person's way at `now`: snoozed until later, or done with nothing
+    /// since.
+    fn puts_away(self, active_at: u64, now: u64) -> bool {
+        match self {
+            Self::Snoozed { until } => until > now,
+            Self::Done { at } => active_at <= at,
+            Self::Pinned { .. } | Self::Kept { .. } => false,
+        }
+    }
 }
 
 /// A mark a person asks for, before the store stamps the time it is set.
@@ -87,35 +98,29 @@ impl Session {
     /// The session's `updated_at` as its index row lists it, which clients
     /// compare a done mark with; `None` while it is not indexed yet.
     pub(crate) fn listed_updated_at(&self) -> anyhow::Result<Option<u64>> {
-        let connection = open_index(&self.session_root)?;
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
-        let updated_at = connection
-            .query_row(
-                "select updated_at from sessions where workspace_key = ?1 and id = ?2",
-                params![self.workspace_key, self.id],
-                |row| row.get::<_, u64>(0),
-            )
-            .optional()?;
-        Ok(updated_at)
+        let row = listed(&self.session_root, &self.workspace_key, &self.id)?;
+        Ok(row.map(|(_, updated_at)| updated_at))
     }
 
     /// The session's mark as its index row lists it; `None` for none, or
     /// while it is not indexed yet.
     pub(crate) fn listed_mark(&self) -> anyhow::Result<Option<SessionMark>> {
-        let connection = open_index(&self.session_root)?;
-        let connection = connection
-            .lock()
-            .expect("session index connection poisoned");
-        let column = connection
-            .query_row(
-                "select mark from sessions where workspace_key = ?1 and id = ?2",
-                params![self.workspace_key, self.id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?;
-        Ok(SessionMark::decode(column.flatten()))
+        let row = listed(&self.session_root, &self.workspace_key, &self.id)?;
+        Ok(row.and_then(|(mark, _)| mark))
+    }
+
+    /// Whether the person put the session `rho_home` keeps under exactly
+    /// `id`, whose last turn moved at `moved_at`, away
+    /// ([`SessionMark::puts_away`]). `false` when nothing is saved under it.
+    pub(crate) fn is_put_away(rho_home: &Path, id: &str, moved_at: u64) -> anyhow::Result<bool> {
+        let root = session_root_in(rho_home);
+        let Some(cwd) = SessionStore::workspace_of(&root, id)? else {
+            return Ok(false);
+        };
+        let Some((Some(mark), updated_at)) = listed(&root, &workspace_key(&cwd), id)? else {
+            return Ok(false);
+        };
+        Ok(mark.puts_away(updated_at.max(moved_at), unix_timestamp_secs()))
     }
 
     /// [`Self::change_mark`] of the session saved under exactly `id`, in
@@ -137,6 +142,27 @@ impl Session {
             Err(error) => Err(error),
         }
     }
+}
+
+/// The mark and `updated_at` of the row `workspace_key` and `id` name;
+/// `None` while the session is not indexed.
+fn listed(
+    session_root: &Path,
+    workspace_key: &str,
+    id: &str,
+) -> anyhow::Result<Option<(Option<SessionMark>, u64)>> {
+    let connection = open_index(session_root)?;
+    let connection = connection
+        .lock()
+        .expect("session index connection poisoned");
+    let row = connection
+        .query_row(
+            "select mark, updated_at from sessions where workspace_key = ?1 and id = ?2",
+            params![workspace_key, id],
+            |row| Ok((SessionMark::decode(row.get(0)?), row.get(1)?)),
+        )
+        .optional()?;
+    Ok(row)
 }
 
 /// Reads and replaces the mark of the row `workspace_key` and `id` name in

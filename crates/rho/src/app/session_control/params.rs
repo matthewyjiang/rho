@@ -172,6 +172,10 @@ pub(crate) struct SessionEntry {
     /// it is `queued`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) queue: Option<QueuePlace>,
+    /// How many things on its surfaces wait for the person, whatever its
+    /// state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting: Option<u32>,
     /// Who opened the session, so a caller can find the ones a person
     /// started from the TUI among the ones agents started.
     pub(crate) opened_by: Opener,
@@ -213,6 +217,7 @@ impl SessionEntry {
             workspace: job.workspace,
             state: job.state,
             queue: job.queue,
+            waiting: job.waiting.map(|waiting| waiting.count),
             updated_at: job.updated_at,
             error: job.error,
             worktree: job.worktree,

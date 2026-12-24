@@ -170,3 +170,32 @@ fn an_unreadable_mark_reads_as_none_and_can_be_cleared() {
 
     assert_eq!((read, column()), ((saved, Some(newer.to_owned())), None));
 }
+
+// Covers: a session the person snoozed or is done with sends no push for
+// what waits in it, but one whose snooze ended, or that went on since it
+// was done, by a save or by a turn that has saved nothing yet, does
+// Owner: session store
+#[test]
+fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
+    let (home, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (root, cwd) = (session_root_in(home.path()), cwd.path());
+    save(&root, cwd, SAVED_AT, &["first"]);
+    listed(&root, cwd);
+    let later = unix_timestamp_secs() + 1_000;
+    let cases = [
+        (None, SAVED_AT, false),
+        (Some(NewMark::Pinned), SAVED_AT, false),
+        (Some(NewMark::Snoozed { until: later }), later, true),
+        (Some(NewMark::Snoozed { until: SAVED_AT }), SAVED_AT, false),
+        (Some(NewMark::Done), SAVED_AT, true),
+        (Some(NewMark::Done), later, false),
+    ];
+    for (asked, moved_at, put_away) in cases {
+        mark(&root, cwd, asked);
+        assert_eq!(
+            Session::is_put_away(home.path(), ID, moved_at).unwrap(),
+            put_away,
+            "{asked:?} moved at {moved_at}"
+        );
+    }
+}

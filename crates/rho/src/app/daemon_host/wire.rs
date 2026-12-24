@@ -156,6 +156,7 @@ pub(super) fn job_summary(
         seen,
         // On the wire once it makes a turn the person's.
         person_waits: _,
+        waiting,
         // Not on the wire: a prompt past the budget is refused.
         peer_hops: _,
         // Not on the wire: the notices they make are.
@@ -217,6 +218,7 @@ pub(super) fn job_summary(
         child,
         seen,
         prompted_by: turn.and_then(|turn| turn.prompted_by),
+        waiting: waiting.wire(),
     }
 }
 

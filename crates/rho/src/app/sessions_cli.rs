@@ -232,7 +232,7 @@ fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> anyhow
             "deleted session {} ({}){}{}",
             short_id(&deleted.id),
             crate::paths::display(&deleted.cwd),
-            counted(deleted.deleted_child_session_count, "child session"),
+            counted(deleted.deleted_child_sessions.len(), "child session"),
             counted(deleted.deleted_run_count, "related run"),
         );
     }

@@ -177,6 +177,7 @@ mod unattended;
 mod unload;
 mod unloaded;
 pub(super) mod uploads;
+mod waiting;
 mod workflows;
 mod worktree;
 mod worktree_delete;
@@ -654,6 +655,8 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // First, so a client that hears of the end has the count that stays.
+        self.recount_waiting();
         // Where the questions this session holds go up, should it report
         // to its starter (see `held_questions`).
         let up = self.peer_wake.report_target();
@@ -901,6 +904,7 @@ impl Sessions {
                     // Before its first activity: questions it waits on keep
                     // it from reading as settled.
                     let reopening = self.reopen_self_questions(&entry);
+                    self.follow_waiting(&entry);
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);

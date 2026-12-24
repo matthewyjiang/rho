@@ -283,6 +283,42 @@ pub struct JobSummary {
     /// prompted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted_by: Option<PromptedBy>,
+    /// What waits for a person on the surfaces of a [`JobKind::Session`]
+    /// job's session, whatever the job's state: a session whose turn ended
+    /// may still show questions. Absent while nothing does, for other jobs,
+    /// and from a daemon of an earlier minor. Not a request that holds a
+    /// turn ([`Self::waits_on_person`]): a client may prompt, snooze or
+    /// delete the session all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<JobWaiting>,
+}
+
+/// What waits for a person on a session's surfaces, as
+/// [`JobSummary::waiting`] says: the parts its agent marked as waiting, and
+/// each `ui` call that waits for an action on a surface with none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct JobWaiting {
+    /// How many wait; never 0. One a person acted on does not count from
+    /// then on, and counts again if the turn that took the action ends with
+    /// it still there.
+    pub count: u32,
+    /// Unix time, in milliseconds, when one last began to wait that had not
+    /// before. For one session it only goes up, also when the daemon's
+    /// clock is set back, and it stays when a surface is written again, one
+    /// counts again, or the daemon restarts: a client that alerts a person
+    /// does so once for each value.
+    pub newest_at_ms: u64,
+}
+
+impl JobWaiting {
+    /// `count` wait, the newest since `newest_at_ms`.
+    pub fn new(count: u32, newest_at_ms: u64) -> Self {
+        Self {
+            count,
+            newest_at_ms,
+        }
+    }
 }
 
 /// What a job is to the job that started it, as [`JobSummary::child`]

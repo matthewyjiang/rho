@@ -5402,7 +5402,7 @@
           "description": "The session of another machine that started this one through\nsession control, as its job keeps it\n([`super::JobSummary::parent_address`]); `parent` is then absent.\nAbsent for a session no job of the daemon runs.\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address."
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10251,7 +10251,7 @@
           ]
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10298,6 +10298,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobWaiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What waits for a person on the surfaces of a [`JobKind::Session`]\njob's session, whatever the job's state: a session whose turn ended\nmay still show questions. Absent while nothing does, for other jobs,\nand from a daemon of an earlier minor. Not a request that holds a\nturn ([`Self::waits_on_person`]): a client may prompt, snooze or\ndelete the session all the same."
         },
         "workflow_run": {
           "description": "The workflow run a [`JobKind::Workflow`] job drives.",
@@ -10364,6 +10375,28 @@
       },
       "required": [
         "used_tokens"
+      ],
+      "type": "object"
+    },
+    "JobWaiting": {
+      "description": "What waits for a person on a session's surfaces, as\n[`JobSummary::waiting`] says: the parts its agent marked as waiting, and\neach `ui` call that waits for an action on a surface with none.",
+      "properties": {
+        "count": {
+          "description": "How many wait; never 0. One a person acted on does not count from\nthen on, and counts again if the turn that took the action ends with\nit still there.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "newest_at_ms": {
+          "description": "Unix time, in milliseconds, when one last began to wait that had not\nbefore. For one session it only goes up, also when the daemon's\nclock is set back, and it stays when a surface is written again, one\ncounts again, or the daemon restarts: a client that alerts a person\ndoes so once for each value.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "newest_at_ms"
       ],
       "type": "object"
     },
@@ -18487,7 +18520,7 @@
       ]
     },
     "ReplayWindow": {
-      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large.\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
+      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large. It does not count what a surface shown whole\nadds ([`super::ToolContent::Surface`]).\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
       "properties": {
         "max_bytes": {
           "format": "uint64",
@@ -24383,7 +24416,7 @@
       "description": "Result of [`SESSION_SEEN`]: the session's [`SessionSeen`] after the\ncall, which clients following finished jobs receive with its job in\n[`super::JOB_CHANGED`] if it changed. A session nothing is saved under,\nand no job of the daemon runs the turns of, is\n[`crate::ErrorCode::SessionNotFound`].",
       "properties": {
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done changes\nnothing, this included: a turn under way when the person looks away\nis Done once it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
           "format": "uint64",
           "minimum": 0,
           "type": [

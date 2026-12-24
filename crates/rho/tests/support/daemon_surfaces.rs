@@ -661,3 +661,48 @@ root = Text("second")"#,
         );
     }
 }
+
+// Covers: a question left on a surface must show on the session's job once
+// its turn ended, stay there while the session is unloaded and when a
+// client that draws nothing reopens it, and go as the user answers it
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_marked_question_stays_on_the_job_until_the_user_answers_it() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
+    let (mut live, _) = follow(&sandbox, &session).await;
+    let ask = json!({
+        "id": CALL,
+        "name": "ui",
+        "arguments": {
+            "express": r#"root = Collapsible("Merge?", Text("It is green."), actions=[Button(Text("Merge"), action=Event("merge", {branch: "fix"}))], waits=true)"#,
+            "surface": "merge",
+        },
+    });
+    sandbox.prompt_tool_call(&client, &session, &ask).await;
+    live.read_until(is_state(JobState::Completed)).await;
+    let action = pressed(surface(&shown(&live.events).1).unwrap());
+    let waiting = async || settled_job(&sandbox, &client, &session).await.waiting;
+
+    let asked = waiting().await;
+    drop(live);
+    sandbox.wait_unloaded(&session, 1).await;
+    let unloaded = waiting().await;
+    let (undrawn, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let reopened_undrawn = waiting().await;
+    drop(undrawn);
+    sandbox.wait_unloaded(&session, 2).await;
+    let (_drawn, _) = follow(&sandbox, &session).await;
+    let reopened_drawn = waiting().await;
+    act(&client, &session, action).await;
+    let answered = waiting().await;
+
+    assert_eq!(asked.map(|waiting| waiting.count), Some(1));
+    assert_eq!(
+        [unloaded, reopened_undrawn, reopened_drawn, answered],
+        [asked, asked, asked, None],
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}

@@ -144,7 +144,7 @@ fn delete_takes_child_sessions_recursively() {
         let deleted = outcome
             .deleted
             .iter()
-            .map(|item| (item.id.as_str(), item.deleted_child_session_count))
+            .map(|item| (item.id.as_str(), item.deleted_child_sessions.len()))
             .collect::<Vec<_>>();
         let failed = outcome
             .failures

@@ -350,6 +350,7 @@ pub use crate::methods::JobLive;
 pub use crate::methods::JobState;
 pub use crate::methods::JobSummary;
 pub use crate::methods::JobUsage;
+pub use crate::methods::JobWaiting;
 pub use crate::methods::JoinOutcome;
 pub use crate::methods::JoinedMachine;
 pub use crate::methods::LimitsFailure;

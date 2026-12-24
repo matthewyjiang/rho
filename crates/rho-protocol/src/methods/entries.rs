@@ -76,7 +76,8 @@ impl fmt::Display for EntryId {
 /// entries whose events fit in `max_bytes`, counting each event's `event`
 /// and `notification` as JSON as it is sent, with its tool output deferred
 /// when the query asked ([`super::ToolOutputDeferral`]), and at least the
-/// newest one, however large.
+/// newest one, however large. It does not count what a surface shown whole
+/// adds ([`super::ToolContent::Surface`]).
 /// The events since the last save, the turn in progress among them, follow
 /// whole, outside the budget. The window's first saved-conversation event
 /// carries [`SessionAttachAnswer::earlier`] as its `after_entry`.
