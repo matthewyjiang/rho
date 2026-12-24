@@ -21,7 +21,7 @@ pub(crate) use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 use super::display_marks::attach_outputs;
 pub(crate) use super::display_marks::{
     finished_call, DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents,
-    MessageKey, ShownOutput, SubagentLink,
+    MessageKey, ShownOutput, ShownSurface, SubagentLink,
 };
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{

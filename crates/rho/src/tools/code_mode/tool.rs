@@ -80,14 +80,16 @@ impl Tool for CodeModeTool {
             let script_thread = tokio::task::spawn_blocking(move || {
                 evaluate_code_mode(&script, script_bridge, EngineLimits::default())
             });
-            // Both evaluator ticks and native waits observe parent cancellation.
-            // Join the blocking worker rather than abandoning a still-running script.
-            let evaluation = script_thread
-                .await
+            // Evaluator ticks and native waits observe parent cancellation too, so a
+            // cancelled script ends by itself. Its call does not wait for that: the
+            // SDK takes a cancelled call's own result only if it is ready at once.
+            let evaluation = tokio::select! {
+                biased;
+                () = context.cancellation().cancelled() => return Err(bridge.cancelled()),
+                evaluation = script_thread => evaluation,
+            };
+            let evaluation = evaluation
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            if context.cancellation().is_cancelled() {
-                return Err(ToolError::cancelled());
-            }
             let (return_value, error) = match evaluation.result {
                 Ok(value) => (value, None),
                 Err(error) => (serde_json::Value::Null, Some(format!("{error:#}"))),

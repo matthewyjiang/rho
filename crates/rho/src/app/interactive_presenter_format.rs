@@ -65,6 +65,12 @@ fn kind_card(status: ToolCardStatus, kind: &ToolKind, header: ToolHeader) -> Too
     draft_card(status, family_for_kind(kind, None), header)
 }
 
+/// The card of a `ui` call that showed `surface`.
+pub(crate) fn surface_card(surface: &str, status: ToolCardStatus) -> ToolCard {
+    let header = ToolHeader::call(crate::tools::ui::TOOL_NAME, Some(surface.to_owned()));
+    kind_card(status, &ToolKind::Ui, header)
+}
+
 pub(super) fn start_card(view: &ToolView, cwd: &std::path::Path) -> ToolCard {
     let card = preview_card(
         &view.kind,
