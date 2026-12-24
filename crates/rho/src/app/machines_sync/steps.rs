@@ -331,7 +331,8 @@ pub(crate) async fn decide(
         .request(setting, writer)
         .ok_or(SyncError::Changed)?;
     // A value kept here since then adds no count, so the daemon can't tell.
-    if matches!(decision, Decision::ForAll(_)) && setting.standing == Standing::NotShared {
+    let shares_the_group = matches!(decision, Decision::ForAll(_) | Decision::ForAllWithKept(_));
+    if shares_the_group && setting.standing == Standing::NotShared {
         let now = client
             .request::<SharedGet>(&SharedGetParams::default())
             .await?;

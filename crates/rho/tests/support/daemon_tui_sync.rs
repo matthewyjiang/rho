@@ -5,10 +5,10 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        MeshRename, SharedGet, SharedGetParams, SharedItem, SharedSettings, SharedStart,
-        SharedStartParams, SharedStatus, SharedUnavailable,
+        MeshRename, SharedGet, SharedGetParams, SharedItem, SharedOnlyHere, SharedOnlyHereParams,
+        SharedSettings, SharedStart, SharedStartParams, SharedStatus, SharedUnavailable,
     },
-    MeshRenameParams, SettingChange, SettingValue,
+    MeshRenameParams, SettingChange, SettingKey, SettingValue,
 };
 use rho_tui_pty::{Key, PtyHarness, PtySize, WaitTimeout};
 
@@ -79,9 +79,15 @@ async fn wait_held(machine: &Machine, key: &str, value: SettingValue, status: Sh
         .await;
 }
 
-/// Waits until `machine` can read its settings, or can't. The daemon notices
+#[derive(Clone, Copy, PartialEq)]
+enum ConfigFile {
+    Readable,
+    Broken,
+}
+
+/// Waits until `machine` finds its `config.toml` as `wanted`. The daemon notices
 /// an edit of its file when it is asked for something in it.
-async fn wait_readable(machine: &Machine, readable: bool) {
+async fn wait_config(machine: &Machine, wanted: ConfigFile) {
     machine
         .sandbox
         .poll_until("the edited file to be read", async || {
@@ -91,14 +97,14 @@ async fn wait_readable(machine: &Machine, readable: bool) {
                 .await
                 .unwrap();
             let read = match setup.settings {
-                SharedSettings::Available { .. } => Some(true),
+                SharedSettings::Available { .. } => Some(ConfigFile::Readable),
                 SharedSettings::Unavailable {
                     reason: SharedUnavailable::Unreadable { .. },
-                } => Some(false),
+                } => Some(ConfigFile::Broken),
                 // Still being saved.
                 _ => None,
             };
-            (read == Some(readable)).then_some(())
+            (read == Some(wanted)).then_some(())
         })
         .await;
 }
@@ -342,22 +348,73 @@ async fn the_question_about_a_kept_mode_names_the_one_chosen() {
     terminal.enter("Bypass", "Bypass with all machines?");
 }
 
+// Covers: a yes to sharing kept values shares nothing once one of them was
+// changed, in another window of the machine, while the question was open.
+// Owner: the TUI over a real daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_yes_shares_nothing_once_a_kept_value_changed() {
+    let (machine, mut terminal) = first_to_sync().await;
+    keep_threshold(&machine, 60).await;
+    terminal.enter("Compact target", "Override on workstation");
+    terminal.enter("Compact target", "on all machines");
+    terminal.replace("50", "40");
+    terminal.sees("Compact threshold: 60");
+    keep_threshold(&machine, 70).await;
+    terminal.key(Key::Char('s'));
+    terminal.sees("changed meanwhile");
+    assert_eq!(item(&machine, THRESHOLD).await.records, vec![]);
+}
+
+/// Keeps `percent` as `machine`'s own threshold, as another of its windows
+/// does.
+async fn keep_threshold(machine: &Machine, percent: u64) {
+    let setup = (machine.client)
+        .request::<SharedGet>(&SharedGetParams::default())
+        .await
+        .unwrap();
+    let local = item(machine, THRESHOLD).await.local.unwrap();
+    let mut value = local.value.clone();
+    for change in &mut value {
+        if change.key().as_str() == THRESHOLD {
+            *change = SettingChange::Set {
+                key: change.key().clone(),
+                value: SettingValue::Integer(percent),
+            };
+        }
+    }
+    let kept = SharedOnlyHereParams::new(
+        setup.writer.unwrap(),
+        SettingKey::new(THRESHOLD),
+        /*seen*/ Vec::new(),
+        local,
+        value,
+    );
+    (machine.client)
+        .request::<SharedOnlyHere>(&kept)
+        .await
+        .unwrap();
+}
+
 // Covers: when a machine that syncs can't read its settings any more, the
 // page of `/config` that is open says so: the first one why, and a page of
 // settings that they can't change, not that it shows all machines' values.
 // Owner: the TUI over a real daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_page_says_when_what_syncs_cannot_be_read() {
-    for category in [false, true] {
+    enum Page {
+        First,
+        Settings,
+    }
+    for page in [Page::First, Page::Settings] {
         let (machine, mut terminal) = first_to_sync().await;
-        if category {
+        if let Page::Settings = page {
             terminal.enter("Questionnaire timeout", "● All machines");
         }
         let config = &machine.sandbox.isolated.config_path;
         let own = std::fs::read_to_string(config).unwrap();
         std::fs::write(config, format!("{own}\nnot = = toml\n")).unwrap();
-        wait_readable(&machine, false).await;
-        if category {
+        wait_config(&machine, ConfigFile::Broken).await;
+        if let Page::Settings = page {
             terminal.sees("Synced settings can't change");
             terminal.gone("● All machines");
             terminal.back_to("could not read what syncs:");
@@ -365,7 +422,7 @@ async fn an_open_page_says_when_what_syncs_cannot_be_read() {
             terminal.sees("could not read what syncs");
         }
         std::fs::write(config, own).unwrap();
-        wait_readable(&machine, true).await;
+        wait_config(&machine, ConfigFile::Readable).await;
         terminal.gone("could not read what syncs");
     }
 }
