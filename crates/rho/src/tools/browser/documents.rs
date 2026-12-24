@@ -135,7 +135,7 @@ impl Place {
     /// part that shows of the one around it.
     fn shown(&self, around: Rect) -> Option<Rect> {
         let shown = self.clipped.common(&around);
-        (shown.width >= SMALLEST && shown.height >= SMALLEST).then(|| Rect {
+        (shown.width >= SMALLEST && shown.height >= SMALLEST).then_some(Rect {
             x: (shown.x - self.left) / self.across,
             y: (shown.y - self.top) / self.down,
             width: shown.width / self.across,
