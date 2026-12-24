@@ -21,8 +21,8 @@ use crate::{
     config::{
         agent_schema, agent_values, apply_agent_changes,
         entries::{to_item, to_json},
-        parse_search_endpoint_url, resolve_document, settled_inferred_auth, Config, ConfigDocument,
-        InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
+        parse_search_endpoint_url, resolve_document, settled_inferred_auth, AuthOrigin, Config,
+        ConfigDocument, InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
     },
     permission::PermissionMode,
     permission_classifier::DECISION_SCREEN_ID,
@@ -480,9 +480,11 @@ impl Snapshot {
             require(&model.provider, &model.auth)?;
         }
         for model in agents {
-            let auth = match model.configured_auth() {
-                Some(auth) => auth.to_owned(),
-                None => settled_inferred_auth(&model.provider, &model.auth, available),
+            let auth = match model.auth_source.origin() {
+                AuthOrigin::Configured => model.auth.clone(),
+                AuthOrigin::Inferred => {
+                    settled_inferred_auth(&model.provider, &model.auth, available)
+                }
             };
             require(&model.provider, &auth)?;
         }

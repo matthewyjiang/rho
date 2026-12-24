@@ -17,7 +17,7 @@ use rho_providers::{
 use super::{
     agent_picker::{AgentModelDefault, AgentModelTarget, InternalAgentModelPickerOrigin},
     model_picker::{self, InternalAgentModelRow, ScreenPickerInputs, ScreenSelection},
-    App, ComposerMode, Entry, RuntimeModelView, UiPicker,
+    App, ComposerMode, Entry, ModelSelection, RuntimeModelView, UiPicker,
 };
 use crate::{
     agent::PERMISSION_CLASSIFIER_AGENT_ID,
@@ -64,7 +64,15 @@ impl App {
             InternalAgentModelRow::ClearOverride => None,
             InternalAgentModelRow::Decision { provider, model } => {
                 let auth = self.screen_auth(&provider);
-                let mut selection = InternalAgentModelConfig::new(provider, model, auth);
+                let mut selection = self.picked_internal_agent_model(
+                    DECISION_SCREEN_ID,
+                    ModelSelection {
+                        provider,
+                        model,
+                        auth,
+                        from_catalog: true,
+                    },
+                );
                 set_kind(&mut selection, ModelKind::Decision);
                 Some(selection)
             }
@@ -96,7 +104,7 @@ impl App {
                     None
                 } else {
                     let mut selection =
-                        InternalAgentModelConfig::new(picked.provider, picked.model, picked.auth);
+                        self.picked_internal_agent_model(DECISION_SCREEN_ID, picked);
                     set_kind(&mut selection, ModelKind::Text);
                     Some(selection)
                 }

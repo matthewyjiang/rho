@@ -374,7 +374,11 @@ impl AgentBinder {
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an
         // entry for any other runtime fails here instead of being ignored.
-        let configured = crate::agent::configured_model(&definition, &host_config.internal_agents)?;
+        let configured = crate::agent::configured_model_to_run(
+            &definition,
+            &host_config.internal_agents,
+            store,
+        )?;
         let runtime = match &definition.runtime {
             AgentRuntimeSpec::Rho {
                 tools,
@@ -589,7 +593,9 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
     else {
         return host_config.clone();
     };
-    let Ok(configured) = crate::agent::configured_model(definition, &host_config.internal_agents)
+    let store = &crate::credential_store::AppCredentialStore;
+    let Ok(configured) =
+        crate::agent::configured_model_to_run(definition, &host_config.internal_agents, store)
     else {
         return host_config.clone();
     };
@@ -601,7 +607,7 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
         reasoning,
         host_config,
         /*model_override*/ None,
-        &crate::credential_store::AppCredentialStore,
+        store,
     )
     .unwrap_or_else(|_| host_config.clone())
 }

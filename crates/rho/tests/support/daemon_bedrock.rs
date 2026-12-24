@@ -15,7 +15,10 @@ use rho_protocol::{
     SessionPromptParams,
 };
 
-use super::sessions::Sandbox;
+use super::{
+    acp_sessions::{fake_claude_playing, new_claude_session},
+    sessions::Sandbox,
+};
 
 /// What the stand-in prints as an error, as a `credential_process` might.
 const PRINTED: &str = "hunter2-session-token";
@@ -244,5 +247,42 @@ mode = "off"
     assert_eq!(
         printed.lines().next(),
         Some("configure export-credentials --format process")
+    );
+}
+
+// Covers: with only an AWS login, the title of a session on another runtime,
+// which no entry names a model for, asks for a Bedrock key.
+// Owner: titles of external sessions, end to end
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_sessions_title_signs_in_with_the_aws_login() {
+    let sandbox = Sandbox::new();
+    let ran = sandbox.workspace.join("ran");
+    // Installs `aws`; Claude's client finds it before any other.
+    client_with_aws(
+        &sandbox,
+        &format!("echo \"$*\" >> '{}'; exit 1", ran.display()),
+    );
+    let bin = sandbox.workspace.join("bin");
+    let environment: ClientEnvironment = fake_claude_playing(&sandbox, "session_replies.json")
+        .into_iter()
+        .filter(|(name, _)| !name.starts_with("AWS_"))
+        .map(|(name, value)| match name.as_str() {
+            "PATH" => (name, format!("{}:{value}", bin.display())),
+            _ => (name, value),
+        })
+        .collect();
+    start_bedrock_daemon(&sandbox).await;
+    let client = sandbox.connect().await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    prompt(&client, &session, environment).await;
+    let printed = sandbox
+        .poll_until("the title to export credentials", async || {
+            let printed = std::fs::read_to_string(&ran).ok()?;
+            printed.ends_with('\n').then_some(printed)
+        })
+        .await;
+    assert_eq!(
+        printed.lines().next(),
+        Some("configure export-credentials --format process --profile work")
     );
 }

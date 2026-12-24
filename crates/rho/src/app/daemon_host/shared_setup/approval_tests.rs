@@ -298,3 +298,34 @@ async fn a_conversation_model_approval_cannot_survive_changed_classifier_inherit
         assert_eq!(held.local, proposal.local);
     }
 }
+
+// Covers: the sign-in check passes an agent on another auth of its provider
+// than the one it will run on: the one chosen for the conversation.
+// Owner: shared setup sign-in check.
+#[tokio::test]
+async fn the_sign_in_check_asks_for_the_auth_the_agent_runs_on() {
+    let mut change = bypass(None);
+    change[1] = SettingChange::Set {
+        key: SettingKey::new(MODEL),
+        value: SettingValue::Model(ModelSelection::Rho {
+            provider: "xai".into(),
+            model: "grok-4.7".into(),
+        }),
+    };
+    let missing = SharedStatus::SignInRequired {
+        provider: "xai".into(),
+    };
+    for (chosen, expected) in [("auth = 'xai-api-key'\n", Err(missing)), ("", Ok(()))] {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join("config.toml"),
+            format!("[model]\nprovider = 'xai'\nmodel = 'grok-4.7'\n{chosen}{SUPERVISED}"),
+        )
+        .unwrap();
+        let mut store = store(home.path());
+        store.test_auths = Some(vec!["xai-oauth".into()]);
+        let (_, snapshot) = store.read().await.unwrap();
+        let checked = snapshot.usable(&SettingKey::new(MODE), &change).await;
+        assert_eq!(checked, expected, "{chosen:?}");
+    }
+}

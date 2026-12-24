@@ -63,6 +63,7 @@ use crate::{
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
         prompt_content::Prompt,
         session_events::{runtime_model, ExternalEvents},
+        session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         starter_report::StarterReport,
         subagent_pool::ChildObserver,
@@ -595,9 +596,13 @@ impl AcpTurns {
         let first = first_user_message(&self.history)?;
         // Fails only before any config loaded, when no session opens.
         let config = session.settings.agent_config().await.ok()?;
+        let mut config = (*config).clone();
+        if let Some(chosen) = &mut config.conversation_model {
+            chosen.settle_inferred_auth(&available_auths(session.environment.credentials()).await);
+        }
         Some(TitleJob::new(
             TitleRequest {
-                config: (*config).clone(),
+                config,
                 config_path: session.settings.agent_path().to_path_buf(),
                 cwd: self.workspace.clone(),
                 added_dirs: self.added_dirs.clone(),

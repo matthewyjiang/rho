@@ -26,7 +26,7 @@ pub(crate) use antigravity_tools::*;
 pub(crate) use authorize::authorize_existing_agent_file;
 pub(crate) use catalog::*;
 pub(crate) use check::check_agents;
-pub(crate) use configured_model::{configured_model, effective_rho_model};
+pub(crate) use configured_model::{configured_model, configured_model_to_run, effective_rho_model};
 pub(crate) use definition::*;
 pub(crate) use edit::{save_definition, SaveDefinitionError, ToolsAllToggle};
 pub(crate) use files::{AgentFileError, UserAgentFile};

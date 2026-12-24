@@ -1,6 +1,9 @@
 use rho_providers::credentials::available_auth_modes;
 
-use crate::agent::{carry_internal_agent_reasoning, ADVISOR_AGENT_ID};
+use crate::{
+    agent::{carry_internal_agent_reasoning, ADVISOR_AGENT_ID},
+    config::{AuthSource, InternalAgentModelConfig},
+};
 
 use super::{
     agent_picker::InternalAgentModelPickerOrigin, catalog, favorites, App, ComposerMode, Entry,
@@ -118,14 +121,29 @@ impl App {
         id: &str,
         selection: Option<ModelSelection>,
     ) -> anyhow::Result<()> {
-        let config = selection.map(|selection| {
-            crate::config::InternalAgentModelConfig::new(
-                selection.provider,
-                selection.model,
-                selection.auth,
-            )
-        });
+        let config = selection.map(|selection| self.picked_internal_agent_model(id, selection));
         self.store_internal_agent_model(id, config)
+    }
+
+    /// The entry a picked model makes for agent `id`. Only an auth its entry
+    /// already named counts as chosen; the one worked out for the pick is
+    /// settled again by each run and not saved.
+    pub(super) fn picked_internal_agent_model(
+        &self,
+        id: &str,
+        picked: ModelSelection,
+    ) -> InternalAgentModelConfig {
+        let entry = self.info.runtime.internal_agents.get(id);
+        let named = entry
+            .and_then(InternalAgentModelConfig::rho)
+            .filter(|rho| rho.provider == picked.provider)
+            .and_then(|rho| rho.configured_auth());
+        let source = if named == Some(picked.auth.as_str()) {
+            AuthSource::Entry
+        } else {
+            AuthSource::Provider
+        };
+        InternalAgentModelConfig::on_rho(picked.provider, picked.model, picked.auth, source)
     }
 
     /// Points an internal agent at the Claude Code CLI. `model` is passed
@@ -135,10 +153,7 @@ impl App {
         id: &str,
         model: Option<String>,
     ) -> anyhow::Result<()> {
-        self.store_internal_agent_model(
-            id,
-            Some(crate::config::InternalAgentModelConfig::claude_cli(model)),
-        )
+        self.store_internal_agent_model(id, Some(InternalAgentModelConfig::claude_cli(model)))
     }
 
     /// Saves an agent's `[internal_agents]` selection, or clears it with
@@ -147,7 +162,7 @@ impl App {
     fn store_internal_agent_model(
         &mut self,
         id: &str,
-        config: Option<crate::config::InternalAgentModelConfig>,
+        config: Option<InternalAgentModelConfig>,
     ) -> anyhow::Result<()> {
         let (subject, fallback) = if crate::agent::is_internal_agent_id(id) {
             (format!("internal agent {id}"), "conversation model")
@@ -259,7 +274,7 @@ impl App {
             .runtime
             .internal_agents
             .get(id)
-            .and_then(crate::config::InternalAgentModelConfig::rho)
+            .and_then(InternalAgentModelConfig::rho)
             .cloned()
             .unwrap_or_else(|| {
                 self.conversation_internal_agent_model()
@@ -269,8 +284,8 @@ impl App {
             })
     }
 
-    fn conversation_internal_agent_model(&self) -> crate::config::InternalAgentModelConfig {
-        crate::config::InternalAgentModelConfig::new(
+    fn conversation_internal_agent_model(&self) -> InternalAgentModelConfig {
+        InternalAgentModelConfig::new(
             self.info.runtime.provider.clone(),
             self.info.runtime.model.clone(),
             self.info.runtime.auth.clone(),

@@ -1214,6 +1214,109 @@ fn configured_model_override_replaces_the_definition_model() {
     }
 }
 
+// Covers: an entry that names no auth moves its agent to another provider's
+// account, such as from an OpenAI key to the conversation's ChatGPT login or
+// back, or off the auth it has always had while that one has credentials.
+// Goes over every provider and every auth a conversation can have.
+// Owner: agent binding
+#[test]
+fn a_configured_agent_stays_on_the_provider_its_entry_names() {
+    use rho_providers::{
+        credentials::CredentialStore,
+        provider::{providers, ProviderAuthKind},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let chat = || {
+        providers()
+            .into_iter()
+            .filter(|provider| provider.serves_chat())
+    };
+    let mut moved = Vec::new();
+    for entry in chat() {
+        // Whoever has the entry has what its default auth needs.
+        let default = entry.default_auth();
+        let store = credentials(&["codex"]);
+        if let ProviderAuthKind::ApiKey { account, .. } = default.auth_kind {
+            store.set_secret(account, "test-api-key").unwrap();
+        }
+        for host in chat() {
+            let chosen = host.auth_modes().map(|mode| Some(mode.id));
+            for auth in chosen.chain([None]) {
+                let line = auth.map_or(String::new(), |auth| format!("auth = \"{auth}\"\n"));
+                std::fs::write(
+                    &path,
+                    format!(
+                        "[model]\nprovider = \"{}\"\nmodel = \"m\"\n{line}\n[internal_agents.test]\nprovider = \"{}\"\nmodel = \"n\"\n",
+                        host.name, entry.name
+                    ),
+                )
+                .unwrap();
+                let bound = AgentBinder::bind_with_credentials(
+                    definition(ToolPolicy::All),
+                    AgentInvocation {
+                        role: AgentRole::Delegated,
+                        available_tools: capabilities(),
+                    },
+                    &Config::load(Some(path.clone())).unwrap(),
+                    /*model_override*/ None,
+                    &store,
+                )
+                .unwrap();
+                let runs = bound.rho_config().unwrap().expect_conversation_model();
+                let expected = auth
+                    .filter(|_| host.name == entry.name)
+                    .unwrap_or(default.id);
+                if (runs.provider.as_str(), runs.auth.as_str()) != (entry.name, expected) {
+                    moved.push(format!(
+                        "{} beside {} {auth:?} ran on {} {}, not {expected}",
+                        entry.name, host.name, runs.provider, runs.auth
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(moved, Vec::<String>::new());
+}
+
+// Covers: a configured agent whose entry names no auth asks for the
+// provider's default when only another of its auths has credentials.
+// Owner: agent binding
+#[test]
+fn a_configured_agent_uses_the_sign_in_that_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    for (provider, signed_in, runs_on) in [
+        // The AWS CLI holds that login, so the store holds nothing.
+        ("aws-bedrock", &[][..], "aws-login"),
+        ("xai", &["xai-oauth"], "xai-oauth"),
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+                "[model]\nprovider = \"openai\"\nmodel = \"m\"\n\n[internal_agents.test]\nprovider = \"{provider}\"\nmodel = \"n\"\n"
+            ),
+        )
+        .unwrap();
+        let bound = AgentBinder::bind_with_credentials(
+            definition(ToolPolicy::All),
+            AgentInvocation {
+                role: AgentRole::Delegated,
+                available_tools: capabilities(),
+            },
+            &Config::load(Some(path.clone())).unwrap(),
+            /*model_override*/ None,
+            &credentials(signed_in),
+        )
+        .unwrap();
+        let runs = bound.rho_config().unwrap().expect_conversation_model();
+        assert_eq!(
+            (runs.provider.as_str(), runs.auth.as_str()),
+            (provider, runs_on)
+        );
+    }
+}
+
 // Covers: an override that would switch runtime fails at bind instead of
 // being ignored, for both a Claude Code entry and a non-Rho definition.
 // Owner: agent binding
