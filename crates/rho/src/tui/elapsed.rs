@@ -15,8 +15,3 @@ pub(super) fn format_elapsed(elapsed: Duration) -> String {
 pub(super) fn thought_summary(elapsed: Duration) -> String {
     format!("Thought for {}", format_elapsed(elapsed))
 }
-
-/// Formats the post-turn duration receipt on the assistant entry.
-pub(super) fn worked_summary(elapsed: Duration) -> String {
-    format!("Worked for {}", format_elapsed(elapsed))
-}

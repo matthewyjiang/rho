@@ -24,12 +24,12 @@ pub(super) type EntryContentRender = fn(&str, usize) -> RenderedEntry;
 
 /// Streaming text and its renderer when `entry` can extend in place.
 ///
-/// Assistant entries qualify until their turn duration lands. Reasoning
+/// Assistant entries qualify until their turn's receipt lands. Reasoning
 /// entries qualify until their thought duration lands. Either summary appends
 /// a suffix line and re-renders once.
 pub(super) fn incremental_entry_source(entry: &Entry) -> Option<(&str, EntryContentRender)> {
     match entry {
-        Entry::Assistant(assistant) if assistant.worked_for.is_none() => {
+        Entry::Assistant(assistant) if assistant.receipt.is_none() => {
             Some((&assistant.text, render_assistant_content))
         }
         Entry::Reasoning(reasoning) if reasoning.thought_for.is_none() => {
