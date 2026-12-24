@@ -303,14 +303,14 @@ impl App {
 
     /// Opens the oldest waiting request's prompt while none is open. One
     /// the TUI cannot show says so, and is left to other clients. With no
-    /// turn running, a subagent's question waits for the message box, and
-    /// shows once the loop finds it: it must not replace an open picker.
+    /// turn running, a subagent's question waits for the message box or
+    /// the cards, and shows once the loop finds one: it must not replace an open picker.
     async fn show_next_daemon_input(&mut self) {
         // Even a turn started elsewhere must not redirect management-key input.
         if matches!(self.input_ui.composer(), ComposerMode::ProxyMonitor(_)) {
             return;
         }
-        let composer_free = matches!(self.input_ui.composer(), ComposerMode::Input);
+        let composer_free = self.input_ui.composer().lets_request_wait();
         if !self.daemon_turn_runs() && !composer_free {
             return;
         }

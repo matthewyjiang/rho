@@ -63,10 +63,7 @@ impl App {
         if self.monitor_key(key, terminal).await? {
             return Ok(());
         }
-        if self.ignores_stale_press(key, std::time::Instant::now())
-            || self.handle_sessions_key(key)
-            || self.handle_paste_burst_key(key)
-        {
+        if self.handle_sessions_key(key) || self.handle_paste_burst_key(key) {
             return Ok(());
         }
 
@@ -95,6 +92,9 @@ impl App {
             return Ok(());
         }
         if self.handle_transcript_search_key(key) {
+            return Ok(());
+        }
+        if self.handle_card_key(key, terminal)? {
             return Ok(());
         }
         if self.handle_surface_key(key).await {
@@ -398,6 +398,7 @@ impl App {
             | CommandId::Jobs
             | CommandId::Resume
             | CommandId::Sessions
+            | CommandId::Triggers
             | CommandId::Copy
             | CommandId::Export
             | CommandId::Title
@@ -464,6 +465,7 @@ impl App {
                 self.open_sessions_view(super::sessions_view::Scope::All);
                 Ok(())
             }
+            CommandId::Triggers => self.execute_triggers_command(),
             CommandId::Copy => self.execute_copy_command(),
             CommandId::Export => self.execute_export_command(&invocation),
             CommandId::Mcp => match super::mcp_actions::McpCommand::parse(&invocation.args) {
@@ -571,6 +573,11 @@ impl App {
                         self.clear_selections();
                         self.clear_rail_pointer_state();
                         if self.settle_request_key(key, Instant::now()) {
+                            break 'event;
+                        }
+                        // Before Esc aborts the turn: like any other key, it
+                        // says that one meant for a surface was let go.
+                        if self.ignores_stale_press(key, Instant::now()) {
                             break 'event;
                         }
                         if key.code == KeyCode::Esc {

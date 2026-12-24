@@ -15,8 +15,8 @@ use rho_sdk::ToolCallId;
 
 use super::Theme;
 
-/// Which toggleable tool card a history line belongs to.
-#[derive(Clone, Debug)]
+/// A tool card, by where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ToolCardTarget {
     Transcript(usize),
     Preview(usize),

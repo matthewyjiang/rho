@@ -113,6 +113,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if name == super::daemon_restart::SCENARIO.id {
         return super::daemon_restart::run(runner);
     }
+    if name == super::daemon_stop::SCENARIO.id {
+        return super::daemon_stop::run(runner);
+    }
     #[cfg(unix)]
     if name == super::message_origins::SCENARIO.id {
         return super::message_origins::run(runner);

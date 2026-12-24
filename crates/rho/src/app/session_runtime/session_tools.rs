@@ -76,6 +76,11 @@ impl<'a> SessionTools<'a> {
         self.0.pull_requests()
     }
 
+    /// The session's side of the daemon's triggers, when the daemon wakes it.
+    pub(crate) fn triggers(self) -> Option<&'a crate::app::triggers::TriggerInbox> {
+        self.0.triggers()
+    }
+
     /// The session's todo checklist, shared with its `todo` tool.
     pub(crate) fn todo_state(self) -> TodoState {
         self.0.todo_state()

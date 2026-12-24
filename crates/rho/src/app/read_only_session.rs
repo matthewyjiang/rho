@@ -86,6 +86,7 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         questionnaire_enabled: false,
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         mcp_elicitation: McpElicitationSupport::Unavailable,
         session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,

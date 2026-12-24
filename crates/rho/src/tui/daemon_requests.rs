@@ -114,7 +114,8 @@ pub(super) enum Target {
     Attached { link: Arc<Link>, session: SessionId },
     /// The daemon restarts: requests wait until the session attached again.
     Reconnecting,
-    /// Following ended: requests fail.
+    /// Following ended: requests fail, but a job read asks whichever daemon
+    /// runs.
     Ended,
 }
 
@@ -356,7 +357,8 @@ pub(super) struct DaemonRequests {
 impl DaemonRequests {
     /// Sends to where `target` says the session is attached, never to a
     /// connection the session has not attached on; before it opened,
-    /// requests about the daemon go on `daemon`'s.
+    /// requests about the daemon go on `daemon`'s, and job reads also once
+    /// following ended.
     pub(super) fn new(target: watch::Receiver<Target>, daemon: Arc<Daemon>) -> Self {
         let (sender, mut requests) = mpsc::unbounded_channel();
         let (views, receiver) = mpsc::unbounded_channel();
@@ -683,6 +685,12 @@ impl DaemonRequests {
     /// Whether a change sent from here saved rows to the session.
     pub(super) fn saved_rows(&self) -> bool {
         self.saved_rows.load(Ordering::Relaxed)
+    }
+
+    /// As [`Self::saved_rows`], once the requests go to a new session, which
+    /// saved none.
+    pub(super) fn take_saved_rows(&self) -> bool {
+        self.saved_rows.swap(false, Ordering::Relaxed)
     }
 
     pub(super) fn request_mcp(&self) -> anyhow::Result<()> {

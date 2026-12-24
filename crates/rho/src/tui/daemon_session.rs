@@ -32,10 +32,11 @@
 //! attaches again on a new connection once the old one closed, which waits
 //! for the restarted daemon, and resets; one that had saved nothing, which
 //! the restarted daemon cannot reopen, is replaced by a new session, as is
-//! one opened without saving, whose conversation is lost with it. A
-//! failed reattach ends following. The exit receipt offers to resume a session
-//! once it is saved: resumed, titled, past its first prompt, or given
-//! context (`/remember`, a `!` command's output).
+//! one opened without saving, whose conversation is lost with it. One whose
+//! daemon stopped attaches the same way once a daemon runs again, which only
+//! a message or a command that reads the session starts (`follow`). The exit
+//! receipt offers to resume a session once it is saved: resumed, titled, past
+//! its first prompt, or given context (`/remember`, a `!` command's output).
 
 use std::{
     path::{Path, PathBuf},
@@ -53,7 +54,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
     daemon_background::BackgroundUpdate,
-    daemon_events::{DaemonEvents, DaemonView, LoginUpdate, Rest, TurnState},
+    daemon_events::{DaemonEvents, DaemonView},
     daemon_requests::{DaemonRequests, Target},
     daemon_settings::DaemonSettings,
     daemon_settings_read::{load_settings, settings_loaded},
@@ -73,6 +74,7 @@ mod attach;
 mod auth;
 mod commands;
 mod draft;
+mod follow;
 mod initial_settings;
 mod leave;
 mod mcp;
@@ -85,8 +87,10 @@ mod turn_requests;
 use attach::{Attached, Connection};
 pub(in crate::tui) use commands::RefreshedCommands;
 use draft::Draft;
+pub(in crate::tui) use follow::CameBack;
+use follow::{EndedLink, Follow};
 pub(in crate::tui) use mcp::DaemonMcp;
-use relink::{Reattach, Reattached, Relink, Relinked};
+use relink::{Reattached, Relink};
 use tool_sources::ToolSources;
 
 const LOST: &str = "lost the connection to the rho daemon";
@@ -154,11 +158,7 @@ struct Attachment {
     events: DaemonEvents,
     /// Which of the attachment's events are its replay.
     position: StreamPosition,
-    /// Set once the daemon ended the attachment; nothing more arrives.
-    ended: bool,
-    /// Kept across cancelled `next_views` waits; never restart an attach
-    /// merely because the TUI handled a key or redrew.
-    reattach: Option<Reattach>,
+    follow: Follow,
     /// Whether the session's tool sources still load.
     tool_sources: ToolSources,
     /// The one watch of them while they load, started by each attach:
@@ -314,8 +314,7 @@ impl DaemonSession {
                 options: None,
                 origins: SettingOrigins::default(),
                 events: DaemonEvents::default(),
-                ended: true,
-                reattach: None,
+                follow: Follow::Ended(LOST),
                 tool_sources: ToolSources::Loaded,
                 tool_source_watch: None,
             })),
@@ -453,11 +452,6 @@ impl DaemonSession {
             .map_or(&self.launch.cwd, |attachment| &attachment.workspace)
     }
 
-    /// Whether the followed attachment ended; one not opened yet never has.
-    pub(in crate::tui) fn ended(&self) -> bool {
-        self.attachment().is_some_and(|attachment| attachment.ended)
-    }
-
     /// What the daemon sent since the last call, mapped; waits for a
     /// notification or reattach response. Queued replay events read as
     /// one batch rather than one frame per event.
@@ -465,9 +459,6 @@ impl DaemonSession {
     /// Cancel-safe: the reattach future stays in the session, and no
     /// queued views are taken until the wait finishes.
     pub(super) async fn next_views(&mut self) -> Vec<DaemonView> {
-        if self.ended() {
-            return std::future::pending().await;
-        }
         if let Some(mut views) = self.finish_reattach().await {
             self.take_settings_changes(&mut views);
             return views;
@@ -487,8 +478,9 @@ impl DaemonSession {
             next = next_of(&mut self.following) => match next {
                 Next::Routed(routed) => self.read(routed, &mut views),
                 Next::ToolSourcesLoaded => views.push(DaemonView::ToolSourcesLoaded),
+                Next::Back(reattached) => views.extend(self.reattached(*reattached)),
             },
-            Some(error) = self.requests.as_mut().expect("followed session has requests").views.recv() => {
+            Some(error) = next_request_view(&mut self.requests) => {
                 views.push(error);
             }
             Some(changed) = self.settings_changes.recv() => {
@@ -524,9 +516,7 @@ impl DaemonSession {
         }
         self.take_settings_changes(&mut views);
         let first = match &mut self.following {
-            Following::Attached(attachment)
-                if !attachment.ended && attachment.reattach.is_none() =>
-            {
+            Following::Attached(attachment) if matches!(attachment.follow, Follow::Live) => {
                 attachment.routed.try_recv().ok()
             }
             Following::Attached(_) | Following::Draft(_) => None,
@@ -535,92 +525,6 @@ impl DaemonSession {
             self.read(Some(first), &mut views);
         }
         views
-    }
-
-    /// Waits for the reattach under way, if any, and takes over the
-    /// attachment it came back with, or ends following when it failed;
-    /// the views to show, `pending` first.
-    async fn finish_reattach(&mut self) -> Option<Vec<DaemonView>> {
-        let Following::Attached(attachment) = &mut self.following else {
-            return None;
-        };
-        let reattached = attachment.reattach.as_mut()?.await;
-        attachment.reattach = None;
-        let mut views = std::mem::take(&mut self.pending);
-        let mut lost_conversation = false;
-        let mut not_kept = None;
-        let mut skew = None;
-        match reattached {
-            Ok(Reattached { response, relinked }) => {
-                if let Some(Relinked {
-                    link,
-                    routed,
-                    session,
-                    settings_changes,
-                    settings,
-                    tool_sources,
-                    lost_model,
-                }) = relinked
-                {
-                    // A session with no file that took a prompt: the
-                    // new session in its place has none of it.
-                    lost_conversation =
-                        session != attachment.id && attachment.saved && !attachment.keeps_file;
-                    not_kept = lost_model;
-                    self.settings_changes = settings_changes;
-                    views.push(settings_loaded(settings));
-                    let status = format!("reconnected to rho daemon {}", link.daemon().version);
-                    views.push(DaemonView::Status(if session == attachment.id {
-                        status
-                    } else {
-                        // It had saved nothing the restarted daemon could reopen.
-                        format!("{status} (new session)")
-                    }));
-                    attachment.id = session.clone();
-                    attachment.routed = routed;
-                    // A prompt waits again while the restarted daemon
-                    // loads the session's tool sources again.
-                    attachment.tool_source_watch =
-                        tool_sources::Watch::of(tool_sources, &link, &session);
-                    if attachment.tool_sources == ToolSources::Loading
-                        && tool_sources == ToolSources::Loaded
-                    {
-                        views.push(DaemonView::ToolSourcesLoaded);
-                    }
-                    attachment.tool_sources = tool_sources;
-                    skew = link.skew();
-                    self.target.send_replace(Target::Attached { link, session });
-                }
-                attachment.position.reattached(&response);
-                attachment.options = Some(response.options.clone());
-                attachment.saved |= response.title.is_some();
-                attachment.workspace = response.workspace.clone();
-                views.extend(begin_replay(
-                    &mut attachment.events,
-                    &response,
-                    /*launch*/ None,
-                ));
-                // After the replay, which clears the transcript.
-                if lost_conversation {
-                    views.push(DaemonView::Notice(
-                            "the daemon restarted, and this unsaved session's conversation went with it; this is a new session".into(),
-                        ));
-                }
-                if let Some(lost_model) = not_kept {
-                    views.push(DaemonView::Notice(lost_model));
-                }
-                // The restarted daemon may still be another build.
-                if let Some(skew) = skew {
-                    views.push(DaemonView::Notice(skew.to_string()));
-                }
-            }
-            Err(error) => {
-                views.extend(self.end(DaemonView::Error(format!(
-                    "could not reattach the daemon session: {error:#}"
-                ))));
-            }
-        }
-        Some(views)
     }
 
     /// Maps `first` and everything queued behind it into `views`;
@@ -651,10 +555,10 @@ impl DaemonSession {
                 Some(Routed::Detached(DetachReason::Lagged)) => {
                     let daemon = Arc::clone(&self.daemon);
                     let params = reattach_params(attachment, &self.launch);
-                    attachment.reattach = Some(Box::pin(async move {
+                    attachment.follow = Follow::Reattaching(Box::pin(async move {
                         // Lagged ends the subscription, not the connection.
-                        // A lost connection still ends following, never sends
-                        // prompts or answers on a new unseen attachment.
+                        // A lost connection never sends prompts or answers on
+                        // a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
                         let response = link.ask::<SessionAttach>(&params).await?;
                         Ok(Reattached {
@@ -665,6 +569,7 @@ impl DaemonSession {
                     return;
                 }
                 Some(Routed::Detached(DetachReason::Restarting)) => {
+                    views.push(DaemonView::DeliveredSteersSaved);
                     views.push(DaemonView::Status(RECONNECTING.into()));
                     // Its connection closes next, and a read that fails
                     // counts as loaded: the reattach reads them again.
@@ -675,18 +580,13 @@ impl DaemonSession {
                         Target::Attached { link, .. } => Some(link),
                         Target::Unopened | Target::Reconnecting | Target::Ended => None,
                     };
-                    let relink = Relink {
-                        daemon: Arc::clone(&self.daemon),
-                        params: reattach_params(attachment, &self.launch),
-                        // Only a session that saved nothing can be
-                        // missing from the restarted daemon.
-                        opened: attachment
-                            .opened
-                            .clone()
-                            .filter(|_| !attachment.is_saved(self.requests.as_ref()))
-                            .map(|opened| (opened, attachment.options.clone())),
-                    };
-                    attachment.reattach = Some(Box::pin(async move {
+                    let relink = Relink::of(
+                        &self.daemon,
+                        attachment,
+                        &self.launch,
+                        self.requests.as_ref(),
+                    );
+                    attachment.follow = Follow::Reattaching(Box::pin(async move {
                         tokio::time::timeout(DAEMON_RESTART_TIMEOUT, relink.run(old))
                             .await
                             .map_err(|_| {
@@ -702,13 +602,16 @@ impl DaemonSession {
                 Some(Routed::Detached(reason)) => {
                     // Nothing of a deleted session is left to resume.
                     attachment.keeps_file &= reason != DetachReason::Deleted;
-                    views.extend(self.end(detached(reason)));
+                    if reason == DetachReason::DaemonStopping {
+                        views.push(DaemonView::DeliveredSteersSaved);
+                    }
+                    views.extend(self.unfollow(EndedLink::detached(reason)));
                     return;
                 }
                 // The route outlives the connection only until the
                 // router hands it `Lost`.
                 Some(Routed::Lost) | None => {
-                    views.extend(self.end(lost()));
+                    views.extend(self.unfollow(EndedLink::lost()));
                     return;
                 }
             }
@@ -720,42 +623,14 @@ impl DaemonSession {
         }
     }
 
-    /// The attachment is over: `error` says why, and the TUI stops
-    /// showing a turn it can no longer follow.
-    fn end(&mut self, error: DaemonView) -> Vec<DaemonView> {
-        if let Following::Attached(attachment) = &mut self.following {
-            attachment.ended = true;
-        }
-        self.target.send_replace(Target::Ended);
-        let mut views = vec![
-            error,
-            DaemonView::Turn(TurnState::Resting(Rest::Unfollowed, /*end*/ None)),
-            // The job reads' own word of it is not read any more.
-            DaemonView::SessionCalls(None),
-        ];
-        // Its connection is gone, and nothing reads its events now.
-        // What it already sent still counts: a login that finished
-        // before the connection went was saved.
-        if self.logins.is_some() {
-            let queued: Vec<_> = auth::take_logins(&mut self.logins).collect();
-            let finished = queued
-                .iter()
-                .any(|update| matches!(update, LoginUpdate::Finished { .. }));
-            views.extend(queued.into_iter().map(DaemonView::Login));
-            self.logins = None;
-            self.daemon.unroute_login();
-            if !finished {
-                views.push(DaemonView::Login(LoginUpdate::Lost));
-            }
-        }
-        views
-    }
-
     /// The connection this session is attached on. A new connection
     /// would not carry the attachment, so what is sent on it would run
     /// unseen: a turn, or a steer the TUI then also keeps as a
     /// follow-up once it reads the connection's loss.
     fn live_link(&self) -> anyhow::Result<Arc<Link>> {
+        if let Some(why) = self.why_ended() {
+            anyhow::bail!(why);
+        }
         match &*self.target.borrow() {
             Target::Attached { link, .. } if link.is_alive() => Ok(Arc::clone(link)),
             Target::Unopened => anyhow::bail!(NOT_OPENED),
@@ -785,7 +660,7 @@ impl DaemonSession {
         author: rho_protocol::PromptAuthor,
         persistent: super::persistent_command::PromptMode,
     ) -> anyhow::Result<()> {
-        // The app opens a new session first (`open_daemon_draft`), so a
+        // The app opens a new session first (`ensure_daemon_session`), so a
         // failure reads as the open's own.
         if self.is_draft() {
             anyhow::bail!(NOT_OPENED);
@@ -813,7 +688,7 @@ impl DaemonSession {
             if !attachment.events.awaiting_persistent {
                 break;
             }
-            anyhow::ensure!(!attachment.ended && attachment.reattach.is_none(), LOST);
+            anyhow::ensure!(matches!(attachment.follow, Follow::Live), LOST);
             let routed = attachment.routed.recv().await;
             let mut views = Vec::new();
             self.read(routed, &mut views);
@@ -849,11 +724,11 @@ impl DaemonSession {
             let Following::Attached(attachment) = &mut self.following else {
                 return answer.await.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
             };
-            if attachment.ended {
-                return answer.await.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
-            }
-            if attachment.reattach.is_some() {
-                tokio::select! {
+            match &attachment.follow {
+                Follow::Stopped(_) | Follow::Ended(_) => {
+                    return answer.await.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
+                }
+                Follow::Reattaching(_) => tokio::select! {
                     biased;
                     sent = &mut answer => {
                         return sent.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
@@ -861,9 +736,8 @@ impl DaemonSession {
                     views = self.finish_reattach() => {
                         self.pending.extend(views.unwrap_or_default());
                     }
-                }
-            } else {
-                tokio::select! {
+                },
+                Follow::Live => tokio::select! {
                     biased;
                     sent = &mut answer => {
                         return sent.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));
@@ -873,7 +747,7 @@ impl DaemonSession {
                         self.read(routed, &mut views);
                         self.pending.extend(views);
                     }
-                }
+                },
             }
         }
     }
@@ -909,15 +783,22 @@ enum Next {
     Routed(Option<Routed>),
     /// Its tool sources loaded.
     ToolSourcesLoaded,
+    /// A daemon runs again, and answered the attach so.
+    Back(Box<anyhow::Result<Reattached>>),
 }
 
 /// The next of what the followed session's attachment brings: what the
-/// router hands it, or its tool sources loading. Never before the session
-/// opened. Cancel-safe.
+/// router hands it, its tool sources loading, or its daemon running again.
+/// Never before the session opened, nor once it ended for good. Cancel-safe.
 async fn next_of(following: &mut Following) -> Next {
     let Following::Attached(attachment) = following else {
         return std::future::pending().await;
     };
+    match &mut attachment.follow {
+        Follow::Live | Follow::Reattaching(_) => {}
+        Follow::Stopped(stopped) => return Next::Back(Box::new(stopped.back().await)),
+        Follow::Ended(_) => return std::future::pending().await,
+    }
     tokio::select! {
         biased;
         routed = attachment.routed.recv() => Next::Routed(routed),
@@ -925,6 +806,14 @@ async fn next_of(following: &mut Following) -> Next {
             attachment.tool_sources = ToolSources::Loaded;
             Next::ToolSourcesLoaded
         }
+    }
+}
+
+/// The next view a request's answer makes. Cancel-safe.
+async fn next_request_view(requests: &mut Option<DaemonRequests>) -> Option<DaemonView> {
+    match requests {
+        Some(requests) => requests.views.recv().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -962,21 +851,4 @@ fn begin_replay(
         views.extend(events.finish_attachment());
     }
     views
-}
-
-fn lost() -> DaemonView {
-    DaemonView::Error(
-        "could not follow the daemon session: lost the connection to the rho daemon".into(),
-    )
-}
-
-fn detached(reason: DetachReason) -> DaemonView {
-    let detail = match reason {
-        DetachReason::DaemonStopping => "the rho daemon is stopping",
-        DetachReason::Deleted => "the session was deleted",
-        // `Unknown`, or a reason a newer daemon sends. `Lagged` never
-        // reaches here: the session reattaches instead.
-        _ => "the rho daemon detached this client",
-    };
-    DaemonView::Error(format!("could not follow the daemon session: {detail}"))
 }

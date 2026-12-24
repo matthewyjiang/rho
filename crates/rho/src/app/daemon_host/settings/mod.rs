@@ -140,6 +140,14 @@ impl ConfigStore {
         Err(self.unloaded(&self.agent_state.borrow().errors))
     }
 
+    /// `output.max_output_bytes` of the last config that loaded.
+    pub(super) fn max_output_bytes(&self) -> usize {
+        self.config().as_ref().map_or_else(
+            || Config::default().max_output_bytes,
+            |config| config.max_output_bytes,
+        )
+    }
+
     /// The config a session opens to run with: `config.toml` as it is now,
     /// after reading it again if it changed. A file that does not load fails
     /// the open, naming each problem, rather than leave the session on the

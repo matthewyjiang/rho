@@ -139,7 +139,6 @@ impl App {
             self.sync_herdr_session().await;
             needs_redraw |= background_ready;
             needs_redraw |= self.update_activity_panels(terminal)?;
-            needs_redraw |= self.read_unfollowed_jobs();
             // A subagent may ask while no turn runs.
             needs_redraw |= self.answer_idle_daemon_input(terminal).await?;
             if needs_redraw {
@@ -188,6 +187,7 @@ impl App {
                 || self.sessions_view_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
+                || self.triggers_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -237,10 +237,10 @@ impl App {
             }
         }
         self.prompt_history.flush();
-        let queued = self.finish_drafts(terminal).await;
+        let kept_as_draft = self.finish_drafts(terminal).await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_report(queued))
+        Ok(self.exit_report(kept_as_draft))
     }
 
     fn poll_background<'a>(
@@ -580,6 +580,7 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::TranscriptSearch(_)
+            | ComposerMode::Cards(_)
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_) => None,
         };
@@ -671,6 +672,7 @@ impl App {
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
         changed |= self.refresh_background_view(terminal);
+        changed |= self.refresh_triggers_view(terminal);
         self.refresh_pull_requests();
         self.tell_session_calls();
         changed |= self.apply_finished_ui_tasks();
