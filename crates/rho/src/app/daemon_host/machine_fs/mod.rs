@@ -1,12 +1,12 @@
 //! The `rho/fs/*` host calls on the daemon's machine (`docs/protocol.md`,
-//! "Files on the daemon's machine"): rho-ui's reading and making of
-//! folders and files, which it ran over ssh as shell scripts, ported from
+//! "Files on the daemon's machine"): rho-ui's saving of text files, and its
+//! reading and making of folders and files, which it ran over ssh as shell scripts, ported from
 //! the Rust twins it ran on its own machine. Each call is logged with the
 //! paths it names, never what a file holds.
 //!
 //! This module answers the calls and keeps what other host calls on the
-//! machine share with them; `look`, `files`, `read` and `folders` do the
-//! work, `made` remembers the folders made for sessions, and `lead_folders`
+//! machine share with them; `look`, `files`, `read`, `write` and
+//! `folders` do the work, `made` remembers the folders made for sessions, and `lead_folders`
 //! makes those of leads other sessions start.
 
 use std::{
@@ -21,8 +21,9 @@ use rho_protocol::{
     methods::{
         FsFilesParams, FsFilesResponse, FsIsFileParams, FsIsFileResponse, FsLookParams,
         FsLookResponse, FsMakeFolderParams, FsMakeFolderResponse, FsRead, FsReadParams,
-        FsRemoveEmptyFolderParams, FsRemoveEmptyFolderResponse, GitHead, HostPath, FS_FILES,
-        FS_IS_FILE, FS_LOOK, FS_MAKE_FOLDER, FS_READ, FS_REMOVE_EMPTY_FOLDER,
+        FsRemoveEmptyFolderParams, FsRemoveEmptyFolderResponse, FsWrite, FsWriteParams, GitHead,
+        HostPath, FS_FILES, FS_IS_FILE, FS_LOOK, FS_MAKE_FOLDER, FS_READ, FS_REMOVE_EMPTY_FOLDER,
+        FS_WRITE,
     },
     Caller, ErrorCode, FsService, RpcError,
 };
@@ -41,6 +42,7 @@ pub(super) mod lead_folders;
 mod look;
 mod made;
 mod read;
+mod write;
 
 pub(super) use made::{Discarded, MadeFolders, OpeningIn};
 
@@ -81,6 +83,11 @@ impl FsService for Machine {
     async fn read(&self, caller: Caller, params: FsReadParams) -> Result<FsRead, RpcError> {
         log_call(&caller, FS_READ, [&params.folder, &params.path]);
         read::read(&caller, params).await
+    }
+
+    async fn write(&self, caller: Caller, params: FsWriteParams) -> Result<FsWrite, RpcError> {
+        log_call(&caller, FS_WRITE, [&params.folder, &params.path]);
+        blocking(move || write::write(params)).await?
     }
 
     async fn is_file(

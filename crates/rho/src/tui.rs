@@ -234,6 +234,7 @@ mod startup_prompt;
 pub(in crate::tui) mod terminal_graph;
 mod transcript_events;
 mod transcript_search;
+mod turn_end;
 // Always compiled: display_version() is used in release TUI chrome.
 // Matrix/herdr injection paths stay no-ops outside debug builds.
 mod smoke_injection;

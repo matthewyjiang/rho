@@ -427,7 +427,7 @@ fn a_watched_pipe_leaves_closing_to_the_watcher() {
             shared.pipe_ended(reason);
         }
 
-        let closed = match shared.register(1, &Scope::Browser) {
+        let closed = match shared.register(1, &Scope::Browser, Answer::ToCaller) {
             Ok(_) => None,
             Err(Reply::Closed(reason)) => Some(reason),
             Err(_) => panic!("{case}: the browser scope is always live"),

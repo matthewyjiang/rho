@@ -150,6 +150,7 @@ mod todo_progress;
 mod tool_card_hover;
 mod tool_card_output;
 mod transcript_search;
+mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
 mod workflow;
@@ -573,6 +574,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     pre_tree_session::SCENARIO,
     daemon_detach::SCENARIO,
+    turn_ends::SCENARIO,
     #[cfg(unix)]
     daemon_context::SCENARIO,
     #[cfg(unix)]

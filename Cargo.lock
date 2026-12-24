@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "rho-browser"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -5236,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.31.0"
+version = "1.32.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
