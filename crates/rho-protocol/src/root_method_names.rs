@@ -47,6 +47,7 @@ pub use crate::methods::FS_MAKE_FOLDER;
 pub use crate::methods::FS_READ;
 pub use crate::methods::FS_READ_INLINE_MAX_BYTES;
 pub use crate::methods::FS_REMOVE_EMPTY_FOLDER;
+pub use crate::methods::FS_WRITE;
 pub use crate::methods::GIT_CLONE;
 pub use crate::methods::GIT_DIFF;
 pub use crate::methods::GIT_DIFF_MAX_BYTES;

@@ -452,7 +452,7 @@ impl DaemonSession {
     }
 
     /// Whether the followed attachment ended; one not opened yet never has.
-    fn ended(&self) -> bool {
+    pub(in crate::tui) fn ended(&self) -> bool {
         self.attachment().is_some_and(|attachment| attachment.ended)
     }
 

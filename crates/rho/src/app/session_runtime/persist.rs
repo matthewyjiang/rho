@@ -43,6 +43,7 @@ use super::{
     events::{InsertedMessage, TurnKeys},
     left_out::LeftOut,
     saved_settings::SettingsRecord,
+    shown_outputs::{FinishedCall, UnsavedOutputs},
     subagent_links::linked_subagents,
     tree::SavedTree,
     PromptScope, SessionRuntime, StartedSessions,
@@ -504,6 +505,12 @@ impl TurnCheckpoint {
             .applied
             .push_back((Message::BoundaryInput(input.blocks().into()), shown));
     }
+
+    /// Records a finished call, for a save to write what it showed that the
+    /// model did not get.
+    pub(super) fn record_finished(&self, finished: FinishedCall) {
+        self.0.lock_display().outputs.record(finished);
+    }
 }
 
 /// What a refusal of one turn rolls back to.
@@ -550,8 +557,8 @@ impl CheckpointStore {
     }
 
     /// The rows a save of `history` adds, as `display` has them, marked
-    /// with their keys and with the runs the `agent` call results among
-    /// them link.
+    /// with their keys, with the runs the `agent` call results among them
+    /// link, and with what results showed that the model did not get.
     fn pending_rows(
         &self,
         display: &TurnDisplay,
@@ -559,6 +566,7 @@ impl CheckpointStore {
         scope: SaveScope,
     ) -> PendingRows {
         let mut pending = display.pending_rows(history, scope);
+        pending.marks.outputs = display.outputs.of(&pending.rows);
         pending.marks.subagents = linked_subagents(&pending.rows, history, self.subagents.as_ref());
         pending
     }
@@ -608,6 +616,8 @@ struct TurnDisplay {
     /// Steers offered to the run. A withdrawn steer never matches a
     /// history row.
     steered: Vec<Steered>,
+    /// What finished calls showed that the model did not get.
+    outputs: UnsavedOutputs,
     /// What saves key the rows of model replies and steers with.
     turn_keys: TurnKeys,
 }
@@ -701,6 +711,7 @@ impl TurnDisplay {
             },
             applied: VecDeque::new(),
             steered: Vec::new(),
+            outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
     }
@@ -800,6 +811,7 @@ impl TurnDisplay {
             },
             applied: VecDeque::new(),
             steered: Vec::new(),
+            outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
     }
@@ -812,6 +824,7 @@ impl TurnDisplay {
     /// Records that a save wrote `pending`'s rows.
     fn mark_written(&mut self, pending: PendingRows) {
         self.unsaved_user = None;
+        self.outputs.mark_written(&pending.rows);
         self.applied.drain(..pending.applied_written);
         self.followed = pending.followed;
         if let (Anchor::Empty { first }, Some(row)) = (&mut self.anchor, pending.first) {

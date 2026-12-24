@@ -22,6 +22,11 @@ pub(super) use render::surface_lines;
 use store::SurfaceStore;
 use tree::SurfaceTree;
 
+/// Center the whole surface, including short hint lines, in the transcript.
+pub(super) fn leading_gutter(inner_width: usize) -> usize {
+    super::render::TRANSCRIPT_LEADING_GUTTER + inner_width.saturating_sub(render::MAX_WIDTH) / 2
+}
+
 /// A surface in the transcript, under the card of the call that showed it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SurfaceEntry {
@@ -77,13 +82,15 @@ impl Surfaces {
     /// The surfaces of calls still running, as the rows under their live
     /// cards, each followed by the blank row a transcript entry ends with.
     pub(super) fn live_lines(&self, width: usize) -> Vec<ratatui::text::Line<'static>> {
-        use super::render::{pad_display_line, padded_content_width, styled_blank_line};
+        use super::render::{pad_line_with_gutter, padded_content_width, styled_blank_line};
+        let inner_width = padded_content_width(width);
+        let gutter = leading_gutter(inner_width);
         let mut lines = Vec::new();
         for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
             lines.extend(
-                surface_lines(view, padded_content_width(width))
+                surface_lines(view, inner_width)
                     .into_iter()
-                    .map(pad_display_line),
+                    .map(|line| pad_line_with_gutter(line, gutter)),
             );
             lines.push(styled_blank_line(width, ratatui::style::Style::default()));
         }

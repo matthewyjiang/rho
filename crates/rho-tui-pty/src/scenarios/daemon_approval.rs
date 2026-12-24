@@ -65,6 +65,11 @@ const DAEMON_APPROVAL_STEPS: &[Step] = &[
         text: "→ Deny",
         timeout: SETTLE,
     },
+    // The key hints show once the prompt takes keys.
+    Step::WaitText {
+        text: "Enter confirm",
+        timeout: SETTLE,
+    },
     Step::Phase("approve"),
     // Choices stop at the first, so a press too many still lands on it.
     Step::Key(Key::Up),
@@ -100,6 +105,11 @@ const DAEMON_APPROVAL_DENY_STEPS: &[Step] = &[
     },
     Step::WaitText {
         text: "→ Deny",
+        timeout: SETTLE,
+    },
+    // The key hints show once the prompt takes keys.
+    Step::WaitText {
+        text: "Enter confirm",
         timeout: SETTLE,
     },
     Step::Phase("deny"),

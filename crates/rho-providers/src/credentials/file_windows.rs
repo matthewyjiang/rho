@@ -1,7 +1,7 @@
-use std::{io, os::windows::ffi::OsStrExt, path::Path, ptr};
+use std::{fs, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 
 use windows_sys::Win32::{
-    Foundation::{LocalFree, ERROR_SUCCESS},
+    Foundation::{LocalFree, ERROR_ACCESS_DENIED, ERROR_SUCCESS},
     Security::{
         Authorization::{
             BuildExplicitAccessWithNameW, SetEntriesInAclW, SetNamedSecurityInfoW,
@@ -19,25 +19,38 @@ use windows_sys::Win32::{
 use super::{CredentialError, CredentialResult};
 
 /// Atomically replace `destination` with `source`, overwriting when needed.
+///
+/// `MoveFileExW` comes first only for its write-through, so that a power cut
+/// does not undo a save that returned. It refuses while anything has
+/// `destination` open, however that handle shares it. Rho itself opens it
+/// without the store's lock: opening the store protects its directory
+/// ([`set_private_windows_acl`]), and Windows opens each file in there to
+/// pass the ACL on. `fs::rename` then replaces the file by POSIX semantics,
+/// which leave the old file to whoever has it open. That still fails, and
+/// keeps the old file, on a file system without them or when a program reads
+/// the file without sharing its deletion.
 pub(super) fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
-    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let destination: Vec<u16> = destination
+    let wide_source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let wide_destination: Vec<u16> = destination
         .as_os_str()
         .encode_wide()
         .chain(Some(0))
         .collect();
     let result = unsafe {
         MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
+            wide_source.as_ptr(),
+            wide_destination.as_ptr(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     };
-    if result == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
+    if result != 0 {
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+        return fs::rename(source, destination);
+    }
+    Err(error)
 }
 
 pub(super) fn set_private_windows_acl(path: &Path, directory: bool) -> CredentialResult<()> {

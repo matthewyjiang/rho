@@ -7,7 +7,7 @@
 //! spinner. `c` copies the visible report as plain text. Aggregation lives in
 //! `crate::usage::report`; line layout lives in `spend_view`.
 
-use std::{sync::Arc, time::Instant};
+use std::{borrow::Cow, sync::Arc, time::Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
@@ -151,8 +151,8 @@ impl PanelBody for SpendOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, now: Instant) -> Vec<Line<'static>> {

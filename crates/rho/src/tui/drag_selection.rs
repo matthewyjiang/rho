@@ -91,7 +91,7 @@ impl DragSelection {
     /// Reverses the selected cells of `area`, whose top row shows `top_line`.
     pub(super) fn highlight(self, buffer: &mut Buffer, area: Rect, top_line: usize) {
         if let Some(selection) = self.selection {
-            highlight_selection(buffer, area, top_line, selection);
+            highlight_selection(buffer, area, top_line, selection, &[]);
         }
     }
 

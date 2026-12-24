@@ -10,7 +10,7 @@ use super::{picker::OverlayChrome, App, ComposerMode, PickerItem, PickerLayout, 
 /// collapsed into their latest use. Filtering keeps this order, so the most
 /// recent match is highlighted first, like a shell's reverse search. Rows
 /// carry no detail, so the overlay is a single full-width list; the filter
-/// still matches the full prompt through `value`.
+/// still matches the full prompt through a search term.
 fn prompt_history_items(history: &[String]) -> Vec<PickerItem> {
     let mut seen = HashSet::new();
     history
@@ -19,6 +19,7 @@ fn prompt_history_items(history: &[String]) -> Vec<PickerItem> {
         .filter(|prompt| seen.insert(prompt.as_str()))
         .map(|prompt| PickerItem {
             allow_filter_completion: false,
+            search_terms: vec![prompt.clone()],
             ..PickerItem::new(
                 prompt.split_whitespace().collect::<Vec<_>>().join(" "),
                 prompt.clone(),

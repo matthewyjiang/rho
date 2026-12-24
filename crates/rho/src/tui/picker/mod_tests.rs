@@ -75,6 +75,35 @@ fn fuzzy_filter_matches_label_section_and_badge() {
     assert_eq!(matches_for("zzzz"), Vec::<usize>::new());
 }
 
+// Covers: no filter mode matches a row's value, which nobody sees, while each
+// matches the search terms a row declares and completes to text that matches.
+// Owner: tui picker filter policy
+#[test]
+fn filters_match_declared_terms_and_never_the_value() {
+    let row = PickerItem {
+        search_terms: vec!["nested".into()],
+        ..PickerItem::new("Models".into(), "config:agent".into())
+    };
+    for action in [
+        PickerAction::Config,
+        PickerAction::SelectModel,
+        PickerAction::RecallPrompt,
+    ] {
+        let mut picker = UiPicker::new("list", vec![row.clone()], action.clone());
+        let mut finds = |filter: &str| {
+            picker.filter = filter.into();
+            !picker.matching_indices().is_empty()
+        };
+        let found = ["agent", "nested", "models"].map(&mut finds);
+        picker.complete_filter();
+        assert_eq!(
+            (found, picker.matching_indices().len()),
+            ([false, true, true], 1),
+            "{action:?}"
+        );
+    }
+}
+
 // Covers: typing a row's own text must match that row. The bonus-seeking walk
 // is greedy and can strand the rest of the needle on a haystack that repeats
 // characters, which read to the user as "no matches" for the exact label.
