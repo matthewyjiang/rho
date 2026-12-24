@@ -190,6 +190,62 @@ pub(super) const ESCAPE: Scenario = Scenario::new(
 )
 .with_env(&[("NO_COLOR", "1")]);
 
+const ABORT_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("fixture surface held"),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Phase("draft_then_answer"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::TypeText("hello again"),
+    Step::WaitText {
+        text: "> hello again",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Up),
+    Step::Key(Key::Up),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "✓ Cancel",
+        timeout: STREAM,
+    },
+    Step::Phase("abort_then_send_the_draft"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "interrupted",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "fixture response: hello again",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const ABORT: Scenario = Scenario::new(
+    "surface_abort",
+    "Answer a surface, abort the turn, and send the waiting draft",
+    DEFAULT_SIZE,
+    ABORT_STEPS,
+    /*smoke*/ false,
+);
+
 const IDLE_STEPS: &[Step] = &[
     Step::Phase("startup"),
     Step::WaitText {

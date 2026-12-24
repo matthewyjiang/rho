@@ -1297,6 +1297,14 @@ fn surface_escape_returns_the_keyboard_to_the_composer() {
     assert_pass("surface_escape");
 }
 
+// Covers: after an answer, Esc that aborts the turn shows the user let the
+// key go, so the next Enter must send the draft, not be taken as held.
+// Owner: interactive TUI
+#[test]
+fn enter_sends_the_draft_after_an_answer_and_an_abort() {
+    assert_pass("surface_abort");
+}
+
 // Covers: a surface whose call returned leaves the keyboard alone, stays
 // operable in the transcript, and its action wakes the idle session.
 // Owner: interactive TUI

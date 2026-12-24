@@ -13,6 +13,9 @@ const CALL_ID: &str = "tui-fixture-surface";
 /// The words the model input opens a surface action with.
 const ACTED: &str = "The user acted on surface `";
 
+/// The prompt whose turn goes on after the answer until it is aborted.
+const HELD: &str = "fixture surface held";
+
 /// A form whose `ui` call waits for the user's action.
 const FORM: &str = r#"$/name = "Ada"
 $/notify = false
@@ -63,10 +66,20 @@ root = Column([
 
 fn block(prompt: &str) -> Option<(&'static str, bool)> {
     match prompt {
-        "fixture surface" => Some((FORM, /*wait*/ true)),
+        "fixture surface" | HELD => Some((FORM, /*wait*/ true)),
         "fixture surface gallery" => Some((GALLERY, /*wait*/ false)),
         _ => None,
     }
+}
+
+/// Holds the reply to the answer of a [`HELD`] prompt until its turn is
+/// aborted.
+pub(super) async fn hold(prompt: &str, request: &ModelRequest<'_>) -> Result<(), ProviderError> {
+    if prompt != HELD || tool_result(request, CALL_ID).is_none() {
+        return Ok(());
+    }
+    request.cancellation.cancelled().await;
+    Err(ProviderError::interrupted("fixture provider cancelled"))
 }
 
 /// The `ui` call of a `fixture surface` prompt. `None` for another prompt,
