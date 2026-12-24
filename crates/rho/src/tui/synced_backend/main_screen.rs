@@ -21,8 +21,8 @@ use ratatui::{
 };
 
 use super::{
-    hyperlinks::{draw_linked, ScreenLink},
-    repaint_every_row, write_covered_cells_first, DefaultTerminal, SyncedBackend, TerminalScreen,
+    hyperlinks::ScreenLink, repaint_every_row, write_covered_cells_first, DefaultTerminal,
+    SyncedBackend, TerminalScreen,
 };
 
 /// Takes the main screen for session frames: scrolls the rows the shell, or a
@@ -113,7 +113,7 @@ impl SyncedBackend {
                     ..link.clone()
                 })
                 .collect();
-            draw_linked(&mut self.inner, cells, &row_links)?;
+            self.draw_cells(cells, &row_links)?;
         }
         Ok(())
     }
