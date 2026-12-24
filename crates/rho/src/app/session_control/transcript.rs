@@ -6,8 +6,11 @@
 use std::collections::HashMap;
 
 use rho_protocol::{
-    CompactionStatus, ContentBlock, MessageId, SessionEvent, ToolCallId, ToolStatus, TurnOutcome,
+    AnswerStop, CompactionStatus, ContentBlock, MessageId, SessionEvent, ToolCallId, ToolStatus,
+    TurnOutcome,
 };
+
+use crate::{app::automation::CUT_OFF, usage::CONTENT_FILTERED};
 
 /// The text a session's events build, block by block.
 #[derive(Default)]
@@ -121,11 +124,15 @@ fn content_text(content: &[ContentBlock]) -> String {
         .join("\n")
 }
 
-/// How a turn that did not answer ended; `None` for an answer, whose text
-/// the transcript already holds.
+/// How a turn that did not answer in full ended; `None` for a full answer,
+/// whose text the transcript already holds.
 fn unanswered(outcome: &TurnOutcome) -> Option<String> {
     match outcome {
-        TurnOutcome::Answered { .. } => None,
+        TurnOutcome::Answered { stop, .. } => match stop {
+            AnswerStop::Refusal => Some(CONTENT_FILTERED.into()),
+            AnswerStop::MaxTokens => Some(CUT_OFF.into()),
+            _ => None,
+        },
         TurnOutcome::MaxSteps { .. } => Some("the turn ran out of steps".into()),
         TurnOutcome::Cancelled => Some("the turn was cancelled".into()),
         TurnOutcome::TimedOut { timeout_ms } => {

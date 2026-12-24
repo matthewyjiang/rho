@@ -386,7 +386,9 @@ enum NativeCompactionResult {
     Failed,
     Unavailable,
     SkippedForInstructions,
-    Cancelled,
+    /// Cancelled, or stopped by the provider's content filter: no summary is
+    /// asked for either.
+    Stopped(Error),
 }
 
 /// Context accounting a text summary is sized against.
@@ -408,7 +410,7 @@ struct Summary {
 
 /// One way to ask for a text summary. [`ModelCompactor::summarize`] tries
 /// plans in order and falls through to the next on any failure other than
-/// cancellation.
+/// cancellation or a content filter's stop.
 struct SummaryPlan<'a> {
     path: SummaryRequestPath,
     /// `None` means the configured summarizer, built on first use.
@@ -535,9 +537,9 @@ impl ModelCompactor {
                 // restatement is not usable; the summary gets the reduced budget.
                 rejected_native_usage = output.usage().clone();
             }
-            NativeCompactionResult::Cancelled => {
+            NativeCompactionResult::Stopped(error) => {
                 trace.tier = Some(CompactionTier::Native);
-                return Err(Error::Cancelled);
+                return Err(error);
             }
             // Explicit fallback to portable text-summary compaction.
             NativeCompactionResult::Unavailable
@@ -630,9 +632,11 @@ impl ModelCompactor {
     /// or cache key: they share no prefix with the session. The
     /// session-history plan resends the unelided history instead.
     ///
-    /// Any failure except cancellation moves on to the next plan, so a broken
-    /// summarizer or a provider that rejects the cache-shaped request still
-    /// compacts. A tool call in a reply is a failed summary and never runs.
+    /// Any failure except cancellation and a content filter's stop moves on to
+    /// the next plan, so a broken summarizer or a provider that rejects the
+    /// cache-shaped request still compacts. After a content filter, the next
+    /// plan would only send the same conversation in another shape. A tool call
+    /// in a reply is a failed summary and never runs.
     async fn summarize<'a>(
         &'a self,
         request: &'a CompactionRequest,
@@ -657,6 +661,9 @@ impl ModelCompactor {
             {
                 Ok(summary) => return Ok(summary),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(Error::Provider(error)) if crate::usage::is_content_filtered(&error) => {
+                    return Err(error.into());
+                }
                 Err(error) => {
                     tracing::warn!(%error, plan = path.label(), "compaction summary failed; trying the next request");
                 }
@@ -862,7 +869,12 @@ impl ModelCompactor {
         *next_attempt_index += 1;
         match result {
             Ok(output) => NativeCompactionResult::Success(output),
-            Err(_) if cancellation.is_cancelled() => NativeCompactionResult::Cancelled,
+            Err(_) if cancellation.is_cancelled() => {
+                NativeCompactionResult::Stopped(Error::Cancelled)
+            }
+            Err(error) if crate::usage::is_content_filtered(&error) => {
+                NativeCompactionResult::Stopped(error.into())
+            }
             Err(_) => NativeCompactionResult::Failed,
         }
     }

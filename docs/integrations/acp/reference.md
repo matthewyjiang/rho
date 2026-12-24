@@ -380,16 +380,16 @@ Each result that reaches the model is also sent as a finished tool call card, th
 | Stop reason | When |
 | --- | --- |
 | `end_turn` | The model finished its answer. Commands that run no model turn, such as `/compact` and `/workflow:`, also end this way. |
-| `max_tokens` | The model's final turn hit the provider's output-token limit, so the answer may be cut off. Anthropic `max_tokens` and `model_context_window_exceeded`, Chat Completions `length`, and Gemini `MAX_TOKENS` report it. |
-| `refusal` | The provider refused or filtered the model's final turn. Anthropic `refusal` and Chat Completions `content_filter` report it. |
+| `max_tokens` | The model's final turn hit the provider's output-token limit, so the answer may be cut off. Anthropic `max_tokens` and `model_context_window_exceeded`, Chat Completions `length`, OpenAI Responses `max_output_tokens`, and Gemini `MAX_TOKENS` report it. |
+| `refusal` | The provider refused or filtered the model's final turn. Anthropic `refusal`, Chat Completions and OpenAI Responses `content_filter`, and Gemini `SAFETY` and other blocking finishes report it. |
 | `max_turn_requests` | The run used its model-step budget. |
 | `cancelled` | The host cancelled the prompt or closed the session. |
 
-Only the turn that ends the prompt counts. If a cut-off turn still produced complete tool calls, Rho runs the tools and the prompt continues. Any partial answer streams as `agent_message_chunk` before the stop reason arrives.
+Only the turn that ends the prompt counts. If a turn cut off at the limit still produced complete tool calls, Rho runs the tools and the prompt continues. A refused turn runs none. Any partial answer streams as `agent_message_chunk` before the stop reason arrives.
 
 After `refusal`, the refused prompt and the reply leave the session: the next prompt does not send them to the model, and `session/load` does not replay them. The session file keeps them as an abandoned branch, which the TUI's `/tree` shows. A refused turn that ran tools, or that took steering or background results, is kept instead, because its effects already happened. This matches Zed, which removes a refused prompt from its thread unless a tool finished during that turn.
 
-Some providers report a limit or a refusal as a failure instead, and the prompt fails with a JSON-RPC error just as it does in the TUI. These include an OpenAI Responses `response.incomplete` (for example `max_output_tokens` or `content_filter`), a Gemini `SAFETY` or other blocking finish, and an Anthropic refusal with no output.
+A refusal with no text at all is a failure instead, and the prompt fails with a JSON-RPC error that says the provider's content filter stopped the answer. So is an OpenAI Responses `response.incomplete` for any other reason, or at the output limit before any text; the error names the reason. Rho does not send a refused request again.
 
 ## Commands
 

@@ -325,8 +325,8 @@ enum Said {
     /// it began, or the daemon's stop cut it short.
     Nothing,
     /// Anything else: another kind of report, one left blank, or an end it
-    /// could not report from, as a failure, which leaves its starter to
-    /// decide.
+    /// could not report from, as a failure or a content filter's stop, which
+    /// leaves its starter to decide.
     Other,
 }
 
@@ -338,8 +338,9 @@ impl Said {
             return Self::Nothing;
         }
         match super::peer_wake::turn_end(close.end, close.outcome, report) {
-            PeerTurnEnd::Answered { report, .. } => match report {
+            PeerTurnEnd::Answered { report, stop, .. } => match report {
                 Some(ReportKind::Done) => Self::Done { at },
+                None if stop == wire::AnswerStop::Refusal => Self::Other,
                 None => Self::Nothing,
                 Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Self::Other,
             },

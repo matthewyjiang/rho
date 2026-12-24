@@ -13,7 +13,8 @@ mod sqlite;
 
 pub(crate) use compaction::{save_compaction, save_compaction_and_wait};
 pub(crate) use model_request::{
-    send_recorded, send_recorded_observing, send_recorded_with, RecordedRequest,
+    is_content_filtered, send_recorded, send_recorded_observing, send_recorded_with,
+    RecordedRequest, CONTENT_FILTERED,
 };
 pub(crate) use sdk::default_recording;
 pub(crate) use session_cost::session_valuation;

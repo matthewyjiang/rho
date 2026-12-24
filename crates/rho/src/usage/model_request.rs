@@ -1,16 +1,25 @@
 use std::num::NonZeroUsize;
 
 use rho_sdk::{
-    model::{ModelEvent, ModelRequest, ModelResponse, ModelUsage},
+    model::{ModelEvent, ModelRequest, ModelResponse, ModelStopReason, ModelUsage},
     provider::{
         provider_event_channel, ModelProvider, ModelRequestOptions, ProviderRequestEvent,
         ProviderStreamEvent, ProviderTurnContext,
     },
-    ProviderError, ProviderRequestOutcome, ProviderRequestUsageContext, ProviderRequestUsageEvent,
-    ProviderRequestUsageRecording,
+    ProviderError, ProviderErrorKind, ProviderRequestOutcome, ProviderRequestUsageContext,
+    ProviderRequestUsageEvent, ProviderRequestUsageRecording, Retryability,
 };
 
 const EVENT_CAPACITY: usize = 16;
+
+/// What rho says when the provider's content filter stopped an answer; the
+/// SDK and the providers word that failure the same.
+pub(crate) const CONTENT_FILTERED: &str = "the provider's content filter stopped the answer";
+
+/// Whether `error` says so. No error kind does, so the message tells.
+pub(crate) fn is_content_filtered(error: &ProviderError) -> bool {
+    error.message() == CONTENT_FILTERED
+}
 
 /// Executes and durably accounts for a provider request outside the agent loop.
 pub(crate) async fn send_recorded(
@@ -88,11 +97,15 @@ pub(crate) async fn send_recorded_with(
     let collect_usage = async {
         let mut usage = ModelUsage::default();
         let mut failed_attempts = Vec::new();
+        let mut refused = false;
         while let Some(event) = receiver.recv_stream_event().await {
             on_event(&event);
             match event {
                 ProviderStreamEvent::Model(ModelEvent::Usage(partial)) => {
                     usage = usage.saturating_add(&partial);
+                }
+                ProviderStreamEvent::Model(ModelEvent::Stopped(reason)) => {
+                    refused = reason == ModelStopReason::Refusal;
                 }
                 ProviderStreamEvent::Model(
                     ModelEvent::OutputDelta(_)
@@ -104,7 +117,6 @@ pub(crate) async fn send_recorded_with(
                     | ModelEvent::GenerationOutputTokens(_)
                     | ModelEvent::HostedToolActivity { .. }
                     | ModelEvent::ToolCallAccepted { .. }
-                    | ModelEvent::Stopped(_)
                     | ModelEvent::ServiceTierFallback { .. },
                 ) => {}
                 ProviderStreamEvent::Request(ProviderRequestEvent::RequestAttemptFailed {
@@ -113,12 +125,21 @@ pub(crate) async fn send_recorded_with(
                 }) => {
                     failed_attempts.push((kind, usage.saturating_add(&attempt_usage)));
                     usage = ModelUsage::default();
+                    refused = false;
                 }
             }
         }
-        (usage, failed_attempts)
+        (usage, failed_attempts, refused)
     };
-    let (result, (usage, failed_attempts)) = tokio::join!(provider_call, collect_usage);
+    let (mut result, (usage, failed_attempts, refused)) =
+        tokio::join!(provider_call, collect_usage);
+    if refused && !cancellation.is_cancelled() {
+        result = Err(ProviderError::new(
+            ProviderErrorKind::InvalidResponse,
+            CONTENT_FILTERED,
+            Retryability::Permanent,
+        ));
+    }
     let outcome = match &result {
         Ok(_) => ProviderRequestOutcome::Completed,
         Err(_) if cancellation.is_cancelled() => ProviderRequestOutcome::Cancelled,

@@ -1,5 +1,5 @@
 use crate::{
-    model::{Message, ModelResponse, ModelUsage},
+    model::{ContentBlock, Message, ModelResponse, ModelStopReason, ModelUsage},
     ProviderError, ProviderErrorKind, Retryability, RunEvent,
 };
 
@@ -29,6 +29,49 @@ impl RequestFailure {
             ProviderError::interrupted(error.to_string()),
             StreamCapture::default(),
         )
+    }
+}
+
+/// The failure of a turn the provider refused or filtered before it held an
+/// answer. Permanent: the runtime never sends such a request again by itself.
+fn content_filtered(diagnostic: Option<&str>) -> ProviderError {
+    let error = ProviderError::new(
+        ProviderErrorKind::InvalidResponse,
+        "the provider's content filter stopped the answer",
+        Retryability::Permanent,
+    );
+    match diagnostic {
+        Some(diagnostic) => error.with_diagnostic(diagnostic),
+        None => error,
+    }
+}
+
+type TurnResult = Result<(ModelResponse, StreamCapture), Box<RequestFailure>>;
+
+/// Makes a turn the provider refused or filtered final: it keeps its text but
+/// no tool call, and without text it fails for good, however it ended.
+fn end_if_refused(result: TurnResult) -> TurnResult {
+    let refused = |capture: &StreamCapture| capture.stop_reason() == Some(ModelStopReason::Refusal);
+    match result {
+        Ok((ModelResponse::Assistant(mut content), mut capture)) if refused(&capture) => {
+            let blocks = content.len();
+            content.retain(|block| !matches!(block, ContentBlock::ToolCall(_)));
+            let dropped_calls = content.len() < blocks;
+            let response = ModelResponse::Assistant(content);
+            if response.protocol_issue().is_some() {
+                return Err(RequestFailure::boxed(content_filtered(None), capture));
+            }
+            if dropped_calls {
+                // Its positions may name a dropped call, which a replay rejects.
+                capture.take_assistant_context();
+            }
+            Ok((response, capture))
+        }
+        Err(mut failure) if refused(&failure.capture) => {
+            failure.error = content_filtered(failure.error.diagnostic());
+            Err(failure)
+        }
+        result => result,
     }
 }
 
@@ -70,7 +113,7 @@ pub(super) async fn request_valid_response(
         )
         .await;
         drop(permit);
-        let (response, capture) = match result {
+        let (response, capture) = match end_if_refused(result) {
             Ok((response, mut capture)) => {
                 next_attempt_index =
                     record_failed_provider_attempts(&scope, next_attempt_index, &mut capture).await;

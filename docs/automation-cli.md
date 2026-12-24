@@ -174,8 +174,8 @@ Exit codes are part of the automation contract:
 
 | Code | Meaning |
 | ---: | --- |
-| `0` | Normal model completion |
-| `1` | Authentication, provider, tool-host, output, or another run failure |
+| `0` | Normal model completion, including an answer cut off at the provider's output token limit, which `rho run` notes on stderr |
+| `1` | Authentication, provider, tool-host, output, or another run failure, including an answer the provider's content filter stopped |
 | `2` | Invalid invocation or configuration, including no model set up |
 | `124` | Timeout or model-step limit reached (default budget or `--max-steps`) |
 | `130` | SIGINT, after cleanup |

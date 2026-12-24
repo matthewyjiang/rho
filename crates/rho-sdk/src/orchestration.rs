@@ -459,6 +459,25 @@ async fn execute_turn_loop(
         }
         drain_commands(control.commands, control.steering);
         let was_steered = control.steering.has_staged();
+        // Only a steer goes on from a refused turn within this run. Background
+        // work must not: its results would send the refused exchange again
+        // unasked.
+        if model_stop_reason == Some(crate::model::ModelStopReason::Refusal) && !was_steered {
+            control
+                .async_jobs
+                .interrupt(control.pending_outputs, &mut history, hooks, &events)
+                .await;
+            let content = final_assistant_content(&history);
+            return terminal::complete(
+                &core,
+                history,
+                content,
+                accumulated_usage,
+                StopReason::Refusal,
+                &events,
+            )
+            .await;
+        }
         let (async_calls, sync_calls) = split_tool_calls(tool_calls, &runtime, &tool_specs);
         let spawned_async = !async_calls.is_empty();
         core.publish_in_flight_history(&history);

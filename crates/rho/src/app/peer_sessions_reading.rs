@@ -10,6 +10,7 @@ use super::{detail_line, shown, PeerEvent, PeerNotice, PeerTurnEnd};
 use crate::{
     app::{mesh::store::Unlinker, starter_report::ReportKind},
     subagent::format_elapsed_secs,
+    usage::CONTENT_FILTERED,
 };
 
 /// How a notice reads ([`PeerNotice::reading`]).
@@ -105,7 +106,7 @@ impl PeerNotice {
                 ..
             }) => Reading {
                 state: "completed",
-                said: format!("{}, but the model refused", reporting(*report)),
+                said: format!("{}, but {}", reporting(*report), CONTENT_FILTERED),
                 label: "Refused",
                 tone: Warning,
                 outcome: Outcome::Refused,

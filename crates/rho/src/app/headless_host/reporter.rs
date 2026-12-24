@@ -291,12 +291,24 @@ impl RunReporter {
         self.sink.publish();
     }
 
-    /// Ends the status as `ok`, with the run's answer and usage.
+    /// Ends the status with the run's usage: as `ok` with its answer, or as
+    /// failed when a content filter stopped it. `error` says when the answer
+    /// was cut off, not the answer, which a reader may parse.
     pub(crate) fn finish_ok(&mut self, outcome: &rho_sdk::RunOutcome) {
         let usage = outcome.usage();
         self.sink.status.input_tokens = usage.inclusive_prompt_tokens();
         self.sink.status.output_tokens = usage.output_tokens;
-        self.sink.finish_ok(Some(outcome.text().to_string()));
+        match outcome.stop_reason() {
+            rho_sdk::StopReason::Refusal => {
+                self.sink.status.result = Some(outcome.text().to_owned());
+                return self.sink.finish_error(crate::usage::CONTENT_FILTERED);
+            }
+            rho_sdk::StopReason::MaxTokens => {
+                self.sink.status.error = Some(crate::app::automation::CUT_OFF.into());
+            }
+            _ => {}
+        }
+        self.sink.finish_ok(Some(outcome.text().to_owned()));
     }
 
     /// Ends the status as `ok` with `reply`, an answer the run's session

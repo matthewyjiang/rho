@@ -21,7 +21,7 @@ pub(super) enum TurnEnd {
     Stopped,
     /// It failed, or ran out of time; an error row above says why.
     Failed,
-    /// The model refused.
+    /// The provider's content filter stopped its answer.
     Refused,
     /// Its answer was cut off at the provider's output token limit.
     TokenLimit,
@@ -160,7 +160,7 @@ impl TurnReceipt {
             TurnEnd::Worked => ("Worked", None),
             TurnEnd::Stopped => ("Stopped", None),
             TurnEnd::Failed => ("Failed", self.up_recalls_prompt.then_some("↑ to try again")),
-            TurnEnd::Refused => ("Refused", None),
+            TurnEnd::Refused => ("Stopped", Some("content filter")),
             TurnEnd::TokenLimit => ("Stopped", Some("token limit")),
             TurnEnd::StepLimit => ("Stopped", Some("step limit")),
         };
