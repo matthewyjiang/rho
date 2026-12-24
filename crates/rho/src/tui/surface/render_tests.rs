@@ -192,12 +192,12 @@ fn surface_stays_within_its_width() {
     }
 }
 
-// Covers: a list of items must keep its actions in columns whatever their
-// labels, their number or their state, and give the title the room when the
-// width is short, or the list reads as ragged rows.
+// Covers: the actions of a list must start and end at the same place on every
+// row whatever their labels, their number or their state, and give the title
+// the room when the width is short, or the list reads as ragged rows.
 // Owner: pure layout
 #[test]
-fn neighbouring_collapsibles_line_up_their_actions() {
+fn neighbouring_collapsibles_share_one_block_of_actions() {
     let button = |label: &str| Node::Button {
         focus: usize::from(label == "Yes"),
         label: label.to_owned(),
@@ -231,7 +231,12 @@ fn neighbouring_collapsibles_line_up_their_actions() {
                 Some("help"),
                 vec![button("Yes"), button("No")],
             ),
-            item("Notes", Some("info"), vec![text("**3** left")]),
+            item(
+                "Notes",
+                Some("info"),
+                vec![text("**3** left"), button("Open")],
+            ),
+            item("Release", None, vec![button("View")]),
             item(
                 "Access?",
                 None,
@@ -257,14 +262,15 @@ fn neighbouring_collapsibles_line_up_their_actions() {
             "beside the titles",
             72,
             &[
-                "▸ ? Token store?                          [[File]]  [ Keyring ]",
-                "▸   Rollout?                              [ 5%   ]  [ 25%     ]  [ All ]",
-                "▸ ? Changelog?                            ✓ Yes     [ No      ]",
-                "▸ ℹ Notes                                   3 left",
+                "▸ ? Token store?                               [[File    ]]  [ Keyring ]",
+                "▸   Rollout?                                   [ 5%  ]  [ 25% ]  [ All ]",
+                "▸ ? Changelog?                                 ✓ Yes         [ No      ]",
+                "▸ ℹ Notes                                        3 left      [ Open    ]",
+                "▸   Release                                    [ View                  ]",
                 "▸   Access?",
-                "    [ Only invited people ]  [ All ]",
+                "    [ Only invited people           ]  [ All                           ]",
                 "▸   Nothing to decide",
-                "▸ Ship?                                                 [ Go ]  [ Wait ]",
+                "▸ Ship?                                               [ Go   ]  [ Wait ]",
             ],
         ),
         (
@@ -272,17 +278,21 @@ fn neighbouring_collapsibles_line_up_their_actions() {
             40,
             &[
                 "▸ ? Token store?",
-                "    [[File]]  [ Keyring ]",
+                "    [[File         ]]  [ Keyring       ]",
                 "▸   Rollout?",
-                "    [ 5%   ]  [ 25%     ]  [ All ]",
+                "    [ 5%      ]  [ 25%     ]  [ All    ]",
                 "▸ ? Changelog?",
-                "    ✓ Yes     [ No      ]",
+                "    ✓ Yes              [ No            ]",
                 "▸ ℹ Notes",
-                "      3 left",
+                "      3 left           [ Open          ]",
+                "▸   Release",
+                "    [ View                             ]",
                 "▸   Access?",
-                "    [ Only invited people ]  [ All ]",
+                "    [ Only invited people              ]",
+                "    [ All                              ]",
                 "▸   Nothing to decide",
-                "▸ Ship?                 [ Go ]  [ Wait ]",
+                "▸ Ship?",
+                "  [ Go             ]  [ Wait           ]",
             ],
         ),
     ];

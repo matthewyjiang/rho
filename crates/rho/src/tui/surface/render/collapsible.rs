@@ -1,5 +1,5 @@
-//! Neighbouring Collapsibles are a list: their actions line up in columns,
-//! the first ones, the second ones, and so on.
+//! Neighbouring Collapsibles are a list: their actions form one block at its
+//! right edge, whose width the actions of each item share equally.
 
 use super::{
     block_width, buttons::EDGE, frame_inner, icon_glyph, Block, Node, Painter, Theme, MAX_WIDTH,
@@ -13,55 +13,50 @@ use ratatui::text::{Line, Span};
 /// Cells of the marker and the icon before a title.
 const MARKS: usize = 4;
 
-/// The widest action that takes a column: a quarter of the room beside the
-/// marks on the widest surface. One long label would widen the column of
-/// every neighbour.
-const WIDEST_ACTION: usize = (frame_inner(MAX_WIDTH) - MARKS) / 4;
+/// The widest block, which leaves titles more than half of the room beside the
+/// marks on the widest surface. A row that needs more has its actions below
+/// its title, so that one long label does not widen the block for them all.
+const WIDEST_BLOCK: usize = (frame_inner(MAX_WIDTH) - MARKS) / 2 - ROW_GAP - 1;
 
 /// What the items of one list share.
 struct List {
     width: usize,
     /// Cells before every title, and before what is below it.
     indent: usize,
-    columns: Vec<usize>,
-    /// Whether the columns leave titles more than half of the room. If not,
-    /// every item has its actions below its title.
-    beside: bool,
+    /// The width of the block. `None` where it would leave titles half of the
+    /// room or less: every item then has its actions below its title.
+    block: Option<usize>,
 }
 
 impl Painter<'_> {
     /// Draws `items`, all Collapsibles, as one list.
     pub(super) fn collapsibles(&self, items: &[Node], width: usize) -> Block {
         let mut indent = 0;
-        let mut columns = Vec::new();
+        let mut needs = Vec::with_capacity(items.len());
         for item in items {
             let Node::Collapsible { icon, actions, .. } = item else {
+                needs.push(0);
                 continue;
             };
             indent = indent.max(marks(icon.as_deref(), /*open*/ false).width());
-            let sizes = self.action_widths(actions, width);
-            if is_long(&sizes) {
-                continue;
-            }
-            columns.resize(columns.len().max(sizes.len()), 0);
-            for (column, size) in columns.iter_mut().zip(sizes) {
-                *column = size.max(*column);
-            }
+            needs.push(self.shared_width(actions, width));
         }
+        let fitting = needs.iter().copied().filter(|need| *need <= WIDEST_BLOCK);
+        let widest = fitting.max().unwrap_or(0);
         let list = List {
             width,
             indent,
-            beside: 2 * (total(&columns) + ROW_GAP) < width.saturating_sub(indent),
-            columns,
+            block: (2 * (widest + ROW_GAP) < width.saturating_sub(indent)).then_some(widest),
         };
         let mut block = Block::default();
-        for item in items {
-            block.append(self.collapsible(item, &list));
+        for (item, needed) in items.iter().zip(needs) {
+            block.append(self.collapsible(item, needed, &list));
         }
         block
     }
 
-    fn collapsible(&self, item: &Node, list: &List) -> Block {
+    /// Draws one item, whose actions need `needed` cells for equal shares.
+    fn collapsible(&self, item: &Node, needed: usize, list: &List) -> Block {
         let Node::Collapsible {
             focus,
             title,
@@ -74,7 +69,12 @@ impl Painter<'_> {
         };
         let List { width, indent, .. } = *list;
         let inner = width.saturating_sub(indent).max(1);
-        let (drawn, beside) = self.actions(actions, list);
+        let beside = list
+            .block
+            .filter(|block| !actions.is_empty() && needed <= *block);
+        let room = beside.unwrap_or(inner);
+        let in_row = if needed <= room { actions.len() } else { 1 };
+        let drawn = self.shared(actions, in_row, room);
         let head = beside.map_or(width, |used| width - used - ROW_GAP);
         let title = self.title(Some(*focus), title, head.saturating_sub(indent).max(1));
         let mut marks = marks(icon.as_deref(), content.is_some());
@@ -88,7 +88,7 @@ impl Painter<'_> {
             Some(used) => block = Block::beside(vec![(head, block), (used, drawn)]),
             None => block.append(drawn.indented(indent)),
         }
-        // A column is too narrow for what an action's checks say.
+        // A share is too narrow for what an action's checks say.
         let mut checks = Block::default();
         for action in actions {
             checks.push_failures(action.failures(), inner);
@@ -125,61 +125,47 @@ impl Painter<'_> {
         lines
     }
 
-    /// Draws one item's actions, with their width where they go beside the
-    /// title. An action too wide for a column puts them all below it, at
-    /// their own widths.
-    fn actions(&self, actions: &[Node], list: &List) -> (Block, Option<usize>) {
-        let own = self.action_widths(actions, list.width);
-        let long = is_long(&own);
-        let sizes = if long { &own } else { &list.columns };
-        let beside = list.beside && !long && !actions.is_empty();
-        let room = if beside {
-            total(sizes)
-        } else {
-            list.width.saturating_sub(list.indent).max(1)
-        };
+    /// Draws `actions` in rows of `in_row` that each fill `width`, with an
+    /// equal share for each action.
+    fn shared(&self, actions: &[Node], in_row: usize, width: usize) -> Block {
         let mut block = Block::default();
-        let mut row = Vec::new();
-        let mut used = 0;
-        for (action, size) in actions.iter().zip(sizes) {
-            let size = (*size).min(room);
-            if !row.is_empty() && used + size > room {
-                block.append(Block::beside(std::mem::take(&mut row)));
-                used = 0;
-            }
-            used += size + ROW_GAP;
-            row.push((size, self.action(action, size, size)));
+        for row in actions.chunks(in_row.max(1)) {
+            let room = width.saturating_sub(ROW_GAP * (row.len() - 1));
+            let (share, left_over) = (room / row.len(), room % row.len());
+            let cells = row.iter().enumerate().map(|(index, action)| {
+                let size = share + usize::from(index < left_over);
+                (size, self.action(action, /*least*/ size, size))
+            });
+            block.append(Block::beside(cells.collect()));
         }
-        block.append(Block::beside(row));
-        (block, beside.then_some(room))
+        block
     }
 
-    /// The width each of `actions` has by itself. One that holds other
-    /// components takes a line of its own, so it is never drawn to measure.
-    fn action_widths(&self, actions: &[Node], width: usize) -> Vec<usize> {
-        actions
-            .iter()
-            .map(|action| match action {
-                Node::Button { .. }
-                | Node::Text { .. }
-                | Node::Icon(_)
-                | Node::CheckBox { .. }
-                | Node::Placeholder(_) => {
-                    block_width(&self.action(action, /*least*/ 0, width).lines)
-                }
-                Node::Media { .. }
-                | Node::Divider
-                | Node::Row(_)
-                | Node::Column(_)
-                | Node::Card(_)
-                | Node::Tabs { .. }
-                | Node::Modal { .. }
-                | Node::Collapsible { .. }
-                | Node::Field { .. }
-                | Node::Choices { .. }
-                | Node::Slider { .. } => usize::MAX,
-            })
-            .collect()
+    /// The width that gives each of `actions` an equal share with room for
+    /// the widest. One that holds other components takes a row of its own,
+    /// so it is never drawn to measure.
+    fn shared_width(&self, actions: &[Node], width: usize) -> usize {
+        let widest = actions.iter().map(|action| match action {
+            Node::Button { .. }
+            | Node::Text { .. }
+            | Node::Icon(_)
+            | Node::CheckBox { .. }
+            | Node::Placeholder(_) => block_width(&self.action(action, /*least*/ 0, width).lines),
+            Node::Media { .. }
+            | Node::Divider
+            | Node::Row(_)
+            | Node::Column(_)
+            | Node::Card(_)
+            | Node::Tabs { .. }
+            | Node::Modal { .. }
+            | Node::Collapsible { .. }
+            | Node::Field { .. }
+            | Node::Choices { .. }
+            | Node::Slider { .. } => usize::MAX,
+        });
+        let widest = widest.max().unwrap_or(0);
+        let gaps = ROW_GAP * actions.len().saturating_sub(1);
+        widest.saturating_mul(actions.len()).saturating_add(gaps)
     }
 
     /// One action, without what its checks say. Whatever is no button
@@ -211,13 +197,4 @@ fn marks(icon: Option<&str>, open: bool) -> Line<'static> {
         marks.push_span(Span::styled(glyph, Theme::accent()));
     }
     marks
-}
-
-fn is_long(sizes: &[usize]) -> bool {
-    sizes.iter().any(|size| *size > WIDEST_ACTION)
-}
-
-/// The width of `sizes` side by side.
-fn total(sizes: &[usize]) -> usize {
-    sizes.iter().sum::<usize>() + ROW_GAP * sizes.len().saturating_sub(1)
 }
