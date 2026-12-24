@@ -102,6 +102,9 @@ mod uploads;
 #[path = "export_tests.rs"]
 mod exports;
 
+#[path = "closing_tests.rs"]
+mod closing;
+
 /// A handshake hook a service heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Heard {
@@ -2073,7 +2076,9 @@ async fn a_panicking_handler_answers_with_an_internal_error() {
 // every request it already read, including the `rho/daemon/stop` that caused
 // the shutdown, and then closes on its own.
 // Owner: protocol server dispatch.
-#[tokio::test]
+// Time is paused, so the status, which only reads, answers before the second
+// it has at shutdown.
+#[tokio::test(start_paused = true)]
 async fn requests_run_concurrently_and_shutdown_answers_those_in_flight() {
     let id = |id| Some(RequestId::Number(id));
     let service = Arc::new(GatedService::default());
@@ -2330,7 +2335,18 @@ impl Peer {
             .await
             .expect("the daemon sends or closes within RESPONSE_DEADLINE")
             .unwrap()?;
-        Some(match Message::parse(&line).unwrap() {
+        Some(Self::seen(&line))
+    }
+
+    /// As [`Self::read`], however long it takes, for a test whose clock is
+    /// paused.
+    async fn next_message(&mut self) -> Option<Seen> {
+        let line = self.reader.read_line().await.unwrap()?;
+        Some(Self::seen(&line))
+    }
+
+    fn seen(line: &[u8]) -> Seen {
+        match Message::parse(line).unwrap() {
             Message::Response(Response { id, outcome }) => {
                 Seen::Response((id, outcome.map(drop).map_err(|error| error.error_code())))
             }
@@ -2352,7 +2368,7 @@ impl Peer {
                 }
             }
             Message::Request(request) => panic!("unexpected request {request:?}"),
-        })
+        }
     }
 
     /// The next `count` messages, failing the test if the daemon closes
