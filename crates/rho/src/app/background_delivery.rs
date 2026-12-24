@@ -21,6 +21,7 @@ use crate::{
         self_questions::AnswerInbox,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
+        triggers::TriggerInbox,
     },
     display_transcript::DisplayTranscript,
     tools::{
@@ -36,6 +37,7 @@ pub(crate) struct BackgroundSources<'a> {
     pub(crate) workflows: &'a WorkflowRunTracker,
     pub(crate) surfaces: Option<&'a SurfaceHost>,
     pub(crate) pull_requests: Option<&'a PullRequestInbox>,
+    pub(crate) triggers: Option<&'a TriggerInbox>,
     pub(crate) peer_sessions: Option<&'a PeerInbox>,
     pub(crate) answers: Option<&'a AnswerInbox>,
 }
@@ -50,6 +52,7 @@ impl<'a> BackgroundSources<'a> {
             workflows: tools.workflow_tracker(),
             surfaces: tools.surfaces(),
             pull_requests: tools.pull_requests(),
+            triggers: tools.triggers(),
             peer_sessions: None,
             answers: None,
         }
@@ -60,9 +63,9 @@ impl<'a> BackgroundSources<'a> {
     /// workflow run, a live background process, task or service, or a
     /// finished task's result. A finished service's result does not count:
     /// it waits only for a next prompt, so it must not keep an idle
-    /// session loaded or a daemon upgrade waiting. Neither does pull request
-    /// news: it is saved, so an unloaded session or a restarted daemon still
-    /// delivers it.
+    /// session loaded or a daemon upgrade waiting. Neither do pull
+    /// request news and triggers' runs: they are saved, so an unloaded
+    /// session or a restarted daemon still delivers them.
     pub(crate) fn has_work(&self, session_id: &str) -> bool {
         self.subagents
             .is_some_and(|manager| manager.has_active_or_pending_notification(session_id))
@@ -163,6 +166,14 @@ impl Batch {
         reserved.iter().any(|reserved| !reserved.is_empty())
     }
 
+    /// Whether it holds a trigger's run, whose prompt is a task.
+    pub(crate) fn has_runs(&self) -> bool {
+        let Self(reserved) = self;
+        reserved
+            .iter()
+            .any(|reserved| matches!(reserved, Reserved::Triggers(..)) && !reserved.is_empty())
+    }
+
     /// It goes to a run that acts on it before its host commits it (see
     /// [`Reserved::offered`]): an SDK run, parked at its boundary until it
     /// accepts the input. Not for a host whose run may go on without having
@@ -210,7 +221,7 @@ pub(crate) struct BackgroundDelivery {
     /// The work a delivery takes, in the order the model reads it: the
     /// subagents' results, the workflows', the processes', what the user
     /// did on A2UI surfaces that no `ui` call waited for, news of watched
-    /// pull requests, and notices of turns the session started in other
+    /// pull requests, triggers' runs, and notices of turns the session started in other
     /// sessions.
     sources: Vec<BoundarySource>,
 }
@@ -256,6 +267,7 @@ impl BackgroundDelivery {
                 .pull_requests
                 .cloned()
                 .map(BoundarySource::PullRequests),
+            sources.triggers.cloned().map(BoundarySource::Triggers),
             sources.peer_sessions.cloned().map(BoundarySource::Peers),
             sources.answers.cloned().map(BoundarySource::Answers),
         ]
@@ -292,6 +304,7 @@ impl BackgroundDelivery {
             | BoundarySource::Processes(_)
             | BoundarySource::Surfaces(_)
             | BoundarySource::PullRequests(_)
+            | BoundarySource::Triggers(_)
             | BoundarySource::Peers(_)
             | BoundarySource::Answers(_) => Some(source.arrived()),
         }))

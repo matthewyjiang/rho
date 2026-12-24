@@ -26,12 +26,12 @@ use tokio::sync::Semaphore;
 use super::{
     device_origins::{DeviceOrigins, Origin, Vouch},
     pairing_codes::{CodeRefused, DeviceName, PairingCodeSet, TakenCode},
-    refusals::RefusalLog,
     server::{refusal, Body},
     tokens::{unix_now, DaemonTokenSet},
 };
 use crate::app::{
     http_guard::{sha256_hex, NAME_MAX},
+    http_refusal_log::RefusalLog,
     http_upgrade::InFlight,
     mcp_server::token_store::Accounts,
     mesh::{store::LinkSet, vouch as vouch_setting},
@@ -296,8 +296,8 @@ impl Redeemer {
             state_dir,
             under_way: Arc::new(Semaphore::new(MAX_REDEEMS)),
             calls,
-            refusals: RefusalLog::new("refused pairings"),
-            failures: RefusalLog::new("pairings that failed"),
+            refusals: RefusalLog::new("rho daemon serve", "refused pairings"),
+            failures: RefusalLog::new("rho daemon serve", "pairings that failed"),
         }
     }
 

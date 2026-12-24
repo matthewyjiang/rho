@@ -231,7 +231,7 @@ fn pre_tree_sessions_fail_to_open_with_the_release_that_opens_them() {
         )
         .unwrap();
 
-        let listed = Session::list_in_root(root.path(), cwd.path(), SessionListing::Everything)
+        let listed = Session::list_in_root(root.path(), cwd.path())
             .unwrap()
             .into_iter()
             .map(|summary| (summary.id.clone(), summary.has_messages()))

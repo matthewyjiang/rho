@@ -1271,6 +1271,13 @@ fn background_work_is_reached_from_the_keyboard() {
     assert_pass("background_work");
 }
 
+// Covers: a trigger an agent adds shows in the transcript, and is paused and
+// deleted, once confirmed, from the keyboard. Owner: interactive TUI
+#[test]
+fn triggers_are_paused_and_deleted_from_their_list() {
+    assert_pass("triggers");
+}
+
 // Covers: clicking a process rail row opens peek and q returns to the composer.
 // Owner: interactive TUI
 #[test]
@@ -1295,6 +1302,14 @@ fn surface_form_is_edited_and_submitted_from_the_keyboard() {
 #[test]
 fn surface_escape_returns_the_keyboard_to_the_composer() {
     assert_pass("surface_escape");
+}
+
+// Covers: Enter is ignored once its control went away, until another key. Esc
+// that aborts the turn is one, so the next Enter must send the draft.
+// Owner: interactive TUI
+#[test]
+fn enter_sends_the_draft_after_a_control_went_away_and_an_abort() {
+    assert_pass("surface_abort");
 }
 
 // Covers: a surface whose call returned leaves the keyboard alone, stays
@@ -1486,6 +1501,20 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: find steps through matches, and Esc and Enter leave it as they say.
+// Owner: interactive TUI
+#[test]
+fn transcript_search() {
+    assert_pass("transcript_search");
+}
+
+// Covers: find reaches text that folded cards hide, also from a paste.
+// Owner: interactive TUI
+#[test]
+fn transcript_search_folded() {
+    assert_pass("transcript_search_folded");
 }
 
 // Covers: tool cards show stderr, plain text and true search counts.

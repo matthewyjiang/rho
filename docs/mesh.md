@@ -390,7 +390,7 @@ Two consequences follow:
 
 ## Shared settings
 
-A person can share settings between their machines, so one changed for all of them reaches each. Every machine that shares keeps the whole shared setup in rho's own state, none is the main one, and linked machines pass changes on to each other whenever they connect and as soon as one changes, whether or not an app is open. So a machine that was asleep gets a change from any machine linked with it that has it, even while the one it was made on is off.
+A person can share settings between their machines, so one changed for all of them reaches each ([from the command line](#syncing-settings-from-the-command-line)). Every machine that shares keeps the whole shared setup in rho's own state, none is the main one, and linked machines pass changes on to each other whenever they connect and as soon as one changes, whether or not an app is open. So a machine that was asleep gets a change from any machine linked with it that has it, even while the one it was made on is off.
 
 **This is the one way a linked machine changes settings here.** It does so only while this machine shares, which a person turns on here (`rho/shared/start`), and only for a change a person made for all machines: a setting changed in `config.toml` by hand, by an agent or by `rho/config/set` stays on its machine. No secret is ever part of it, and neither is a setting that belongs to one machine, such as its credential store.
 
@@ -411,6 +411,104 @@ Two changes made to one setting while the machines were apart are both kept, and
 **What this trusts, honestly.** The check on the route stops a machine you limited. It can't stop a machine with full access here from changing an ordinary shared setting, such as the default model, or from hiding where a change came from. With that grant, it could already start a session here in Bypass and change the setting there.
 
 Unlinking a machine, limiting it here or turning sharing off here stops this machine from taking its changes at once; what this machine already has stays. Give a limited machine full access again, and what it held back arrives without a new change. A machine that doesn't share is sent no settings, and one whose rho is from before shared settings isn't asked, so its link works as before.
+
+### Syncing settings from the command line
+
+`rho machines sync` keeps settings the same on your machines. It is experimental, and off until you turn it on. Start it once, on the machine whose settings you want to begin with:
+
+```console
+workstation$ rho machines sync start
+experimental: keeps settings the same on all your machines
+workstation's 31 settings become the shared ones; none of them changes here
+Permission mode: Bypass
+  Bypass: Agents run commands and edit files without asking.
+sync workstation? [y/N] y
+syncing workstation
+run `rho machines sync join` on mac and node0
+```
+
+Then join from each other machine. After the yes, settings that match follow the shared ones from then on. Each that differs stays as it is until you choose, one question at a time, and each answer takes effect at once:
+
+```console
+node0$ rho machines sync join
+experimental: keeps settings the same on all your machines
+workstation syncs already; settings that differ stay as they are until you choose
+sync node0? [y/N] y
+synced: workstation, node0
+28 matching settings, 3 differ
+Permission mode: Supervised on node0; shared: Bypass
+  Bypass: Agents run commands and edit files without asking.
+  [k]eep Supervised on node0
+  [u]se Bypass on node0
+  [a]ll machines use Supervised, also workstation
+  [L]eave: u
+Permission mode is Bypass on node0 too
+Questionnaire timeout: 120s on node0; shared: 300s
+  [k]eep 120s on node0
+  [u]se 300s on node0
+  [a]ll machines use 120s, also workstation
+  [L]eave: a
+Questionnaire timeout: shared 120s with all machines; one with an override keeps it
+Compact threshold: 85% on node0; shared: 80%
+  [k]eep 85% on node0
+  [u]se 80% on node0
+  [a]ll machines use 85%, also workstation
+  [L]eave:
+left as it is
+1 setting left on node0; go on with `rho machines sync review`
+```
+
+A value you keep becomes this machine's **override**: it stays when the shared one changes. In a conflict you can keep yours too; the conflict stays open until a value is chosen for all machines. Using a value on all machines leaves the overrides of the others alone, and a machine asks for approval first if the value lets agents do more there. Leaving, also with Ctrl+C, changes nothing you didn't answer: this machine syncs, and `rho machines sync review` asks about the rest. `rho machines sync stop --restore` stops syncing and restores the values it replaced.
+
+`--keep-separate` asks nothing, and keeps every setting that differs as this machine's override. If a machine that syncs is asleep, `join` and `start` say that its settings aren't here yet, and `start` offers to share this machine's without it. Settings that differ there become conflicts once it's back. A linked machine you restricted is named before you confirm, as it receives the settings too once sync is turned on there. This machine takes no setting that comes by way of a machine it restricts or isn't linked with, not even through a third.
+
+`rho machines sync` says who syncs and what waits on this machine, and `rho machines` adds a line under each machine that syncs:
+
+```console
+workstation$ rho machines sync
+syncing 3 machines: workstation, mac, node0
+approval required on workstation
+  Permission mode        Supervised → Bypass, from mac
+conflict
+  Compact threshold      workstation: 80%, target 50% · mac: 70%, target 40%
+override on workstation
+  Questionnaire timeout  120s · shared: 300s
+resolve these with `rho machines sync review`
+```
+
+`rho machines sync review` asks about each of these in turn, and Enter leaves it as it is:
+
+```console
+workstation$ rho machines sync review
+Permission mode: Supervised → Bypass, from mac
+  Bypass: Agents run commands and edit files without asking.
+  [k]eep Supervised on workstation
+  [u]se Bypass on workstation
+  [L]eave: k
+Permission mode: workstation keeps Supervised as its override
+Compact threshold: conflict; 80%, target 50% on workstation
+  set on different machines while they were apart
+  [k]eep 80%, target 50% on workstation
+  [1] use 80%, target 50% on all machines, workstation's value
+  [2] use 70%, target 40% on all machines, mac's value
+  [L]eave: 1
+Compact threshold: shared 80%, target 50% with all machines; one with an override keeps it
+Questionnaire timeout: 120s, workstation's override; shared: 300s
+  [u]se 300s on workstation (ends its override)
+  [a]ll machines use 120s, also mac and node0
+  [L]eave: u
+Questionnaire timeout is 300s on workstation too
+```
+
+A setting listed as **pending** can't be used here yet: this machine isn't signed in to the model's provider, or its rho is too old for the setting. It keeps the value it has until then.
+
+| Command | What it does |
+| --- | --- |
+| `rho machines sync` | Says who syncs and what waits here. `--json` prints it as one document. |
+| `rho machines sync start` | Starts with this machine's settings, or joins if another machine syncs already. Run again, it shares those no machine shared yet. `--yes` doesn't ask, and fails rather than share while the settings of a machine that syncs aren't here. |
+| `rho machines sync join` | Joins the linked machines that sync, and asks about each setting that differs. `--keep-separate` asks nothing. |
+| `rho machines sync review` | Settles what waits here, one question each. If a machine's settings aren't here, it offers to share the rest without them. |
+| `rho machines sync stop` | Stops on this machine, which stays linked and keeps its settings, also while `config.toml` can't be read. `--everywhere` asks the others to stop too, each as soon as it is connected. `--restore` puts back the values that syncing replaced here, for 7 days; values given to other machines stay there. `--yes` doesn't ask. |
 
 ## Renaming this machine
 

@@ -1,0 +1,119 @@
+use std::path::PathBuf;
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{SessionId, Trigger, TriggerRunAnswer, TriggerTarget};
+use tempfile::TempDir;
+
+use super::{super::test_support::triggers_in, By, Refused, Triggers};
+
+/// A daemon whose one session works in its folder and is idle.
+struct Daemon(TempDir);
+
+impl Daemon {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn start(&self) -> Triggers {
+        triggers_in(self.0.path())
+    }
+
+    fn state_file(&self) -> PathBuf {
+        self.0.path().join("triggers.json")
+    }
+}
+
+fn home() -> SessionId {
+    SessionId::new("home")
+}
+
+fn trigger(check: Option<&str>) -> Trigger {
+    let target = TriggerTarget::Session { session: home() };
+    let mut trigger = Trigger::new("ci", "Look at it.", target);
+    trigger.check = check.map(str::to_owned);
+    trigger
+}
+
+fn started() -> Result<TriggerRunAnswer, Refused> {
+    Ok(TriggerRunAnswer::Started { session: home() })
+}
+
+// Covers: a broken check saved to fail unseen, or what it printed when it was
+// added sent as news
+// Owner: service
+#[tokio::test]
+async fn a_new_check_runs_first_and_its_lines_count_as_seen() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    let broken = triggers.save(trigger(Some("exit 1")), By::Person).await;
+    assert!(matches!(broken, Err(Refused::Check(_))), "{broken:?}");
+    assert_eq!(triggers.list().triggers, []);
+
+    let lines = daemon.0.path().join("lines");
+    std::fs::write(&lines, "one\n").unwrap();
+    // `cat` is an alias of PowerShell's too.
+    let saved = triggers.save(trigger(Some("cat lines")), By::Person).await;
+    assert_eq!(saved.unwrap().unwrap().trim_end(), "one");
+    let quiet = std::fs::metadata(daemon.state_file()).unwrap().modified();
+    let run = triggers.run("ci", None).await;
+    assert_eq!(run, Ok(TriggerRunAnswer::NothingNew));
+    let after = std::fs::metadata(daemon.state_file()).unwrap().modified();
+    assert_eq!(
+        after.unwrap(),
+        quiet.unwrap(),
+        "a quiet check wrote the file"
+    );
+
+    std::fs::write(&lines, "one\ntwo\n").unwrap();
+    assert_eq!(triggers.run("ci", None).await, started());
+}
+
+// Covers: a run lost, or delivered again, when Rho stops
+// Owner: service
+#[tokio::test]
+async fn a_run_survives_restarts_until_a_turn_read_it() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    assert_eq!(triggers.run("ci", Some("from a person")).await, started());
+    drop(triggers.inbox(home()).take());
+
+    let inbox = daemon.start().inbox(home());
+    let mut runs = inbox.take();
+    assert!(runs.prompt().contains("from a person"));
+    inbox.commit(&mut runs);
+
+    assert!(!daemon.start().inbox(home()).has_runs());
+}
+
+// Covers: a trigger's run waking every session, which starts again a turn that
+// failed to take its own result
+// Owner: service
+#[tokio::test]
+async fn a_run_wakes_only_its_own_session() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let mut own = Box::pin(triggers.inbox(home()).arrived_owned());
+    let mut other = Box::pin(triggers.inbox(SessionId::new("other")).arrived_owned());
+    assert_eq!(triggers.run("ci", None).await, started());
+    assert!(futures_util::poll!(&mut own).is_ready());
+    assert!(futures_util::poll!(&mut other).is_pending());
+}
+
+// Covers: a state file this Rho can't read overwritten with nothing, or shown
+// as no triggers
+// Owner: service
+#[tokio::test]
+async fn an_unreadable_state_file_is_left_alone() {
+    let daemon = Daemon::new();
+    std::fs::write(daemon.state_file(), r#"{"version":99}"#).unwrap();
+    let triggers = daemon.start();
+    let saved = triggers.save(trigger(None), By::Person).await;
+    assert!(matches!(saved, Err(Refused::Unreadable(_))), "{saved:?}");
+    let ran = triggers.run("ci", None).await;
+    assert!(matches!(ran, Err(Refused::Unreadable(_))), "{ran:?}");
+    assert!(triggers.follow().is_err(), "it looks like no triggers");
+    let kept = std::fs::read_to_string(daemon.state_file()).unwrap();
+    assert_eq!(kept, r#"{"version":99}"#);
+}

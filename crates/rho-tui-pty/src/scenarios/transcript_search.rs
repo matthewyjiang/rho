@@ -3,10 +3,13 @@
 
 use crate::{
     keys::Key,
+    pty::PtySize,
     scenario::{Scenario, Step},
 };
 
-use super::{assert_helpers::wait_for_turn_completion_after, DEFAULT_SIZE, SETTLE, STARTUP};
+use super::{
+    assert_helpers::wait_for_turn_completion_after, DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
+};
 
 const LAST_LINE: &str = "fixture bulk one line 180";
 
@@ -80,6 +83,90 @@ pub(super) const TRANSCRIPT_SEARCH_SCENARIO: Scenario = Scenario::new(
             text: LAST_LINE,
             timeout: SETTLE,
         },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+);
+
+// Covers: a folded shell card shows the error at the end of its output; find
+// counts text the fold hides, opens only the card its focus is in, folds it
+// again on the way out and on Esc, and Enter leaves it open.
+// Owner: interactive TUI transcript search.
+pub(super) const TRANSCRIPT_SEARCH_FOLDED_SCENARIO: Scenario = Scenario::new(
+    "transcript_search_folded",
+    "Find text that folded cards hide",
+    // Both cards stay on screen.
+    PtySize {
+        rows: 60,
+        cols: 100,
+    },
+    &[
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::Phase("seed_cards"),
+        Step::SubmitText(
+            r#"fixture tools call [{"tool":"bash","arguments":{"command":"seq -f 'alpha %02g' 40"}},{"tool":"bash","arguments":{"command":"seq -f 'beta %02g' 40; printf 'bro%s\n' ken >&2; exit 3"}}]"#,
+        ),
+        Step::WaitText {
+            text: "tools calls complete: 2",
+            timeout: STREAM,
+        },
+        super::TURN_IDLE,
+        Step::AssertText("broken"),
+        Step::AssertText("alpha 40"),
+        Step::AssertTextGone("a 20"),
+        Step::Phase("open_the_card_a_match_is_in"),
+        Step::Key(Key::Ctrl('f')),
+        Step::TypeIntoField("a 20"),
+        Step::WaitText {
+            text: "2/2",
+            timeout: SETTLE,
+        },
+        Step::WaitText {
+            text: "beta 20",
+            timeout: SETTLE,
+        },
+        Step::AssertTextGone("alpha 20"),
+        Step::Phase("fold_it_on_the_way_out"),
+        Step::Key(Key::Up),
+        Step::WaitText {
+            text: "alpha 20",
+            timeout: SETTLE,
+        },
+        Step::AssertText("1/2"),
+        Step::AssertTextGone("beta 20"),
+        Step::Key(Key::Esc),
+        Step::WaitTextGone {
+            text: "alpha 20",
+            timeout: SETTLE,
+        },
+        Step::Phase("enter_keeps_it_open"),
+        Step::Key(Key::Ctrl('f')),
+        // The prompt is drawn, so the paste edits a query already searched.
+        Step::WaitText {
+            text: "Esc cancel",
+            timeout: SETTLE,
+        },
+        Step::Paste("a 40"),
+        Step::WaitText {
+            text: "2/2",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Backspace),
+        Step::Key(Key::Backspace),
+        Step::Paste("20"),
+        Step::WaitText {
+            text: "beta 20",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Type a message",
+            timeout: SETTLE,
+        },
+        Step::AssertText("beta 20"),
         Step::ExitCommand,
     ],
     /*smoke*/ false,

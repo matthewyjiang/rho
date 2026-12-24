@@ -67,7 +67,7 @@ use tokio::sync::{mpsc, watch};
 use super::{
     acp_background::{self, TurnDelivery, TurnMailbox},
     budget::ModelSlot,
-    open::RunServices,
+    run_services::RunServices,
 };
 use crate::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
@@ -252,6 +252,11 @@ impl ToolsSetup<'_> {
             .surfaces(surfaces)
             .result_limit(client.result_limit())
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .triggers(match idle {
+                IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
+                // Nothing would start a turn for a trigger's run.
+                IdleDelivery::NextPrompt => None,
+            })
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
             .delegation(DelegationConfig::new(

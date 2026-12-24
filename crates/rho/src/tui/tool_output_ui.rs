@@ -84,24 +84,45 @@ impl App {
     pub(super) fn toggle_tool_card(&mut self, target: ToolCardTarget) {
         // What it opens is there to read.
         self.stay_after_cards();
-        let key = match target {
-            ToolCardTarget::Transcript(index) => return self.toggle_transcript_tool_output(index),
-            ToolCardTarget::Preview(index) => LiveToolKey::Preview(index),
-            ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id),
-        };
-        let expanded = self
-            .turn
-            .tool_calls_mut()
-            .get_mut(&key)
-            .is_some_and(|pending| {
-                pending.expanded = !pending.expanded;
-                pending.expanded
-            });
+        if let ToolCardTarget::Transcript(index) = target {
+            return self.toggle_transcript_tool_output(index);
+        }
+        let expanded = self.live_card_mut(&target).is_some_and(|pending| {
+            pending.expanded = !pending.expanded;
+            pending.expanded
+        });
         self.set_status(if expanded {
             "tool output expanded"
         } else {
             "tool output collapsed"
         });
+    }
+
+    /// The card at `target` while its call has not ended.
+    pub(super) fn live_card_mut(
+        &mut self,
+        target: &ToolCardTarget,
+    ) -> Option<&mut super::ToolEntry> {
+        let key = match target {
+            ToolCardTarget::Transcript(_) => return None,
+            ToolCardTarget::Preview(index) => LiveToolKey::Preview(*index),
+            ToolCardTarget::Running(call_id) => LiveToolKey::Running(call_id.clone()),
+        };
+        self.turn.tool_calls_mut().get_mut(&key)
+    }
+
+    /// Opens or folds the card at `target` and no other, for find.
+    pub(super) fn set_card_open(&mut self, target: &ToolCardTarget, open: bool) {
+        if let ToolCardTarget::Transcript(index) = target {
+            if let Some(Entry::Tool(tool)) = self.history.entries_mut().get_mut(*index) {
+                if tool.expanded != open {
+                    tool.expanded = open;
+                    self.history.lines_mut().resplice_entries([*index]);
+                }
+            }
+        } else if let Some(tool) = self.live_card_mut(target) {
+            tool.expanded = open;
+        }
     }
 
     pub(super) fn toggle_latest_tool_output<B: Backend>(

@@ -477,6 +477,10 @@ async fn run_foreground(
         // The same grace: both leave a client time to come back.
         tokio::spawn(async move { host.poll_pull_requests(unload_idle_after).await })
     };
+    let triggers = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
+    };
     let worktree_prunes = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.prune_worktrees_daily().await })
@@ -563,6 +567,7 @@ async fn run_foreground(
     links.stop();
     kept_up.abort();
     pull_request_polls.abort();
+    triggers.abort();
     worktree_prunes.abort();
     if let Some(upgrades) = upgrades {
         upgrades.abort();

@@ -170,7 +170,7 @@ impl<'e, 'a> Compiler<'e, 'a> {
     fn template(&mut self, call: &'a Call) -> Result<Value, ExpressError> {
         let (Some(path), Some(component)) = (call.args.first(), call.args.get(1)) else {
             return Err(ExpressError::parse(
-                call.args.first().map_or_else(|| crate::express::error::Position { line: 1, column: 1 }, |n| n.pos),
+                call.args.first().map_or(crate::express::error::Position { line: 1, column: 1 }, |n| n.pos),
                 "_template takes two arguments: the $path of a list and the component each item renders",
             ));
         };

@@ -4937,6 +4937,11 @@
           "type": "string"
         },
         {
+          "const": "triggers",
+          "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -11273,6 +11278,49 @@
       ],
       "type": "object"
     },
+    "ListedTrigger": {
+      "description": "A trigger, and where it stands.",
+      "properties": {
+        "held": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerHold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What keeps it from running, or kept its last run from a session."
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last run a session took."
+        },
+        "next_run": {
+          "description": "When it next runs by itself, in Unix seconds; absent for one that is\npaused or runs only by hand.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "trigger": {
+          "$ref": "#/$defs/Trigger"
+        }
+      },
+      "required": [
+        "trigger"
+      ],
+      "type": "object"
+    },
     "ListenRefusal": {
       "anyOf": [
         {
@@ -15150,6 +15198,23 @@
           "required": [
             "kind",
             "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A trigger, by its [`crate::Trigger::name`], whose prompt this is.",
+          "properties": {
+            "kind": {
+              "const": "trigger",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
           ],
           "type": "object"
         },
@@ -28437,6 +28502,443 @@
       ],
       "description": "How a [`TreeTurn`] ended."
     },
+    "Trigger": {
+      "description": "A trigger, as a person or an agent set it.",
+      "properties": {
+        "check": {
+          "description": "A shell command run first. The lines it did not print before go with\nthe prompt; with none, nothing is sent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Names it, once on the machine.",
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/TriggerTarget"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it runs by itself; absent for one that runs only by hand."
+        }
+      },
+      "required": [
+        "name",
+        "prompt",
+        "target"
+      ],
+      "type": "object"
+    },
+    "TriggerHold": {
+      "anyOf": [
+        {
+          "description": "A run waits for its session to finish the turn under way, which may\nitself wait for a person ([`TriggerRun::state`]).",
+          "properties": {
+            "kind": {
+              "const": "waiting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its check failed, so it sent nothing. It runs again when next due.",
+          "properties": {
+            "kind": {
+              "const": "check_failed",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It ran as often as one trigger may in a day.",
+          "properties": {
+            "kind": {
+              "const": "limit",
+              "type": "string"
+            },
+            "until": {
+              "description": "When it may run again, in Unix seconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "until"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Its session could not be opened. The run waits for it.",
+          "properties": {
+            "kind": {
+              "const": "not_opened",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What keeps a trigger from running. Protocol minors may add kinds."
+    },
+    "TriggerList": {
+      "description": "Every trigger, by name: the result of [`TRIGGERS_LIST`] and the params\nof [`TRIGGERS_CHANGED`].",
+      "properties": {
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/ListedTrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "triggers"
+      ],
+      "type": "object"
+    },
+    "TriggerRun": {
+      "description": "A run of a trigger that a session took.",
+      "properties": {
+        "at": {
+          "description": "When, in Unix seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "due": {
+          "description": "When it was due, in Unix seconds, if it ran late: Rho was off, or its\nsession busy. Absent for one that was on time or run by hand.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "state": {
+          "$ref": "#/$defs/JobState",
+          "description": "How that session's last turn stands now:\n[`JobState::WaitingForInput`] while it waits for a person."
+        }
+      },
+      "required": [
+        "at",
+        "session",
+        "state"
+      ],
+      "type": "object"
+    },
+    "TriggerRunAnswer": {
+      "anyOf": [
+        {
+          "description": "The run is on its way to this session, which is free to take it.",
+          "properties": {
+            "kind": {
+              "const": "started",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The run waits: for this session, whose turn under way it follows or\nwhich is yet to be opened, or without one for a new session.",
+          "properties": {
+            "kind": {
+              "const": "waiting",
+              "type": "string"
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The check printed nothing new, so nothing was sent.",
+          "properties": {
+            "kind": {
+              "const": "nothing_new",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Result of [`TRIGGERS_RUN`]. Protocol minors may add kinds."
+    },
+    "TriggerTarget": {
+      "anyOf": [
+        {
+          "description": "This session, each time.",
+          "properties": {
+            "kind": {
+              "const": "session",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A new session in this folder, each time.",
+          "properties": {
+            "kind": {
+              "const": "workspace",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Where a trigger's prompt goes. Protocol minors may add kinds."
+    },
+    "TriggerTime": {
+      "anyOf": [
+        {
+          "description": "At least a minute.",
+          "properties": {
+            "kind": {
+              "const": "every",
+              "type": "string"
+            },
+            "seconds": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Once a day at this time of the machine's, as `09:00`.",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "daily",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "When a trigger runs by itself. Protocol minors may add kinds."
+    },
+    "TriggersListParams": {
+      "description": "Params of [`TRIGGERS_LIST`].",
+      "type": "object"
+    },
+    "TriggersPauseParams": {
+      "description": "Params of [`TRIGGERS_PAUSE`].",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "paused": {
+          "description": "Whether it is paused from now on.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "paused"
+      ],
+      "type": "object"
+    },
+    "TriggersPauseResponse": {
+      "description": "Result of [`TRIGGERS_PAUSE`].",
+      "type": "object"
+    },
+    "TriggersRemoveParams": {
+      "description": "Params of [`TRIGGERS_REMOVE`].",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TriggersRemoveResponse": {
+      "description": "Result of [`TRIGGERS_REMOVE`].",
+      "type": "object"
+    },
+    "TriggersRunParams": {
+      "description": "Params of [`TRIGGERS_RUN`].",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "description": "Goes with the prompt in place of what the check prints, which then\ndoes not run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "TriggersSaveParams": {
+      "description": "Params of [`TRIGGERS_SAVE`].",
+      "properties": {
+        "trigger": {
+          "$ref": "#/$defs/Trigger"
+        }
+      },
+      "required": [
+        "trigger"
+      ],
+      "type": "object"
+    },
+    "TriggersSaveResponse": {
+      "description": "Result of [`TRIGGERS_SAVE`].",
+      "properties": {
+        "printed": {
+          "description": "What the check printed, when it ran.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "TurnCheckpoint": {
       "description": "The workspace checkpoint a turn took: the files its native file tools\nchanged, captured before their first change.",
       "properties": {
@@ -32385,6 +32887,46 @@
         "$ref": "#/$defs/SyncStatusResponse"
       }
     },
+    "rho/triggers/list": {
+      "params": {
+        "$ref": "#/$defs/TriggersListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TriggerList"
+      }
+    },
+    "rho/triggers/pause": {
+      "params": {
+        "$ref": "#/$defs/TriggersPauseParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TriggersPauseResponse"
+      }
+    },
+    "rho/triggers/remove": {
+      "params": {
+        "$ref": "#/$defs/TriggersRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TriggersRemoveResponse"
+      }
+    },
+    "rho/triggers/run": {
+      "params": {
+        "$ref": "#/$defs/TriggersRunParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TriggerRunAnswer"
+      }
+    },
+    "rho/triggers/save": {
+      "params": {
+        "$ref": "#/$defs/TriggersSaveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/TriggersSaveResponse"
+      }
+    },
     "rho/usage/history/read": {
       "params": {
         "$ref": "#/$defs/UsageHistoryReadParams"
@@ -32472,6 +33014,11 @@
     "rho/shared/changed": {
       "params": {
         "$ref": "#/$defs/SharedChangedParams"
+      }
+    },
+    "rho/triggers/changed": {
+      "params": {
+        "$ref": "#/$defs/TriggerList"
       }
     }
   },
