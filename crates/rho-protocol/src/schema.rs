@@ -26,8 +26,8 @@ use crate::{
 };
 
 /// The marker on the `Unknown` variant of an enum that reads every value it
-/// does not know as `Unknown` (`#[serde(other)]`), so a protocol minor may
-/// add values to it.
+/// does not know as `Unknown` (`#[serde(other)]`), so a later release
+/// may add values to it.
 const OTHER: &str = "x-rho-other";
 
 /// The protocol's JSON Schema (draft 2020-12). Wire types are under
