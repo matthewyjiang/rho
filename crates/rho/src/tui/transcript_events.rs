@@ -257,7 +257,7 @@ impl App {
                 None
             }
             ViewModelEvent::ToolStarted { call_id, card } => {
-                self.selected_card_started(&call_id);
+                self.card_started(&call_id);
                 self.turn.tool_started(call_id, card);
                 None
             }
@@ -370,7 +370,7 @@ impl App {
                     rho_protocol::display::Presentation::Notification(_) => None,
                 };
                 self.refresh_git_after_command(command);
-                self.selected_card_finished(&call_id);
+                self.card_finished(&call_id);
                 let expanded = self.turn.tool_finished(&call_id);
                 self.turn
                     .set_activity_phase(if self.turn.tool_calls().is_running() {

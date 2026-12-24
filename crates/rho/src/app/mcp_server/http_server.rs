@@ -45,8 +45,9 @@ use rmcp::transport::{
 use super::{
     remotes::{Servers, CALL_TIMEOUT},
     server_id,
+    shared_reads::SharedReads,
     status::{self, RecordedTransport, UseRecorder},
-    token_store,
+    token_store::Accounts,
     tokens::TokenSet,
     watch::Watches,
     DaemonControl, SessionTools, Transport,
@@ -55,6 +56,7 @@ use crate::{
     accept::Accepting,
     app::{
         http_guard::{bearer_token, is_private, own_hosts, LOOPBACK_HOSTS},
+        http_newcomers::{Newcomers, Progress},
         http_upgrade::{adopted_listener, Drain, Upgrade},
         session_control::Limits,
     },
@@ -111,6 +113,7 @@ type Body = BoxBody<Bytes, Infallible>;
 type Service = StreamableHttpService<SessionTools, Sessions>;
 
 struct HttpServer {
+    tokens: SharedReads<TokenSet>,
     service: Service,
     sessions: Arc<Sessions>,
     refusals: Refusals,
@@ -131,6 +134,7 @@ pub(crate) async fn serve_http(
         );
     }
     let own_hosts = own_hosts(ip);
+    crate::daemon::raise_open_file_limit();
     let listener = match options.inherited_listener {
         Some(socket) => adopted_listener(socket, options.address)?,
         None => tokio::net::TcpListener::bind(options.address)
@@ -182,6 +186,7 @@ pub(crate) async fn serve_http(
         config,
     );
     let server = Arc::new(HttpServer {
+        tokens: SharedReads::new("rho mcp serve", Accounts::rho()),
         service,
         sessions,
         refusals,
@@ -215,16 +220,22 @@ async fn accept_until(
     replaced: impl Future<Output = String>,
 ) -> std::io::Result<String> {
     let mut accepting = Accepting::new(|notice| eprintln!("rho mcp serve: {notice}"));
+    let newcomers = Newcomers::new("rho mcp serve");
     tokio::pin!(replaced);
     loop {
-        let stream = tokio::select! {
-            accepted = accepting.next(&mut listener) => accepted?.0,
+        let (stream, peer) = tokio::select! {
+            accepted = accepting.next(&mut listener) => accepted?,
             version = &mut replaced => return Ok(version),
         };
         let server = Arc::clone(server);
-        tokio::spawn(connection::serve(stream, drain, move |request| {
-            let server = Arc::clone(&server);
-            async move { handle(&server, request).await }
+        let newcomer = newcomers.admit(peer).await;
+        let progress = newcomer.progress();
+        tokio::spawn(connection::serve(stream, newcomer, drain, move |request| {
+            let (server, progress) = (Arc::clone(&server), progress.clone());
+            async move {
+                let handling = handle(&server, request, &progress);
+                progress.until_answered(handling).await
+            }
         }));
     }
 }
@@ -232,12 +243,16 @@ async fn accept_until(
 /// Serves `request` on the endpoint, and says on stderr when it refuses
 /// it. Any other path is not found, unsaid: an MCP client asks for its
 /// OAuth discovery documents there each time it starts.
-async fn handle(server: &HttpServer, request: Request<Incoming>) -> Response<Body> {
+async fn handle(
+    server: &HttpServer,
+    request: Request<Incoming>,
+    progress: &Progress,
+) -> Response<Body> {
     if request.uri().path() != ENDPOINT {
         return refusal(StatusCode::NOT_FOUND, "not found");
     }
     let asked = Asked::of(&request);
-    let (response, token) = authenticated(server, request).await;
+    let (response, token) = authenticated(server, request, progress).await;
     server.refusals.observe(asked, token, response).await
 }
 
@@ -246,13 +261,16 @@ async fn handle(server: &HttpServer, request: Request<Incoming>) -> Response<Bod
 async fn authenticated(
     server: &HttpServer,
     mut request: Request<Incoming>,
+    progress: &Progress,
 ) -> (Response<Body>, Option<Owner>) {
+    // rmcp reads the body, once the token is known.
+    progress.arrived();
     let Some(presented) = bearer_token(&request) else {
         return (unauthorized("missing bearer token"), None);
     };
     // Read past the OS store's per-process cache, so a rotation or revoke
     // another process saved applies to the next request.
-    let tokens = match token_store::load_fresh::<TokenSet>().await {
+    let tokens = match server.tokens.load_fresh().await {
         Ok(tokens) => tokens,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "could not read the MCP server tokens");
@@ -266,6 +284,7 @@ async fn authenticated(
     let Some(token) = tokens.authenticate(&presented) else {
         return (unauthorized("invalid bearer token"), None);
     };
+    progress.signed_in();
     let owner = Owner(token.name.clone());
     if request
         .headers()

@@ -6,12 +6,27 @@ use rho_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::{completed, completed_tool_call, tool_result};
+use super::{completed, completed_tool_call, release, tool_result};
 
 const CALL_ID: &str = "tui-fixture-surface";
 
 /// The words the model input opens a surface action with.
 const ACTED: &str = "The user acted on surface `";
+
+/// The prompt whose second `ui` call, once released, takes the only control
+/// of its surface away, in a turn that then goes on until it is aborted.
+const REPLACED: &str = "fixture surface replaced";
+
+const REPLACE_CALL_ID: &str = "tui-fixture-surface-replace";
+
+const REPLACE_RELEASE: &str = ".rho-fixture-release-surface-replace";
+
+const SIGNUP_OPEN: &str = r#"label = Text("Sign up")
+root = Button(label, "primary", Event("join"))"#;
+
+const SIGNUP_CLOSED: &str = r#"surface("fixture", update=true)
+label = Text("Signup is closed.")
+root = Card(label)"#;
 
 /// A form whose `ui` call waits for the user's action.
 const FORM: &str = r#"$/name = ""
@@ -64,20 +79,41 @@ root = Column([
 fn block(prompt: &str) -> Option<(&'static str, bool)> {
     match prompt {
         "fixture surface" => Some((FORM, /*wait*/ true)),
+        REPLACED => Some((SIGNUP_OPEN, /*wait*/ false)),
         "fixture surface gallery" => Some((GALLERY, /*wait*/ false)),
         _ => None,
     }
 }
 
-/// The `ui` call of a `fixture surface` prompt. `None` for another prompt,
-/// or once the `ui` call returned.
+/// Holds a [`REPLACED`] prompt's second call until the PTY releases it, and
+/// the reply after it until the turn is aborted.
+pub(super) async fn hold(prompt: &str, request: &ModelRequest<'_>) -> Result<(), ProviderError> {
+    if prompt != REPLACED || tool_result(request, CALL_ID).is_none() {
+        return Ok(());
+    }
+    if tool_result(request, REPLACE_CALL_ID).is_none() {
+        return release::wait_for_release_or_cancel(REPLACE_RELEASE, &request.cancellation).await;
+    }
+    request.cancellation.cancelled().await;
+    Err(ProviderError::interrupted("fixture provider cancelled"))
+}
+
+/// The next `ui` call of a `fixture surface` prompt. `None` for another
+/// prompt, or once its calls returned.
 pub(super) fn call(
     prompt: &str,
     request: &ModelRequest<'_>,
 ) -> Option<Result<ModelResponse, ProviderError>> {
     let (express, wait) = block(prompt)?;
     if tool_result(request, CALL_ID).is_some() {
-        return None;
+        let replaces = prompt == REPLACED && tool_result(request, REPLACE_CALL_ID).is_none();
+        return replaces.then(|| {
+            completed_tool_call(
+                REPLACE_CALL_ID,
+                "ui",
+                json!({"express": SIGNUP_CLOSED, "surface": "fixture"}),
+            )
+        });
     }
     Some(completed_tool_call(
         CALL_ID,

@@ -38,7 +38,9 @@ use super::{
     LoadedSession, Sessions, TurnSlot,
 };
 use crate::app::{
-    background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
+    background_delivery::CountedWork,
+    daemon_host::{jobs::SessionJob, wire::session_to_wire},
+    peer_sessions::PeerInbox,
 };
 
 /// How long a session sits idle before the daemon unloads or discards it,
@@ -207,6 +209,7 @@ impl Sessions {
             let record = self.jobs.get(&session.job);
             self.jobs.remove(&session.job);
             self.pull_requests.forget(id);
+            self.triggers.forget(&session_to_wire(id.clone()));
             self.background_history.forget(id);
             let kept = match record {
                 Some(record) => self.prune_worktree(&record, Act::Remove).await,

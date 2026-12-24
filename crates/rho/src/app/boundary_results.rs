@@ -115,6 +115,13 @@ impl BoundaryResults<'_> {
                             .map(|news| DisplayRow::Notification(Box::new(news.row()))),
                     );
                 }
+                Reserved::Triggers(_, runs) => {
+                    model.push(runs.prompt());
+                    rows.extend(
+                        runs.rows()
+                            .map(|row| DisplayRow::Notification(Box::new(row))),
+                    );
+                }
                 Reserved::Peers(_, notices) => {
                     model.push(notices.prompt());
                     rows.extend(

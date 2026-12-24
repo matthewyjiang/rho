@@ -14,6 +14,8 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
+use super::sync_text::SyncState;
+
 /// What `rho machines` lists, and `--json` prints: this machine and where
 /// it listens, whether it takes vouches, the machines linked with it, its
 /// devices, and what it revoked or removed everywhere that some machines
@@ -28,6 +30,9 @@ pub(super) struct Listing {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) vouch_accepted: Option<bool>,
     pub(super) machines: Vec<LinkedMachine>,
+    /// Whether settings sync; `None` when the daemon can't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) sync: Option<SyncState>,
     /// The devices paired with it; `None` while its bridge, which keeps
     /// them, is not running, so they can't be read.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,11 +119,18 @@ pub(super) fn listing(listing: &Listing, reader: &Reader) -> String {
         (None, Some(_)) => "bridge running, where rho has no record of".to_owned(),
         (None, None) => "no bridge for other machines to reach it".to_owned(),
     };
-    let vouches = listing.vouch_accepted.map(vouch_setting).into_iter();
-    let mut rows = vec![(format!("{this} (this machine)"), listens, vouches.collect())];
+    let vouches = listing.vouch_accepted.map(vouch_setting);
+    // Off is news only once there is a machine to sync with.
+    let syncs = (listing.sync.as_ref())
+        .filter(|sync| **sync != SyncState::Off || !listing.machines.is_empty())
+        .map(SyncState::here);
+    let here = vouches.into_iter().chain(syncs).collect();
+    let mut rows = vec![(format!("{this} (this machine)"), listens, here)];
     for machine in &listing.machines {
-        let grants = vec![may_here(machine, reader), may_there(machine, this)];
-        rows.push((machine.name.clone(), state(machine, reader), grants));
+        let mut said = vec![may_here(machine, reader), may_there(machine, this)];
+        let sync = listing.sync.as_ref();
+        said.extend(sync.and_then(|sync| sync.there(&machine.identity.id)));
+        rows.push((machine.name.clone(), state(machine, reader), said));
     }
     for device in listing.devices.iter().flatten() {
         rows.push((

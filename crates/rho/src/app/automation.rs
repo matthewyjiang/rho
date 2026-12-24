@@ -166,6 +166,7 @@ pub(super) fn prompt_for_command(command: &Option<Command>) -> anyhow::Result<Op
             | Command::Forge { .. }
             | Command::Worktrees { .. }
             | Command::Machines { .. }
+            | Command::Triggers { .. }
             | Command::Acp(_)
             | Command::Daemon { .. },
         )

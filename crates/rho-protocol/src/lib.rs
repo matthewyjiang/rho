@@ -140,6 +140,7 @@ mod server_settings;
 mod server_skills;
 mod server_streams;
 mod server_sync;
+mod server_triggers;
 mod server_upload;
 mod server_worktrees;
 mod subscription;
@@ -207,6 +208,7 @@ pub use server_mcp_status::McpStatusService;
 pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_triggers::{TriggerService, TriggerWatch};
 pub use server_upload::UploadService;
 pub use server_worktrees::WorktreeService;
 pub use subscription::{

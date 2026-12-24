@@ -45,7 +45,7 @@ use super::{
     budget::ModelSlot,
     engine::Engine,
     open_failed::open_failed,
-    pull_request_wake::PullRequestWake,
+    run_services::RunServices,
     setup::{Base, Setup},
     Owner,
 };
@@ -71,7 +71,6 @@ use crate::{
         subagent_pool::SubagentPool,
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
-    browser::Browsers,
     browser::SessionBrowser,
     caller_context::CallerContext,
     config::Config,
@@ -332,15 +331,6 @@ enum Purpose<'a> {
     },
     /// Only reading what it saved.
     Read,
-}
-
-/// The daemon's services that a session it runs serves its tools from.
-#[derive(Clone, Copy)]
-pub(super) struct RunServices<'a> {
-    pub(super) rho_home: &'a Path,
-    pub(super) pull_requests: &'a PullRequestWake,
-    /// `None` in a build without the browser.
-    pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
 
 /// The environment a client's `environment` gives a session's children:
@@ -708,13 +698,14 @@ async fn open_runtime(
     // session an agent of another runtime runs is gated by the same wait,
     // above (`acp_background::idle_delivery`). Likewise, only such a session
     // hears of the turns it starts in other sessions through session
-    // control (see `peer_wake`).
-    let (pull_requests, peer_sessions) = match background_wait {
+    // control (see `peer_wake`), and takes triggers' runs.
+    let (pull_requests, triggers, peer_sessions) = match background_wait {
         BackgroundWait::HostTurns => (
             services.map(|services| services.pull_requests.inbox(&id, cwd)),
+            services.map(|services| services.trigger_inbox(&id)),
             Some(PeerInbox::default()),
         ),
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None),
+        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
@@ -735,6 +726,7 @@ async fn open_runtime(
             questions,
             surfaces,
             pull_requests,
+            triggers,
             browser: browser.clone(),
             peer_sessions,
             starter_report,

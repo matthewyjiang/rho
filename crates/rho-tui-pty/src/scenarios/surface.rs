@@ -225,6 +225,59 @@ pub(super) const ESCAPE: Scenario = Scenario::new(
 )
 .with_env(&[("NO_COLOR", "1")]);
 
+fn take_the_controls_away(harness: &mut PtyHarness) -> Result<()> {
+    super::release_fixture(harness, ".rho-fixture-release-surface-replace")
+}
+
+const ABORT_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText("fixture surface replaced"),
+    Step::WaitText {
+        text: REACHABLE,
+        timeout: STREAM,
+    },
+    Step::Phase("the_control_goes_away_under_the_keyboard"),
+    Step::TypeText("hello again"),
+    Step::WaitText {
+        text: "> hello again",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Custom(take_the_controls_away),
+    Step::WaitText {
+        text: "Signup is closed.",
+        timeout: STREAM,
+    },
+    Step::Phase("abort_then_send_the_draft"),
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "interrupted",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "fixture response: hello again",
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const ABORT: Scenario = Scenario::new(
+    "surface_abort",
+    "Abort the turn after a control went away, and send the waiting draft",
+    TALL,
+    ABORT_STEPS,
+    /*smoke*/ false,
+);
+
 const IDLE_STEPS: &[Step] = &[
     Step::Phase("startup"),
     Step::WaitText {
