@@ -585,13 +585,7 @@ async fn open_runtime(
     // which a client's setup, never saved, could not: a prompt carries none.
     // One another machine's session started reports to that session, which
     // its job records instead.
-    let freshness = match &opening {
-        Opening::New { .. } | Opening::Fork(_) => super::Freshness::New,
-        Opening::Saved(_) => super::Freshness::Reopened,
-    };
-    let local_starter = starter
-        .clone()
-        .map(|id| super::choices::LocalStarter::for_opening(id, &opening));
+    let (freshness, local_starter) = opening.admission(starter.clone());
     let starter = starter
         .map(Addressed::Here)
         .or(remote_starter.map(Addressed::There));

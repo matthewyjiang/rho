@@ -46,17 +46,24 @@ pub(super) enum LocalStarter {
     Saved(SessionId),
 }
 
-impl LocalStarter {
-    pub(super) fn for_opening(id: SessionId, opening: &Opening) -> Self {
-        match opening {
-            Opening::New {
+impl Opening {
+    /// A job can be new even when its session isn't. Keep the session's
+    /// origin for refusal cleanup and for seeding its first follower copy.
+    pub(super) fn admission(
+        &self,
+        starter: Option<SessionId>,
+    ) -> (super::Freshness, Option<LocalStarter>) {
+        use super::Freshness::{New, Reopened};
+        match self {
+            Self::New {
                 asked_mode: Some(_),
                 ..
-            } => Self::Explicit(id),
-            Opening::New {
+            } => (New, starter.map(LocalStarter::Explicit)),
+            Self::New {
                 asked_mode: None, ..
-            } => Self::New(id),
-            Opening::Saved(_) | Opening::Fork(_) => Self::Saved(id),
+            } => (New, starter.map(LocalStarter::New)),
+            Self::Saved(_) => (Reopened, starter.map(LocalStarter::Saved)),
+            Self::Fork(_) => (New, starter.map(LocalStarter::Saved)),
         }
     }
 }
