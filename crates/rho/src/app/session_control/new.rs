@@ -40,7 +40,7 @@ use crate::app::{
     session_options::OfferedModels,
 };
 use crate::{
-    caller_context::{CallerContext, ModeCap},
+    caller_context::{ModeCap, Scope},
     permission::PermissionMode,
 };
 
@@ -136,17 +136,27 @@ impl SessionControl {
         };
         let folder = workspace.ready().await?;
         let workspace = folder.path().to_path_buf();
-        let mut grant = caller.child_context();
+        let own = caller.child_context();
         let chosen = match (&reached, &started_by) {
             (Reached::Peer { reach, .. }, Some(PeerStarter::Session(starter))) => reach
                 .child_modes
                 .chosen(&starter.session)
                 .await
-                .map_err(ControlError::Invalid)?
-                .and_then(|mode| tighten(&mut grant, mode)),
+                .map_err(ControlError::Invalid)?,
             (Reached::Peer { .. }, Some(PeerStarter::Machine { .. }) | None)
             | (Reached::Local(_), _) => None,
         };
+        let grant = own.narrowed_to(&Scope {
+            max_mode: chosen.map(ModeCap),
+            ..Scope::FULL
+        });
+        // Only a choice stricter than the caller's own cap may be why the
+        // open fails.
+        let own_cap = own
+            .scope
+            .max_mode
+            .map_or(PermissionMode::Bypass, |cap| cap.0);
+        let limited_to = chosen.filter(|mode| !ModeCap(*mode).allows(own_cap));
         let mut query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: workspace.clone(),
@@ -183,7 +193,7 @@ impl SessionControl {
             Ok(opened) => opened,
             Err(mut error) => {
                 folder.discard_unopened(&error).await;
-                if let Some(mode) = chosen {
+                if let Some(mode) = limited_to {
                     name_choice(&mut error, mode);
                 }
                 return Err(error);
@@ -304,20 +314,6 @@ impl SessionControl {
             detached_since: None,
         });
     }
-}
-
-/// Holds `grant` to `mode`, the one chosen for child sessions, and answers it
-/// when it tightened the grant.
-fn tighten(grant: &mut CallerContext, mode: PermissionMode) -> Option<PermissionMode> {
-    if grant
-        .scope
-        .max_mode
-        .is_some_and(|cap| ModeCap(mode).allows(cap.0))
-    {
-        return None;
-    }
-    grant.scope.max_mode = Some(ModeCap(mode));
-    Some(mode)
 }
 
 /// Adds the mode chosen for child sessions to a failed open. The other
