@@ -4991,7 +4991,7 @@ name = "rho-a2ui"
 version = "0.2.0"
 dependencies = [
  "chrono",
- "fancy-regex 0.16.2",
+ "fancy-regex 0.20.2",
  "jsonschema",
  "serde_json",
  "serde_yaml_ng",
