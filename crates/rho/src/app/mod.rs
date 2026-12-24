@@ -35,6 +35,8 @@ mod forge_cli;
 mod headless_host;
 mod host_mcp;
 mod http_guard;
+mod http_newcomers;
+mod http_refusal_log;
 mod http_upgrade;
 mod interactive;
 pub(crate) mod interactive_presenter;

@@ -24,19 +24,24 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
 use super::Body;
-use crate::app::http_upgrade::{Call, Drain};
+use crate::app::{
+    http_newcomers::{self, Newcomer, Watched},
+    http_upgrade::{Call, Drain},
+};
 
 /// A connection's place among the calls under way, until taken.
 type Counted = Arc<Mutex<Option<Call>>>;
 
 /// Serves the requests on `stream` with `handle` until the client closes it
-/// or `drain` begins; then it closes once it answered the request it serves
+/// or, while it is `newcomer`, it hits a newcomer's limit, or `drain`
+/// begins; then it closes once it answered the request it serves
 /// and any that waits in the socket. A request whose head hyper has read only
 /// part of by then is still answered if it is the connection's first; a later
 /// one is not, nor is one sent before the answer ahead of it. Counted in
 /// `drain` from this call on, before the future is first polled.
 pub(super) fn serve<F>(
     stream: TcpStream,
+    newcomer: Newcomer,
     drain: &Drain,
     handle: impl Fn(Request<Incoming>) -> F + Send + 'static,
 ) -> impl Future<Output = ()> + Send + 'static
@@ -46,14 +51,23 @@ where
     let counted = Arc::new(Mutex::new(Some(drain.calls().enter())));
     let began = drain.began();
     async move {
-        if let Err(error) = serve_counted(stream, counted, began, handle).await {
+        let served = with_unread(stream).map(|(stream, unread)| {
+            let stream = newcomer.watch(stream);
+            serve_counted(stream, unread, counted, began, handle)
+        });
+        let ended = match served {
+            Ok(serving) => newcomer.serve(serving).await.unwrap_or(Ok(())),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = ended {
             tracing::debug!(error = %format!("{error:#}"), "MCP HTTP connection ended");
         }
     }
 }
 
 async fn serve_counted<F>(
-    stream: TcpStream,
+    stream: Watched<TcpStream>,
+    unread: impl Fn() -> bool,
     counted: Counted,
     began: impl Future<Output = ()>,
     handle: impl Fn(Request<Incoming>) -> F,
@@ -61,7 +75,6 @@ async fn serve_counted<F>(
 where
     F: Future<Output = Response<Body>>,
 {
-    let (stream, unread) = with_unread(stream)?;
     let handler = hyper::service::service_fn(move |request: Request<Incoming>| {
         let counted = Arc::clone(&counted);
         // A POST's answer is an event stream too, one that ends with it.
@@ -81,8 +94,7 @@ where
             Ok::<_, Infallible>(response)
         }
     });
-    let connection =
-        hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
+    let connection = http_newcomers::http1().serve_connection(TokioIo::new(stream), handler);
     tokio::pin!(connection);
     tokio::select! {
         ended = connection.as_mut() => return Ok(ended?),
