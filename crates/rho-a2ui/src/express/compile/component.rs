@@ -138,17 +138,16 @@ impl<'a> Compiler<'_, 'a> {
     ) -> Result<Value, ExpressError> {
         let schema = sig.schema(prop);
         let kind = schema.and_then(signature::slot_kind);
-        // A child lowered to its id would also pass a string schema. Keep
-        // that distinction for extension properties before lowering them.
-        if catalog != 0 && self.express.default_catalog().is_some() && kind.is_none() {
+        // A child lowered to its id would also pass a string schema.
+        if let Some(schema) = schema.filter(|s| s["x-express-text-only"] == true) {
             if let NodeKind::Call(call) = &self.resolve_variables(node)?.kind {
                 if self
                     .express
                     .defines_component(&call.name, call.kwarg("catalogId"))
                 {
                     return Err(ExpressError::validation(format!(
-                        "property {prop} of {component} takes a value, not a {} component",
-                        call.name
+                        "property {prop} of {component} takes text, not a {} component. {}",
+                        call.name, schema["description"].as_str().unwrap_or_default()
                     )));
                 }
             }

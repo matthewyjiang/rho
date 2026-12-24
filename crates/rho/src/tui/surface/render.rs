@@ -310,7 +310,7 @@ impl Painter<'_> {
                 wrapped(&text, width, Theme::dim())
             }
             Node::Divider => vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))],
-            Node::Row(children) => return self.row(children, width),
+            Node::Row(children) => return self.row(children, width, RowFit::Share),
             Node::Column(children) => return self.column(children, width, Titled::No),
             Node::Card(content) => {
                 return self
@@ -418,34 +418,21 @@ impl Painter<'_> {
                     ButtonVariant::Default => Some(Theme::command_block()),
                     ButtonVariant::Primary => Some(Theme::accent_fill()),
                 };
-                let spans = match fill {
-                    Some(fill) => {
-                        let lead = if sent {
-                            "✓ "
-                        } else if self.is_focused(focus) {
-                            "▸ "
-                        } else {
-                            "  "
-                        };
-                        vec![
-                            Span::styled(lead, fill),
-                            Span::styled(label.clone(), self.label(focus, fill)),
-                            Span::styled("  ", fill),
-                        ]
+                let style = fill.unwrap_or_else(|| if enabled { Theme::accent() } else { Theme::dim() });
+                let padding = if fill.is_some() { 4 } else { 2 };
+                let mut lines = wrapped(label, width.saturating_sub(padding).max(1), self.label(focus, style));
+                if lines.is_empty() { lines.push(Line::default()); }
+                let label_width = block_width(&lines);
+                for (row, line) in lines.iter_mut().enumerate() {
+                    let lead = if row == 0 && sent { "✓ " }
+                        else if row == 0 && fill.is_some() && self.is_focused(focus) { "▸ " }
+                        else { "  " };
+                    if let Some(fill) = fill {
+                        let pad = label_width.saturating_sub(line.width()) + 2;
+                        line.spans.push(Span::styled(" ".repeat(pad), fill));
                     }
-                    None => {
-                        let style = if enabled {
-                            Theme::accent()
-                        } else {
-                            Theme::dim()
-                        };
-                        vec![
-                            Span::styled(if sent { "✓ " } else { "  " }, style),
-                            Span::styled(label.clone(), self.label(focus, style)),
-                        ]
-                    }
-                };
-                let mut lines = vec![Line::from(spans)];
+                    line.spans.insert(0, Span::styled(lead, style));
+                }
                 push_failures(&mut lines, failures, width);
                 lines
             }
@@ -593,7 +580,7 @@ impl Painter<'_> {
 
     /// Children side by side at their natural widths when they fit, in
     /// equal columns when those are wide enough, and stacked otherwise.
-    fn row(&self, children: &[Node], width: usize) -> Block {
+    fn row(&self, children: &[Node], width: usize, fit: RowFit) -> Block {
         let stacked: Vec<Block> = children
             .iter()
             .map(|child| self.block(child, width))
@@ -607,7 +594,7 @@ impl Painter<'_> {
             return Block::beside(natural.into_iter().zip(stacked).collect());
         }
         let column = width.saturating_sub(gaps) / children.len().max(1);
-        if column < MIN_COLUMN {
+        if column < MIN_COLUMN || fit == RowFit::Natural {
             let mut result = Block::default();
             for block in stacked {
                 result.append(block);
@@ -708,6 +695,12 @@ fn framed(content: Vec<Line<'static>>, width: usize, border: Style) -> Vec<Line<
     }
     lines.push(Line::from(Span::styled(format!("╰{rule}╯"), border)));
     lines
+}
+
+#[derive(PartialEq, Eq)]
+enum RowFit {
+    Natural,
+    Share,
 }
 
 fn block_width(lines: &[Line<'static>]) -> usize {

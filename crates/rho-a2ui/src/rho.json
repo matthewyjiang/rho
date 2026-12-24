@@ -9,7 +9,8 @@
         "component": { "const": "Collapsible" },
         "title": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The text that opens and closes the section. Inline Markdown is allowed."
+          "description": "Give the title text itself (inline Markdown is allowed). Put buttons in actions.",
+          "x-express-text-only": true
         },
         "content": { "$ref": "common_types.json#/$defs/Child" },
         "icon": {

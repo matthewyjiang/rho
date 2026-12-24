@@ -146,6 +146,7 @@ const ESCAPE_STEPS: &[Step] = &[
     Step::Key(Key::Up),
     Step::Key(Key::Up),
     Step::Key(Key::Enter),
+    Step::Key(Key::Enter),
     Step::WaitText {
         text: "surface call returned: cancel",
         timeout: STREAM,
@@ -271,6 +272,16 @@ const RESET_STEPS: &[Step] = &[
         text: "Type a message",
         timeout: STREAM,
     },
+    Step::Key(Key::Alt('u')),
+    Step::Key(Key::Up),
+    Step::Key(Key::Up),
+    Step::Key(Key::Up),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "The selected tags will be applied.",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Esc),
     Step::SubmitText("hello second"),
     Step::WaitText {
         text: "fixture response: hello second",
@@ -294,6 +305,10 @@ const RESET_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Custom(drawn_once_after_reset),
+    Step::WaitText {
+        text: "The selected tags will be applied.",
+        timeout: STREAM,
+    },
     Step::Phase("replayed_surface_still_acts"),
     Step::Key(Key::Alt('u')),
     Step::Key(Key::Right),

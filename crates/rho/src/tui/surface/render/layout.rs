@@ -73,7 +73,7 @@ impl Painter<'_> {
             prefix.push(Span::raw(" "));
         }
         let indent: usize = prefix.iter().map(|s| display_width(&s.content)).sum();
-        let actions = self.row(actions, width);
+        let actions = self.row(actions, width, super::RowFit::Natural);
         let action_width = block_width(&actions.lines);
         let remaining = width.saturating_sub(action_width + ROW_GAP);
         let beside = action_width != 0 && remaining >= indent + MIN_COLUMN;

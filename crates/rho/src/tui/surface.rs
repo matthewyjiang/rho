@@ -44,6 +44,8 @@ pub(super) struct SurfaceEntry {
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
     keyboard: Keyboard,
+    /// A template's index can survive replacement of the item at it.
+    focused_item: Option<serde_json::Value>,
 }
 
 /// What the keyboard does to a surface, as its view shows it.
@@ -71,6 +73,7 @@ struct Editing {
 /// The followed session's surfaces, and where the keyboard is on them.
 #[derive(Default)]
 pub(super) struct Surfaces {
+    session: Option<String>,
     store: SurfaceStore,
     /// Surfaces of calls still in the live tool batch, drawn under their
     /// live cards. A call that closes takes its surface to the transcript.
@@ -110,7 +113,7 @@ impl Surfaces {
 
     /// Whether the keyboard is on a surface, not the composer.
     pub(super) fn has_keyboard(&self) -> bool {
-        !matches!(self.focus, SurfaceFocus::Idle)
+        self.focus.place().is_some()
     }
 
     /// The index in `entries`, the transcript, of the surface the keyboard

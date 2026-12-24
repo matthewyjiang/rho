@@ -13,6 +13,9 @@ pub(in crate::tui) enum SurfaceFocus {
     /// On the composer.
     #[default]
     Idle,
+    /// The answer was sent or its target disappeared. A repeating key
+    /// cannot submit a draft or answer a newly arrived question.
+    Disarmed,
     /// On a control: keys move among controls and operate them.
     Navigating { surface: String, index: usize },
     /// In a field: keys edit its text.
@@ -39,19 +42,19 @@ impl SurfaceFocus {
                     }
             })
         }) else {
-            *self = Self::Idle;
+            *self = Self::Disarmed;
             return;
         };
         match self {
             Self::Navigating { index, .. } | Self::Editing { index, .. } => *index = next,
-            Self::Idle => {}
+            Self::Idle | Self::Disarmed => {}
         }
     }
 
     /// The surface and control the keyboard is on.
     pub(super) fn place(&self) -> Option<(&str, usize)> {
         match self {
-            Self::Idle => None,
+            Self::Idle | Self::Disarmed => None,
             Self::Navigating { surface, index } | Self::Editing { surface, index, .. } => {
                 Some((surface, *index))
             }

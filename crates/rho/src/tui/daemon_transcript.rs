@@ -364,6 +364,7 @@ impl App {
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
     async fn show_daemon_turn(&mut self, state: TurnState) {
+        self.finish_surface_replay();
         match state {
             TurnState::Running => {
                 self.begin_daemon_turn();

@@ -33,6 +33,9 @@ pub(super) struct SurfaceStore {
     /// What the user chose on each surface that its data model does not
     /// hold.
     local: HashMap<String, LocalState>,
+    /// A same-session replay rebuilds the graph one call at a time. Only
+    /// the final graph says which of the reader's sections survived.
+    replay: HashMap<String, HashMap<Target, bool>>,
 }
 
 impl Default for SurfaceStore {
@@ -49,25 +52,62 @@ impl Default for SurfaceStore {
             applied: BTreeSet::new(),
             shown: Vec::new(),
             local: HashMap::new(),
+            replay: HashMap::new(),
         }
     }
 }
 
 impl SurfaceStore {
+    pub(super) fn begin_replay(&mut self) {
+        let previous = std::mem::take(self);
+        self.replay = previous.local.into_iter().filter_map(|(id, state)| {
+            (!state.sections.is_empty()).then_some((id, state.sections))
+        }).collect();
+    }
+
+    pub(super) fn finish_replay(&mut self) -> bool {
+        let mut changed = false;
+        for (id, sections) in self.replay.drain() {
+            if let Some(local) = self.local.get_mut(&id) {
+                for (target, open) in sections {
+                    if let Some(current) = local.sections.get_mut(&target) {
+                        changed |= *current != open;
+                        *current = open;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// Applies the `messages` call `call` carries about `surface`, unless
     /// it has them already, and says whether it applied them.
     pub(super) fn apply(&mut self, call: &ToolCallId, surface: &str, messages: &[Value]) -> bool {
         if !self.applied.insert(call.clone()) {
             return false;
         }
+        let mut items = HashMap::new();
+        if let Some(local) = self.local.get(surface) {
+            for target in local.sections.keys().chain(local.selections.keys()) {
+                if target.scope.index().is_some() {
+                    items.entry(target.scope.clone()).or_insert_with(|| self.item(surface, &target.scope).cloned());
+                }
+            }
+        }
         let before = self
             .local
             .get(surface)
             .filter(|local| !local.answers.is_empty())
-            .map(|_| self.reachable(surface));
+            .and_then(|_| self.reachable(surface));
         let processed = self.processor.process(&Value::Array(messages.to_vec()));
         for error in processed.errors() {
             tracing::debug!(surface, error = error.message(), "a2ui message refused");
+        }
+        items.retain(|scope, item| self.item(surface, scope) != item.as_ref());
+        if let Some(local) = self.local.get_mut(surface) {
+            local.sections.retain(|target, _| !items.contains_key(&target.scope));
+            local.selections.retain(|target, _| !items.contains_key(&target.scope));
+            local.answers.retain(|target, _| !items.contains_key(&target.scope));
         }
         self.update_local(surface, before.as_ref());
         self.shown.retain(|(shown, _)| shown != surface);
@@ -84,6 +124,9 @@ impl SurfaceStore {
         }
         let after = self.reachable(surface);
         let local = self.local.entry(surface.to_owned()).or_default();
+        // An incomplete walk cannot prove a component gone or its answer
+        // obsolete. Keep those choices until a complete walk or turn end.
+        let Some(after) = after else { return };
         if let Some(before) = before {
             local.answers.retain(|group, _| {
                 if local.sections.contains_key(group) {
@@ -114,12 +157,12 @@ impl SurfaceStore {
 
     /// The catalog walk includes closed content and inactive tabs, unlike
     /// the keyboard tree, and excludes old components no longer under root.
-    fn reachable(&self, surface: &str) -> Reachable {
+    fn reachable(&self, surface: &str) -> Option<Reachable> {
         let mut pending = vec![("root".to_owned(), Scope::root())];
         let mut reached = Reachable::new();
         while let Some((component, scope)) = pending.pop() {
             if reached.len() == tree::MAX_NODES {
-                break;
+                return None;
             }
             let target = Target { component, scope };
             if reached.contains_key(&target) {
@@ -135,7 +178,12 @@ impl SurfaceStore {
                 reached.insert(target, resolved);
             }
         }
-        reached
+        Some(reached)
+    }
+
+    pub(super) fn item(&self, surface: &str, scope: &Scope) -> Option<&Value> {
+        scope.index()?;
+        self.read(surface, &Pointer::parse(scope.path()).ok()?)
     }
 
     pub(super) fn open_section(&mut self, surface: &str, target: &Target, open: bool) {
