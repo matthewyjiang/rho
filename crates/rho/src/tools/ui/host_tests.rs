@@ -274,6 +274,7 @@ stray = Text("never placed")"#;
     const REWRITE: &str = r#"deleteSurface("s")
 root = Column([merge])
 merge = Text("Merge?")"#;
+    const DELETE: &str = r#"deleteSurface("s")"#;
     let removed = |ids: &[&str]| Some(ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
     // What the last update removed, `None` when it was refused, and whether
     // the button in `q1` still sends its answer.
@@ -289,12 +290,8 @@ merge = Text("Merge?")"#;
         ),
         ("defines a stray", vec![STRAY], None, true),
         ("writes it whole", vec![REWRITE], removed(&["q1"]), false),
-        (
-            "deletes it",
-            vec![r#"deleteSurface("s")"#],
-            removed(&[]),
-            false,
-        ),
+        ("deletes it", vec![DELETE], removed(&[]), false),
+        ("creates it again", vec![DELETE, BOARD], removed(&[]), true),
     ];
     for (name, updates, expected, answers) in cases {
         let host = SurfaceHost::default();
