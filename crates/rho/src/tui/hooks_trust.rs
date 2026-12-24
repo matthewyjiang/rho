@@ -192,13 +192,20 @@ impl App {
                 ..
             }
         );
+        // `/hooks` says it on the row itself.
+        let says_so = matches!(
+            self.input_ui.composer(),
+            ComposerMode::Panel(PanelOverlay::Hooks(_))
+        );
         let words = SettingsWords {
-            saved: Some(format!(
-                "{}: {}; {}",
-                super::settings_screen::status_label(LABEL),
-                state_word(trusted),
-                applies(overridden)
-            )),
+            saved: (!says_so).then(|| {
+                format!(
+                    "{}: {}; {}",
+                    super::settings_screen::status_label(LABEL),
+                    state_word(trusted),
+                    applies(overridden)
+                )
+            }),
             label: "trust in projects' hooks".into(),
         };
         let failure = words.failure();

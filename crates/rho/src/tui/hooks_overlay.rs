@@ -17,6 +17,7 @@ use ratatui::{
 };
 
 use super::{
+    composer_chrome::join_footer_parts,
     hooks_trust::{self, HooksTrust},
     overlay_panel::{PanelBody, PanelKeyOutcome, PanelScroll, PanelState},
     panel_text::{heading_with_status, indented_wrapped_lines, truncate_to},
@@ -82,13 +83,13 @@ impl PanelBody for HooksOverlay {
     }
 
     fn footer(&self, _width: usize) -> Cow<'_, str> {
-        match self.trust.verb() {
-            Some(verb) => format!("{TRUST_KEY} {verb}  {FOOTER}").into(),
-            None => FOOTER.into(),
-        }
+        let change = self.trust.verb().map(|verb| format!("{TRUST_KEY} {verb}"));
+        join_footer_parts(change.as_deref().into_iter().chain([FOOTER])).into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
+        // Right-aligned text stays clear of the scrollbar.
+        let width = width.saturating_sub(1);
         let mut lines = trust_lines(self.trust, self.error.as_deref(), width);
         lines.extend(hooks_body_lines(&self.report, self.trust, width));
         lines

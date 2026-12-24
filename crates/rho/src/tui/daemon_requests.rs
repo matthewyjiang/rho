@@ -297,7 +297,7 @@ pub(super) struct SettingsWords {
     /// Names what was written in a refusal.
     pub(super) label: String,
     /// The status once it saved; `None` for a write nobody asked for by
-    /// name.
+    /// name, or where the open view shows the change itself.
     pub(super) saved: Option<String>,
 }
 
