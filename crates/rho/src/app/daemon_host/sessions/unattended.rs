@@ -25,6 +25,11 @@
 //! What is saved holds no secret: [`SavedOpening`] has no field that could.
 //! A session with none saved, or one this daemon cannot read, is not
 //! opened, nor is one that takes no turns the daemon starts.
+//!
+//! A session that cannot be opened shows why as a turn that failed. One
+//! with nothing saved does not: nothing went wrong in a session an earlier
+//! rho last opened. It waits to be opened once, which its starter hears as
+//! it loads (see `restart_notice`).
 
 use std::sync::Arc;
 
@@ -293,7 +298,8 @@ impl Sessions {
     /// what the daemon holds or saved of its last opening, never with more
     /// rights than it had. One that cannot be opened ([`cannot_open`]) shows
     /// why as a turn that failed, and its starter is told, if it reports to
-    /// one.
+    /// one, unless its job just has nothing saved
+    /// ([`NotUnattended::NothingSaved`]).
     pub(super) async fn session_unattended(
         &self,
         id: &SessionId,
@@ -350,7 +356,8 @@ impl Sessions {
     }
 
     /// Shows that session `id` could not be opened, as `error` says, on its
-    /// job, and tells the session it reports to.
+    /// job, and tells the session it reports to. Does nothing for one with
+    /// nothing saved to open it with.
     fn show_not_opened(&self, id: &SessionId, error: &RpcError) {
         // The turn a restart interrupted still continues once the session
         // opens, and tells of its own end.
@@ -360,6 +367,9 @@ impl Sessions {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
             return;
         };
+        if SavedOpening::of_job(&job) == Err(NotUnattended::NothingSaved) {
+            return;
+        }
         if !self.jobs.not_opened(&job.id, &error.message) {
             return;
         }

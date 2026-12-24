@@ -303,7 +303,7 @@ impl Sessions {
     /// opened with no client, once per batch of news. A loaded one's idle
     /// watcher hears the news itself. One whose client takes no daemon turns
     /// is left alone: opened, it would take none for the news.
-    pub(super) async fn wake_for_pull_requests(&self, id: &SessionId) {
+    async fn wake_for_pull_requests(&self, id: &SessionId) {
         if self.loaded().contains_key(id)
             || !self.pull_requests.try_news(id)
             || self.takes_no_daemon_turns(id)

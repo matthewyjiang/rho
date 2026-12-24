@@ -214,7 +214,7 @@ The daemon keeps each session's links, watches, and undelivered news in `<rho ho
 
 A session the daemon opens by itself never gets more rights than it had. It runs in the permission mode it was last in, or a stricter one, even if your config is now more permissive, and with the project trust and session limits it had. A session that keeps its own model never moves to another: if that model can't sign in from your login shell, the daemon doesn't open the session. It still asks you for what that mode asks, and waits for your answer. The daemon saves these with the session's job, never the client's environment, credentials or MCP servers. So after a daemon restart the session runs with your login shell's environment, and without MCP servers its client brought until a client opens it again after it unloads; a client that attaches meanwhile joins it as it is. Your config's own MCP servers load as always.
 
-If the daemon can't open the session, the session shows a failed turn that says why, its starter is told if it reports to one, and the news waits for its next turn. This happens once for a session last opened by an earlier rho, which saved nothing to open it with: open it once yourself.
+If the daemon can't open the session, the session shows a failed turn that says why, its starter is told if it reports to one, and the news waits for its next turn. A session last opened by an earlier rho shows no failure: it has nothing saved to open it with, so after a daemon restart its news waits, as before, until you open it once. Its starter is told that it waits ([started sessions](#sessions-other-sessions-start)).
 
 ### Unloading idle sessions
 

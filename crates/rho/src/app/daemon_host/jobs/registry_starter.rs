@@ -9,11 +9,11 @@
 //! ([`JobRegistry::delivered`]): a daemon restart before then tells it
 //! again as the starter loads.
 
+use std::collections::{BTreeMap, HashMap};
+
 use serde::{Deserialize, Serialize};
 
 use crate::app::{mesh::addressed::Addressed, peer_sessions::Stop, starter_report::ReportId};
-
-use std::collections::{BTreeMap, HashMap};
 
 use super::{persist, reports, JobRegistry};
 use crate::app::daemon_host::jobs::{

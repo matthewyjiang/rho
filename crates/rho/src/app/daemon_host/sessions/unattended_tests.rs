@@ -20,7 +20,7 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        peer_sessions::{PeerEvent, PeerNotice, PeerTurnEnd},
+        peer_sessions::{PeerEvent, PeerTurnEnd},
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
@@ -408,69 +408,94 @@ async fn a_changed_mode_is_the_one_the_session_opens_in_next() {
     );
 }
 
-// Covers: news for a session the daemon cannot open tells the session it
-// reports to why, once however much news comes, and the session's job shows
-// it as a turn that failed. A miss leaves a worker stopped with nobody
-// told, or tells its lead of every check.
+// Covers: a session the daemon cannot open shows why as a turn that failed,
+// which the session it reports to hears once however often the daemon
+// tries; one with nothing saved, as every session an earlier rho last
+// opened, shows no failure, and its starter hears only the restart notice.
+// Both answer the caller why. A miss leaves a worker stopped with nobody
+// told, or fails each older session at its first news after an update.
 // Owner: daemon opening of a session with no client.
 #[tokio::test]
-async fn a_starter_hears_once_that_its_session_could_not_be_opened() {
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let forge = ScriptedForge::new();
-    let sessions = Sessions::new(
-        Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
-        home.path(),
-        forge.clone(),
-    );
-    let starter = load(&sessions, &root, Load::Waking).await;
-    let inbox = starter.peer_wake.inbox().expect("the starter hears");
-    // As an earlier daemon left it: nothing saved to open it with.
-    let job = session_job(/*opening*/ None);
-    let (id, session) = (job.id.clone(), job.subject.session().unwrap().clone());
-    sessions.jobs.register(job).unwrap();
-    sessions.jobs.set_reports_to(&id, Some(&starter.address()));
-    let turn = TurnRecord::starting(/*key*/ None);
-    sessions
-        .jobs
-        .start_turn(&id, turn, CallerContext::ROOT)
-        .unwrap();
-    sessions
-        .jobs
-        .end_turn(
-            &id,
-            TurnEnd::Completed,
-            None,
-            StarterNotice::Nothing,
-            WordChange::Keep,
-            WorkLeft::Nothing,
-        )
-        .unwrap();
-    watch_for_tests(&forge, &sessions.pull_requests.inbox(&session, root.path())).await;
-
-    let mut told = Vec::new();
-    for (minutes, failed) in [(1, ["ci"].as_slice()), (2, &["ci", "lint"])] {
-        sessions
-            .pull_requests
-            .fail_checks_for_tests(&forge, failed, minutes)
-            .await;
-        sessions.wake_for_pull_requests(&session).await;
-        let mut taken = inbox.take();
-        told.push(taken.notices.clone());
-        inbox.commit(&mut taken);
-    }
-
-    let error = NotUnattended::NothingSaved.to_string();
-    let notice = PeerNotice {
-        session: Addressed::Here(session),
-        from: None,
-        name: None,
-        event: PeerEvent::TurnEnded(PeerTurnEnd::Failed {
-            error: error.clone(),
-        }),
+async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
+    let on_its_host = SessionSetup {
+        child_threads: ChildThreads::Host,
+        ..SessionSetup::default()
     };
-    assert_eq!(told, [vec![notice], Vec::new()]);
-    assert_eq!(
-        sessions.jobs.get(&id).unwrap().state,
-        JobState::Ended(TurnEnd::Failed(error))
-    );
+    let opening = SavedOpening::of_setup(&on_its_host, TRUSTED, PermissionMode::Supervised);
+    let cases = [
+        (None, NotUnattended::NothingSaved),
+        (Some(opening), NotUnattended::TakesNoTurns),
+    ];
+    for (opening, why) in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let forge = ScriptedForge::new();
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            forge.clone(),
+        );
+        let starter = load(&sessions, &root, Load::Waking).await;
+        let inbox = starter.peer_wake.inbox().expect("the starter hears");
+        let job = session_job(opening);
+        let (id, session) = (job.id.clone(), job.subject.session().unwrap().clone());
+        sessions.jobs.register(job).unwrap();
+        sessions.jobs.set_reports_to(&id, Some(&starter.address()));
+        let turn = TurnRecord::starting(/*key*/ None);
+        sessions
+            .jobs
+            .start_turn(&id, turn, CallerContext::ROOT)
+            .unwrap();
+        sessions
+            .jobs
+            .end_turn(
+                &id,
+                TurnEnd::Completed,
+                None,
+                StarterNotice::Nothing,
+                WordChange::Keep,
+                WorkLeft::Nothing,
+            )
+            .unwrap();
+        watch_for_tests(&forge, &sessions.pull_requests.inbox(&session, root.path())).await;
+        let mut heard = Vec::new();
+        let mut hear = || {
+            let mut taken = inbox.take();
+            heard.extend(taken.notices.iter().map(|notice| notice.event.clone()));
+            inbox.commit(&mut taken);
+        };
+
+        // As the daemon starts and the starter loads, then as news comes
+        // twice.
+        sessions.note_restart_notices();
+        sessions.tell_untold_ends(&starter);
+        hear();
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            let opened = sessions.session_unattended(&session).await;
+            answers.push(opened.map(|_| ()).map_err(|error| error.message));
+            hear();
+        }
+
+        let error = why.to_string();
+        let restarted = PeerEvent::Restarted {
+            pull_requests: vec!["https://github.com/acme/widgets/pull/12".into()],
+        };
+        let (events, state) = match why {
+            NotUnattended::NothingSaved => (vec![restarted], JobState::Ended(TurnEnd::Completed)),
+            NotUnattended::TakesNoTurns => {
+                let failed = PeerTurnEnd::Failed {
+                    error: error.clone(),
+                };
+                (
+                    vec![restarted, PeerEvent::TurnEnded(failed)],
+                    JobState::Ended(TurnEnd::Failed(error.clone())),
+                )
+            }
+        };
+        assert_eq!(
+            (heard, sessions.jobs.get(&id).unwrap().state, answers),
+            (events, state, vec![Err(error.clone()), Err(error)]),
+            "{why:?}"
+        );
+    }
 }
