@@ -8,18 +8,19 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::LazyLock,
     time::SystemTime,
 };
 
 use rho_a2ui::{
-    Action, Catalog, Dispatched, Functions, Interaction, MessageProcessor, Pointer, UserActivation,
-    Validation,
+    Action, Dispatched, Interaction, MessageProcessor, Pointer, UserActivation, Validation,
 };
 use rho_sdk::ToolCallId;
 use serde_json::Value;
 
+use super::reconcile::{self, Snapshot};
 use super::tree::{self, LocalState, SurfaceTree, Target};
+use super::StandsFor;
+use crate::tools::ui::surface_processor;
 
 pub(super) struct SurfaceStore {
     processor: MessageProcessor,
@@ -31,37 +32,125 @@ pub(super) struct SurfaceStore {
     /// What the user chose on each surface that its data model does not
     /// hold.
     local: HashMap<String, LocalState>,
+    /// A same-session replay rebuilds the graph one call at a time. Only
+    /// the final graph says which of the reader's sections survived.
+    replay: HashMap<String, (LocalState, Option<Snapshot>)>,
 }
 
 impl Default for SurfaceStore {
     fn default() -> Self {
-        let mut processor = MessageProcessor::new(Validation::Skip);
-        processor
-            .add_catalog(Catalog::basic().clone(), Functions::basic())
-            .expect("the basic catalog compiles");
         Self {
-            processor,
+            processor: surface_processor(Validation::Skip),
             applied: BTreeSet::new(),
             shown: Vec::new(),
             local: HashMap::new(),
+            replay: HashMap::new(),
         }
     }
 }
 
 impl SurfaceStore {
+    pub(super) fn begin_replay(&mut self) {
+        let mut previous = std::mem::take(self);
+        self.replay = previous
+            .local
+            .drain()
+            .filter_map(|(id, state)| {
+                if state.sections.is_empty() && state.answers.is_empty() {
+                    return None;
+                }
+                let snapshot = Snapshot::read(&previous.processor, &id);
+                Some((id, (state, snapshot)))
+            })
+            .collect();
+    }
+
+    pub(super) fn finish_replay(&mut self) -> bool {
+        let mut restored = false;
+        for (id, (mut state, before)) in self.replay.drain() {
+            if let Some(local) = self.local.get_mut(&id) {
+                if let Some(after) = Snapshot::read(&self.processor, &id) {
+                    after.reconcile(before, &mut state);
+                }
+                *local = state;
+                restored = true;
+            }
+        }
+        restored
+    }
+
     /// Applies the `messages` call `call` carries about `surface`, unless
     /// it has them already, and says whether it applied them.
     pub(super) fn apply(&mut self, call: &ToolCallId, surface: &str, messages: &[Value]) -> bool {
         if !self.applied.insert(call.clone()) {
             return false;
         }
+        let before = self
+            .local
+            .get(surface)
+            .filter(|local| {
+                !local.answers.is_empty()
+                    || local.sections.keys().any(|t| t.scope.index().is_some())
+                    || local.selections.keys().any(|t| t.scope.index().is_some())
+            })
+            .and_then(|_| Snapshot::read(&self.processor, surface));
         let processed = self.processor.process(&Value::Array(messages.to_vec()));
         for error in processed.errors() {
             tracing::debug!(surface, error = error.message(), "a2ui message refused");
         }
+        // Reconcile only after the complete call, including delete + create.
+        if self.processor.surface(surface).is_none() {
+            self.local.remove(surface);
+        } else {
+            let local = self.local.entry(surface.to_owned()).or_default();
+            if let Some(after) = Snapshot::read(&self.processor, surface) {
+                after.reconcile(before, local);
+            }
+        }
         self.shown.retain(|(shown, _)| shown != surface);
         self.shown.push((surface.to_owned(), call.clone()));
         true
+    }
+
+    /// The data that `control` of `surface` stands for.
+    pub(super) fn stands_for(&self, surface: &str, control: &tree::Focusable) -> StandsFor {
+        let Some(surface) = self.processor.surface(surface) else {
+            return StandsFor::default();
+        };
+        let scope = &control.target.scope;
+        let context = match &control.control {
+            tree::Control::Button(tree::Button::Ready { action, .. }) => {
+                reconcile::payload(surface, scope, action)
+            }
+            _ => None,
+        };
+        StandsFor {
+            list: reconcile::template_list(surface, scope).map(|(_, list)| list.clone()),
+            context,
+        }
+    }
+
+    pub(super) fn open_section(&mut self, surface: &str, target: &Target, open: bool) {
+        if let Some(local) = self.local.get_mut(surface) {
+            local.sections.insert(target.clone(), open);
+        }
+    }
+
+    pub(super) fn clear_answers(&mut self) -> bool {
+        let mut changed = false;
+        for local in self.local.values_mut() {
+            changed |= !local.answers.is_empty();
+            local.answers.clear();
+        }
+        changed
+    }
+
+    pub(super) fn answered(&mut self, surface: &str, group: Target, button: Target) {
+        self.local
+            .entry(surface.to_owned())
+            .or_default()
+            .answers
+            .insert(group, button);
     }
 
     /// The call whose card `surface` is drawn under, while it exists.
@@ -82,8 +171,7 @@ impl SurfaceStore {
     }
 
     pub(super) fn tree(&self, surface: &str) -> Option<SurfaceTree> {
-        static NONE: LazyLock<LocalState> = LazyLock::new(LocalState::new);
-        let local = self.local.get(surface).unwrap_or(&NONE);
+        let local = self.local.get(surface)?;
         tree::build(&self.processor, surface, local)
     }
 
@@ -95,11 +183,18 @@ impl SurfaceStore {
     /// Writes what the user entered at `binding`, as a two-way binding
     /// does.
     pub(super) fn write(&mut self, surface: &str, binding: &Pointer, value: Value) {
-        let Some(surface) = self.processor.surface_mut(surface) else {
+        let Some(shown) = self.processor.surface_mut(surface) else {
             return;
         };
-        if let Err(error) = surface.set_data(binding, value) {
+        let previous = shown.data().get(binding);
+        let list_changed =
+            (value.is_array() || previous.is_some_and(Value::is_array)) && previous != Some(&value);
+        if let Err(error) = shown.set_data(binding, value) {
             tracing::debug!(%error, "a surface's data model refused a write");
+        } else if list_changed {
+            if let Some(local) = self.local.get_mut(surface) {
+                local.forget_list(&binding.to_string());
+            }
         }
     }
 
@@ -108,7 +203,7 @@ impl SurfaceStore {
     pub(super) fn local(&self, surface: &str, target: &Target) -> usize {
         self.local
             .get(surface)
-            .and_then(|local| local.get(target))
+            .and_then(|local| local.selections.get(target))
             .copied()
             .unwrap_or(0)
     }
@@ -117,6 +212,7 @@ impl SurfaceStore {
         self.local
             .entry(surface.to_owned())
             .or_default()
+            .selections
             .insert(target.clone(), value);
     }
 

@@ -1287,7 +1287,8 @@ fn surface_form_is_edited_and_submitted_from_the_keyboard() {
 
 // Covers: Esc on a surface during a turn returns the keyboard to the
 // composer instead of aborting the turn, typing then goes to the composer,
-// and Alt+U returns to the surface.
+// and Alt+U returns to the surface. Under NO_COLOR the button the keyboard
+// is on still shows.
 // Owner: interactive TUI
 #[test]
 fn surface_escape_returns_the_keyboard_to_the_composer() {

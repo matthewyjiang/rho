@@ -375,6 +375,7 @@ impl App {
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
     async fn show_daemon_turn(&mut self, state: TurnState) {
+        self.finish_surface_replay();
         self.turn.set_queued(state == TurnState::Queued);
         match state {
             TurnState::Queued => {
@@ -498,6 +499,7 @@ impl App {
         if !self.turn.is_provider_turn() {
             return;
         }
+        self.release_surface_answers();
         self.daemon_rail.turn_ended();
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
