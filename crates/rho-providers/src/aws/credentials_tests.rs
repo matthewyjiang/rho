@@ -139,3 +139,33 @@ async fn exports_again_only_near_expiry_or_after_a_refusal() {
         );
     }
 }
+
+// Covers: an export nobody waits for any more, as after a cancelled turn or
+// a daemon that stops, ends with its last waiter.
+// Owner: AWS credentials
+#[tokio::test]
+async fn an_unwaited_export_is_stopped() {
+    /// Never answers, and drops what `0` holds once its run is dropped.
+    struct Hangs(Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+    impl AwsCli for Hangs {
+        fn run(
+            &self,
+            _: AwsCliRun,
+        ) -> futures_util::future::BoxFuture<'static, Result<AwsCliOutput, AwsCliError>> {
+            let running = self.0.lock().unwrap().take();
+            async move {
+                let _running = running;
+                std::future::pending().await
+            }
+            .boxed()
+        }
+    }
+    let (running, mut stopped) = tokio::sync::oneshot::channel();
+    let cli = Arc::new(Hangs(Mutex::new(Some(running))));
+    let source = AwsCliCredentials::new(cli, AwsEnvironment::default(), None);
+    let mut waiting = Box::pin(source.credentials());
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(stopped.try_recv() == Err(tokio::sync::oneshot::error::TryRecvError::Empty));
+    drop(waiting);
+    assert!(stopped.try_recv() == Err(tokio::sync::oneshot::error::TryRecvError::Closed));
+}
