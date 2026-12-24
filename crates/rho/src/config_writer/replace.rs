@@ -1,6 +1,6 @@
-//! Replacing a file only while it still holds what its writer read, for the
-//! files people edit too: an editor takes none of rho's locks, so its save
-//! can land at any moment.
+//! Replacing or removing a file only while it still holds what its writer
+//! read, for the files people edit too: an editor takes none of rho's locks,
+//! so its save can land at any moment.
 //!
 //! The new file takes the old one's place in one step that keeps the old
 //! one, and only then is the old one compared with what the writer read. So
@@ -10,26 +10,43 @@
 //! goes on writing the old file. A file system that cannot do the step
 //! leaves the moment between the last read and the rename open too, and so
 //! does Windows when it puts back a file that another program has open.
+//!
+//! A removal moves the file to a temp name first, and a crash right then
+//! leaves what it held under that name.
 
 use std::{
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
 };
 
-use tempfile::TempPath;
+use super::{
+    ensure_writable, link_destination, replace_file, unique_temp_path, StagedAccess, StagedFile,
+    WriteDurability,
+};
 
-use super::{link_destination, replace_file, StagedAccess, StagedFile, WriteDurability};
-
-/// What became of [`replace_if_unchanged`].
+/// Who may use the file [`replace_if_unchanged`] leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[must_use = "a file that changed was not replaced"]
+pub(crate) enum ReplacedAccess {
+    /// Its user alone, also when others may use the file it replaces.
+    Private,
+    /// Whoever may use the file it replaces, as far as rho may say so. The
+    /// user must be allowed to write that file. A new one is the user's alone.
+    KeptOrPrivate,
+    /// As [`Self::KeptOrPrivate`], but a new file is for whom the umask lets.
+    KeptOrUmask,
+}
+
+/// What became of [`replace_if_unchanged`] or [`remove_if_unchanged`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "a file that changed was left alone"]
 pub(crate) enum Replacement {
     Done,
     /// The file no longer held what was expected, and is as it was.
     Changed,
 }
 
-/// Why a file was not replaced.
+/// Why a file was not replaced or removed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ReplaceError {
     /// The file is as it was.
@@ -43,21 +60,73 @@ pub(crate) enum ReplaceError {
 
 /// Atomically replaces the file at `path`, or the one it links to, with
 /// `contents` if it still holds `expected`; `None` expects no file there.
-/// The new file is private to its owner.
 pub(crate) fn replace_if_unchanged(
     path: &Path,
     expected: Option<&[u8]>,
     contents: &[u8],
+    access: ReplacedAccess,
 ) -> Result<Replacement, ReplaceError> {
-    let replaced = replace_with(displace, path, expected, contents);
     #[cfg(test)]
-    let replaced = stranding::apply(path, replaced);
+    meanwhile::save();
+    let replaced = replace_with(displace, path, expected, contents, access);
+    #[cfg(test)]
+    let replaced = meanwhile::strand(path, replaced);
     replaced
 }
 
+/// Removes the file at `path` if it still holds `expected`. A link there is
+/// removed and not its target, whatever that holds; `None` expects a link.
+pub(crate) fn remove_if_unchanged(
+    path: &Path,
+    expected: Option<&[u8]>,
+) -> Result<Replacement, ReplaceError> {
+    #[cfg(test)]
+    meanwhile::save();
+    remove_with(|from, to| fs::rename(from, to), path, expected)
+}
+
+/// [`remove_if_unchanged`] through `take`, which a test wraps to have someone
+/// save just before or after it. The file is compared before it is taken too,
+/// so that one already seen to have changed is never gone, not even for a
+/// moment.
+fn remove_with(
+    take: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    path: &Path,
+    expected: Option<&[u8]>,
+) -> Result<Replacement, ReplaceError> {
+    let is_expected =
+        |path: &Path| path.is_symlink() || expected.is_some_and(|read| holds(path, read));
+    if !is_expected(path) {
+        return Ok(Replacement::Changed);
+    }
+    // Then compared under a name nobody else saves to.
+    let taken = unique_temp_path(path);
+    match take(path, &taken) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Replacement::Changed),
+        took => took?,
+    }
+    let failed = match is_expected(&taken).then(|| fs::remove_file(&taken)) {
+        Some(Ok(())) => return Ok(Replacement::Done),
+        Some(Err(error)) => Some(error),
+        None => None,
+    };
+    match move_to_free_path(&taken, path) {
+        Ok(()) => {}
+        // Someone saved again since, and the newer file stays.
+        Err(_) if path.symlink_metadata().is_ok() => discard(&taken),
+        // Not every file system can refuse to replace a file.
+        Err(_) => {
+            if let Err(error) = fs::rename(&taken, path) {
+                return Err(ReplaceError::Stranded { kept: taken, error });
+            }
+        }
+    }
+    failed.map_or(Ok(Replacement::Changed), |error| Err(error.into()))
+}
+
 #[cfg(test)]
-#[path = "replace_stranding.rs"]
-pub(crate) mod stranding;
+#[path = "replace_meanwhile.rs"]
+pub(crate) mod meanwhile;
 
 /// [`replace_if_unchanged`] through `displace`, which a test wraps to have
 /// someone save between two of its steps.
@@ -66,17 +135,22 @@ fn replace_with(
     path: &Path,
     expected: Option<&[u8]>,
     contents: &[u8],
+    access: ReplacedAccess,
 ) -> Result<Replacement, ReplaceError> {
     let target = &link_destination(path);
-    let temp = stage(target, contents).map_err(|error| {
-        // Someone who knows only the link would look in the wrong folder.
-        if fs::read_link(path).is_ok() {
-            let target = target.display();
-            io::Error::new(error.kind(), format!("it links to {target}: {error}"))
-        } else {
-            error
+    let temp = match stage(target, contents, access, expected.is_some()) {
+        Ok(temp) => temp,
+        Err(error) if expected.is_some() && error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Replacement::Changed)
         }
-    })?;
+        // Someone who knows only the link would look in the wrong folder.
+        Err(error) if fs::read_link(path).is_ok() => {
+            let target = target.display();
+            let error = io::Error::new(error.kind(), format!("it links to {target}: {error}"));
+            return Err(error.into());
+        }
+        Err(error) => return Err(error.into()),
+    };
     let path = target;
     let Some(expected) = expected else {
         return create(&temp, path);
@@ -106,18 +180,27 @@ fn replace_with(
 }
 
 /// Writes `contents` to a new file beside `path`, for the caller to put in
-/// place or remove.
-fn stage(path: &Path, contents: &[u8]) -> io::Result<PathBuf> {
+/// place, of a file there if it `replaces` one, or remove.
+fn stage(
+    path: &Path,
+    contents: &[u8],
+    access: ReplacedAccess,
+    replaces: bool,
+) -> io::Result<PathBuf> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    StagedFile::beside(
-        path,
-        contents,
-        StagedAccess::Private,
-        WriteDurability::Durable,
-    )?
-    .into_path()
+    let original;
+    let access = match access {
+        ReplacedAccess::KeptOrPrivate | ReplacedAccess::KeptOrUmask if replaces => {
+            ensure_writable(path)?;
+            original = File::open(path)?;
+            StagedAccess::LikeWherePossible(&original)
+        }
+        ReplacedAccess::Private | ReplacedAccess::KeptOrPrivate => StagedAccess::Private,
+        ReplacedAccess::KeptOrUmask => StagedAccess::Umask,
+    };
+    StagedFile::beside(path, contents, access, WriteDurability::Durable)?.into_path()
 }
 
 /// Puts `taken`, which someone saved, back at `path`, where rho has just
@@ -176,11 +259,26 @@ fn create(temp: &Path, path: &Path) -> Result<Replacement, ReplaceError> {
 }
 
 /// Moves `from` to `to` unless a file is there; `from` stays when it fails.
-fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
-    let mut from = TempPath::try_from_path(from)?;
+#[cfg(not(windows))]
+pub(crate) fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
+    let mut from = tempfile::TempPath::try_from_path(from)?;
     // `from` can be the only copy of someone's file.
     from.disable_cleanup(true);
     from.persist_noclobber(to).map_err(|refused| refused.error)
+}
+
+/// Not tempfile's rename, which is made for its own files: it changes the
+/// file's attributes.
+#[cfg(windows)]
+pub(crate) fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+    let (from, to) = (super::wide(from), super::wide(to));
+    // SAFETY: the paths are NUL-terminated and outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Removes a file of rho's own, if it is still there.
@@ -234,7 +332,7 @@ fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
 /// stays: moving it again could be refused while a program has it open.
 #[cfg(windows)]
 fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
-    let old = super::unique_temp_path(path);
+    let old = unique_temp_path(path);
     let Err(error) = super::replace_file_w(new, path, Some(&old)) else {
         return Ok(old);
     };

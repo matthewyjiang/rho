@@ -11,16 +11,70 @@ use std::{
 pub(super) fn copy(original: &File, file: &File) -> io::Result<()> {
     let metadata = original.metadata()?;
     keep_owner(file, &metadata)?;
-    // Before the permissions: with a list, their group bits are its mask, so
-    // without it they would let the whole group do what one entry may.
     #[cfg(target_os = "linux")]
+    copy_list(original, file)?;
+    file.set_permissions(metadata.permissions())
+}
+
+/// [`copy`], but the file stays with this user, or in their group, where the
+/// original's owner or group may not be given to it.
+#[cfg(unix)]
+pub(super) fn copy_where_possible(original: &File, file: &File) -> io::Result<()> {
+    use std::{
+        fs::Permissions,
+        os::unix::fs::{fchown, MetadataExt, PermissionsExt},
+    };
+    let (metadata, now) = (original.metadata()?, file.metadata()?);
+    let (uid, gid) = (metadata.uid(), metadata.gid());
+    let group_kept = now.gid() == gid || fchown(file, None, Some(gid)).is_ok();
+    let owner_kept = now.uid() == uid || fchown(file, Some(uid), None).is_ok();
+    #[cfg(target_os = "linux")]
+    if group_kept {
+        copy_list(original, file)?;
+    } else if acl::get(original)?.is_some() {
+        // The list says what the owning group may do, so it is not for
+        // another, and without it those it lets in would be locked out.
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "could not keep the file's access control list, since its group cannot be kept",
+        ));
+    } else {
+        acl::remove(file)?;
+    }
+    // Last: a change of owner clears the set-user-ID bit.
+    let mode = mode_for(metadata.mode(), owner_kept, group_kept);
+    file.set_permissions(Permissions::from_mode(mode))
+}
+
+/// The permissions of a file that takes the place of one with `mode`. When its
+/// group changes, that group and everyone may do only what both could, since
+/// who was in the old one now counts as anyone. Nobody runs a file as an owner
+/// or group it was not made for.
+#[cfg(unix)]
+fn mode_for(mode: u32, owner_kept: bool, group_kept: bool) -> u32 {
+    let mode = if owner_kept && group_kept {
+        mode
+    } else {
+        mode & 0o777
+    };
+    if group_kept {
+        mode
+    } else {
+        let both = (mode >> 3) & mode & 0o007;
+        (mode & 0o700) | (both << 3) | both
+    }
+}
+
+/// Before the permissions: with a list, their group bits are its mask, so
+/// without it they would let the whole group do what one entry may.
+#[cfg(target_os = "linux")]
+fn copy_list(original: &File, file: &File) -> io::Result<()> {
     acl::copy(original, file).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("could not keep the file's access control list: {error}"),
         )
-    })?;
-    file.set_permissions(metadata.permissions())
+    })
 }
 
 /// `ReplaceFileW` keeps the replaced file's access control list. The owner is
@@ -30,6 +84,9 @@ pub(super) fn copy(original: &File, file: &File) -> io::Result<()> {
     let metadata: Metadata = original.metadata()?;
     file.set_permissions(metadata.permissions())
 }
+
+#[cfg(not(unix))]
+pub(super) use copy as copy_where_possible;
 
 #[cfg(unix)]
 fn keep_owner(file: &File, metadata: &Metadata) -> io::Result<()> {
@@ -57,10 +114,9 @@ pub(super) mod acl {
     /// Gives `file` the list of `original`, or none when that has none,
     /// also where `file` got one from its folder.
     pub(super) fn copy(original: &File, file: &File) -> io::Result<()> {
-        match (get(original)?, get(file)?) {
-            (Some(list), _) => set(file, &list),
-            (None, Some(_)) => remove(file),
-            (None, None) => Ok(()),
+        match get(original)? {
+            Some(list) => set(file, &list),
+            None => remove(file),
         }
     }
 
@@ -106,7 +162,11 @@ pub(super) mod acl {
         done(set)
     }
 
-    fn remove(file: &File) -> io::Result<()> {
+    /// Takes the list of `file` away, if it has one.
+    pub(super) fn remove(file: &File) -> io::Result<()> {
+        if get(file)?.is_none() {
+            return Ok(());
+        }
         // SAFETY: the call takes only the open file and a C string.
         done(unsafe { libc::fremovexattr(file.as_raw_fd(), NAME.as_ptr()) })
     }
@@ -119,3 +179,7 @@ pub(super) mod acl {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "access_tests.rs"]
+mod tests;

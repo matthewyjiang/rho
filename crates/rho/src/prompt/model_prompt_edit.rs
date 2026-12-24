@@ -13,7 +13,7 @@ use tempfile::{NamedTempFile, TempDir};
 use super::model_prompts::{self, ModelPromptCatalog, ModelPromptMode, NamedModel};
 use crate::config_writer::{
     edit_lock::{acquire_lock_file, EditFileLock},
-    ensure_writable, replace_regular_file_atomically,
+    ensure_writable, replace_if_unchanged, ReplacedAccess, Replacement,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ impl ModelPromptEdit {
             model: model.to_owned(),
         };
         let (existing, original) = if let Some((path, bytes)) = current_file(home, &target)? {
-            editable_target(&path)?;
+            ensure_editable(&path)?;
             (Some(path), bytes)
         } else {
             let seed = format!("{}\n", frontmatter(&target, ModelPromptMode::Append, "\n")?);
@@ -113,15 +113,23 @@ impl ModelPromptEdit {
         let _lock = lock_for_editor(&directory)?;
         let current = current_file(&self.home, &self.target)?;
         if let Some(path) = &self.existing {
-            if current
-                .as_ref()
-                .is_none_or(|(now, bytes)| now != path || *bytes != self.original)
-            {
-                bail!("model prompt changed during editing: {}", path.display());
+            let changed = || format!("model prompt changed during editing: {}", path.display());
+            if current.is_none_or(|(now, _)| now != *path) {
+                bail!(changed());
             }
-            replace_regular_file_atomically(&editable_target(path)?, &bytes)
-                .with_context(|| format!("could not save model prompt {}", path.display()))?;
-            return Ok(EditOutcome::Saved(path.clone()));
+            ensure_editable(path)?;
+            // Compares the text too, as it replaces the file.
+            let replaced = replace_if_unchanged(
+                path,
+                Some(&self.original),
+                &bytes,
+                ReplacedAccess::KeptOrUmask,
+            )
+            .with_context(|| format!("could not save model prompt {}", path.display()))?;
+            return match replaced {
+                Replacement::Done => Ok(EditOutcome::Saved(path.clone())),
+                Replacement::Changed => bail!(changed()),
+            };
         }
         if let Some((path, _)) = current {
             bail!(
@@ -224,9 +232,8 @@ fn current_file(home: &Path, target: &NamedModel) -> Result<Option<(PathBuf, Vec
         .and_then(|file| Some((file.path.clone(), file.bytes.clone()?))))
 }
 
-/// The file an edit of `path` writes: its own, or the one the link there
-/// leads to, so the link stays.
-fn editable_target(path: &Path) -> Result<PathBuf> {
+/// Refuses a model prompt an edit cannot replace, before the editor opens too.
+fn ensure_editable(path: &Path) -> Result<()> {
     let target = path
         .canonicalize()
         .with_context(|| format!("could not inspect model prompt {}", path.display()))?;
@@ -234,8 +241,7 @@ fn editable_target(path: &Path) -> Result<PathBuf> {
         bail!("model prompt is not a regular file: {}", path.display());
     }
     ensure_writable(&target)
-        .with_context(|| format!("model prompt is not writable: {}", path.display()))?;
-    Ok(target)
+        .with_context(|| format!("model prompt is not writable: {}", path.display()))
 }
 
 /// Exclusive catalog lock, which every rho writer of the folder takes; its

@@ -17,10 +17,7 @@ use super::{
     folder::Snapshot,
 };
 use crate::{
-    config_writer::{
-        self,
-        edit_lock::{acquire_edit_lock, EditFileLock},
-    },
+    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
     skills::{entry_names, parse_skill, validate_name, SkillSource, UserFolder, SKILL_FILE},
 };
 
@@ -95,10 +92,9 @@ fn add(home: &Path, dir: &Path, name: &str, text: &str) -> Result<(), RpcError> 
         io::ErrorKind::AlreadyExists => taken_by(name, dir),
         _ => text_file::not_written(&path, &error),
     })?;
-    text_file::create(&path, text.as_bytes()).map_err(|error| {
+    text_file::save(&path, None, text.as_bytes()).inspect_err(|_| {
         // Only what this made: it fails when something else is in there.
         let _ = fs::remove_dir(dir);
-        text_file::not_written(&path, &error)
     })
 }
 
@@ -146,10 +142,7 @@ fn edit(
         .filter(|_| folder::has_skill_file(read, &bytes))
         .ok_or_else(|| text_file::changed(&path))?;
     if bytes != text.as_bytes() {
-        // Refuses a link that took the file's place since.
-        config_writer::ensure_writable(&path)
-            .and_then(|()| config_writer::replace_regular_file_atomically(&path, text.as_bytes()))
-            .map_err(|error| text_file::not_written(&path, &error))?;
+        text_file::save(&path, Some(&bytes), text.as_bytes())?;
     }
     Ok(written)
 }

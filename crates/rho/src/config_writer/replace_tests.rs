@@ -56,8 +56,13 @@ fn only_a_file_that_still_holds_what_was_read_is_replaced() {
         if let Some(now) = case.now {
             fs::write(&path, now).unwrap();
         }
-        let replacement =
-            replace_if_unchanged(&path, case.read.map(str::as_bytes), b"new").unwrap();
+        let replacement = replace_if_unchanged(
+            &path,
+            case.read.map(str::as_bytes),
+            b"new",
+            ReplacedAccess::Private,
+        )
+        .unwrap();
         // Nothing but the file itself is left behind.
         let left = fs::read_dir(directory.path())
             .unwrap()
@@ -97,7 +102,13 @@ fn a_link_stays_and_only_a_replaced_file_becomes_private() {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
         symlink("dotfiles.toml", &link).unwrap();
 
-        let replaced = replace_if_unchanged(&link, Some(read.as_bytes()), b"new").unwrap();
+        let replaced = replace_if_unchanged(
+            &link,
+            Some(read.as_bytes()),
+            b"new",
+            ReplacedAccess::Private,
+        )
+        .unwrap();
 
         assert_eq!(
             (
@@ -127,7 +138,7 @@ fn an_error_names_the_file_behind_a_link() {
     );
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    let error = replace_if_unchanged(&link, None, b"new").unwrap_err();
+    let error = replace_if_unchanged(&link, None, b"new", ReplacedAccess::Private).unwrap_err();
 
     assert!(matches!(error, ReplaceError::Io(_)));
     assert!(
@@ -239,6 +250,7 @@ fn someone_elses_save_survives_every_step() {
             &path,
             Some(case.read.as_bytes()),
             b"new",
+            ReplacedAccess::Private,
         );
 
         let (replacement, kept) = match replaced {
@@ -309,6 +321,7 @@ fn a_file_another_program_has_open_is_replaced() {
                 &path,
                 Some(b"old"),
                 b"new",
+                ReplacedAccess::Private,
             );
 
             drop(held);
@@ -321,5 +334,118 @@ fn a_file_another_program_has_open_is_replaced() {
                 "access {access:#x}, saved {saved:?}"
             );
         }
+    }
+}
+
+// Covers: a file others may use, or run, stays so when it is replaced, and a
+// new one is as its owner asks; one its user made read-only is refused, which
+// replacing it through its folder would get around.
+// Owner: config writer
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_keeps_who_may_use_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use ReplacedAccess::{KeptOrPrivate, KeptOrUmask, Private};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let reference = directory.path().join("reference");
+    fs::write(&reference, "").unwrap();
+    let umask = mode(&reference);
+    for (before, access, after) in [
+        (Some(0o664), Private, Some(0o600)),
+        (Some(0o664), KeptOrPrivate, Some(0o664)),
+        (Some(0o755), KeptOrUmask, Some(0o755)),
+        (Some(0o444), KeptOrUmask, None),
+        (None, KeptOrPrivate, Some(0o600)),
+        (None, KeptOrUmask, Some(umask)),
+    ] {
+        let path = directory.path().join("file");
+        if let Some(before) = before {
+            fs::write(&path, "old").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(before)).unwrap();
+        }
+        let expected = before.map(|_| b"old".as_slice());
+
+        let replaced = replace_if_unchanged(&path, expected, b"new", access);
+
+        assert_eq!(
+            replaced.ok().map(|_| mode(&path)),
+            after,
+            "{before:?} {access:?}"
+        );
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+// Covers: a file is removed only while it holds what was read; an edit saved
+// just before goes back, one saved meanwhile stays, and nothing else is left.
+// Owner: config writer
+#[test]
+fn only_a_file_that_still_holds_what_was_read_is_removed() {
+    struct Case {
+        name: &'static str,
+        /// What someone saves just before and just after the file is taken.
+        saved: [Option<&'static str>; 2],
+        removal: Replacement,
+        left: Option<&'static str>,
+    }
+    let cases = [
+        Case {
+            name: "unchanged",
+            saved: [None, None],
+            removal: Replacement::Done,
+            left: None,
+        },
+        Case {
+            name: "saved just before",
+            saved: [Some("theirs"), None],
+            removal: Replacement::Changed,
+            left: Some("theirs"),
+        },
+        Case {
+            name: "saved again since",
+            saved: [Some("theirs"), Some("newest")],
+            removal: Replacement::Changed,
+            left: Some("newest"),
+        },
+        Case {
+            name: "saved anew once removed",
+            saved: [None, Some("newest")],
+            removal: Replacement::Done,
+            left: Some("newest"),
+        },
+    ];
+    for case in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("AGENTS.md");
+        fs::write(&path, "old").unwrap();
+        let save = |text: Option<&str>| text.map_or(Ok(()), |text| fs::write(&path, text));
+
+        let removal = remove_with(
+            |from, to| {
+                save(case.saved[0])?;
+                fs::rename(from, to)?;
+                save(case.saved[1])
+            },
+            &path,
+            Some(b"old"),
+        )
+        .unwrap();
+
+        let left = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            (removal, left),
+            (
+                case.removal,
+                case.left.map(str::to_owned).into_iter().collect()
+            ),
+            "{}",
+            case.name
+        );
     }
 }
