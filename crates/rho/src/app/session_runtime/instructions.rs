@@ -56,8 +56,8 @@ pub(super) enum Unavailable {
     OtherRuntime,
     #[error("its agent now extends rho's prompt, which this session runs without")]
     NoTemplate,
-    #[error("its file could not be read or saved")]
-    File,
+    #[error("its file could not be read")]
+    Unreadable,
 }
 
 /// Instructions a session runs on: its agent with them, and the prompt that
@@ -135,6 +135,8 @@ impl SessionRuntime {
     /// Looks up what the session's next compaction does to its instructions
     /// and readies its compactors and its file for it. Never fails: a
     /// session that cannot take its agent's current ones compacts on its own.
+    /// Call once the point it goes on from is saved ([`Self::saved_start`]),
+    /// so a return there finds the old ones.
     pub(super) async fn prepare_instructions(&mut self) -> NextInstructions {
         let next = self.next_instructions().await;
         let prompt = match &next {
@@ -164,7 +166,7 @@ impl SessionRuntime {
         match self.follows_its_agent() {
             Ok(true) => {}
             Ok(false) => return NextInstructions::Keep,
-            Err(_) => return NextInstructions::Unavailable(Unavailable::File),
+            Err(_) => return NextInstructions::Unavailable(Unavailable::Unreadable),
         }
         let (cwd, trust) = (self.storage.cwd().to_path_buf(), self.project_trust());
         let id = self.agent.id().clone();
@@ -196,14 +198,13 @@ impl SessionRuntime {
 
     /// Whether the session's instructions are its agent's to change: a
     /// session the daemon hosts, run at its root by the agent it was opened
-    /// as, whose prompt renders them. Saves the point it goes on from when
-    /// nothing has, for a return to the old ones.
-    fn follows_its_agent(&mut self) -> anyhow::Result<bool> {
+    /// as, whose prompt renders them.
+    fn follows_its_agent(&self) -> anyhow::Result<bool> {
         // `/agent:` binds even the same agent as a delegated one.
         if self.agent.role() != AgentRole::DaemonRoot || self.build.launch.left_out.system_prompt {
             return Ok(false);
         }
-        let Some((stored, _)) = self.saved_start()? else {
+        let Some(stored) = self.storage.file() else {
             return Ok(true);
         };
         // The daemon opens these too, for a person to read or go on in.
