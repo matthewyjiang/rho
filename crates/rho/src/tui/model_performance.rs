@@ -88,8 +88,9 @@ impl ModelPerformanceAggregate {
     pub(super) fn summary(&self) -> ModelPerformanceSummary {
         ModelPerformanceSummary {
             latest_call: self.latest_call,
-            average_generation_tokens_per_second: (self.eligible_calls > 0)
-                .then(|| self.generation_output_tokens as f64 / self.generation_time.as_secs_f64()),
+            average_generation_tokens_per_second: (self.eligible_calls > 0).then_some(
+                self.generation_output_tokens as f64 / self.generation_time.as_secs_f64(),
+            ),
             eligible_calls: self.eligible_calls,
         }
     }
