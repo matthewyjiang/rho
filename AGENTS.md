@@ -108,6 +108,17 @@ Short defaults:
 - Interactive TUI defaults to PTY (`rho-tui-pty-testing`).
 - When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
 
+## SQLite queries
+
+A home can hold thousands of sessions and millions of usage rows, so a query must not cost more as they grow. `cargo test -p rho-coding-agent sqlite_plans` checks the plan of every SQL literal. If it names yours, fix the query or its index first; add a line to `EXCEPTIONS` only when something bounds the cost.
+
+- Give each query an index that covers its filter and its order, and compare the bare column: an expression on it loses the index.
+- Prefer two queries to an `OR` over two indexes: with some statistics, SQLite can pick a full scan instead.
+- Work done at each model step, save, or keystroke must not reread history. Remember the last row seen and read from there.
+- Page by key with a row limit, not by offset. Sort keys, not wide rows, then read the page's rows, and don't check a file per row.
+- Hold a write transaction for SQL only. Parse, walk directories, and sync files before or after it.
+- Run long reads off the async workers and on their own connection, so they don't block saves.
+
 ## UI copy
 
 Interactive TUI strings follow these conventions:

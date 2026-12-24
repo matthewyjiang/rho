@@ -74,6 +74,8 @@ mod session_secrets;
 mod session_temp_dir;
 mod settled_file;
 mod skills;
+#[cfg(test)]
+mod sqlite_plans_tests;
 mod sqlite_support;
 mod stdio;
 mod subagent;
