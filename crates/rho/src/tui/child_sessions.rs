@@ -120,6 +120,7 @@ impl App {
     pub(super) fn show_child_sessions(&mut self, update: Update) {
         let open = self.showing_child_sessions();
         let state = &mut self.child_sessions;
+        let mut error = None;
         match update {
             Update::Defaults(value) => state.defaults = value,
             Update::Source(source) => {
@@ -143,25 +144,22 @@ impl App {
             }
             Update::Runtimes(Ok(list)) => state.runtimes = Some(list),
             Update::Runtimes(Err(reason)) => {
-                self.show_settings_error(format!("could not list runtimes: {reason}"));
+                error = Some(format!("could not list runtimes: {reason}"));
             }
             Update::Saved(result) => {
                 state.saving = false;
-                if let Err(reason) = result {
-                    let message = format!("could not change child settings: {reason}");
-                    if open {
-                        // First, as it closes a page that can't show now,
-                        // and the error with it.
-                        self.refresh_open_config_page();
-                        self.show_settings_error(message);
-                        return;
-                    }
-                    self.insert_entry(&Entry::Error(message));
-                }
+                error = result
+                    .err()
+                    .map(|reason| format!("could not change child settings: {reason}"));
             }
         }
         if open {
             self.refresh_open_config_page();
+        }
+        // Last, as the refresh closes a page that can't show now, and its
+        // error with it.
+        if let Some(error) = error {
+            self.show_settings_error(error);
         }
     }
 
