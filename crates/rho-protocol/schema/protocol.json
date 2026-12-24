@@ -24184,14 +24184,14 @@
           "type": "array"
         },
         "repos": {
-          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are\nshown, never linked by the daemon. Each folder is as\n[`super::GitFolder::repos`] names it. Absent otherwise, and from a\ndaemon before it.",
+          "description": "When the workspace is in no repository but holds some, up to two\nfolders below it, those on a branch other than their `origin`'s\ndefault, or that a forge adapter looks up by commit, most recently\nused first, as many as the daemon follows; `branch` is then\n[`BranchLookup::NotGit`]. Their pull requests are shown, never\nlinked by the daemon. Each folder is as [`super::GitFolder::repos`]\nnames it. Absent otherwise, and from a daemon before it.",
           "items": {
             "$ref": "#/$defs/RepoPullRequest"
           },
           "type": "array"
         },
         "repos_cut_short": {
-          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering: `repos` holds those found by then, and there may be more,\nor there may be some, or the workspace be in a repository itself,\nwhen `branch` says [`BranchLookup::NotGit`].\nAbsent otherwise.",
+          "description": "Whether the daemon's search for the repositories the workspace holds\nstopped at its time limit, as for a folder on a disk that stopped\nanswering. What it did not reach is then as the daemon last knew it:\n`repos` holds those it found, then the others known from before, and\n`branch` is the last known one of a workspace in a repository. There\nmay be more, and some may be gone. With nothing known from before,\n`branch` may say [`BranchLookup::NotGit`] of a workspace that is in a\nrepository or holds some. Absent otherwise.",
           "type": "boolean"
         },
         "repos_left_out": {

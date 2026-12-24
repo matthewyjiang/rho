@@ -99,7 +99,7 @@ impl GitService for Machine {
                     .filter_map(|repo| repo.folder.to_str())
                     .map(|folder| GitFolderRepo::new(HostPath::new(folder)))
                     .collect();
-                looked.repos_cut_short = cut_short;
+                looked.repos_cut_short = cut_short.is_some();
             }
             looked
         }))

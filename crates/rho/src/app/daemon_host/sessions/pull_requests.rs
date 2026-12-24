@@ -42,7 +42,7 @@ use crate::{
     app::{
         daemon_host::machine_git::FolderRepos,
         pull_requests::{
-            checkout::{Checkout, Worktree, RESOLVES_AT_ONCE},
+            checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
             ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
         },
     },
@@ -138,11 +138,11 @@ impl Sessions {
         // All at once, so sessions in one folder share its search and ones
         // on a dead disk wait its limit side by side; git then a few at a
         // time.
-        let looks = workspaces
+        let searches = workspaces
             .iter()
             .map(|(workspace, _)| self.folder_repos().look(forges, workspace));
-        let looked = future::join_all(looks).await;
-        let checkouts: Vec<Checkout> = stream::iter(looked.into_iter().zip(workspaces))
+        let looked = future::join_all(searches).await;
+        let looks: Vec<Looked> = stream::iter(looked.into_iter().zip(workspaces))
             .map(|(looked, (workspace, worktree))| async move {
                 looked.checkout(forges, &workspace, worktree).await
             })
@@ -151,9 +151,9 @@ impl Sessions {
             .await;
         let sessions = found
             .into_iter()
-            .zip(checkouts)
-            .map(|((named, id), checkout)| {
-                service.list(&id, checkout, now);
+            .zip(looks)
+            .map(|((named, id), look)| {
+                service.list(&id, look, now);
                 wire::ListedSessionPullRequests::new(named, self.tell_pull_requests(&id, now))
             })
             .collect();
@@ -200,14 +200,14 @@ impl Sessions {
             .pop()
             .flatten();
         let worktree = worktree_of(&workspace, own.as_ref());
-        let checkout = self
+        let look = self
             .folder_repos()
             .look(service.forges(), &workspace)
             .await
             .checkout(service.forges(), &workspace, worktree)
             .await;
         let detail = service
-            .show(&id, checkout, target, read, now)
+            .show(&id, look, target, read, now)
             .await
             .map_err(refusal)?;
         Ok(wire::SessionPullRequestShowResponse::new(

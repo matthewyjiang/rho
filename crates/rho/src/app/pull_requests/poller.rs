@@ -368,8 +368,8 @@ impl Shared {
         let kept: HashSet<BranchId> = state
             .interest
             .sessions()
-            .flat_map(|(_, looked)| looked.remembered())
-            .filter_map(|checkout| state.kept(checkout).cloned())
+            .flat_map(|(_, looked)| looked.looked_up())
+            .filter_map(|(_, checkout)| state.kept(checkout).cloned())
             .collect();
         let State {
             sessions,
@@ -431,8 +431,8 @@ impl Shared {
         branches.retain(|branch, _| {
             kept.contains(branch)
                 || interest.sessions().any(|(_, looked)| {
-                    let mut own = looked.remembered().filter_map(Checkout::branch);
-                    own.any(|own| own.is_or_becomes(branch))
+                    let mut own = looked.looked_up().into_iter();
+                    own.any(|(_, own)| own.branch().is_some_and(|own| own.is_or_becomes(branch)))
                 })
         });
         let found: HashSet<&PrId> = branches
@@ -488,6 +488,8 @@ fn link_branch_pull_requests(state: &mut State, host: &str, now: u64) -> HashMap
     let found: Vec<(SessionId, BranchPr)> = state
         .interest
         .sessions()
+        // One whose last look was cut short may have moved on from it.
+        .filter(|(_, interest)| !interest.cut_short())
         .filter_map(|(session, interest)| {
             let Checkout::Branch {
                 branch,

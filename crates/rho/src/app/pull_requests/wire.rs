@@ -38,17 +38,12 @@ pub(super) fn session(
             .map(|link| linked(state, &paused, link))
             .collect()
     });
-    let checkout = state
-        .interest
-        .session(session)
-        .map(|interest| interest.checkout());
+    let interest = state.interest.session(session);
+    let checkout = interest.map(|interest| interest.checkout());
+    let cut_short = interest.is_some_and(|interest| interest.cut_short());
     let own = checkout.map(|checkout| branch(state, &paused, checkout));
-    let (repos, left_out, cut_short) = match checkout {
-        Some(Checkout::Repos {
-            repos,
-            left_out,
-            cut_short,
-        }) => {
+    let (repos, left_out) = match checkout {
+        Some(Checkout::Repos { repos, left_out }) => {
             let repos = repos
                 .iter()
                 .filter_map(|repo| {
@@ -58,7 +53,7 @@ pub(super) fn session(
                 })
                 .collect();
             let left_out = u32::try_from(*left_out).unwrap_or(u32::MAX);
-            (repos, left_out, *cut_short)
+            (repos, left_out)
         }
         Some(
             Checkout::NotGit
@@ -67,7 +62,7 @@ pub(super) fn session(
             | Checkout::DefaultBranch { .. }
             | Checkout::Branch { .. },
         )
-        | None => (Vec::new(), 0, false),
+        | None => (Vec::new(), 0),
     };
     wire::SessionPullRequests::new(own, linked).with_repos(repos, left_out, cut_short)
 }

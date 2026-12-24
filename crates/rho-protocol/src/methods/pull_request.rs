@@ -289,10 +289,10 @@ pub struct SessionPullRequests {
     /// When the workspace is in no repository but holds some, up to two
     /// folders below it, those on a branch other than their `origin`'s
     /// default, or that a forge adapter looks up by commit, most recently
-    /// used first, as many as the daemon follows; `branch` is then [`BranchLookup::NotGit`]. Their pull requests are
-    /// shown, never linked by the daemon. Each folder is as
-    /// [`super::GitFolder::repos`] names it. Absent otherwise, and from a
-    /// daemon before it.
+    /// used first, as many as the daemon follows; `branch` is then
+    /// [`BranchLookup::NotGit`]. Their pull requests are shown, never
+    /// linked by the daemon. Each folder is as [`super::GitFolder::repos`]
+    /// names it. Absent otherwise, and from a daemon before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repos: Vec<RepoPullRequest>,
     /// How many more of those repositories there are past the ones the
@@ -301,10 +301,12 @@ pub struct SessionPullRequests {
     pub repos_left_out: u32,
     /// Whether the daemon's search for the repositories the workspace holds
     /// stopped at its time limit, as for a folder on a disk that stopped
-    /// answering: `repos` holds those found by then, and there may be more,
-    /// or there may be some, or the workspace be in a repository itself,
-    /// when `branch` says [`BranchLookup::NotGit`].
-    /// Absent otherwise.
+    /// answering. What it did not reach is then as the daemon last knew it:
+    /// `repos` holds those it found, then the others known from before, and
+    /// `branch` is the last known one of a workspace in a repository. There
+    /// may be more, and some may be gone. With nothing known from before,
+    /// `branch` may say [`BranchLookup::NotGit`] of a workspace that is in a
+    /// repository or holds some. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repos_cut_short: bool,
 }

@@ -34,7 +34,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, SystemTime},
@@ -47,7 +47,9 @@ use tokio::sync::{mpsc, watch, Semaphore};
 use super::dot_git;
 use crate::{
     app::pull_requests::{
-        checkout::{self, Checkout, HeldRepo, Worktree, RESOLVES_AT_ONCE},
+        checkout::{
+            self, Checkout, CutShort, HeldRepo, Looked, Worktree, MAX_REPOS, RESOLVES_AT_ONCE,
+        },
         ForgeRegistry,
     },
     git::is_missing,
@@ -59,14 +61,6 @@ use crate::{
 // this is for a disk that stopped answering, or a git that hangs, so one
 // such folder adds no more than this to the list of every session.
 const SEARCH_LIMIT: Duration = Duration::from_secs(2);
-
-/// The most repositories a session follows, the most recently used; the
-/// rest are counted as left out.
-//
-// What a sidebar can show under one session. Each followed repository is
-// one branch lookup on its forge per period while a client lists the
-// session.
-const MAX_REPOS: usize = 100;
 
 /// The folders being searched, each by its one search under way; shared by
 /// every session and `rho/git/repos`.
@@ -96,7 +90,10 @@ pub(in crate::app::daemon_host) enum Found {
     /// It is in none, and holds `repos`, most recently used first, if any.
     /// `cut_short` when the search stopped at its limit, so there may be
     /// more, or, with none found, the folder may be in a repository.
-    Folder { repos: Vec<Repo>, cut_short: bool },
+    Folder {
+        repos: Vec<Repo>,
+        cut_short: Option<CutShort>,
+    },
 }
 
 /// A repository a folder in none holds.
@@ -135,10 +132,13 @@ impl Found {
         forges: &ForgeRegistry,
         workspace: &Path,
         worktree: Worktree,
-    ) -> Checkout {
+    ) -> Looked {
         match self {
-            Self::InRepo => checkout::resolve(forges, workspace, worktree).await,
-            Self::Folder { repos, cut_short } => followed(repos, cut_short),
+            Self::InRepo => checkout::resolve(forges, workspace, worktree).await.into(),
+            Self::Folder { repos, cut_short } => Looked {
+                checkout: followed(repos),
+                cut_short,
+            },
         }
     }
 }
@@ -160,7 +160,7 @@ impl FolderRepos {
             .and_then(|found| found.clone())
             .unwrap_or(Found::Folder {
                 repos: Vec::new(),
-                cut_short: true,
+                cut_short: Some(CutShort::Walking),
             })
     }
 
@@ -221,24 +221,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// What a session in a folder that holds `repos` has checked out: those it
-/// follows, at most [`MAX_REPOS`], or no repository when it follows none
-/// and the search ended.
-fn followed(repos: Vec<Repo>, cut_short: bool) -> Checkout {
+/// follows, at most [`MAX_REPOS`], or no repository when it follows none.
+fn followed(repos: Vec<Repo>) -> Checkout {
     let mut repos: Vec<HeldRepo> = repos
         .into_iter()
         .filter_map(|Repo { folder, checkout }| Some((folder, checkout?)))
         .map(|(folder, checkout)| HeldRepo { folder, checkout })
         .collect();
-    if repos.is_empty() && !cut_short {
+    if repos.is_empty() {
         return Checkout::NotGit;
     }
     let left_out = repos.len().saturating_sub(MAX_REPOS);
     repos.truncate(MAX_REPOS);
-    Checkout::Repos {
-        repos,
-        left_out,
-        cut_short,
-    }
+    Checkout::Repos { repos, left_out }
 }
 
 /// What a folder's thread tells of it through `walked`, with each
@@ -250,6 +245,7 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
     let gits = Semaphore::new(RESOLVES_AT_ONCE);
     let (mut in_repo, mut ended) = (false, false);
     let mut repos: Vec<(Option<SystemTime>, Repo)> = Vec::new();
+    let mut unread: HashSet<PathBuf> = HashSet::new();
     let reading = async {
         let mut checkouts = FuturesUnordered::new();
         loop {
@@ -273,10 +269,14 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
                             };
                             (ix, checkout)
                         });
+                        unread.insert(folder.clone());
                         repos.push((used, Repo { folder, checkout: None }));
                     }
                 },
-                Some((ix, checkout)) = checkouts.next() => repos[ix].1.checkout = checkout,
+                Some((ix, checkout)) = checkouts.next() => {
+                    unread.remove(&repos[ix].1.folder);
+                    repos[ix].1.checkout = checkout;
+                }
                 // The thread ended and every checkout is read.
                 else => break,
             }
@@ -286,13 +286,20 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
     if in_repo {
         return Found::InRepo;
     }
+    let cut_short = if !ended {
+        Some(CutShort::Walking)
+    } else if !in_time {
+        Some(CutShort::Reading { unread })
+    } else {
+        None
+    };
     // Newest first; one with no time last, then by folder.
     repos.sort_by(|(a_used, a), (b_used, b)| {
         (Reverse(a_used), &a.folder).cmp(&(Reverse(b_used), &b.folder))
     });
     Found::Folder {
         repos: repos.into_iter().map(|(_, repo)| repo).collect(),
-        cut_short: !(in_time && ended),
+        cut_short,
     }
 }
 

@@ -33,7 +33,7 @@ use rho_sdk::SessionId;
 use tokio::sync::{mpsc, Notify};
 
 use super::{
-    checkout::Checkout,
+    checkout::{Checkout, Looked},
     due::{self, ShowOf},
     gh::ReadError,
     inbox::{PullRequestError, PullRequestInbox},
@@ -187,8 +187,8 @@ impl State {
             .interest
             .session(session)
             .into_iter()
-            .flat_map(|interest| interest.remembered())
-            .filter_map(|checkout| Some((checkout.branch()?, checkout)))
+            .flat_map(|interest| interest.looked_up())
+            .filter_map(|(_, checkout)| Some((checkout.branch()?, checkout)))
             .filter(|(branch, _)| branch.repo == pr.repo)
             .collect();
         let found = |checkout| self.found_for(checkout) == Some(pr);
@@ -673,25 +673,25 @@ impl PullRequests {
             .is_some_and(|entry| entry.waiting().next().is_some())
     }
 
-    /// A client lists `session` at `now` (unix milliseconds); `checkout`
-    /// is what its workspace has checked out. The lease lasts two periods
-    /// of [`super::interest::LISTED_POLL`], and until then the session's
-    /// linked PRs' summaries and its branch's lookup are read at that
-    /// cadence. A new lease wakes the poller.
-    pub(crate) fn list(&self, session: &SessionId, checkout: Checkout, now: u64) {
+    /// A client lists `session` at `now` (unix milliseconds); `look` is
+    /// what its workspace was found to have checked out. The lease lasts two
+    /// periods of [`super::interest::LISTED_POLL`], and until then the
+    /// session's linked PRs' summaries and its branch's lookup are read at
+    /// that cadence. A new lease wakes the poller.
+    pub(crate) fn list(&self, session: &SessionId, look: impl Into<Looked>, now: u64) {
         let lease = self
             .0
-            .update(|state| state.interest.list(session, checkout, now));
+            .update(|state| state.interest.list(session, look, now));
         self.0.leased(lease);
     }
 
     /// A client shows `target` of `session` at `now` (unix milliseconds);
-    /// `checkout` is what its workspace has checked out. Answers the
-    /// target's detail: the branch's PR's or the linked PR's, `None` while
-    /// there is none to answer with (see [`Snapshot::answer`]). Then leases
-    /// the target at
-    /// [`super::interest::SHOWN_POLL`]: after the read, so the tick a new
-    /// lease wakes finds the target just asked rather than reading it again.
+    /// `look` is what its workspace was found to have checked out. Answers
+    /// the target's detail: the branch's PR's or the linked PR's, `None`
+    /// while there is none to answer with (see [`Snapshot::answer`]). Then
+    /// leases the target at [`super::interest::SHOWN_POLL`]: after the read,
+    /// so the tick a new lease wakes finds the target just asked rather than
+    /// reading it again.
     ///
     /// It reads the forge first, in the host's turn and through its budget
     /// guard, when [`due::show_reads`] says so: when `read` is
@@ -708,7 +708,7 @@ impl PullRequests {
     pub(crate) async fn show(
         &self,
         session: &SessionId,
-        mut checkout: Checkout,
+        look: impl Into<Looked>,
         target: ShowTarget,
         read: ShowRead,
         now: u64,
@@ -730,20 +730,15 @@ impl PullRequests {
                 }
                 ShowTarget::Repo(folder) => Shown::Repo(folder),
             };
-        // The checkout it shows. A search cut short says nothing of what it
-        // did not reach: that is as it was.
-        let own = shown.of(&checkout).cloned();
-        let mut own = own.or_else(|| {
-            let state = self.0.state();
-            let before = state.interest.session(session);
-            let before = before.filter(|_| checkout.cut_short())?;
-            before.shown_checkout(&shown).cloned()
-        });
+        // The checkout it shows, of those the view after it names.
+        let mut look = look.into();
+        let known = self.0.state().interest.known(session, look.clone());
+        let mut own = shown.of(&known).cloned();
         if let (Shown::Repo(folder), None) = (&shown, &own) {
             return Err(PullRequestError::InvalidTarget(format!(
                 "{} is not a repository on a branch in this session's folder{}",
                 folder.display(),
-                if checkout.cut_short() {
+                if look.cut_short.is_some() {
                     ", as far as its search got before its time limit"
                 } else {
                     ""
@@ -764,7 +759,8 @@ impl PullRequests {
                 let detail = self.0.read_branch(own, read, now).await;
                 // Its host's adapter goes by branch.
                 if let (Some(host), None) = (by_commit_on, own.by_commit_on()) {
-                    checkout.go_by_branch(&host);
+                    look.checkout.go_by_branch(&host);
+                    self.0.update(|state| state.interest.go_by_branch(&host));
                 }
                 detail
             }
@@ -780,7 +776,7 @@ impl PullRequests {
         });
         let lease = self
             .0
-            .update(|state| state.interest.show(session, checkout, shown, now));
+            .update(|state| state.interest.show(session, look, shown, now));
         self.0.leased(lease);
         Ok(detail)
     }

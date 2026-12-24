@@ -120,6 +120,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
     let looked_up = state.interest.sessions().flat_map(|(session, interest)| {
         interest
             .looked_up()
+            .into_iter()
             .map(move |(shown, checkout)| (session, shown, checkout))
     });
     for (session, shown, checkout) in looked_up {
@@ -258,7 +259,7 @@ pub(super) fn shown(state: &State, now: u64) -> HashSet<PrId> {
                     shown.insert(pr.clone());
                 }
                 Shown::Branch | Shown::Repo(_) => {
-                    let checkout = interest.shown_checkout(target);
+                    let checkout = target.of(interest.checkout());
                     shown.extend(checkout.and_then(|on| state.found_for(on)).cloned());
                 }
             }

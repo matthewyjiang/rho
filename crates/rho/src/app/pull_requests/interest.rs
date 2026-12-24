@@ -6,7 +6,7 @@
 //!
 //! In memory only, and keyed by session with no client identity: two
 //! clients on one session share its leases. An entry outlives its leases,
-//! keeping the checkout last resolved, until its session is forgotten.
+//! keeping the checkout last known, until its session is forgotten.
 
 use std::{
     collections::{hash_map, HashMap},
@@ -17,7 +17,7 @@ use std::{
 use rho_sdk::SessionId;
 
 use super::{
-    checkout::Checkout,
+    checkout::{Checkout, Looked},
     model::PrId,
     poller::{LINKED_POLL, WATCH_POLL},
 };
@@ -140,56 +140,40 @@ pub(super) struct SessionInterest {
     /// milliseconds; those run out are dropped when the next is shown.
     shown: Vec<(Shown, u64)>,
     /// What its workspace had checked out when a client last listed or
-    /// showed it, less its commit once the host's adapter said it goes by
-    /// branch.
+    /// showed it, as far as is known ([`Looked::or_before`]), less its commit
+    /// once the host's adapter said it goes by branch.
     checkout: Checkout,
-    /// The last of those whose search was not cut short
-    /// ([`Checkout::cut_short`]), which `checkout` may miss branches of.
-    whole: Checkout,
+    /// Whether that look was cut short, so some of `checkout` may be from
+    /// one before it.
+    cut_short: bool,
 }
 
 impl SessionInterest {
-    /// What its workspace had checked out at the last list or show.
+    /// What its workspace has checked out, as far as is known: what clients
+    /// see of it, may show, and have read.
     pub(super) fn checkout(&self) -> &Checkout {
         &self.checkout
     }
 
-    /// The checkout whose pull request `shown` shows, of those
-    /// [`Self::remembered`]; `None` for a linked one, or with nothing to
-    /// look up.
-    pub(super) fn shown_checkout(&self, shown: &Shown) -> Option<&Checkout> {
-        self.known().find_map(|checkout| shown.of(checkout))
+    /// Whether some of [`Self::checkout`] may be out of date.
+    pub(super) fn cut_short(&self) -> bool {
+        self.cut_short
     }
 
-    /// Its checkout, and the last whole one while that is cut short.
-    fn known(&self) -> impl Iterator<Item = &Checkout> + '_ {
-        let whole = self.checkout.cut_short().then_some(&self.whole);
-        std::iter::once(&self.checkout).chain(whole)
-    }
-
-    /// Each checkout that is looked up, of those [`Self::remembered`], with
-    /// the target that shows it: the workspace's own, or each of the
-    /// repositories it holds.
-    pub(super) fn looked_up(&self) -> impl Iterator<Item = (Shown, &Checkout)> + '_ {
-        self.known().flat_map(|checkout| match checkout {
+    /// Each checkout that is looked up, with the target that shows it: the
+    /// workspace's own, or each of the repositories it holds.
+    pub(super) fn looked_up(&self) -> Vec<(Shown, &Checkout)> {
+        match &self.checkout {
             Checkout::Repos { repos, .. } => repos
                 .iter()
                 .map(|repo| (Shown::Repo(repo.folder.clone()), &repo.checkout))
                 .collect(),
-            Checkout::NotGit
+            checkout @ (Checkout::NotGit
             | Checkout::Detached { .. }
             | Checkout::NoForge { .. }
             | Checkout::DefaultBranch { .. }
-            | Checkout::Branch { .. } => vec![(Shown::Branch, checkout)],
-        })
-    }
-
-    /// Every checkout whose last lookup is still this session's: its own, or
-    /// those of the repositories its workspace holds, and, while a disk that
-    /// stopped answering cuts the search of that short, those it had
-    /// before, which it most likely still has.
-    pub(super) fn remembered(&self) -> impl Iterator<Item = &Checkout> + '_ {
-        self.looked_up().map(|(_, checkout)| checkout)
+            | Checkout::Branch { .. }) => vec![(Shown::Branch, checkout)],
+        }
     }
 
     /// The targets a client shows at `now`.
@@ -202,10 +186,10 @@ impl SessionInterest {
 }
 
 impl Interest {
-    /// A client lists `session`, whose workspace has `checkout`, at `now`
+    /// A client lists `session`, whose workspace `look` found, at `now`
     /// (unix milliseconds).
-    pub(super) fn list(&mut self, session: &SessionId, checkout: Checkout, now: u64) -> Lease {
-        let (entry, moved) = self.keep(session, checkout);
+    pub(super) fn list(&mut self, session: &SessionId, look: impl Into<Looked>, now: u64) -> Lease {
+        let (entry, moved) = self.keep(session, look.into());
         let live = entry.listed_until > now;
         entry.listed_until = now.saturating_add(millis(LISTED_LEASE));
         if live && !moved {
@@ -215,16 +199,16 @@ impl Interest {
         }
     }
 
-    /// A client shows `what` of `session`, whose workspace has `checkout`,
-    /// at `now` (unix milliseconds).
+    /// A client shows `what` of `session`, whose workspace `look` found, at
+    /// `now` (unix milliseconds).
     pub(super) fn show(
         &mut self,
         session: &SessionId,
-        checkout: Checkout,
+        look: impl Into<Looked>,
         what: Shown,
         now: u64,
     ) -> Lease {
-        let (entry, moved) = self.keep(session, checkout);
+        let (entry, moved) = self.keep(session, look.into());
         let lasts_until = now.saturating_add(millis(SHOWN_LEASE));
         entry.shown.retain(|(_, until)| *until > now);
         let live = match entry.shown.iter().position(|(shown, _)| *shown == what) {
@@ -275,6 +259,15 @@ impl Interest {
         self.sessions.get(session)
     }
 
+    /// What `session`'s workspace has checked out after `look`
+    /// ([`Looked::or_before`]).
+    pub(super) fn known(&self, session: &SessionId, look: Looked) -> Checkout {
+        match self.sessions.get(session) {
+            Some(entry) => look.or_before(&entry.checkout),
+            None => look.checkout,
+        }
+    }
+
     pub(super) fn sessions(&self) -> impl Iterator<Item = (&SessionId, &SessionInterest)> + '_ {
         self.sessions.iter()
     }
@@ -284,7 +277,6 @@ impl Interest {
     pub(super) fn go_by_branch(&mut self, host: &str) {
         for interest in self.sessions.values_mut() {
             interest.checkout.go_by_branch(host);
-            interest.whole.go_by_branch(host);
         }
     }
 
@@ -293,25 +285,26 @@ impl Interest {
         self.sessions.remove(session);
     }
 
-    /// `session`'s entry, made with no lease when it has none, keeping
-    /// `checkout`; and whether that differs from the checkout it kept.
-    fn keep(&mut self, session: &SessionId, checkout: Checkout) -> (&mut SessionInterest, bool) {
+    /// `session`'s entry, made with no lease when it has none, keeping what
+    /// is known after `look`; and whether that differs from the checkout it
+    /// kept.
+    fn keep(&mut self, session: &SessionId, look: Looked) -> (&mut SessionInterest, bool) {
+        let cut_short = look.cut_short.is_some();
+        let checkout = self.known(session, look);
         match self.sessions.entry(session.clone()) {
             hash_map::Entry::Occupied(entry) => {
                 let entry = entry.into_mut();
                 let moved = entry.checkout != checkout;
-                if !checkout.cut_short() {
-                    entry.whole = checkout.clone();
-                }
                 entry.checkout = checkout;
+                entry.cut_short = cut_short;
                 (entry, moved)
             }
             hash_map::Entry::Vacant(entry) => {
                 let entry = entry.insert(SessionInterest {
                     listed_until: 0,
                     shown: Vec::new(),
-                    whole: checkout.clone(),
                     checkout,
+                    cut_short,
                 });
                 (entry, true)
             }
