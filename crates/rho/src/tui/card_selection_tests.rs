@@ -77,7 +77,7 @@ fn the_selected_card_stays_in_place_while_the_turn_goes_on() {
     draw(&mut app, &mut terminal);
     assert_eq!(marked(&terminal).as_ref(), Some(&place), "one above grows");
 
-    app.selected_card_finished(&selected);
+    app.card_finished(&selected);
     app.turn.tool_finished(&selected);
     app.insert_entry(&Entry::Tool(ToolEntry::new(
         output("selected", 30),

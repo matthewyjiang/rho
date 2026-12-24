@@ -23,6 +23,7 @@ use super::{
     render::{styled_line, truncate_one_line, LineFill},
     tool_card_hover::ToolCardTarget,
     tool_output_ui::{card_has_output, card_output, tool_output_toggleable},
+    transcript_search::TranscriptSearch,
     view_composer::ComposerFrame,
     App, ComposerMode, Entry, HistoryScroll, Theme,
 };
@@ -346,34 +347,34 @@ impl App {
     }
 
     /// `call_id` starts: the preview that showed it becomes its running card.
-    pub(super) fn selected_card_started(&mut self, call_id: &ToolCallId) {
-        let preview = self.turn.tool_calls().preview_of(call_id);
-        if preview.is_some_and(|index| self.selects(&ToolCardTarget::Preview(index))) {
-            self.reselect(ToolCardTarget::Running(call_id.clone()));
+    pub(super) fn card_started(&mut self, call_id: &ToolCallId) {
+        if let Some(index) = self.turn.tool_calls().preview_of(call_id) {
+            let running = ToolCardTarget::Running(call_id.clone());
+            self.card_moved(&ToolCardTarget::Preview(index), running);
         }
     }
 
     /// `call_id` ends: its card is about to become the transcript's last entry.
-    pub(super) fn selected_card_finished(&mut self, call_id: &ToolCallId) {
-        let preview = self.turn.tool_calls().preview_of(call_id);
-        if self.selects(&ToolCardTarget::Running(call_id.clone()))
-            || preview.is_some_and(|index| self.selects(&ToolCardTarget::Preview(index)))
-        {
-            self.reselect(ToolCardTarget::Transcript(self.history.len()));
+    pub(super) fn card_finished(&mut self, call_id: &ToolCallId) {
+        let ended = ToolCardTarget::Transcript(self.history.len());
+        if let Some(index) = self.turn.tool_calls().preview_of(call_id) {
+            self.card_moved(&ToolCardTarget::Preview(index), ended.clone());
         }
+        self.card_moved(&ToolCardTarget::Running(call_id.clone()), ended);
     }
 
-    fn selects(&self, target: &ToolCardTarget) -> bool {
-        matches!(
-            self.input_ui.composer(),
-            ComposerMode::Cards(CardSelection { target: CardTarget::Tool(selected), .. })
-                if selected == target
-        )
-    }
-
-    fn reselect(&mut self, target: ToolCardTarget) {
-        if let ComposerMode::Cards(selection) = self.input_ui.composer_mut() {
-            selection.target = CardTarget::Tool(target);
+    /// Keeps the selection, and the card find opened, on a card that moves.
+    pub(super) fn card_moved(&mut self, from: &ToolCardTarget, to: ToolCardTarget) {
+        match self.input_ui.composer_mut() {
+            ComposerMode::Cards(CardSelection {
+                target: CardTarget::Tool(target),
+                ..
+            })
+            | ComposerMode::TranscriptSearch(TranscriptSearch {
+                opened: Some(target),
+                ..
+            }) if target == from => *target = to,
+            _ => {}
         }
     }
 

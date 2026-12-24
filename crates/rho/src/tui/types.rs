@@ -488,6 +488,8 @@ pub(super) struct ToolEntry {
     pub(in crate::tui) started_at: Option<Instant>,
     /// Live-layout paint cache. Boxed so [`Entry::Tool`] stays small; not cloned.
     pub(in crate::tui) render_cache: Option<Box<LiveCardRenderCache>>,
+    /// What find sees of the card while it is folded. Not cloned.
+    pub(in crate::tui) folded_rows: Option<Box<super::folded_search::FoldedRows>>,
 }
 
 impl Clone for ToolEntry {
@@ -499,6 +501,7 @@ impl Clone for ToolEntry {
             image: self.image.clone(),
             started_at: self.started_at,
             render_cache: None,
+            folded_rows: None,
         }
     }
 }
@@ -525,6 +528,7 @@ impl ToolEntry {
             image,
             started_at,
             render_cache: None,
+            folded_rows: None,
         }
     }
 
