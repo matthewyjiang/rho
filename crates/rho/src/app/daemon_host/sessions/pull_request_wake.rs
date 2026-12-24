@@ -42,9 +42,12 @@ use std::{
     time::Duration,
 };
 
+use rho_protocol::RpcError;
 use rho_sdk::SessionId;
 
-use super::{open::OpenWith, store::store_blocking, LoadedSession, Sessions};
+use super::{
+    open::OpenWith, store::store_blocking, unattended::NotUnattended, LoadedSession, Sessions,
+};
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
 use crate::{
@@ -245,11 +248,7 @@ impl Sessions {
             () = self.stopping.cancelled() => return,
             () = tokio::time::sleep(reconnect) => {}
         }
-        for id in service.sessions() {
-            if service.has_news(&id) {
-                service.request_wake(&id);
-            }
-        }
+        self.request_wakes();
         loop {
             let id = tokio::select! {
                 () = self.stopping.cancelled() => return,
@@ -275,10 +274,46 @@ impl Sessions {
             .retain(|id, _| service.has_news(id) || self.may_be_opened(id));
     }
 
+    /// Asks for the wake of each session that has news.
+    fn request_wakes(&self) {
+        let service = &self.pull_requests.service;
+        for id in service.sessions() {
+            if service.has_news(&id) {
+                service.request_wake(&id);
+            }
+        }
+    }
+
+    /// Saves whether projects' hooks are trusted, and wakes the sessions
+    /// whose news waited for the first choice.
+    pub(in crate::app::daemon_host) async fn set_hooks_trust(
+        &self,
+        trusted: bool,
+    ) -> Result<(), RpcError> {
+        self.settings
+            .edit_agent(|config| config.trust_project_hooks = Some(trusted))
+            .await?;
+        tracing::info!(trusted, "set whether projects' hooks are trusted");
+        self.request_wakes();
+        Ok(())
+    }
+
+    /// Tells which sessions the idle unload took pull request news reopens,
+    /// so they have not stopped for good. The answer takes no job lock, so
+    /// it may run under one.
+    pub(super) fn news_reopens(&self) -> impl Fn(&SessionId) -> bool + '_ {
+        let kept: Vec<SessionId> = self.pull_requests.kept().keys().cloned().collect();
+        let waiting: HashSet<SessionId> = kept
+            .into_iter()
+            .filter(|id| self.waits_for_hooks_setting(id))
+            .collect();
+        move |id| self.pull_requests.keeps_opening(id) && !waiting.contains(id)
+    }
+
     /// Keeps the opening of session `id`, which the idle unload just took
     /// as `session`, when its client asked for daemon turns and it watches a
-    /// pull request or a trigger runs in it, so either can reopen it. Call with `id`'s reopen lock
-    /// held, so no reopen runs first. News that came since the unload took
+    /// pull request or a trigger runs in it, so either can reopen it. Call
+    /// with `id`'s reopen lock held, so no reopen runs first. News that came since the unload took
     /// the session found nothing to reopen, so this asks for its wake again,
     /// unless a reopen was for that news already.
     pub(super) fn retain_opening(&self, id: &SessionId, session: &LoadedSession) {
@@ -290,11 +325,7 @@ impl Sessions {
         let Some(grant) = self.jobs.grant_of(&session.job) else {
             return;
         };
-        let opening = OpenWith {
-            environment: session.environment.current(),
-            setup: session.setup.clone(),
-            grant,
-        };
+        let opening = OpenWith::of_open(session, grant);
         let reopened_for = {
             let mut kept = self.pull_requests.kept();
             let kept = kept.entry(id.clone()).or_default();
@@ -315,12 +346,18 @@ impl Sessions {
     /// Wakes session `id`, which got pull request news: an unloaded one is
     /// opened with no client, once per batch of news. A loaded one's idle
     /// watcher hears the news itself. One whose client takes no daemon turns
-    /// is left alone: opened, it would take none for the news.
+    /// is left alone: opened, it would take none for the news. The news and
+    /// what the daemon holds to reopen one that waits for the hooks setting
+    /// are kept for when it is set.
     async fn wake_for_pull_requests(&self, id: &SessionId) {
         if self.loaded().contains_key(id) {
             return;
         }
         self.drop_unneeded_openings();
+        if self.still_waits_for_hooks_setting(id).await {
+            tracing::info!(session = %id, "{}", NotUnattended::HooksUndecided);
+            return;
+        }
         if !self.pull_requests.try_news(id) || self.takes_no_daemon_turns(id) {
             return;
         }
@@ -341,7 +378,9 @@ impl Sessions {
     /// The sessions news of a pull request they watch, or a trigger, would
     /// open.
     pub(super) fn opened_by_news(&self) -> HashSet<SessionId> {
-        let mut sessions = self.jobs.opened_unattended();
+        let mut sessions = self
+            .jobs
+            .opened_unattended(self.settings.last_hooks_setting());
         sessions.retain(|id| self.may_be_opened(id));
         sessions
     }

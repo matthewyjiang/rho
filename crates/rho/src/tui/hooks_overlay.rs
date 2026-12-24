@@ -112,14 +112,14 @@ fn hooks_body_lines(report: &HookReport, width: usize) -> Vec<Line<'static>> {
     }
     if let Some(skipped) = &report.skipped_untrusted {
         lines.extend(indented_wrapped_lines(
-            &format!("ignoring {skipped}"),
+            &format!("project hooks are off ({skipped})"),
             ROW_INDENT,
             width,
             Theme::warning(),
         ));
         lines.extend(indented_wrapped_lines(
             &format!(
-                "workspace is not trusted; set {}=1 to load it",
+                "set behavior.trust_project_hooks = true in config.toml, or {}=1",
                 crate::hooks::TRUST_PROJECT_HOOKS_ENV
             ),
             ROW_INDENT,

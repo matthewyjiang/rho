@@ -28,6 +28,8 @@ pub(crate) struct Connection {
     streams: HostStreams,
     state: Handshake,
     limits_environment: Option<ClientEnvironment>,
+    /// What its accepted hello said ([`HelloQuery::hooks_setting`]).
+    knows_hooks_setting: bool,
 }
 
 /// Where a connection's handshake stands.
@@ -76,7 +78,7 @@ pub(crate) enum Route {
         bridged: Option<Caller>,
     },
     /// The service answers it for this caller, in its own task or as its
-    /// [`crate::server_calls::Schedule`] says. Boxed for
+    /// [`crate::server_read::Schedule`] says. Boxed for
     /// `clippy::large_enum_variant`: a call can carry a session's setup.
     Call(Box<ServiceCall>, Caller),
     /// A request the service answers in its own task, after which the
@@ -99,6 +101,7 @@ impl Connection {
             streams,
             state: Handshake::AwaitingHello,
             limits_environment: None,
+            knows_hooks_setting: false,
         }
     }
 
@@ -154,7 +157,11 @@ impl Connection {
                         Ok(Route::Export(call, caller.for_call()))
                     }
                     SESSION_ATTACH => {
-                        let query = decode_params::<SessionAttachQueried>(params)?;
+                        let mut query = decode_params::<SessionAttachQueried>(params)?;
+                        if self.knows_hooks_setting {
+                            let environment = &mut query.params.environment;
+                            *environment = std::mem::take(environment).knowing_hooks_setting();
+                        }
                         declared.permit_setup(&query.params.setup)?;
                         Ok(Route::Stream(StreamRequest::Attach(AttachRequest::Attach(
                             Box::new(query),
@@ -224,7 +231,10 @@ impl Connection {
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)
                         .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),
                     method => {
-                        let call = ServiceCall::decode(method, params)?;
+                        let mut call = ServiceCall::decode(method, params)?;
+                        if self.knows_hooks_setting {
+                            call.know_hooks_setting();
+                        }
                         match &call {
                             ServiceCall::ConfigureSession(params) => {
                                 declared.permit_change(&params.change)?
@@ -300,6 +310,11 @@ impl Connection {
             .and_then(|params| params.get("host_info"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        // Read leniently as well: only `true` says so.
+        let knows_hooks_setting = params
+            .as_ref()
+            .and_then(|params| params.get("hooks_setting"))
+            == Some(&Value::Bool(true));
         // Read leniently too: a value that is not a string names nothing.
         let generation = params
             .as_ref()
@@ -368,6 +383,7 @@ impl Connection {
         }
         let host_reader = reads_host.then(|| caller.for_call());
         let bridged = caller.is_bridged().then(|| caller.for_call());
+        self.knows_hooks_setting = knows_hooks_setting;
         self.state = Handshake::Ready(declared, caller);
         Ok(Route::Hello {
             answer: Box::new(answer),
@@ -376,6 +392,23 @@ impl Connection {
             compression,
             bridged,
         })
+    }
+}
+
+impl ServiceCall {
+    /// Marks the environment of a call that opens or prompts a session, or
+    /// lists the hooks one would load, as from a client that knows the
+    /// daemon's hooks setting ([`HelloQuery::hooks_setting`]).
+    fn know_hooks_setting(&mut self) {
+        let environment = match self {
+            Self::NewSession(query) => &mut query.params.environment,
+            Self::ForkSession(params) => &mut params.environment,
+            Self::PromptSession(query) => &mut query.params.environment,
+            Self::ControlAct(params) => &mut params.environment,
+            Self::ListHooks(params) => &mut params.environment,
+            _ => return,
+        };
+        *environment = std::mem::take(environment).knowing_hooks_setting();
     }
 }
 

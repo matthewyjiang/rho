@@ -283,6 +283,7 @@ impl Inputs {
             | SessionEvent::Run(_)
             | SessionEvent::BoundaryApplied { .. }
             | SessionEvent::Notice { .. }
+            | SessionEvent::Card(_)
             | SessionEvent::RunClosed
             | SessionEvent::RunFinished { .. } => return,
         };

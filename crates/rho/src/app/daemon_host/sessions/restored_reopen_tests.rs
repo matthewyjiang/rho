@@ -183,11 +183,7 @@ async fn a_refused_reopen_keeps_the_agents_conversation_for_a_retry() {
     // starter's choice cannot be saved over it.
     let blocked = folder.join("follows_starter.json");
     std::fs::create_dir_all(&blocked).unwrap();
-    let with = OpenWith {
-        environment: lead.environment.current(),
-        setup: wire::SessionSetup::default(),
-        grant: CallerContext::ROOT,
-    };
+    let with = OpenWith::of_open(&lead, CallerContext::ROOT);
     let wire_id = session_to_wire(id.clone());
     let open = || sessions.session(&wire_id, &with, FirstTurn::Daemon);
 

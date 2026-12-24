@@ -2846,7 +2846,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "A client's environment variables, which a daemon session's children\nsee in place of the daemon's own (#1659): its tools' commands and\nbackground processes (minus provider credentials), its MCP servers,\nhooks, and OpenAPI sources, its CLI subagents and Claude Code advisor\n(credentials included), and the workflow runs it starts. Values are\nsecrets: the daemon never logs or saves them.\n\nIts `RHO_TRUST_PROJECT_*` variables are the session's project trust\nwhen it opens or reopens the session: the daemon's own environment\ngrants none. A later prompt's do not change it.\n\nIts credential variables, such as `OPENAI_API_KEY`, and its\n`RHO_CREDENTIAL_STORE` are the session's too, from when it opens or\nreopens until the daemon unloads it: the session's models sign in with\nthem, and a variable in the daemon's own environment never does (#1779).\nWithout the variables the session reads the daemon's own credential\nstore.",
+      "description": "A client's environment variables, which a daemon session's children\nsee in place of the daemon's own (#1659): its tools' commands and\nbackground processes (minus provider credentials), its MCP servers,\nhooks, and OpenAPI sources, its CLI subagents and Claude Code advisor\n(credentials included), and the workflow runs it starts. Values are\nsecrets: the daemon never logs or saves them.\n\nIts `RHO_TRUST_PROJECT_*` variables are the session's project trust\nwhen it opens or reopens the session: the daemon's own environment\ngrants none. A later prompt's do not change it. Without\n`RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting\ndecides for a client that knows it ([`super::HelloQuery::hooks_setting`]),\nand any other's trusts no hooks.\n\nIts credential variables, such as `OPENAI_API_KEY`, and its\n`RHO_CREDENTIAL_STORE` are the session's too, from when it opens or\nreopens until the daemon unloads it: the session's models sign in with\nthem, and a variable in the daemon's own environment never does (#1779).\nWithout the variables the session reads the daemon's own credential\nstore.",
       "type": "object"
     },
     "ClientInfo": {
@@ -8048,7 +8048,7 @@
       "type": "object"
     },
     "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
       "properties": {
         "bridge_device": {
           "description": "The bridge device whose token opened the connection: the name of\nthe token `rho daemon serve --http` authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]), which decides only which device\na call acting for the caller's own device acts for, such as a push\nregistration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.",
@@ -8096,6 +8096,10 @@
             "$ref": "#/$defs/Compression"
           },
           "type": "array"
+        },
+        "hooks_setting": {
+          "description": "The client knows the daemon's setting that trusts projects' hooks\n(`behavior.trust_project_hooks`): a request of its whose\n`environment` leaves out `RHO_TRUST_PROJECT_HOOKS`, or has it empty,\ngoes by that setting. From any other client such a request trusts no\nproject's hooks, as its own switch for them may be off.",
+          "type": "boolean"
         },
         "host_info": {
           "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`super::HelloAnswer::host_info`], saving that round trip. Only a\nperson's frontend that declares [`super::ClientCapability::Answer`]\ngets it, from a daemon that serves host calls\n([`super::DaemonFeature::Host`]); the answer waits for it as long as\n[`super::HOST_INFO`] would, holding up what the client sent after\nthe hello.",
@@ -8985,7 +8989,7 @@
       "properties": {
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
-          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`\ndecides whether the project's hooks file loads, as for a session that\nclient opens. Absent, it does not."
+          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`\ndecides whether the project's hooks file loads, as for a session that\nclient opens. Without it, the daemon's setting decides for a client\nthat knows it ([`super::HelloQuery::hooks_setting`]), and the file\ndoes not load for any other."
         },
         "workspace": {
           "description": "The directory a session would open in, whose project's hooks file\nto list. Absent, only the user's is.",
@@ -9080,6 +9084,22 @@
         }
       ],
       "description": "What a [`SESSION_HOOKS_RELOAD`] did."
+    },
+    "HooksTrustSetParams": {
+      "description": "Params of [`HOOKS_TRUST_SET`].",
+      "properties": {
+        "trusted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "trusted"
+      ],
+      "type": "object"
+    },
+    "HooksTrustSetResponse": {
+      "description": "Result of [`HOOKS_TRUST_SET`].",
+      "type": "object"
     },
     "HostInfo": {
       "description": "Result of [`HOST_INFO`]. Protocol minors may add fields.",
@@ -15070,6 +15090,11 @@
           "type": "string"
         },
         {
+          "const": "not_loaded",
+          "description": "The session did not load something that waits for a person's choice.",
+          "type": "string"
+        },
+        {
           "const": "unreadable",
           "description": "Rho stopped watching a pull request it could not read.",
           "type": "string"
@@ -15215,6 +15240,19 @@
           "required": [
             "kind",
             "name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The project's hooks file, which the session did not load because\nnobody chose whether Rho trusts projects' hooks: `rho/hooks/trust/set`\nchooses. Such a card is for the person alone; no model reads it.",
+          "properties": {
+            "kind": {
+              "const": "project_hooks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },
@@ -31839,6 +31877,14 @@
       },
       "result": {
         "$ref": "#/$defs/HooksListResponse"
+      }
+    },
+    "rho/hooks/trust/set": {
+      "params": {
+        "$ref": "#/$defs/HooksTrustSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HooksTrustSetResponse"
       }
     },
     "rho/host/guest/create": {

@@ -45,11 +45,19 @@ impl JobRegistry {
     }
 
     /// The sessions the daemon can open with no client, as the latest job of
-    /// each one's turns says.
-    pub(in crate::app::daemon_host) fn opened_unattended(&self) -> HashSet<SessionId> {
+    /// each one's turns says, while `hooks_setting` is the setting that
+    /// trusts projects' hooks.
+    pub(in crate::app::daemon_host) fn opened_unattended(
+        &self,
+        hooks_setting: Option<bool>,
+    ) -> HashSet<SessionId> {
         latest_session_jobs(&self.lock())
             .into_iter()
-            .filter(|(_, record)| SavedOpening::of_job(record).is_ok())
+            .filter(|(_, record)| {
+                SavedOpening::of_job(record)
+                    .and_then(|saved| saved.under_hooks_setting(hooks_setting))
+                    .is_ok()
+            })
             .map(|(session, _)| session.clone())
             .collect()
     }

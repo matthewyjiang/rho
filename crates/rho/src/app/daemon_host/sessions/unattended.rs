@@ -15,7 +15,10 @@
 //!   it opens in now. A configured default never loosens it.
 //! - Its project trust is the one it had. The login shell's
 //!   `RHO_TRUST_PROJECT_*` neither add to it nor take from it, so a
-//!   client that opened the session finds it trusting what it did.
+//!   client that opened the session finds it trusting what it did. Only the
+//!   setting that trusts projects' hooks takes from it, turned off since;
+//!   while nobody ever set that, a session with hooks trust is not opened,
+//!   as the app that opened it may have its own switch off by now.
 //! - Its grant is its last turn's, held to its job's limit.
 //! - It runs on the model its file keeps, or is not opened: the login may
 //!   lack that model's key, and nobody is there to see its conversation go
@@ -44,7 +47,7 @@ use super::{
     super::jobs::{JobRecord, SessionJob},
     engine::Engine,
     mode_cap::{within_cap, Unoffered},
-    open::{OpenWith, OpenedSession},
+    open::{config_for_saved, OpenWith, OpenedSession},
     open_failed,
     reopen::FirstTurn,
     writing, LoadedSession, Sessions,
@@ -52,9 +55,8 @@ use super::{
 use crate::{
     app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::{CallerContext, ModeCap},
-    client_variables::ClientVariables,
     permission::PermissionMode,
-    workspace::ProjectTrusts,
+    workspace::{ProjectTrust, ProjectTrusts},
 };
 
 /// What a session's job keeps of its last opening, to open it again with no
@@ -83,11 +85,52 @@ pub(in crate::app::daemon_host) enum NotUnattended {
     /// Its client asked for no turns the daemon starts.
     #[error("this session takes no turns that Rho starts")]
     TakesNoTurns,
+    /// It ran its project's hooks, and nobody chose whether Rho trusts them.
+    #[error(
+        "Rho can't open this session by itself: \"Trust projects' hooks\" was never set, on or off"
+    )]
+    HooksUndecided,
+}
+
+impl NotUnattended {
+    /// Whether the session shows no failed turn for it: nothing went wrong
+    /// there, and it opens once a person opens it or sets the setting.
+    fn is_quiet(self) -> bool {
+        match self {
+            Self::NothingSaved | Self::HooksUndecided => true,
+            Self::TakesNoTurns => false,
+        }
+    }
 }
 
 impl From<NotUnattended> for RpcError {
     fn from(why: NotUnattended) -> Self {
         Self::new(ErrorCode::SessionOpenFailed, why.to_string())
+    }
+}
+
+/// Why [`Sessions::open_unattended`] opened no session.
+struct NotOpened {
+    error: RpcError,
+    /// See [`NotUnattended::is_quiet`].
+    quiet: bool,
+}
+
+impl From<RpcError> for NotOpened {
+    fn from(error: RpcError) -> Self {
+        Self {
+            error,
+            quiet: false,
+        }
+    }
+}
+
+impl From<NotUnattended> for NotOpened {
+    fn from(why: NotUnattended) -> Self {
+        Self {
+            error: why.into(),
+            quiet: why.is_quiet(),
+        }
     }
 }
 
@@ -153,7 +196,8 @@ impl SavedOpening {
     /// The opening of `job`'s session, if the daemon may open it with no
     /// client: one that takes the turns the daemon starts, as its client
     /// asked or because it reports to its starter. A host that runs a
-    /// session's children wakes it itself.
+    /// session's children wakes it itself. Whether its project's hooks may
+    /// run is [`Self::under_hooks_setting`]'s to say.
     pub(in crate::app::daemon_host) fn of_job(job: &JobRecord) -> Result<&Self, NotUnattended> {
         let saved = job.opening.as_ref().ok_or(NotUnattended::NothingSaved)?;
         let takes_turns = saved.child_threads == ChildThreads::Daemon
@@ -161,6 +205,27 @@ impl SavedOpening {
         takes_turns
             .then_some(saved)
             .ok_or(NotUnattended::TakesNoTurns)
+    }
+
+    /// This opening with what `setting`, the one that trusts projects'
+    /// hooks, leaves of the session's trust in its project's.
+    pub(in crate::app::daemon_host) fn under_hooks_setting(
+        &self,
+        setting: Option<bool>,
+    ) -> Result<Self, NotUnattended> {
+        let mut opening = self.clone();
+        match setting {
+            Some(true) => {}
+            Some(false) => opening.project_trust.hooks = ProjectTrust::Untrusted,
+            None if self.trusts_hooks() => return Err(NotUnattended::HooksUndecided),
+            None => {}
+        }
+        Ok(opening)
+    }
+
+    /// Whether the session trusted its project's hooks.
+    pub(super) fn trusts_hooks(&self) -> bool {
+        self.project_trust.hooks.is_trusted()
     }
 
     /// The session runs in `mode` now; whether that is news.
@@ -175,15 +240,6 @@ impl SavedOpening {
         login: &ClientEnvironment,
         grant: CallerContext,
     ) -> Result<OpenWith, RpcError> {
-        let mut variables: ClientVariables = login
-            .iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect();
-        self.project_trust.set_in(&mut variables);
-        let environment = variables
-            .iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect();
         let without = match self.questions {
             true => Default::default(),
             false => [SessionPart::Questions].into(),
@@ -197,7 +253,7 @@ impl SavedOpening {
             ..SessionSetup::default()
         };
         // The login's own `RHO_SESSION_*` give way to the grant's.
-        OpenWith::under(grant, &environment, setup)
+        Ok(OpenWith::under(grant, login, setup)?.holding(self.project_trust))
     }
 }
 
@@ -302,8 +358,7 @@ impl Sessions {
     /// what the daemon holds or saved of its last opening, never with more
     /// rights than it had. One that cannot be opened ([`cannot_open`]) shows
     /// why as a turn that failed, and its starter is told, if it reports to
-    /// one, unless its job just has nothing saved
-    /// ([`NotUnattended::NothingSaved`]).
+    /// one, unless nothing went wrong ([`NotUnattended::is_quiet`]).
     pub(super) async fn session_unattended(
         &self,
         id: &SessionId,
@@ -319,13 +374,14 @@ impl Sessions {
         if let Some(session) = loaded {
             return Ok(session);
         }
-        let opened = self.open_unattended(id, &login).await;
-        if let Err(error) = &opened {
-            if cannot_open(error) {
-                self.show_not_opened(id, error);
-            }
-        }
-        opened
+        self.open_unattended(id, &login)
+            .await
+            .map_err(|NotOpened { error, quiet }| {
+                if !quiet && cannot_open(&error) {
+                    self.show_not_opened(id, &error);
+                }
+                error
+            })
     }
 
     /// Whether session `id`'s client asked for no turns the daemon starts.
@@ -336,32 +392,61 @@ impl Sessions {
         }
     }
 
+    /// Whether session `id` waits for a person to set the setting that
+    /// trusts projects' hooks ([`NotUnattended::HooksUndecided`]), as last
+    /// read.
+    pub(super) fn waits_for_hooks_setting(&self, id: &SessionId) -> bool {
+        let SessionJob::Last(job) = self.jobs.session_job(id) else {
+            return false;
+        };
+        SavedOpening::of_job(&job)
+            .and_then(|saved| saved.under_hooks_setting(self.settings.last_hooks_setting()))
+            .is_err_and(|why| why == NotUnattended::HooksUndecided)
+    }
+
+    /// [`Self::waits_for_hooks_setting`], the settings read again first if
+    /// the file changed.
+    pub(super) async fn still_waits_for_hooks_setting(&self, id: &SessionId) -> bool {
+        // One that does not load leaves the last that did.
+        let _ = self.settings.agent_config().await;
+        self.waits_for_hooks_setting(id)
+    }
+
     /// [`Self::session_unattended`] for a session that is not loaded, its
     /// reopen lock held.
     async fn open_unattended(
         &self,
         id: &SessionId,
         login: &ClientEnvironment,
-    ) -> Result<Arc<LoadedSession>, RpcError> {
-        // Taken whatever comes of it: it holds its client's credentials.
+    ) -> Result<Arc<LoadedSession>, NotOpened> {
+        // What is kept waits for the setting too.
+        if self.still_waits_for_hooks_setting(id).await {
+            return Err(NotUnattended::HooksUndecided.into());
+        }
+        // Taken whatever else comes of it: it holds its client's credentials.
         let kept = self.pull_requests.take_opening(id);
         let job = match self.jobs.session_job(id) {
             SessionJob::Last(job) => job,
-            SessionJob::Busy(job) => return Err(writing(&job, id)),
+            SessionJob::Busy(job) => return Err(writing(&job, id).into()),
             SessionJob::New => return Err(NotUnattended::NothingSaved.into()),
         };
-        let saved = SavedOpening::of_job(&job)?;
+        // Read again if it changed, so a hand edit that turned hooks off
+        // counts.
+        let settings = config_for_saved(&self.settings).await?;
+        let saved =
+            SavedOpening::of_job(&job)?.under_hooks_setting(settings.trust_project_hooks)?;
         let with = match kept {
-            Some(kept) => kept,
+            Some(kept) => kept.holding(saved.project_trust),
             None => saved.open_with(login, job.grant.clone())?,
         };
-        self.reopen(id, &with, FirstTurn::Daemon, Some(saved.permission_mode))
-            .await
+        let opened = self
+            .reopen(id, &with, FirstTurn::Daemon, Some(saved.permission_mode))
+            .await?;
+        Ok(opened)
     }
 
     /// Shows that session `id` could not be opened, as `error` says, on its
-    /// job, and tells the session it reports to. Does nothing for one with
-    /// nothing saved to open it with.
+    /// job, and tells the session it reports to.
     fn show_not_opened(&self, id: &SessionId, error: &RpcError) {
         // The turn a restart interrupted still continues once the session
         // opens, and tells of its own end.
@@ -371,9 +456,6 @@ impl Sessions {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
             return;
         };
-        if SavedOpening::of_job(&job) == Err(NotUnattended::NothingSaved) {
-            return;
-        }
         if !self.jobs.not_opened(&job.id, &error.message) {
             return;
         }

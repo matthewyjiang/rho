@@ -77,7 +77,7 @@ A turn the caller prompts on your session runs with the caller's [scope](#scope-
 
 - A `steer` joins the turn that is running. On a turn you started, the caller's text is read by an agent that runs with your scope, not the caller's.
 - A turn the caller prompts runs its commands with the environment of the `rho mcp serve` process, its `PATH` included, not your shell's.
-- If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables.
+- If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables. `RHO_TRUST_PROJECT_HOOKS` counts only when the server was started with it.
 
 ## Answering a session's questions {#answering-questions}
 
