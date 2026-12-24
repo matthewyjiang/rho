@@ -287,10 +287,11 @@ impl Tool for UiTool {
             };
             let metadata = report(/*waiting*/ false)?;
             let Some(mut waiting) = waiting else {
-                return Ok(
-                    ToolOutput::text(json!({ "surfaceId": content.surface }).to_string())
-                        .metadata(metadata),
-                );
+                let mut result = json!({ "surfaceId": content.surface });
+                if !content.removed.is_empty() {
+                    result["removed"] = json!(content.removed);
+                }
+                return Ok(ToolOutput::text(result.to_string()).metadata(metadata));
             };
             // The user has to see the surface to act on it, so clients get
             // it now, while the call still runs.
@@ -323,17 +324,24 @@ impl Tool for UiTool {
 /// action taken after the call returned reaches it, as `idle` says.
 fn external_agent_description(idle: IdleDelivery) -> String {
     let delivery = idle.clause();
+    let when_to_wait = match idle {
+        IdleDelivery::WakeTurn => "",
+        IdleDelivery::NextPrompt => {
+            "Use `wait: true` when you can't go on without the user's answer. "
+        }
+    };
     let notation = notation_note(TOOL_NAME);
     format!(
         "Show the user a small interface in rho's transcript, \
      such as a confirmation, a form or a result card, written in A2UI Express, and optionally \
      wait for what they do on it.\n\n\
      One call shows or updates one surface. The `surface` argument names the block's default \
-     surface; without it a new surface gets an id, which the result returns as `surfaceId`. With \
-     `wait: true` the result is the user's next action on the surface instead: its `name`, \
-     `sourceComponentId` and resolved `context`. Give each button an event action, so the action \
-     tells you what the user chose. Use `wait: true` whenever you need the user's answer now: an \
-     action taken after the call returned is delivered as a result naming the surface. \
+     surface; without it a new surface gets an id, which the result returns as `surfaceId`. An \
+     update removes the components that `root` no longer reaches, and the result's `removed` names \
+     them. With `wait: true` the result is the user's next action on the surface instead: its \
+     `name`, `sourceComponentId` and resolved `context`. Give each button an event action, so the \
+     action tells you what the user chose. {when_to_wait}An action taken after the call returned is \
+     delivered as a result naming the surface. \
      {delivery} Function calls to the client are not available.\n\n\
      {notation}"
     )
@@ -371,10 +379,11 @@ fn rho_loop_description() -> String {
     String::from(
         "Show the user a confirmation, form or result card in the transcript, written in \
          A2UI Express. One call shows or updates one surface; the result returns its \
-         `surfaceId`. With `wait: true` it returns the user's next action instead: its \
-         `name`, `sourceComponentId` and `context`. Give each button an event action. An \
-         action taken later reaches you as a message naming the surface. Client function \
-         calls are not available.\n\n\
+         `surfaceId`. An update removes the components that `root` no longer reaches, and \
+         the result's `removed` names them. With `wait: true` it returns the user's next \
+         action instead: its `name`, `sourceComponentId` and `context`. Give each button an \
+         event action. An action taken later reaches you as a message naming the surface. \
+         Client function calls are not available.\n\n\
          Call `ui` with `notation: true` once before your first surface: it returns the \
          notation and shows nothing.",
     )

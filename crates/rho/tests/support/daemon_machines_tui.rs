@@ -156,6 +156,8 @@ async fn a_machine_is_linked_and_restricted_and_unlinked_from_the_terminal() {
         tui.inject_key(&Key::Down).unwrap();
         tui.inject_key(&Key::Enter).unwrap();
         see(&mut tui, "Review failure…");
+        // The row selected before is gone, so none is.
+        tui.inject_key(&Key::Down).unwrap();
         tui.inject_key(&Key::Down).unwrap();
         tui.inject_key(&Key::Enter).unwrap();
         see(&mut tui, "ssh-copy-id lab");

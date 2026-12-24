@@ -22,7 +22,8 @@ use rho_protocol::{
 };
 
 use super::{
-    devices::{connect_over_bridge, serve_bridge, serve_bridge_at},
+    devices::{connect_over_bridge, serve_bridge_at, serve_restartable_bridge},
+    serve_http::HeldAddress,
     sessions::Sandbox,
 };
 
@@ -31,21 +32,21 @@ use super::{
 struct Machine {
     sandbox: Sandbox,
     client: Client,
-    /// Where its bridge listens.
-    address: String,
     bridge: tokio::process::Child,
+    /// Where its bridge listens; given up last.
+    address: HeldAddress,
 }
 
 impl Machine {
     async fn start() -> Self {
         let sandbox = Sandbox::new();
         let client = Self::start_daemon(&sandbox).await;
-        let (bridge, address) = serve_bridge(&sandbox).await;
+        let (bridge, address) = serve_restartable_bridge(&sandbox).await;
         Self {
             sandbox,
             client,
-            address,
             bridge,
+            address,
         }
     }
 
@@ -79,7 +80,7 @@ impl Machine {
 
     /// Starts its bridge again where it listened, once it stopped.
     async fn start_bridge(&mut self) {
-        (self.bridge, self.address) = serve_bridge_at(&self.sandbox, &self.address).await;
+        self.bridge = serve_bridge_at(&self.sandbox, &self.address).await.0;
     }
 
     fn identity(&self) -> DaemonIdentity {

@@ -296,12 +296,14 @@ fn stop_choice(view: &View) -> anyhow::Result<InlineChoice> {
         ));
     }
     if view.can_restore() {
+        let allows =
+            (view.restore_allows()).map_or_else(String::new, |allows| format!("{allows} "));
         options.push(InlineChoiceOption::available(
             RESTORE,
             'r',
             format!("Stop on {this} and restore previous settings"),
             format!(
-                "Puts back the values that syncing replaced here. Values given to other \
+                "Puts back the values that syncing replaced here. {allows}Values given to other \
                  machines stay there{others_go_on}"
             ),
         ));

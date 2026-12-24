@@ -5,7 +5,7 @@ use std::{fs::OpenOptions, io::Write};
 
 use anyhow::Result;
 
-use super::{DEFAULT_SIZE, STARTUP, STREAM};
+use super::{fixture_release::release_fixture, DEFAULT_SIZE, STARTUP, STREAM};
 use crate::{
     env::IsolatedHome,
     keys::Key,
@@ -453,3 +453,76 @@ pub(super) const ZEN: Scenario = Scenario::new(
     /*smoke*/ false,
 )
 .with_setup(setup_zen);
+
+/// Holds the board's turn until the user is on the second item.
+const BOARD_RELEASE: &str = ".rho-fixture-release-board";
+
+/// One turn that shows two items, waits for [`BOARD_RELEASE`], and then
+/// removes the first.
+const SHOW_BOARD: &str = concat!(
+    r#"fixture tools call [{"tool":"ui","arguments":{"surface":"board","express":""#,
+    r#"root = Column([q1, q2])\n"#,
+    r#"q1 = Collapsible(\"First item\", Text(\"first details\"), actions=[merge])\n"#,
+    r#"merge = Button(Text(\"Merge\"), action=Event(\"answer\", {choice: \"merge\"}))\n"#,
+    r#"q2 = Collapsible(\"Second item\", Text(\"second details\"), actions=[file, keyring])\n"#,
+    r#"file = Button(Text(\"File\"), action=Event(\"answer\", {choice: \"file\"}))\n"#,
+    r#"keyring = Button(Text(\"Keyring\"), action=Event(\"answer\", {choice: \"keyring\"}))"}},"#,
+    r#"{"tool":"bash","arguments":{"command":"until [ -e .rho-fixture-release-board ]; do sleep 0.05; done"}},"#,
+    r#"{"tool":"ui","arguments":{"surface":"board","express":"#,
+    r#""surface(\"board\", update=true)\nroot = Column([q2])"}}]"#,
+);
+
+/// The prompt is on the screen too, so these wait for rows with their marker.
+const BOARD_STEPS: &[Step] = &[
+    Step::Phase("startup"),
+    Step::WaitText {
+        text: "gpt-5.5",
+        timeout: STARTUP,
+    },
+    Step::SubmitText(SHOW_BOARD),
+    Step::WaitText {
+        text: "▸ Second item",
+        timeout: STREAM,
+    },
+    Step::Phase("open_the_second_item"),
+    Step::Key(Key::Alt('u')),
+    Step::WaitText {
+        text: FOCUSED,
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "▾ Second item",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Tab),
+    Step::Key(Key::Tab),
+    Step::Phase("the_first_item_goes"),
+    Step::Custom(|harness| release_fixture(harness, BOARD_RELEASE)),
+    Step::WaitText {
+        text: r#""removed":["q1"]"#,
+        timeout: STREAM,
+    },
+    Step::WaitTextGone {
+        text: "▸ First item",
+        timeout: STREAM,
+    },
+    Step::AssertText("▾ Second item"),
+    Step::Phase("the_keyboard_is_still_on_the_same_answer"),
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: r#"surface action delivered: answer choice="keyring""#,
+        timeout: STREAM,
+    },
+    Step::ExitCommand,
+];
+
+pub(super) const BOARD: Scenario = Scenario::new(
+    "surface_board",
+    "An open item and the keyboard on its answer stay when another item goes",
+    TALL,
+    BOARD_STEPS,
+    /*smoke*/ false,
+);

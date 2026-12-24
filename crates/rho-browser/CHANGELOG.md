@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.3.0...rho-browser-v0.4.0) (2026-12-24)
+
+
+### Features
+
+* **browser:** always show the live view where a page came to rest ([#2817](https://github.com/matthewyjiang/rho/issues/2817)) ([b0c482f](https://github.com/matthewyjiang/rho/commit/b0c482f8c110806c9ccdc24cd7ba3b47fc0a888a))
+* **browser:** ask the policy about the frame that gets a click or a key ([#2869](https://github.com/matthewyjiang/rho/issues/2869)) ([a6601d2](https://github.com/matthewyjiang/rho/commit/a6601d275c6d2cadd91cf0b3110127daa815d2a8))
+* **browser:** keep free space while downloads run ([#2824](https://github.com/matthewyjiang/rho/issues/2824)) ([8abd9b4](https://github.com/matthewyjiang/rho/commit/8abd9b43349b8ed2cbf8b859e8bb39d23eacc9d9))
+
+
+### Performance Improvements
+
+* **browser:** close the browser once its last context is released ([#2834](https://github.com/matthewyjiang/rho/issues/2834)) ([cade0cf](https://github.com/matthewyjiang/rho/commit/cade0cfdc2e469c95ccddcfc1ff054a4d877dcd4))
+* **browser:** decode each answer from Chrome once ([#2818](https://github.com/matthewyjiang/rho/issues/2818)) ([b84c751](https://github.com/matthewyjiang/rho/commit/b84c75113bd47aa8f91ff20e514e8c07b89a2571))
+
 ## [0.3.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.2.1...rho-browser-v0.3.0) (2026-12-24)
 
 
