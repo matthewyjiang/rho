@@ -18,10 +18,13 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+};
 use rho_protocol::{
     ForgePullRequestAction, PullRequestActionKind, PullRequestDetail, PullRequestId,
-    PullRequestMergeable, PullRequestRead, PullRequestState, PullRequestTarget,
+    PullRequestMergeable, PullRequestRead, PullRequestState, PullRequestTarget, SessionId,
     SessionPullRequests,
 };
 
@@ -38,14 +41,21 @@ mod act;
 mod app;
 mod body;
 mod hints;
+mod list;
+mod list_app;
 mod listed;
 mod prompt;
+mod rows;
+mod tree;
 
 use act::Act;
 pub(super) use act::Ended;
 pub(super) use app::Shown;
-use listed::{listed, Listed};
-use prompt::{Asked, Confirm, Enter, Mode};
+use list::{List, ListKey};
+pub(super) use list_app::ListRead;
+use listed::{listed, only, Listed};
+use prompt::{Asked, Confirm, Enter, Linker, Mode};
+use tree::Tree;
 
 /// The comments not sent, by pull request: one left with `Esc`, or by an
 /// approval that took the screen, or that the forge refused.
@@ -66,10 +76,33 @@ enum Notice {
     Failed(String),
 }
 
+/// Whose pull requests `/pr` has.
+#[derive(Debug)]
+enum Scope {
+    /// The daemon has yet to say whether the session started any others.
+    /// Keys do nothing until then, as each means something else to a list.
+    Deciding,
+    /// The session's own.
+    Own,
+    /// Those of the sessions under it too.
+    Family(Box<Family>),
+}
+
+#[derive(Debug)]
+struct Family {
+    list: List,
+    /// The session whose pull request is open over the list; none while the
+    /// list itself shows.
+    opened: Option<SessionId>,
+}
+
 /// The `/pr` overlay.
 #[derive(Debug)]
 pub(super) struct PullRequestView {
     set: SessionPullRequests,
+    scope: Scope,
+    /// One just linked, to open once the list is there.
+    linked: Option<PullRequestId>,
     /// The last detail read of each.
     details: HashMap<PullRequestId, Box<PullRequestDetail>>,
     /// The one on screen, once there is any.
@@ -109,6 +142,8 @@ impl PullRequestView {
     ) -> Self {
         let mut view = Self {
             set,
+            scope: Scope::Own,
+            linked: None,
             details: HashMap::new(),
             shown,
             unread: None,
@@ -167,6 +202,149 @@ impl PullRequestView {
                 pull_request: link.url.clone(),
             },
             None => PullRequestTarget::Branch,
+        }
+    }
+
+    fn family(&self) -> Option<&Family> {
+        match &self.scope {
+            Scope::Family(family) => Some(family),
+            Scope::Deciding | Scope::Own => None,
+        }
+    }
+
+    fn family_mut(&mut self) -> Option<&mut Family> {
+        match &mut self.scope {
+            Scope::Family(family) => Some(family),
+            Scope::Deciding | Scope::Own => None,
+        }
+    }
+
+    /// The list, while it is on screen.
+    fn list(&self) -> Option<&List> {
+        let family = self.family()?;
+        family.opened.is_none().then_some(&family.list)
+    }
+
+    fn list_mut(&mut self) -> Option<&mut List> {
+        let family = self.family_mut()?;
+        family.opened.is_none().then_some(&mut family.list)
+    }
+
+    /// The session whose pull request is open over the list.
+    fn opened(&self) -> Option<&SessionId> {
+        self.family()?.opened.as_ref()
+    }
+
+    /// Whether what shows goes by the daemon's jobs.
+    fn follows_jobs(&self) -> bool {
+        matches!(self.scope, Scope::Deciding) || self.list().is_some()
+    }
+
+    /// Takes the session's tree as it is now, none where the jobs could not
+    /// be read, and lists it when there is more than the session itself.
+    /// Returns whether anything changed.
+    fn show_tree(&mut self, tree: Option<Tree>) -> bool {
+        match (&mut self.scope, tree) {
+            (Scope::Family(family), Some(tree)) => family.list.show_tree(tree),
+            (Scope::Deciding, tree) => {
+                self.scope = match tree.filter(Tree::has_children) {
+                    Some(tree) => Scope::Family(Box::new(Family {
+                        list: List::new(tree),
+                        opened: None,
+                    })),
+                    None => Scope::Own,
+                };
+                self.open_linked();
+                true
+            }
+            (Scope::Family(_), None) | (Scope::Own, _) => false,
+        }
+    }
+
+    /// Opens `id` of `session` over the list.
+    fn open(&mut self, id: PullRequestId, session: SessionId) {
+        let Some(family) = self.family_mut() else {
+            return;
+        };
+        let set = family.list.set_of(&session);
+        let set = set.map(|set| only(set, &id)).unwrap_or_default();
+        family.opened = Some(session);
+        self.set = set;
+        self.shown = None;
+        self.asked = None;
+        self.go_to(Some(id));
+    }
+
+    /// Opens the one just linked, once there is something to open it over.
+    fn open_linked(&mut self) {
+        let list = match &self.scope {
+            Scope::Deciding => return,
+            Scope::Own => {
+                if let Some(id) = self.linked.take() {
+                    self.go_to(Some(id));
+                }
+                return;
+            }
+            Scope::Family(family) => &family.list,
+        };
+        // It is linked to the session itself, never to one under it.
+        let Some(top) = list.top().filter(|_| list.is_read()).cloned() else {
+            return;
+        };
+        let Some(id) = self.linked.take() else {
+            return;
+        };
+        // What was being typed was for the list.
+        self.hold = KeyHold::opened(Instant::now());
+        if let Some(family) = self.family_mut() {
+            // It opened without one.
+            family.list.clear_filter();
+        }
+        self.open(id, top);
+    }
+
+    /// Takes the pull requests of `session` as they are now, one of the list.
+    fn show_set_of(&mut self, session: &SessionId, set: SessionPullRequests) {
+        let Some(family) = self.family_mut() else {
+            return;
+        };
+        family.list.show_set(session, set.clone());
+        if family.opened.as_ref() != Some(session) {
+            return;
+        }
+        let shown = self.shown.as_ref();
+        let set = shown.map(|id| only(&set, id)).unwrap_or_default();
+        if listed(&set).is_empty() {
+            // Unlinked, and the list says what is left.
+            if let Some(family) = self.family_mut() {
+                family.opened = None;
+            }
+        }
+        self.show_set(set);
+    }
+
+    /// The sessions the one on screen can be unlinked from.
+    fn linkers(&self) -> Vec<Linker> {
+        let (all, at) = self.listed();
+        let Some(shown) = all.get(at) else {
+            return Vec::new();
+        };
+        match &self.scope {
+            Scope::Family(family) => match &family.opened {
+                Some(session) => family.list.linkers(shown.id, session),
+                None => Vec::new(),
+            },
+            Scope::Deciding => Vec::new(),
+            Scope::Own => shown
+                .link
+                .map(|link| Linker {
+                    session: None,
+                    title: String::new(),
+                    url: link.url.clone(),
+                    watched: link.watched,
+                })
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -259,20 +437,25 @@ impl PullRequestView {
     /// How long from `now` until the pull request on screen is to be asked
     /// for; `None` while nobody looks, unless a read is owed.
     fn show_due_in(&self, looked_at: bool, now: Instant) -> Option<Duration> {
-        let Some((id, at)) = self.asked.as_ref().filter(|_| self.owed.is_none()) else {
+        if self.list().is_some() {
+            return None;
+        }
+        if self.owed.is_some() {
             return Some(Duration::ZERO);
-        };
-        looked_at.then(|| {
-            if *id == self.shown {
+        }
+        looked_at.then(|| match &self.asked {
+            Some((id, at)) if *id == self.shown => {
                 (*at + SHOW_EVERY).saturating_duration_since(now)
-            } else {
-                Duration::ZERO
             }
+            _ => Duration::ZERO,
         })
     }
 
-    /// How long from `now` until the question on screen takes `Enter`.
-    fn question_opens_in(&self, now: Instant) -> Option<Duration> {
+    /// How long from `now` until keys work that do not yet.
+    fn keys_work_in(&self, now: Instant) -> Option<Duration> {
+        if let Some(end) = self.hold.until() {
+            return Some(end.saturating_duration_since(now));
+        }
         match &self.mode {
             Mode::Confirm(confirm) => confirm.opens_in(now),
             Mode::Browse | Mode::Comment { .. } => None,
@@ -281,10 +464,13 @@ impl PullRequestView {
 
     /// Returns whether the screen changed.
     fn tick(&mut self, now: Instant) -> bool {
-        match &mut self.mode {
+        let held = self.hold;
+        self.hold.drawn(now);
+        let confirm = match &mut self.mode {
             Mode::Confirm(confirm) => confirm.tick(now),
             Mode::Browse | Mode::Comment { .. } => false,
-        }
+        };
+        self.hold != held || confirm
     }
 
     /// Wants `act` done, unless another is under way.
@@ -319,7 +505,8 @@ impl PullRequestView {
             Err(why) => Notice::Failed(why),
         });
         if linked.is_some() {
-            self.go_to(linked);
+            self.linked = linked;
+            self.open_linked();
         }
     }
 
@@ -330,6 +517,10 @@ impl PullRequestView {
 
     /// Pasted text goes into the comment being typed, and else nowhere.
     pub(super) fn paste(&mut self, pasted: &str) {
+        if let Some(list) = self.list_mut() {
+            list.paste(pasted);
+            return;
+        }
         if let Mode::Comment { text, .. } = &mut self.mode {
             text.insert_text(pasted);
         }
@@ -362,6 +553,16 @@ impl PullRequestView {
         match (key.modifiers, key.code) {
             (_, KeyCode::Tab) => self.step(1),
             (_, KeyCode::BackTab) => self.step(-1),
+            (_, KeyCode::Esc) if self.opened().is_some() => {
+                let shown = self.shown.clone();
+                if let Some(family) = self.family_mut() {
+                    family.opened = None;
+                    // Its row may be elsewhere by now, as after a merge.
+                    if let Some(id) = shown {
+                        family.list.select(&id);
+                    }
+                }
+            }
             // Closes other panels; here it may be the second of an `Enter`
             // that just confirmed something.
             (_, KeyCode::Enter) => {}
@@ -378,12 +579,9 @@ impl PullRequestView {
                 }
             }
             (KeyModifiers::NONE, KeyCode::Char('u')) => {
-                let (all, at) = self.listed();
-                if let Some(link) = all.get(at).and_then(|shown| shown.link) {
-                    let what = Asked::Unlink {
-                        watched: link.watched,
-                    };
-                    self.mode = Mode::Confirm(Confirm::new(link.id.clone(), what, now));
+                let linkers = self.linkers();
+                if let (Some(id), false) = (self.shown.clone(), linkers.is_empty()) {
+                    self.mode = Mode::Confirm(Confirm::new(id, Asked::Unlink(linkers), now));
                 }
             }
             _ => return PanelKeyOutcome::Unhandled,
@@ -491,8 +689,8 @@ impl PullRequestView {
                 | KeyCode::End,
             )
             | (KeyModifiers::CONTROL, KeyCode::Char('c')) => return PanelKeyOutcome::Unhandled,
-            (_, KeyCode::Tab) => confirm.step_method(1),
-            (_, KeyCode::BackTab) => confirm.step_method(-1),
+            (_, KeyCode::Tab) => confirm.step(1),
+            (_, KeyCode::BackTab) => confirm.step(-1),
             (KeyModifiers::NONE, KeyCode::Enter) => match confirm.enter(now) {
                 Enter::TooEarly => {}
                 Enter::Confirms => self.confirmed(),
@@ -515,23 +713,46 @@ impl PullRequestView {
                 };
                 self.want_forge(action, saw.seen);
             }
-            Asked::Unlink { .. } => {
-                if let Some(url) = self.set.link(&confirm.on).map(|link| link.url.clone()) {
-                    self.want(Act::Unlink {
-                        id: confirm.on,
-                        url,
-                    });
-                }
+            Asked::Unlink(mut linkers) => {
+                let Linker { session, url, .. } = linkers.swap_remove(0);
+                self.want(Act::Unlink {
+                    id: confirm.on,
+                    url,
+                    from: session,
+                });
             }
         }
     }
 
+    /// How the last act ended, or that one is under way.
+    fn said(&self) -> Option<(String, Style)> {
+        match (&self.notice, &self.under_way) {
+            (Some(Notice::Failed(why)), _) => Some((why.clone(), Theme::error())),
+            (_, Some(doing)) => Some((format!("{doing}…"), Theme::dim())),
+            (Some(Notice::Said(said)), None) => Some((said.clone(), Theme::success())),
+            (None, None) => None,
+        }
+    }
+
     fn key(&mut self, key: KeyEvent, now: Instant) -> PanelKeyOutcome {
+        if matches!(self.scope, Scope::Deciding) && key.code != KeyCode::Esc {
+            return PanelKeyOutcome::Handled;
+        }
         if self.hold.holds(now) {
             self.hold.key_ignored(now);
             return PanelKeyOutcome::Handled;
         }
         self.notice = None;
+        if let Some(list) = self.list_mut() {
+            return match list.key(key) {
+                ListKey::Handled => PanelKeyOutcome::Handled,
+                ListKey::Open(id, session) => {
+                    self.open(id, session);
+                    PanelKeyOutcome::Handled
+                }
+                ListKey::Unhandled => PanelKeyOutcome::Unhandled,
+            };
+        }
         match self.mode {
             Mode::Browse => self.browse_key(key, now),
             Mode::Comment { .. } => self.comment_key(key),
@@ -549,22 +770,48 @@ impl PullRequestView {
 
 impl PanelBody for PullRequestView {
     fn state(&self) -> &PanelState {
-        &self.panel
+        self.list().map_or(&self.panel, |list| &list.panel)
     }
 
     fn state_mut(&mut self) -> &mut PanelState {
+        if self.list().is_some() {
+            if let Scope::Family(family) = &mut self.scope {
+                return &mut family.list.panel;
+            }
+        }
         &mut self.panel
     }
 
     fn title(&self) -> &str {
-        "Pull request"
+        if self.list().is_some() {
+            "Pull requests"
+        } else {
+            "Pull request"
+        }
     }
 
     fn footer(&self, width: usize) -> Cow<'_, str> {
-        hints::of(self, width).into()
+        // Hints show once their keys work.
+        if self.hold != KeyHold::Released {
+            return "".into();
+        }
+        match self.list() {
+            Some(list) => list.footer().into(),
+            None => hints::of(self, width).into(),
+        }
+    }
+
+    fn cursor_rows(&self, width: usize) -> Option<std::ops::Range<usize>> {
+        self.list().map(|list| list.cursor_rows(width))
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
+        if matches!(self.scope, Scope::Deciding) {
+            return vec![Line::from(Span::styled(" Loading", Theme::dim()))];
+        }
+        if let Some(list) = self.list() {
+            return list.body_lines(width);
+        }
         let now = chrono::Utc::now().timestamp();
         let (all, at) = self.listed();
         let Some(shown) = all.get(at) else {
@@ -589,6 +836,11 @@ impl PanelBody for PullRequestView {
             .collect();
         let mut lines = vec![body::strip_line(&numbers, at, width), Line::default()];
         let unread = self.unread(shown, now);
+        let linkers = match self.scope {
+            Scope::Family(_) => self.linkers(),
+            Scope::Deciding | Scope::Own => Vec::new(),
+        };
+        lines.extend(body::linked_by(&linkers, width));
         lines.extend(body::body_lines(
             shown,
             self.detail(),
@@ -599,6 +851,9 @@ impl PanelBody for PullRequestView {
     }
 
     fn pinned_lines(&self, width: usize) -> Vec<Line<'static>> {
+        if let Some(list) = self.list() {
+            return list.pinned_lines(width, self.said());
+        }
         self.painted_width.set(Some(width));
         // The scrollbar's column is free down here.
         let rule = || Line::from(Span::styled("─".repeat(width + 1), Theme::dim()));
@@ -610,11 +865,8 @@ impl PanelBody for PullRequestView {
         if !asked.is_empty() {
             return std::iter::once(rule()).chain(asked).collect();
         }
-        let (text, style) = match (&self.notice, &self.under_way) {
-            (Some(Notice::Failed(why)), _) => (why.clone(), Theme::error()),
-            (_, Some(doing)) => (format!("{doing}…"), Theme::dim()),
-            (Some(Notice::Said(said)), None) => (said.clone(), Theme::success()),
-            (None, None) => return Vec::new(),
+        let Some((text, style)) = self.said() else {
+            return Vec::new();
         };
         std::iter::once(rule())
             .chain(indented_wrapped_lines(&text, 1, width, style))

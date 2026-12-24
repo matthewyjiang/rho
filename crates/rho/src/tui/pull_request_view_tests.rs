@@ -15,7 +15,7 @@ use super::{
     act::{Act, Ended},
     body::{reviewers, strip_line, without_comments},
     listed::listed,
-    prompt::{Asked, Confirm, Enter, Mode},
+    prompt::{Asked, Confirm, Enter, Linker, Mode},
     CommentDrafts, PullRequestView,
 };
 use crate::tui::{
@@ -65,7 +65,7 @@ fn set(branch: PullRequestSummary, linked: Vec<LinkedPullRequest>) -> SessionPul
 #[test]
 fn enter_answers_only_after_a_pause() {
     let start = Instant::now();
-    let hold = Confirm::new(id(12), Asked::Unlink { watched: false }, start)
+    let hold = Confirm::new(id(12), Asked::Unlink(Vec::new()), start)
         .opens_in(start)
         .unwrap();
     let almost = hold - Duration::from_millis(1);
@@ -80,7 +80,7 @@ fn enter_answers_only_after_a_pause() {
         ],
     ];
     for enters in cases {
-        let mut confirm = Confirm::new(id(12), Asked::Unlink { watched: false }, start);
+        let mut confirm = Confirm::new(id(12), Asked::Unlink(Vec::new()), start);
         let mut now = start;
         let mut answers = Vec::new();
         for (after, _) in enters {
@@ -178,7 +178,7 @@ async fn only_a_set_told_of_since_outdoes_what_an_act_answers() {
 }
 
 // Covers: a terminal nobody looks at asks the forge about the pull request
-// that takes the place of one unlinked elsewhere.
+// that takes the place of one unlinked elsewhere, or that it just linked.
 // Owner: pure logic, injected clock.
 #[test]
 fn reads_the_next_one_only_while_looked_at() {
@@ -189,13 +189,17 @@ fn reads_the_next_one_only_while_looked_at() {
         CommentDrafts::default(),
         None,
     );
-    view.asked = Some((view.shown.clone(), now));
+    let shown = view.shown.clone();
     view.show_set(set(summary(12, "aaaa"), Vec::new()));
-    assert_eq!(view.show_due_in(/*looked_at*/ false, now), None);
-    assert_eq!(
-        view.show_due_in(/*looked_at*/ true, now),
-        Some(Duration::ZERO)
-    );
+    // Another was read last, or none yet, as after `/pr <number>`.
+    for asked in [Some((shown, now)), None] {
+        view.asked = asked;
+        assert_eq!(view.show_due_in(/*looked_at*/ false, now), None);
+        assert_eq!(
+            view.show_due_in(/*looked_at*/ true, now),
+            Some(Duration::ZERO)
+        );
+    }
 }
 
 // Covers: letters typed into a comment act on another pull request, once the
@@ -263,6 +267,30 @@ fn the_merge_question_names_all_that_stands_against_it_at_any_width() {
             .filter(|span| against.contains(&span.style))
             .count();
         assert_eq!(named, statuses.len() + 2, "{width}");
+    }
+}
+
+// Covers: a long session title pushes the end of the question, or the number,
+// off a narrow panel.
+// Owner: pure logic.
+#[test]
+fn the_unlink_question_fits_whatever_the_title() {
+    let long = "Play videos with FFmpeg 4 to 9 on more Linux systems ".repeat(4);
+    for title in [long, "视频播放".repeat(20)] {
+        let from = Linker {
+            session: Some(SessionId::new("child")),
+            title,
+            url: String::new(),
+            watched: false,
+        };
+        let confirm = Confirm::new(id(12345), Asked::Unlink(vec![from]), Instant::now());
+        for width in [50, 70, 110] {
+            let lines = confirm.lines(/*detail*/ None, width);
+            let text = lines[0].to_string();
+            assert_eq!(lines.len(), 1, "{text}");
+            assert!(lines[0].width() <= width, "{text}");
+            assert!(text.contains("#12345") && text.ends_with('?'), "{text}");
+        }
     }
 }
 
