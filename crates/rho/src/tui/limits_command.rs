@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     sync::{Arc, Weak},
     time::Instant,
 };
@@ -140,8 +141,8 @@ impl PanelBody for LimitsOverlay {
         TITLE
     }
 
-    fn footer(&self) -> &str {
-        FOOTER
+    fn footer(&self, _width: usize) -> Cow<'_, str> {
+        FOOTER.into()
     }
 
     fn body_lines(&self, width: usize, now: Instant) -> Vec<Line<'static>> {

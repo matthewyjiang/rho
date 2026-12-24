@@ -225,8 +225,8 @@ fn pending_input_renders_below_subagent_and_process_rails() {
     };
 
     let mut app = test_app();
-    app.agent_rail
-        .ingest_runs(vec![crate::tools::agent::SubagentSnapshot {
+    app.agent_rail.ingest_runs(
+        vec![crate::tools::agent::SubagentSnapshot {
             prior_notices: Vec::new(),
             persistence: crate::session::SessionPersistence::Saved,
             id: "run-1".into(),
@@ -239,7 +239,9 @@ fn pending_input_renders_below_subagent_and_process_rails() {
                 last_activity: Some("read".into()),
                 ..RunStatus::default()
             },
-        }]);
+        }],
+        &std::collections::HashMap::new(),
+    );
     app.process_panel.ingest(vec![LiveProcessSummary {
         process_id: "proc-1".into(),
         command: "cargo build".into(),

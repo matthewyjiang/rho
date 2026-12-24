@@ -139,13 +139,18 @@ impl Tab {
         viewport: Viewport,
     ) -> Result<Self, CdpError> {
         let page = connection.attach(target).await?;
+        let dialogs = Arc::default();
+        answer_dialogs(page.clone(), Arc::clone(&dialogs));
         page.call(&page::Enable {}).await?;
         page.call(&SetLifecycleEventsEnabled { enabled: true })
             .await?;
         render_at(&page, viewport).await?;
         let frame = page.call(&GetFrameTree {}).await?.frame_tree.frame.id;
-        let dialogs = Arc::default();
-        answer_dialogs(page.clone(), Arc::clone(&dialogs));
+        // The page answered, so a dialog that opened before `Page` was on
+        // here is closed, and this tab hears of every later one.
+        if let Some(capture) = connection.capture_cell().get() {
+            capture.leave_dialogs(target);
+        }
         Ok(Self {
             connection: connection.clone(),
             page,

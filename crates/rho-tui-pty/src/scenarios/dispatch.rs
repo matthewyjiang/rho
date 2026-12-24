@@ -73,6 +73,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_reports::run(runner);
     }
     #[cfg(unix)]
+    if name == super::pull_request_status::AT_LAUNCH.id {
+        return super::pull_request_status::run_at_launch(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_context::SCENARIO.id {
         return super::daemon_context::run(runner);
     }
@@ -86,6 +90,9 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     }
     if name == super::daemon_new_session_config::SCENARIO.id {
         return super::daemon_new_session_config::run(runner);
+    }
+    if name == super::turn_ends::SCENARIO.id {
+        return super::turn_ends::run(runner);
     }
     if name == super::daemon_detach::SCENARIO.id {
         return super::daemon_detach::run(runner);
@@ -113,6 +120,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     #[cfg(unix)]
     if name == super::daemon_jobs_view::SCENARIO.id {
         return super::daemon_jobs_view::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::daemon_jobs_problems::STOPPED_SCENARIO.id {
+        return super::daemon_jobs_problems::run_stopped(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_mcp::SCENARIO.id {

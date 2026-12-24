@@ -168,6 +168,11 @@ impl Unreachable {
         }
     }
 
+    /// What failed, without how to look into it.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
+    }
+
     /// What the daemon said when it refused the handshake over its
     /// protocol version, if that is why it was not reached.
     pub(super) fn mismatch(&self) -> Option<VersionMismatch> {

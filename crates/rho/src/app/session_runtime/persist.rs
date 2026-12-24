@@ -43,12 +43,16 @@ use super::{
     events::{InsertedMessage, TurnKeys},
     left_out::LeftOut,
     saved_settings::SettingsRecord,
+    shown_outputs::{FinishedCall, UnsavedOutputs},
     subagent_links::linked_subagents,
     PromptScope, SessionRuntime, StartedSessions,
 };
 use crate::{
     added_dirs::AddedDirs,
-    app::{active_prompt::ActivePrompt, subagent_manager::SubagentManager},
+    app::{
+        active_prompt::ActivePrompt, starter_report::StarterReport,
+        subagent_manager::SubagentManager,
+    },
     session::{
         tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
         Session as StoredSession, SessionPersistence, SessionProvenance,
@@ -207,6 +211,7 @@ impl SessionRuntime {
             rollback,
             state: self.durable_state(),
             subagents: self.built.tools.subagents().cloned(),
+            report: self.starter_report().cloned(),
             display: Mutex::new(display),
         }));
         self.built
@@ -492,6 +497,12 @@ impl TurnCheckpoint {
             .applied
             .push_back((Message::BoundaryInput(input.blocks().into()), shown));
     }
+
+    /// Records a finished call, for a save to write what it showed that the
+    /// model did not get.
+    pub(super) fn record_finished(&self, finished: FinishedCall) {
+        self.0.lock_display().outputs.record(finished);
+    }
 }
 
 /// What a refusal of one turn rolls back to.
@@ -504,6 +515,20 @@ enum Rollback {
     Never,
 }
 
+/// The text of `message`, if it is a model reply that calls no tool, which
+/// its turn ends on unless something makes the turn go on.
+fn ending_reply(message: &Message) -> Option<String> {
+    message
+        .completed_assistant_content()?
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(Some(text.as_str())),
+            ContentBlock::ToolCall(_) => Some(None),
+            ContentBlock::Image(_) => None,
+        })
+        .collect()
+}
+
 struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
@@ -514,6 +539,10 @@ struct CheckpointStore {
     /// The session's subagents, whose runs saves link the rows of the
     /// `agent` calls that started them to.
     subagents: Option<SubagentManager>,
+    /// Where the turn makes its reports, for a session that reports to its
+    /// starter. The run saves each model reply as it is complete, before
+    /// anything makes the turn go on past it.
+    report: Option<StarterReport>,
     display: Mutex<TurnDisplay>,
 }
 
@@ -526,6 +555,11 @@ impl CheckpointStore {
 
     /// Saves `snapshot` to the session file.
     fn save_now(&self, snapshot: SessionSnapshot) -> anyhow::Result<()> {
+        if let Some(report) = &self.report {
+            if let Some(reply) = snapshot.history().last().and_then(ending_reply) {
+                report.replied(&reply);
+            }
+        }
         let snapshot = self.state.decorate(snapshot);
         if let Some(stored) = &self.stored {
             let mut display = self.lock_display();
@@ -538,8 +572,8 @@ impl CheckpointStore {
     }
 
     /// The rows a save of `history` adds, as `display` has them, marked
-    /// with their keys and with the runs the `agent` call results among
-    /// them link.
+    /// with their keys, with the runs the `agent` call results among them
+    /// link, and with what results showed that the model did not get.
     fn pending_rows(
         &self,
         display: &TurnDisplay,
@@ -547,6 +581,7 @@ impl CheckpointStore {
         scope: SaveScope,
     ) -> PendingRows {
         let mut pending = display.pending_rows(history, scope);
+        pending.marks.outputs = display.outputs.of(&pending.rows);
         pending.marks.subagents = linked_subagents(&pending.rows, history, self.subagents.as_ref());
         pending
     }
@@ -596,6 +631,8 @@ struct TurnDisplay {
     /// Steers offered to the run. A withdrawn steer never matches a
     /// history row.
     steered: Vec<Steered>,
+    /// What finished calls showed that the model did not get.
+    outputs: UnsavedOutputs,
     /// What saves key the rows of model replies and steers with.
     turn_keys: TurnKeys,
 }
@@ -689,6 +726,7 @@ impl TurnDisplay {
             },
             applied: VecDeque::new(),
             steered: Vec::new(),
+            outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
     }
@@ -788,6 +826,7 @@ impl TurnDisplay {
             },
             applied: VecDeque::new(),
             steered: Vec::new(),
+            outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
     }
@@ -800,6 +839,7 @@ impl TurnDisplay {
     /// Records that a save wrote `pending`'s rows.
     fn mark_written(&mut self, pending: PendingRows) {
         self.unsaved_user = None;
+        self.outputs.mark_written(&pending.rows);
         self.applied.drain(..pending.applied_written);
         self.followed = pending.followed;
         if let (Anchor::Empty { first }, Some(row)) = (&mut self.anchor, pending.first) {

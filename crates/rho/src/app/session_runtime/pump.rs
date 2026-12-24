@@ -31,6 +31,7 @@ use super::{
         SessionEvent, TurnControl,
     },
     persist::TurnCheckpoint,
+    shown_outputs::CallWatcher,
     turn::TurnIo,
     QuestionSupport,
 };
@@ -117,9 +118,9 @@ pub(super) struct PumpSources<'a> {
     /// Secret asks from `request_secret`; `None` when the session's
     /// host cannot take them.
     pub(super) secret_asks: Option<&'a mut SecretRequestReceiver>,
-    /// Background results offered to the run; tests of the event and
-    /// approval plumbing pass `None`.
-    pub(super) displays: Option<AppliedDisplays<'a>>,
+    /// Records what the turn's saves write; tests of the event and approval
+    /// plumbing pass `None`.
+    pub(super) recorder: Option<TurnRecorder<'a>>,
     /// The session's hooks, told whenever the turn waits for a person, so a
     /// user away from every client can learn of it (#1660). They are told
     /// after the host has the request, so a hook that reacts by attaching a
@@ -131,14 +132,17 @@ pub(super) struct PumpSources<'a> {
     pub(super) diagnostics: &'a RuntimeDiagnostics,
 }
 
-/// Background results handed to the model during one turn. Each is shown
-/// where the run applied it and saved with the turn so a reload replays it.
-pub(super) struct AppliedDisplays<'a> {
+/// Records what a turn shows besides its history, so its saves keep it and a
+/// reload replays it: the background results handed to the model, each shown
+/// where the run applied it, and what finished calls showed that the model
+/// did not get.
+pub(super) struct TurnRecorder<'a> {
     pub(super) offered: OfferedDisplays,
+    pub(super) watcher: CallWatcher,
     pub(super) checkpoint: &'a TurnCheckpoint,
 }
 
-impl AppliedDisplays<'_> {
+impl TurnRecorder<'_> {
     /// Records the rows for an applied boundary input and returns them to
     /// show.
     fn record(&mut self, input: &UserInput) -> Option<DisplayTranscript> {
@@ -146,6 +150,13 @@ impl AppliedDisplays<'_> {
         self.checkpoint
             .record_display(input, transcript.display_message());
         Some(transcript)
+    }
+
+    /// Records the call `event` finishes, if any.
+    fn record_finished(&mut self, event: &RunEvent) {
+        if let Some(finished) = self.watcher.finished_by(event) {
+            self.checkpoint.record_finished(finished);
+        }
     }
 }
 
@@ -182,7 +193,7 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
         mut approvals,
         mut plan_approvals,
         mut secret_asks,
-        mut displays,
+        mut recorder,
         hooks,
         session,
         diagnostics,
@@ -226,12 +237,15 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                     io.emit(SessionEvent::RunClosed);
                     continue;
                 };
-                if let (RunEvent::BoundaryInputApplied { input, .. }, Some(displays)) =
-                    (&event, displays.as_mut())
+                if let (RunEvent::BoundaryInputApplied { input, .. }, Some(recorder)) =
+                    (&event, recorder.as_mut())
                 {
-                    if let Some(transcript) = displays.record(input) {
+                    if let Some(transcript) = recorder.record(input) {
                         io.emit(SessionEvent::BoundaryApplied { transcript });
                     }
+                }
+                if let Some(recorder) = recorder.as_mut() {
+                    recorder.record_finished(&event);
                 }
                 diagnostics.observe_run_event(&event);
                 let asked = match &event {

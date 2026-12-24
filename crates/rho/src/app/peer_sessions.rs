@@ -17,7 +17,8 @@
 //! The inbox keeps one notice per started session, the latest, so one
 //! delivery takes them all, and a session that asked and then ended tells
 //! only of its end; but no later notice replaces a report (see
-//! `app::starter_report`). A question is told as it opens, and its notice waits
+//! `app::starter_report`): each arrives, in the order they were made, each
+//! with its own text. A question is told as it opens, and its notice waits
 //! until a turn takes it, though the question may close first. Nothing here
 //! is saved: a daemon restart forgets notices not yet delivered and the
 //! turns that owed one. The daemon records whom a turn owes, and keeps it
@@ -49,7 +50,7 @@ use crate::{
     app::{
         mesh::{addressed::Addressed, store::Unlinker},
         prompt_content::longest_backtick_run,
-        starter_report::ReportKind,
+        starter_report::{Report, ReportId, ReportKind},
     },
     cli_runtime::stream_format::truncate,
     display_transcript::NotificationRow,
@@ -84,7 +85,8 @@ struct Shared {
 #[derive(Default)]
 struct State {
     handoff: Handoff,
-    /// The latest notice of each started session, oldest first.
+    /// The latest notice of each started session, and every report, oldest
+    /// first.
     notices: Vec<PeerNotice>,
     /// What runs once the notices waiting, and those they replaced, are
     /// delivered.
@@ -97,6 +99,11 @@ struct State {
     /// The sessions whose notices the session's turn under way was offered
     /// or delivered (see [`PeerInbox::heard_from`]).
     heard: HashSet<Addressed>,
+    /// The reports of this machine's sessions told so far, taken or not,
+    /// so none is told twice ([`PeerInbox::tell_report`]). One short id per
+    /// report, kept until the session unloads: a teller may still hold one
+    /// it read from a job before the report was taken.
+    reported: HashSet<ReportId>,
 }
 
 /// What a started session's turn did.
@@ -209,15 +216,12 @@ pub(crate) enum PeerTurnEnd {
 }
 
 impl PeerTurnEnd {
-    /// What the turn reported, if it answered with a report.
-    pub(crate) fn report(&self) -> Option<ReportKind> {
-        match self {
-            Self::Answered { report, .. } => *report,
-            Self::StepLimit { .. }
-            | Self::Failed { .. }
-            | Self::Cancelled
-            | Self::TimedOut { .. }
-            | Self::Interrupted => None,
+    /// The end `report` reads as: an answer that reports.
+    pub(crate) fn reported(report: Report) -> Self {
+        Self::Answered {
+            answer: report.text,
+            stop: report.stop,
+            report: Some(report.kind),
         }
     }
 }
@@ -476,9 +480,10 @@ impl PeerInbox {
     }
 
     /// Puts back, ahead of the rest, notices a turn took and did not
-    /// deliver, unless a newer one of the same session arrived since. An
-    /// empty batch returns at once, without telling waiters: a turn drops
-    /// one on every pass, and telling would spin it.
+    /// deliver, unless a newer one of the same session arrived since, which
+    /// replaces any but a report. An empty batch returns at once, without
+    /// telling waiters: a turn drops one on every pass, and telling would
+    /// spin it.
     pub(crate) fn restore(&self, batch: &PeerBatch) {
         if batch.is_empty() {
             return;
@@ -488,7 +493,10 @@ impl PeerInbox {
             let missing: Vec<PeerNotice> = batch
                 .notices
                 .iter()
-                .filter(|taken| !state.notices.iter().any(|now| now.session == taken.session))
+                .filter(|taken| {
+                    let newer = || state.notices.iter().any(|now| now.session == taken.session);
+                    taken.is_report() || !newer()
+                })
                 .cloned()
                 .collect();
             state.notices.splice(0..0, missing);
@@ -517,6 +525,36 @@ impl PeerInbox {
             },
             Some(receipt),
         );
+    }
+
+    /// Tells this inbox `report`, which session `session`, `name`d, made to
+    /// it, unless it was told that report already, as by the end of the
+    /// turn that made it while the daemon tells this session, just loaded,
+    /// what it missed; `receipt` runs once it is delivered.
+    pub(crate) fn tell_report(
+        &self,
+        session: Addressed,
+        name: Option<String>,
+        report: Report,
+        receipt: Receipt,
+    ) {
+        let id = report.id.clone();
+        let notice = PeerNotice {
+            session,
+            from: None,
+            name,
+            event: PeerEvent::TurnEnded(PeerTurnEnd::reported(report)),
+        };
+        {
+            // One lock for both, so a report that races this one in is told
+            // after it.
+            let mut state = self.state();
+            if !state.reported.insert(id) {
+                return;
+            }
+            state.queue(notice, Some(receipt));
+        }
+        self.shared.arrived.notify_waiters();
     }
 
     /// Tells this inbox that session `session`, which reports to it,
@@ -628,24 +666,30 @@ impl PeerInbox {
     /// delivered. A notice that a daemon restarted queues only when none of
     /// its session waits, which would tell more of the session.
     fn queue(&self, notice: PeerNotice, receipt: Option<Receipt>) -> bool {
-        {
-            let mut state = self.state();
-            let yields = matches!(notice.event, PeerEvent::Restarted { .. });
-            if yields
-                && state
-                    .notices
-                    .iter()
-                    .any(|queued| queued.session == notice.session)
-            {
-                return false;
-            }
-            state
-                .notices
-                .retain(|queued| queued.session != notice.session || queued.is_report());
-            state.notices.push(notice);
-            state.receipts.0.extend(receipt);
+        let queued = self.state().queue(notice, receipt);
+        if queued {
+            self.shared.arrived.notify_waiters();
         }
-        self.shared.arrived.notify_waiters();
+        queued
+    }
+}
+
+impl State {
+    /// [`PeerInbox::queue`], without telling waiters.
+    fn queue(&mut self, notice: PeerNotice, receipt: Option<Receipt>) -> bool {
+        let yields = matches!(notice.event, PeerEvent::Restarted { .. });
+        if yields
+            && self
+                .notices
+                .iter()
+                .any(|queued| queued.session == notice.session)
+        {
+            return false;
+        }
+        self.notices
+            .retain(|queued| queued.session != notice.session || queued.is_report());
+        self.notices.push(notice);
+        self.receipts.0.extend(receipt);
         true
     }
 }
@@ -698,6 +742,14 @@ impl Expectation {
         );
     }
 
+    /// Tells the starter `report`, which the session made to it (see
+    /// [`PeerInbox::tell_report`]); the turn may still owe the notice of its
+    /// end.
+    pub(crate) fn tell_report(&self, name: Option<String>, report: Report, receipt: Receipt) {
+        self.inbox
+            .tell_report(self.session.clone(), name, report, receipt);
+    }
+
     /// Tells the starter that the turn ended as `end`; `receipt` runs once
     /// it is delivered. Queued before the turn stops owing it, so
     /// [`PeerInbox::outstanding`] holds throughout.
@@ -748,7 +800,8 @@ impl PeerBatch {
 
     /// The model's text for the batch, as subagent notifications are
     /// bounded: one line per session, then each session's final answer,
-    /// last reply or error, fenced as that session's output.
+    /// last reply or error, fenced as that session's output. One that is a
+    /// report says of which kind, as a session may have made several.
     pub(crate) fn prompt(&self) -> String {
         let excerpts = self
             .notices
@@ -757,7 +810,11 @@ impl PeerBatch {
                 let text = notice.text()?;
                 let fence = "`".repeat(longest_backtick_run(text).max(2) + 1);
                 Some(Excerpt {
-                    label: format!("\n\nsession {}:\n{fence}text\n", notice.quoted_from()),
+                    label: format!(
+                        "\n\nsession {}{}:\n{fence}text\n",
+                        notice.quoted_from(),
+                        reading::reporting(notice.report()),
+                    ),
                     text,
                     close: format!("\n{fence}"),
                 })
@@ -791,16 +848,8 @@ impl PeerNotice {
         }
     }
 
-    /// Whether the notice carries a report of a session that reports to its
-    /// starter.
     fn is_report(&self) -> bool {
-        matches!(
-            self.event,
-            PeerEvent::TurnEnded(PeerTurnEnd::Answered {
-                report: Some(_),
-                ..
-            })
-        )
+        self.report().is_some()
     }
 
     /// The session's line of the model's text: who it is, its state as
@@ -825,7 +874,7 @@ impl PeerNotice {
                 | PeerTurnEnd::Failed { error: text },
             )
             | PeerEvent::Unreported { answer: text } => {
-                Some(text.as_str()).filter(|text| !text.is_empty())
+                Some(text.as_str()).filter(|text| !text.trim().is_empty())
             }
             PeerEvent::WaitingForInput {
                 passed_up: Some(passed),

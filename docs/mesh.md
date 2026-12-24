@@ -139,7 +139,7 @@ The daemon takes what a caller on its own socket says it may do: any process of 
 
 A session on the other machine tells a session here how its turn ended, as a session on this machine would ([Sessions other sessions start](/daemon#sessions-other-sessions-start)):
 
-- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it what it reported, or that it stopped without a report;
+- the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it each report it made, or that it stopped without a report;
 - a question the session there asks reaches the session here that started it, which may answer it with `sessions answer mac:<id>`, unless a person answers first;
 - a session here that prompted the other machine's session without starting it hears how that turn ended, never a report.
 

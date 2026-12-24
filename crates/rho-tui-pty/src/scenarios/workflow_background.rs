@@ -255,8 +255,11 @@ fn workflow_background(harness: &mut PtyHarness) -> Result<()> {
 
     harness.set_phase("workflow_click_preserves_questionnaire");
     harness.submit_text("fixture questionnaire")?;
-    harness.wait_for_text("Choose one color", STREAM)?;
+    // The transcript's card shows the question before the form opens, and keys
+    // sent in between go to the composer. Only the form describes the choices.
+    harness.wait_for_text("A warm primary color", STREAM)?;
     click_live_workflow(harness)?;
+    harness.wait_for_text("Enter submit", STREAM)?;
     harness.inject_key(&Key::Down)?;
     harness.inject_key(&Key::Enter)?;
     let answered = "questionnaire response observed exactly 1 time";

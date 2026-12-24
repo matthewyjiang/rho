@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::git::test_git::git;
+use crate::git::test_git::{git, hide_edit_git_records_as_none};
 
 /// A repository with `tracked.txt` and `other.txt` committed on `main`, and
 /// the canonical path a worktree of it is added at.
@@ -54,6 +54,43 @@ async fn a_sparse_checkout_loses_only_what_is_on_disk() {
         commits: 0,
     };
     assert_eq!((sparse, without, with), (true, changed(0), changed(1)));
+}
+
+// Covers: an edit hidden either way, both, or in a sparse checkout, where git
+// drops the mark of a file on disk by itself, is counted though the file's
+// size and times are those the index records, as after an edit within the
+// second git last read the file.
+// Owner: deleting a worktree (hidden edits).
+#[tokio::test]
+async fn a_hidden_edit_the_index_has_no_sign_of_is_counted() {
+    let mut counted = Vec::new();
+    let mut hidden = Vec::new();
+    for (marks, sparse) in [
+        (&["--assume-unchanged"][..], "false"),
+        (&["--skip-worktree"], "false"),
+        (&["--assume-unchanged", "--skip-worktree"], "false"),
+        (&["--skip-worktree"], "true"),
+    ] {
+        let home = TempDir::new().unwrap();
+        let (_, worktree) = repository_with_worktree(&home);
+        hide_edit_git_records_as_none(&worktree, "tracked.txt", marks[0]);
+        for mark in &marks[1..] {
+            git(&worktree, &["update-index", mark, "tracked.txt"]);
+        }
+        git(&worktree, &["config", "core.sparseCheckout", sparse]);
+        // Without writing the index, which could drop the mark for good.
+        let status = ["--no-optional-locks", "status", "--porcelain"];
+        hidden.push(git(&worktree, &status));
+        counted.push(loss(&worktree).await.unwrap());
+    }
+
+    let edited = WorktreeLoss::Worktree {
+        changed: 1,
+        untracked: 0,
+        commits: 0,
+    };
+    assert_eq!(hidden, [""; 4]);
+    assert_eq!(counted, [(); 4].map(|()| edited.clone()));
 }
 
 // Covers: files where git tracks a submodule that is not checked out, which
