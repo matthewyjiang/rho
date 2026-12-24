@@ -751,6 +751,11 @@ impl App {
             scope == ConfigScope::AllMachines && synced.setting.standing == Standing::NotShared;
         let now = synced.value(scope);
         let unchanged = match &change {
+            // The number in use while unset moves with the rest of its group,
+            // so choosing that very number still changes the setting.
+            SettingChange::Set { key, .. } if synced.settings.is_automatic(namespace, key) => {
+                now.is_some_and(|now| now.contains(&change))
+            }
             // One at its default is shared as that, not as the value.
             SettingChange::Set { key, value } => {
                 now.and_then(|now| synced.view.value_in(now, key)).as_ref() == Some(value)
@@ -785,7 +790,7 @@ impl App {
         };
         // Nobody was asked about these, as nobody kept them.
         let along = match unshared && !synced.setting.kept_unshared() {
-            true => synced.view.beside(&synced.setting, change.key()),
+            true => synced.view.beside(&synced.setting, &change),
             false => Vec::new(),
         };
         if !along.is_empty() {

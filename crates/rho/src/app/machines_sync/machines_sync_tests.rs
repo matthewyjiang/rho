@@ -763,6 +763,29 @@ fn a_change_for_all_machines_leaves_out_values_kept_here() {
     assert_eq!(agreed.follow_up(&seen, &now, &writer(HERE)), None);
 }
 
+// Covers: what is said to go along with a changed number is what the machines
+// then use: an unset one follows the change, not the number it replaces.
+// Owner: what a person reads before and after they share a group.
+#[test]
+fn an_unset_number_is_named_as_the_change_leaves_it() {
+    let unset = || vec![reset(TARGET), reset(THRESHOLD)];
+    let threshold_only = || vec![reset(TARGET), set(THRESHOLD, 40)];
+    let cases = [
+        (unset(), set(THRESHOLD, 40), "20%"),
+        (threshold_only(), set(THRESHOLD, 70), "50%"),
+        (threshold_only(), reset(THRESHOLD), "Automatic"),
+        (compaction(40, 6), reset(THRESHOLD), "6%"),
+    ];
+    for (here, change, target) in cases {
+        let group = item(THRESHOLD, Some(here), vec![], SharedStatus::Separate);
+        assert_eq!(
+            view(vec![]).beside(&setting(group), &change),
+            [("Compact target".to_owned(), target.to_owned())],
+            "{change:?}"
+        );
+    }
+}
+
 // Covers: a person who sets a looser mode on all machines isn't asked about
 // it once more here.
 // Owner: a person's decisions.

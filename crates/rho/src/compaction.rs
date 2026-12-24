@@ -88,7 +88,8 @@ impl CompactionLevels {
         }
     }
 
-    /// The percents that apply to a model with this context window.
+    /// The percents that apply to a model with this context window. The help
+    /// of the two settings in `config_registry.rs` names them too.
     ///
     /// Measured on 530 long sessions: one needs about 27k tokens right after
     /// a compaction, which is 6% of 450k, and below 100k, 60 and 15 leave less

@@ -24,16 +24,23 @@ impl View {
             .map(|item| self.setting(item.clone()))
     }
 
-    /// The settings of `setting`'s group beside `key`, with this machine's
-    /// values: the first to share one of the group shares them too.
-    pub(crate) fn beside(&self, setting: &Setting, key: &SettingKey) -> Vec<(String, String)> {
-        let here = setting.here().map_or(&[][..], Vec::as_slice);
-        (here.iter())
-            .filter(|member| member.key() != key)
+    /// The rest of `setting`'s group, with the values `change` leaves them at
+    /// beside this machine's: the first to share one of the group shares them
+    /// too.
+    pub(crate) fn beside(
+        &self,
+        setting: &Setting,
+        change: &SettingChange,
+    ) -> Vec<(String, String)> {
+        let shared = (setting.here())
+            .and_then(|here| replaced(here, change))
+            .unwrap_or_default();
+        (shared.iter())
+            .filter(|member| member.key() != change.key())
             .map(|member| {
                 (
                     self.labels.label(member.key()),
-                    self.labels.text(here, member),
+                    self.labels.text(&shared, member),
                 )
             })
             .collect()

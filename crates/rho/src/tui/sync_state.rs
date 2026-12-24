@@ -289,7 +289,7 @@ pub(super) fn share_kept_choice(settles: &[Settle]) -> Option<anyhow::Result<Inl
     })?;
     let view = &asked.view;
     let this = &view.this_machine.name;
-    let kept = view.beside(&asked.setting, change.key());
+    let kept = view.beside(&asked.setting, change);
     let mut lines = Vec::new();
     if let Some(value) = view.value_in(std::slice::from_ref(change), change.key()) {
         lines.extend(mode_allows(change.key(), &value).map(String::from));
