@@ -234,6 +234,12 @@ impl ChoiceEditor {
         self.choice.state().local.clone()
     }
 
+    /// A new session is not registered yet. Its first save must wait for
+    /// admission and the opening grant, just as when its copy was current.
+    pub(crate) fn seed(&self, next: ChildChoice) {
+        self.choice.state().local = next;
+    }
+
     pub(crate) fn save(&self, next: ChildChoice) -> anyhow::Result<()> {
         let mut state = self.choice.state();
         if state.local == next {

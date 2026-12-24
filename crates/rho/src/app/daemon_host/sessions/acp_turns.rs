@@ -163,7 +163,7 @@ pub(super) struct AcpTurns {
     id: SessionId,
     workspace: PathBuf,
     agent: ExternalAgent,
-    file: StoredSession,
+    file: Arc<StoredSession>,
     /// The directories the session added beside its workspace, which the
     /// agent gets each time its conversation opens.
     added_dirs: AddedDirs,
@@ -217,7 +217,7 @@ impl AcpTurns {
             id,
             workspace,
             agent,
-            file,
+            file: Arc::new(file),
             added_dirs: AddedDirs::default(),
             artifacts,
             history: Vec::new(),
@@ -290,7 +290,7 @@ impl AcpTurns {
             workspace: file.cwd().to_path_buf(),
             model: model_of(&agent),
             agent,
-            file,
+            file: Arc::new(file),
             added_dirs: AddedDirs::default(),
             artifacts,
             history,
@@ -343,7 +343,7 @@ impl AcpTurns {
     }
 
     /// The session's file.
-    pub(super) fn file(&self) -> &StoredSession {
+    pub(super) fn file(&self) -> &Arc<StoredSession> {
         &self.file
     }
 

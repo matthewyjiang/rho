@@ -209,7 +209,13 @@ permission_mode = "supervised"
                 super::FirstTurn::Daemon,
             )
             .await
-            .map(|_| ())
+            .map(|session| {
+                // The accepted capped start is not in its final mode yet.
+                // Refreshing its copy cannot persist that opening mode.
+                let engine = session.engine.try_lock().unwrap();
+                let runtime = engine.as_ref().unwrap().as_rho().unwrap();
+                assert!(runtime.saved_file().is_none());
+            })
             .map_err(|error| error.error_code());
         assert_eq!(result, expected, "{record} under {cap:?}");
         assert_eq!(sessions.loaded().contains_key(&child), expected.is_ok());
