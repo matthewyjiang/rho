@@ -247,6 +247,8 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
         (CUT, half, half),
         (CUT, QUIET_WITHOUT_MODE, Duration::ZERO),
         (SUPERVISED, Duration::ZERO, QUIET),
+        (SUPERVISED, QUIET - STEP, QUIET),
+        ("permission_mode = \"plan\"\n", Duration::ZERO, QUIET),
         (BYPASS, Duration::ZERO, QUIET),
         (BYPASS, half, Duration::ZERO),
     ] {
@@ -258,6 +260,39 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
             "{text:?}, saved {age:?} ago"
         );
     }
+}
+
+// Covers: a file that did not parse when it was first read says nothing of
+// its mode, so the save that repairs it is waited for as on a first read.
+// Owner: settled file reads
+#[test]
+fn a_file_first_read_broken_may_still_miss_its_mode() {
+    let file = File::holding("[mod");
+    an_hour_later();
+    file.read_alone().0.unwrap();
+    fs::write(&file.path, CUT).unwrap();
+    clock::set_now(written(&file.path));
+    let late = QUIET + STEP;
+    let read = file.read_while(move |path, pauses| {
+        if late == STEP * pauses {
+            fs::write(path, SUPERVISED).unwrap();
+        }
+    });
+    assert_eq!(read, (Ok(Some(SUPERVISED.to_owned())), late + STEP + QUIET));
+}
+
+// Covers: a file read before that changed without losing anything is waited
+// for from the look at it, not from the change, so a pause in a save that
+// began before the look is not cut short.
+// Owner: settled file reads
+#[test]
+fn a_change_just_made_is_waited_for_from_the_look() {
+    let file = File::holding(CUT);
+    file.read_alone().0.unwrap();
+    let longer = format!("{CUT}# more\n");
+    fs::write(&file.path, &longer).unwrap();
+    clock::set_now(written(&file.path) + QUIET - STEP);
+    assert_eq!(file.read_alone(), (Ok(Some(longer)), QUIET));
 }
 
 // Covers: a first read of a file that changes meanwhile waits no longer for
@@ -357,6 +392,26 @@ fn asking_for_a_file_being_saved_gets_an_answer_without_a_wait() {
     });
     assert_eq!(asked, [true, true, false]);
     assert_eq!(file.read_alone(), (Ok(Some(String::new())), QUIET));
+}
+
+// Covers: with no config, other files that come and go in its folder are not
+// a save of it; a config removed since it was read is.
+// Owner: settled file reads
+#[test]
+fn a_config_that_was_never_there_is_not_being_saved() {
+    for (known, asked) in [(None, false), (Some(SUPERVISED), true)] {
+        let file = File::holding(SUPERVISED);
+        if known.is_none() {
+            fs::remove_file(&file.path).unwrap();
+        }
+        assert_eq!(file.read_alone().0.unwrap().as_deref(), known);
+        fs::write(file.path.with_file_name("other"), "").unwrap();
+        if known.is_some() {
+            fs::remove_file(&file.path).unwrap();
+        }
+        clock::set_now(written(file.path.parent().unwrap()));
+        assert_eq!(is_being_saved(&file.path), asked, "read before: {known:?}");
+    }
 }
 
 // Covers: a client's settings, which name no permission mode, are not waited
