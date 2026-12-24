@@ -140,7 +140,7 @@ impl Settle {
         for settle in settles {
             let decided = settle.decide(target, daemon).await;
             let failed = decided.is_err();
-            let _ = views.send(decided.map_or_else(|failed| failed, DaemonView::Status));
+            let _ = views.send(decided.map_or_else(|failed| *failed, DaemonView::Status));
             if failed {
                 return;
             }
@@ -152,7 +152,7 @@ impl Settle {
         &self,
         target: &mut watch::Receiver<Target>,
         daemon: &Daemon,
-    ) -> Result<String, DaemonView> {
+    ) -> Result<String, Box<DaemonView>> {
         let Self {
             view,
             setting,
@@ -166,32 +166,29 @@ impl Settle {
             decide(link.client(), view, setting, decision).await
         })
         .await;
-        match answer {
-            Some(Ok(Outcome::Done)) => Ok(done.clone()),
+        let failed = match answer {
+            Some(Ok(Outcome::Done)) => return Ok(done.clone()),
             Some(Ok(Outcome::KeptHere { here })) => {
                 let elsewhere = elsewhere.as_ref().unwrap_or(done);
-                Ok(format!("{elsewhere}; {this} keeps {here}"))
+                return Ok(format!("{elsewhere}; {this} keeps {here}"));
             }
             // Shared with all machines, but not in force here yet.
-            Some(Ok(Outcome::Waits(why))) => Ok(format!("{done}; {}", why.text(this))),
+            Some(Ok(Outcome::Waits(why))) => return Ok(format!("{done}; {}", why.text(this))),
             // The person opens the question themselves, from the row.
             Some(Ok(Outcome::NeedsAnswer)) => {
                 let elsewhere = elsewhere.as_ref().unwrap_or(done);
-                Ok(format!("{elsewhere}; choose for {this} in /machines"))
+                return Ok(format!("{elsewhere}; choose for {this} in /machines"));
             }
-            Some(Ok(Outcome::Moved(_))) | Some(Err(SyncError::Changed)) => Err(DaemonView::Status(
-                format!("{label} changed meanwhile; try again"),
-            )),
-            Some(Err(error)) if error.may_retry() => Err(DaemonView::Status(format!(
-                "could not change {label}: {error}"
-            ))),
-            Some(Err(error)) => Err(DaemonView::Error(format!(
-                "could not change {label}: {error}"
-            ))),
-            None => Err(DaemonView::Error(format!(
-                "could not change {label}: {LOST}"
-            ))),
-        }
+            Some(Ok(Outcome::Moved(_))) | Some(Err(SyncError::Changed)) => {
+                DaemonView::Status(format!("{label} changed meanwhile; try again"))
+            }
+            Some(Err(error)) if error.may_retry() => {
+                DaemonView::Status(format!("could not change {label}: {error}"))
+            }
+            Some(Err(error)) => DaemonView::Error(format!("could not change {label}: {error}")),
+            None => DaemonView::Error(format!("could not change {label}: {LOST}")),
+        };
+        Err(Box::new(failed))
     }
 }
 
