@@ -20,6 +20,9 @@
 //! loads to be ready to read. [`screencast::Screencast`] streams a tab's
 //! frames as it draws.
 //!
+//! [`capture::Capture`] keeps what each tab logs and requests, from the
+//! moment it opens.
+//!
 //! [`cdp`] holds the typed subset of the protocol that rho uses. A command
 //! outside it can still be sent with [`Connection::call_raw`].
 //!
@@ -30,6 +33,7 @@
 //! This crate knows nothing about agent tools, permissions or rho sessions;
 //! the rho daemon builds those on top.
 
+pub mod capture;
 pub mod cdp;
 mod connection;
 pub mod diagnose;

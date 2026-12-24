@@ -3,7 +3,7 @@
 //! Windows anonymous pipes, which Tokio cannot poll.
 
 use super::shared::{Incoming, Reply, Shared};
-use super::Event;
+use super::{json, Event};
 use crate::cdp::SessionId;
 use crate::CloseReason;
 use serde::Deserialize;
@@ -32,7 +32,7 @@ struct RawError {
 }
 
 fn parse(frame: &[u8]) -> Result<Incoming, String> {
-    let raw: RawMessage = serde_json::from_slice(frame).map_err(|error| error.to_string())?;
+    let raw: RawMessage = json::decode(frame).map_err(|error| error.to_string())?;
     match (raw.id, raw.method) {
         (Some(id), _) => {
             let reply = match (raw.error, raw.result) {

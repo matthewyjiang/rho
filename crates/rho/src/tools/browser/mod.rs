@@ -7,16 +7,18 @@
 //! ([`session_tabs`]) exist whether or not its agent has the tools, so a
 //! person can drive them from a client either way. The model calls them
 //! through `codemode`, and the system prompt names them: a session that
-//! never browses pays for one line, not twenty-two schemas.
+//! never browses pays for one line, not twenty-four schemas.
 
 mod actions;
 mod calls;
+mod captured;
 mod cursor;
 mod inputs;
 mod keys;
 mod opt_in;
 mod person;
 mod reads;
+mod redact;
 mod refs;
 mod schema;
 mod snapshot;
