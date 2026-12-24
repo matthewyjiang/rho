@@ -486,7 +486,7 @@ async fn an_edit_racing_the_write_is_reported_as_pending_not_rejected() {
                 snapshot,
                 before.item,
                 vec![next],
-                apply::Source::Person,
+                apply::Source::Approved,
             )
             .await
             .unwrap();

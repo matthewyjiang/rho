@@ -223,7 +223,7 @@ async fn a_displaced_file_stays_visible_until_a_person_chooses() {
             snapshot,
             item.item.clone(),
             vec![next.clone()],
-            apply::Source::Person,
+            apply::Source::Approved,
         )
         .await
         .unwrap_err();

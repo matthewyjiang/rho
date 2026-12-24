@@ -98,6 +98,9 @@ struct Item {
     before: Option<SharedValue>,
     intent: Option<Applied>,
     pending: Option<SharedStatus>,
+    // Consent is local to the sole record. Replacing it or observing a
+    // different local value invalidates the approval.
+    approved: Option<SharedLocal>,
     #[serde(default)]
     unfinished: bool,
 }
@@ -236,8 +239,17 @@ impl SharedStore {
         let mut recovered = false;
         if let Some(active) = &mut state.active {
             for (key, item) in &mut active.items {
+                let local = snapshot.values.get(key);
                 recovered |= item.intent.is_some();
-                item.recover(snapshot.values.get(key));
+                item.recover(local);
+                if item
+                    .approved
+                    .as_ref()
+                    .is_some_and(|seen| local.is_none_or(|value| item.local(value) != *seen))
+                {
+                    item.approved = None;
+                    recovered = true;
+                }
             }
         }
         if recovered {

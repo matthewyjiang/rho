@@ -217,7 +217,9 @@ impl SharedSetup {
 pub enum SharedSetParams {
     /// Stamp a change against all counts the person saw, concatenating
     /// concurrent records' counts without removing duplicates. Refuse
-    /// a stale view with [`crate::ErrorCode::ConfigConflict`].
+    /// a stale view with [`crate::ErrorCode::ConfigConflict`]. To approve a
+    /// sensitive change here, include this machine and its current local
+    /// value in this edit’s `overrides`. An inherited entry is not approval.
     Edit {
         writer: SharedWriter,
         item: SettingKey,
