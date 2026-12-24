@@ -141,6 +141,6 @@ async fn a_hung_command_is_killed_with_what_it_started() {
         .unwrap();
     // Killed already; the kernel may take a moment to say so.
     while crate::process_tree::process_is_running(sleeper) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::task::yield_now().await;
     }
 }

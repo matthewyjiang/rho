@@ -114,14 +114,11 @@ impl ProviderEndpointConfig {
             })
             .transpose()?;
 
-        let auth_field = format!("providers.custom.{provider}.auth");
-        let auth = endpoint
+        let auth = (endpoint
             .auth
-            .map(|auth| {
-                auth.parse()
-                    .map_err(|error| ConfigError::at(&auth_field, error))
-            })
-            .transpose()?;
+            .map(crate::credential_command::AuthTable::parse)
+            .transpose())
+        .map_err(|error| ConfigError::at(format!("providers.custom.{provider}.auth"), error))?;
 
         Ok(Self {
             base_url,
@@ -408,31 +405,16 @@ impl ProviderConfigs {
     /// Each custom host as an intern spec.
     fn specs(&self) -> impl Iterator<Item = rho_providers::provider::CustomProviderSpec<'_>> {
         self.custom.iter().map(|(name, endpoint)| {
-            let auth = match endpoint.auth {
-                Some(_) => rho_providers::provider::CustomHostAuth::Command,
-                None => rho_providers::provider::CustomHostAuth::Optional,
-            };
             rho_providers::provider::CustomProviderSpec::new(name, endpoint.catalog.as_deref())
                 .with_catalog_lookup(endpoint.catalog_lookup)
                 .with_api(endpoint.api)
-                .with_auth(auth)
+                .with_auth(crate::credential_command::host_auth(endpoint.auth.as_ref()))
         })
-    }
-
-    /// Hands each custom host's credential command to the providers that
-    /// run it. One whose command and `base_url` didn't change keeps its
-    /// cached credential.
-    fn register_credential_commands(&self) {
-        for (name, endpoint) in &self.custom {
-            if let Some(auth) = &endpoint.auth {
-                auth.register(name, endpoint.base_url.as_str());
-            }
-        }
     }
 
     /// Interns config-defined hosts without changing the process-wide picker set.
     pub(crate) fn intern_names(&self) -> anyhow::Result<std::sync::Arc<[String]>> {
-        self.register_credential_commands();
+        crate::credential_command::register_all(&self.custom);
         match self.proxy() {
             Some(proxy) => proxy.intern_with(self.specs()),
             None => {
@@ -443,7 +425,7 @@ impl ProviderConfigs {
 
     /// Publishes config-defined hosts as the process-wide named provider set.
     pub(crate) fn activate(&self) -> anyhow::Result<()> {
-        self.register_credential_commands();
+        crate::credential_command::register_all(&self.custom);
         match self.proxy() {
             Some(proxy) => proxy.install_with(self.specs()),
             None => {

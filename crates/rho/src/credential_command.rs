@@ -12,6 +12,7 @@
 //! logged.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -19,14 +20,17 @@ use std::{
 
 use futures_util::future::BoxFuture;
 use rho_protocol::ClientEnvironment;
-use rho_providers::auth::credential_command::{register_credential_command, CredentialCommand};
+use rho_providers::{
+    auth::credential_command::{register_credential_command, CredentialCommand},
+    provider::CustomHostAuth,
+};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::{
     app::user_login::{Origin, UserLogin},
     client_variables::ClientVariables,
-    config::ForgeProgram,
+    config::{ForgeProgram, ProviderEndpointConfig},
     executable::{find_on, is_executable_file},
     process_tree::{supervised_output_capped, CappedError, OutputCaps},
     session_environment::Ambient,
@@ -101,13 +105,26 @@ impl CredentialCommandConfig {
             limits: CREDENTIAL_LIMITS,
         }
     }
+}
 
-    /// Sets it as the credential command of custom host `provider` at
-    /// `base_url`. One whose command and `base_url` are unchanged keeps its
-    /// cached credential.
-    pub(crate) fn register(&self, provider: &str, base_url: &str) {
-        let runner = self.runner(UserLogin::of_this_process());
-        register_credential_command(provider, base_url, Arc::new(runner));
+/// The auth modes a custom host with `auth` offers: only its command, when
+/// it has one.
+pub(crate) fn host_auth(auth: Option<&CredentialCommandConfig>) -> CustomHostAuth {
+    match auth {
+        Some(_) => CustomHostAuth::Command,
+        None => CustomHostAuth::Optional,
+    }
+}
+
+/// Hands each custom host's credential command to the providers that run
+/// it. One whose command and `base_url` didn't change keeps its cached
+/// credential.
+pub(crate) fn register_all(hosts: &BTreeMap<String, ProviderEndpointConfig>) {
+    for (provider, endpoint) in hosts {
+        if let Some(auth) = &endpoint.auth {
+            let runner = auth.runner(UserLogin::of_this_process());
+            register_credential_command(provider, endpoint.base_url.as_str(), Arc::new(runner));
+        }
     }
 }
 
