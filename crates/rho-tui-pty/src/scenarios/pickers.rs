@@ -521,7 +521,8 @@ pub(super) fn setup_invalid_user_agent(home: &IsolatedHome) -> Result<()> {
 }
 
 // Covers: an invalid user agent file must not stop startup, and /agents must
-// name it while the valid agents still load.
+// list it with its reason beside the valid agents, adding nothing to the
+// transcript however often it opens.
 // Owner: interactive TUI; catalog tests cannot prove the startup path survives.
 pub(super) const INVALID_USER_AGENT_STEPS: &[Step] = &[
     Step::Phase("startup"),
@@ -534,12 +535,26 @@ pub(super) const INVALID_USER_AGENT_STEPS: &[Step] = &[
         text: "editable-fixture",
         timeout: SETTLE,
     },
-    Step::Key(Key::Esc),
-    Step::WaitText {
-        text: "could not load agent",
+    Step::AssertText("broken-fixture.md"),
+    Step::AssertText("unknown tool 'teleport'"),
+    Step::Phase("enter_closes_on_the_skipped_file"),
+    Step::Key(Key::Enter),
+    Step::WaitTextGone {
+        text: "Loaded agents",
         timeout: SETTLE,
     },
-    Step::AssertText("broken-fixture.md"),
+    Step::Phase("reopen"),
+    Step::SubmitText("/agents"),
+    Step::WaitText {
+        text: "broken-fixture.md",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "Loaded agents",
+        timeout: SETTLE,
+    },
+    Step::AssertTextGone("teleport"),
     Step::ExitCommand,
 ];
 
