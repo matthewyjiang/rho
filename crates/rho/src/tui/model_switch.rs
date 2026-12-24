@@ -16,10 +16,7 @@ use crossterm::event::KeyEvent;
 use rho_protocol::{ModelRef, SessionChange};
 use rho_providers::provider::model_reference;
 
-use super::{
-    App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoiceModal, InlineChoicePending,
-    UiPicker,
-};
+use super::{App, ComposerMode, InlineChoice, InlineChoiceModal, InlineChoicePending, UiPicker};
 
 /// A model to switch a session to, on `auth` when it names one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -361,26 +358,5 @@ impl App {
             }) => Some(&request.model),
             _ => None,
         }
-    }
-
-    /// Takes `key` for the question that can be answered while a turn runs: a
-    /// model switch, which then waits for the turn's end. Returns whether it
-    /// was open.
-    pub(super) async fn handle_running_choice_key(
-        &mut self,
-        key: KeyEvent,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        if !matches!(
-            self.input_ui.composer(),
-            ComposerMode::InlineChoice(InlineChoiceModal {
-                pending: InlineChoicePending::SwitchModel(_),
-                ..
-            })
-        ) {
-            return Ok(false);
-        }
-        self.handle_inline_choice_key(key, terminal).await?;
-        Ok(true)
     }
 }

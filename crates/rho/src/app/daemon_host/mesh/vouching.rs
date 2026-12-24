@@ -67,7 +67,7 @@ pub(super) fn vouch_refused(why: VouchRefusal, message: String) -> RpcError {
 /// again.
 pub(super) fn no_answer(machine: &str, waited: Duration) -> String {
     format!(
-        "{machine} did not answer within {} seconds; ask again once it is online",
+        "{machine} did not answer within {} seconds; retry once it is online",
         waited.as_secs()
     )
 }

@@ -139,6 +139,10 @@ mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
 mod kiro_login;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod proxy_monitor;
 mod request_band;
 mod request_focus;
@@ -652,6 +656,8 @@ struct App {
     /// What the list of sessions that just closed asked to open.
     sessions_view_opens: Option<agent_rail::ChildTarget>,
     sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
     /// What runs the session's turns, and what it cannot do; see

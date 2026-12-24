@@ -54,7 +54,8 @@ impl App {
                     InlineChoicePending::ClearPromptHistory => {
                         self.reopen_config_root(&ConfigRow::ClearPromptHistory.encode());
                     }
-                    InlineChoicePending::LowerPromptHistoryLimit { .. } => {
+                    InlineChoicePending::LowerPromptHistoryLimit { .. }
+                    | InlineChoicePending::Machines(_) => {
                         self.restore_choice_parent_picker(modal.parent_picker);
                     }
                     InlineChoicePending::SwitchModel(pending) => {
@@ -67,6 +68,41 @@ impl App {
         self.input_ui.clear_paste_burst();
         self.ctrl_c_streak = 0;
         Ok(true)
+    }
+
+    /// Whether the open choice is one a running turn doesn't hold up: a
+    /// model switch, which then waits for the turn's end, and `/machines`.
+    fn choice_resolves_during_turn(&self) -> bool {
+        matches!(
+            self.input_ui.composer(),
+            ComposerMode::InlineChoice(modal) if modal.pending.resolves_during_turn()
+        )
+    }
+
+    /// Takes `key` for the open choice while a turn runs. Returns whether
+    /// one that a turn doesn't hold up was open.
+    pub(super) async fn handle_running_choice_key(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        if !self.choice_resolves_during_turn() {
+            return Ok(false);
+        }
+        self.handle_inline_choice_key(key, terminal).await
+    }
+
+    /// Confirms the open choice's focused option while a turn runs, as a
+    /// double click does, unless the turn holds it up.
+    pub(super) async fn confirm_running_choice(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        if self.choice_resolves_during_turn() {
+            let enter = crossterm::event::KeyCode::Enter.into();
+            self.handle_inline_choice_key(enter, terminal).await?;
+        }
+        Ok(())
     }
 
     /// A click focuses an available option. A double click also asks the idle
@@ -138,6 +174,9 @@ impl App {
             }
             InlineChoicePending::LowerPromptHistoryLimit { change } => {
                 self.submit_lower_prompt_history_limit(&value, change, modal.parent_picker);
+            }
+            InlineChoicePending::Machines(answers) => {
+                self.submit_machines_choice(&value, modal.choice, answers, modal.parent_picker);
             }
             InlineChoicePending::SwitchModel(pending) => {
                 self.confirm_model_switch(pending, modal.parent_picker)?;

@@ -4,7 +4,7 @@ title: Machines
 
 When you run Rho on more than one computer, say a workstation and a laptop, you can **link** the two machines. A link is made once, by a person, and works both ways: each machine keeps a record of the other, a credential to reach it with, and what the other may do on it. Agents on either machine will then start and talk to sessions on the other.
 
-Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`. Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
+Two machines are linked, listed, unlinked, and told what the other may do with `rho machines`, or with `/machines` in the terminal ([In the terminal](#in-the-terminal)). Linked machines stay connected, an agent's `sessions` tool drives the other machine's sessions ([Driving another machine's sessions](#driving-another-machine-s-sessions)), and a session there tells the session here that started or prompted its turn how that turn ended, as a session on the same machine does ([Hearing from the other machine](#hearing-from-the-other-machine)). Daemons advertise linking to clients in their [features](/protocol#linking-machines). The Machines page in Rho UI comes in a later release.
 
 ## Words
 
@@ -42,7 +42,22 @@ linked mac and workstation
 …
 ```
 
-`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait.
+`rho machines link --json` prints the string and when it expires as JSON, and doesn't wait. With `--all`, `--json` instead prints one document: the machine linked, then what came of each machine it's linked with.
+
+### In the terminal
+
+`/machines` does the same without leaving Rho. `Link machine…` lists the hosts your ssh config names, takes any other host or a link string, and shows a link string for a machine you can't ssh to. For a host, it then asks whether to link the new machine with this one only, or with every machine this one is linked with too. A link string shown here comes with `--all`, which links it with all of them: leave that out for this one only. A link string you enter links with this machine only. Linking a host with every machine has rho on the new machine run `rho machines link <this machine> --all --json`, so it needs a rho there that takes the two together.
+
+ssh can't ask you anything there, so what it would ask becomes a page with what to do:
+
+- **A host key ssh doesn't know** shows as its fingerprint. Rho adds the key to `~/.ssh/known_hosts` only once you trust it. It offers this only when no `known_hosts` file lists the host, and only when ssh would ask and write to that file itself: with `StrictHostKeyChecking yes`, a `KnownHostsCommand` or another `UserKnownHostsFile`, use `ssh` or a link string instead.
+- **A host key that changed** can't be accepted from Rho. Find out why it changed first.
+- **A rejected ssh key**: Rho copies the `ssh-copy-id` command, for you to run in another terminal. ssh in Rho never asks for a password or a key's passphrase, so load a key with a passphrase in `ssh-agent`.
+- **No rho there, or one that's too old**: Rho copies the command to run on that machine.
+
+Closing the page doesn't stop a link: it ends in the conversation, and `/machines` lists it until you've seen how it ended. A machine that was asleep isn't linked later by itself. Open the row and press `Enter` to try again.
+
+`Enter` on a linked machine shows what each may do on the other. There you change what it may do here, as [`rho machines allow`](#what-a-linked-machine-may-do-here) does, and unlink it.
 
 ### Both machines listen
 

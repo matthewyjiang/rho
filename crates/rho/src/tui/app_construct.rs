@@ -128,6 +128,7 @@ impl App {
             pull_requests: PullRequests::launched(Instant::now()),
             daemon_login: None,
             daemon_settings: None,
+            machines: Default::default(),
             todo_list: None,
             clipboard: Box::new(SystemClipboard::default()),
             media_attach_tasks: Vec::new(),
