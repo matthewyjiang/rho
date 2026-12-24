@@ -476,24 +476,27 @@ fn an_unsaved_upgrade_still_says_which_keys_were_not_stored() {
 // written, rho does not go on in memory: a later save would replace the only
 // copy of what those hold.
 // Owner: config upgrade
+#[cfg(unix)]
 #[test]
 fn an_upgrade_that_would_lose_settings_stops() {
-    for blocked in ["config.toml.2x.bak", "clients/tui.toml"] {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "config.toml", SAVED_BY_2X);
-        std::fs::create_dir_all(dir.path().join(blocked)).unwrap();
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 
-        let upgraded = upgrade_2x(&dir.path().join("config.toml"), dir.path(), |_, _| {
-            Ok(Vec::new())
-        });
+    let no_backup = |home: &Path| std::fs::create_dir(home.join("config.toml.2x.bak")).unwrap();
+    let no_tui_file = |home: &Path| {
+        std::fs::create_dir(home.join("clients")).unwrap();
+        std::fs::set_permissions(home.join("clients"), Permissions::from_mode(0o555)).unwrap();
+    };
+    for block in [&no_backup as &dyn Fn(&Path), &no_tui_file] {
+        let linked = Linked::holding(SAVED_BY_2X);
+        let home = linked.home.path();
+        block(home);
 
+        let upgraded = upgrade_2x(&linked.config(), home, |_, _| Ok(Vec::new()));
+
+        linked.set_mode(0o755);
         assert_eq!(
-            (
-                upgraded.is_err(),
-                read(dir.path(), "config.toml").as_deref()
-            ),
-            (true, Some(SAVED_BY_2X)),
-            "{blocked}"
+            (upgraded.is_err(), read(home, "config.toml").as_deref()),
+            (true, Some(SAVED_BY_2X))
         );
     }
 }
