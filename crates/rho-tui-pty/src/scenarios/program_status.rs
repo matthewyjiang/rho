@@ -55,8 +55,8 @@ fn setup_supervised(home: &IsolatedHome) -> Result<()> {
     std::fs::write(
         &home.config_path,
         config.replacen(
-            "[behavior]\n",
-            "[behavior]\npermission_mode = \"supervised\"\n",
+            "permission_mode = \"bypass\"\n",
+            "permission_mode = \"supervised\"\n",
             1,
         ),
     )?;

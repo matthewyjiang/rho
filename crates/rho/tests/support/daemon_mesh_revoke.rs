@@ -437,24 +437,34 @@ async fn a_device_revoked_everywhere_while_the_bridge_is_stopped_stays_revoked()
     );
 }
 
-// Covers: a code a machine vouched for a client to another, not yet
-// redeemed, pairs the device there neither as vouched nor as a device
-// paired directly once the client is revoked everywhere.
+// Covers: an app on A's socket needs no device row on A. Revoking its
+// id everywhere from A still cancels both its token and its unredeemed
+// code on B.
 // Owner: daemon mesh revoke, through the other machine's bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_code_vouched_before_a_revoke_everywhere_pairs_the_device_no_more() {
+async fn an_app_on_the_socket_can_join_and_be_revoked_without_a_local_device() {
     let (a, b) = linked().await;
-    let app = App::new("phone-app");
-    let on_a = app.pair(&a.device_code().await).await;
-    let (app_on_a, _) = connect_over_bridge(&a.address, &on_a.token, "").await;
-    let vouched = vouch(&app_on_a, &b.identity(), &app).await;
-    a.client
+    let app = App::new("laptop-ui");
+    let first = vouch(&a.client, &b.identity(), &app).await;
+    let on_b = app.pair(&code_pairing(&first.pairing)).await;
+    let before = app.upgrade(&b.address, &on_b.token).await;
+    let second = vouch(&a.client, &b.identity(), &app).await;
+    let revoked = a
+        .client
         .request::<DeviceRevokeEverywhere>(&app.revoke())
         .await
         .unwrap();
     a.wait_for_revokes("b to revoke the device", <[PendingRevoke]>::is_empty)
         .await;
 
-    let redeemed = app.redeem(&code_pairing(&vouched.pairing)).await;
-    assert_eq!(redeemed.status().as_u16(), 403);
+    let redeemed = app.redeem(&code_pairing(&second.pairing)).await;
+    assert_eq!(
+        (
+            before,
+            revoked.revoked,
+            app.upgrade(&b.address, &on_b.token).await,
+            redeemed.status().as_u16()
+        ),
+        (426, Vec::<String>::new(), 401, 403)
+    );
 }

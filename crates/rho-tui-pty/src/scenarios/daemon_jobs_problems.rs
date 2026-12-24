@@ -17,8 +17,8 @@ const ENV: &[(&str, &str)] = &[("OPENAI_API_KEY", "sk-test-matrix")];
 
 // Covers: in `/jobs` a session whose turn failed reads `failed` with why,
 // and the filter finds it by that word; a start the daemon refuses keeps the
-// folder, the worktree choice and the prompt for the next `n`, or the prompt
-// alone for `m` once the session opened; and a narrow
+// folder, too long for its field, the worktree choice and the prompt for the
+// next `n`, or the prompt alone for `m` once the session opened; and a narrow
 // terminal drops whole key hints and keeps the most useful.
 // Owner: interactive TUI as a daemon client
 pub(super) const REFUSED_SCENARIO: Scenario = Scenario::new(
@@ -110,7 +110,14 @@ const REFUSED_STEPS: &[Step] = &[
         text: "Worktree: off",
         timeout: SETTLE,
     },
-    Step::TypeText("/missing"),
+    // Longer than the field, which keeps the end and the cursor in view.
+    Step::TypeText(
+        "/a-long-folder-name/another-long-folder-name/one-more-long-folder-name/missing",
+    ),
+    Step::WaitText {
+        text: "/missing█",
+        timeout: SETTLE,
+    },
     Step::Key(Key::Tab),
     Step::Key(Key::Enter),
     Step::WaitText {

@@ -9,6 +9,7 @@ mod assert_helpers;
 mod attach_picker;
 mod attach_view;
 mod background_agents;
+mod background_work;
 mod basic_steps;
 mod boundary_notifications;
 mod calibrated_context;
@@ -149,6 +150,7 @@ mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
 mod transcript_search;
+mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
 mod workflow;
@@ -192,7 +194,7 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::HOOKS_CONTRACT_SCENARIO;
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
@@ -400,6 +402,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
     #[cfg(unix)]
+    request_draft::QUESTION_ESC_SCENARIO,
+    #[cfg(unix)]
     request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
     palette_click::SLASH_PALETTE_CLICK_SCENARIO,
@@ -532,6 +536,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     diff_viewer::DIFF_VIEWER_SCENARIO,
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
+    HOOK_FAILURE_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
@@ -572,6 +577,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     pre_tree_session::SCENARIO,
     daemon_detach::SCENARIO,
+    turn_ends::SCENARIO,
     #[cfg(unix)]
     daemon_context::SCENARIO,
     #[cfg(unix)]
@@ -846,6 +852,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
+    background_work::BACKGROUND_WORK_SCENARIO,
     ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,

@@ -10,6 +10,8 @@ pub(crate) mod config;
 #[cfg(feature = "browser")]
 pub(crate) mod connect;
 #[cfg(feature = "browser")]
+mod downloads;
+#[cfg(feature = "browser")]
 pub(crate) mod drive;
 #[cfg(all(test, unix, feature = "browser"))]
 pub(crate) mod fake_browser;

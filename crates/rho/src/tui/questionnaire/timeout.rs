@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::QuestionnaireComposer;
 use crate::tui::request_focus::RequestKeys;
 
-/// Once touched, a form stays paused until explicit submit or cancel. There is
+/// Once touched, a form stays paused until submitted or dismissed. There is
 /// no idle-resume timer that could submit a user's partially edited answers.
 #[derive(Debug)]
 pub(super) enum QuestionnaireTimer {
@@ -138,10 +138,7 @@ impl QuestionnaireComposer {
                 ),
                 assumption.as_deref(),
             )),
-            QuestionnaireTimer::Paused => Some((
-                "Countdown paused; submit or cancel to continue".into(),
-                None,
-            )),
+            QuestionnaireTimer::Paused => Some(("Countdown paused".into(), None)),
         }
     }
 }

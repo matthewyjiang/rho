@@ -53,6 +53,8 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Side
         // Reads run artifacts the daemon writes to the shared rho home.
         | CommandId::Attach
+        // What the daemon says the session runs in the background.
+        | CommandId::Background
         // Agent definitions are files; the daemon is told when they change.
         | CommandId::Agents
         // Asked of the daemon's session: its reports, the directories its

@@ -171,6 +171,20 @@ impl ProviderConfigs {
         }
     }
 
+    /// Replaces the Ollama endpoint or custom host `provider` names;
+    /// `None` removes it.
+    pub(crate) fn set_host(&mut self, provider: &str, endpoint: Option<ProviderEndpointConfig>) {
+        match (provider, endpoint) {
+            ("ollama", endpoint) => self.ollama = endpoint,
+            (name, Some(endpoint)) => {
+                self.custom.insert(name.to_owned(), endpoint);
+            }
+            (name, None) => {
+                self.custom.remove(name);
+            }
+        }
+    }
+
     /// Validates and stores a provider base URL. Updating a custom provider
     /// leaves all of its other options untouched.
     pub(crate) fn set_endpoint(&mut self, provider: &str, base_url: &str) -> anyhow::Result<()> {

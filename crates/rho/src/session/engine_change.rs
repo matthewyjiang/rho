@@ -28,8 +28,6 @@ use std::path::Path;
 use rho_protocol::{AgentRuntime, ContextHandoff, PermissionMode};
 use rho_providers::model::Message;
 
-use crate::agent::session_engine;
-
 use super::{
     agent_identity::{self, HeaderEngine},
     append_cursor::AppendCursor,
@@ -98,19 +96,9 @@ impl Session {
         SessionUnit::from_path(&self.path)?.agent_dir()
     }
 
-    /// The runtime that runs this session's turns: the one the latest
-    /// handoff on its active branch moved them to, else the one its header
-    /// names, else, in a file that names none, its agent's.
+    /// The runtime that runs this session's turns ([`SessionTree::runtime`]).
     pub(crate) fn runtime(&self) -> anyhow::Result<AgentRuntime> {
-        if let Some(moved) = self.handed_off_runtime()? {
-            return Ok(moved);
-        }
-        let header = agent_identity::read_header_engine(&self.path)?.engine;
-        if let Some(named) = header.as_ref().and_then(SessionEngine::runtime) {
-            return Ok(named);
-        }
-        let root = self.root_agent()?;
-        Ok(session_engine(root.as_ref().map(|root| root.agent().id.as_str())).into())
+        self.with_session_tree(SessionTree::runtime)
     }
 
     /// The session as a handoff from Rho's loop to an agent left it, if
@@ -192,7 +180,9 @@ impl Session {
 pub(super) fn agent_runtime(runtime: AgentRuntime) -> Option<crate::agent::AgentRuntime> {
     use crate::agent::AgentRuntime as Runtime;
     match Runtime::try_from(runtime) {
-        Ok(agent @ (Runtime::ClaudeCli | Runtime::Antigravity | Runtime::Devin)) => Some(agent),
+        Ok(
+            agent @ (Runtime::ClaudeCli | Runtime::Antigravity | Runtime::Devin | Runtime::Kiro),
+        ) => Some(agent),
         Ok(Runtime::Rho) | Err(_) => None,
     }
 }
@@ -230,7 +220,7 @@ fn handed_off_in(tree: &SessionTree) -> anyhow::Result<Option<HandedOff>> {
 /// artifacts, or one an agent created, whose folder still holds the
 /// conversation the agent would resume instead of starting from the
 /// summary.
-fn engine_after(
+pub(super) fn engine_after(
     path: &Path,
     header: Option<SessionEngine>,
     latest: Option<&ContextHandoff>,

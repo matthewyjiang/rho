@@ -18,7 +18,10 @@ use std::{
 
 use crate::{
     document::MAX_DOCUMENT_INPUT_BYTES,
-    file_mutation::{lock_for_rewrite, locked_path_identity_matches, rewrite_locked_file},
+    file_mutation::{
+        atomic_create_file, lock_error, lock_for_rewrite, locked_path_identity_matches,
+        rewrite_locked_file, AtomicCreateTargetEffect,
+    },
     host::HostFuture,
     tool::ToolError,
 };
@@ -63,7 +66,8 @@ impl std::fmt::Debug for TextRoute {
 pub(crate) enum CommitError {
     /// The path no longer names the file that was read.
     PathChanged,
-    /// The file's text changed after it was read; `live` is the current text.
+    /// The file changed after it was read; `live` is its current text, with
+    /// what is not UTF-8 replaced.
     Changed {
         live: String,
     },
@@ -134,6 +138,37 @@ impl TextRoute {
         }
     }
 
+    /// Creates a file, refusing when one is there by now, and returns the text
+    /// it then holds (see [`Self::write`]).
+    pub(crate) async fn create(
+        &self,
+        path: &Path,
+        display_path: &str,
+        text: &str,
+    ) -> Result<String, CommitError> {
+        match self {
+            Self::Disk => match atomic_create_file(path, display_path, text, None, None).await {
+                Ok(_) => Ok(text.to_string()),
+                Err(failure)
+                    if failure.effects.target == AtomicCreateTargetEffect::Unchanged
+                        && path.symlink_metadata().is_ok() =>
+                {
+                    Err(CommitError::PathChanged)
+                }
+                Err(failure) => Err(CommitError::Failed(failure.error)),
+            },
+            Self::Host(host) => {
+                let _held = host_path_lock(path).lock_owned().await;
+                if let Ok(live) = host.read_text(path).await {
+                    return Err(CommitError::Changed { live });
+                }
+                write_host(host, path, display_path, text)
+                    .await
+                    .map_err(CommitError::Failed)
+            }
+        }
+    }
+
     /// Replaces `original` with `updated`, refusing when the file no longer
     /// holds `original`, and returns the text the file then holds (see
     /// [`Self::write`]). On disk the check and rewrite run under an exclusive
@@ -143,13 +178,13 @@ impl TextRoute {
         &self,
         path: &Path,
         display_path: &str,
-        original: &str,
+        original: &[u8],
         updated: &str,
     ) -> Result<String, CommitError> {
         match self {
             Self::Disk => {
                 let (path, display_path) = (path.to_path_buf(), display_path.to_string());
-                let (original, updated) = (original.to_string(), updated.to_string());
+                let (original, updated) = (original.to_vec(), updated.to_string());
                 tokio::task::spawn_blocking(move || {
                     commit_on_disk(&path, &display_path, &original, &updated)
                 })
@@ -165,7 +200,7 @@ impl TextRoute {
                 let live = read_host(host, path, display_path)
                     .await
                     .map_err(CommitError::Failed)?;
-                if live != original {
+                if live.as_bytes() != original {
                     return Err(CommitError::Changed { live });
                 }
                 write_host(host, path, display_path, updated)
@@ -243,23 +278,30 @@ fn host_path_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
 fn commit_on_disk(
     path: &Path,
     display_path: &str,
-    original: &str,
+    original: &[u8],
     updated: &str,
 ) -> Result<String, CommitError> {
     use std::io::Read;
 
-    let mut file = lock_for_rewrite(path, display_path, "").map_err(CommitError::Failed)?;
-    if !locked_path_identity_matches(&file, path, display_path).map_err(CommitError::Failed)? {
+    let mut file = lock_for_rewrite(path, display_path, "")
+        .map_err(lock_error)
+        .map_err(CommitError::Failed)?;
+    if !locked_path_identity_matches(&file, path, display_path)
+        .map_err(lock_error)
+        .map_err(CommitError::Failed)?
+    {
         return Err(CommitError::PathChanged);
     }
-    let mut live = String::new();
-    file.read_to_string(&mut live).map_err(|error| {
+    let mut live = Vec::new();
+    file.read_to_end(&mut live).map_err(|error| {
         CommitError::Failed(ToolError::Message(format!(
             "could not read {display_path}: {error}"
         )))
     })?;
     if live != original {
-        return Err(CommitError::Changed { live });
+        return Err(CommitError::Changed {
+            live: String::from_utf8_lossy(&live).into_owned(),
+        });
     }
     rewrite_locked_file(&mut file, display_path, original, updated).map_err(CommitError::Failed)?;
     Ok(updated.to_string())

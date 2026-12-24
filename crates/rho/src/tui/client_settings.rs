@@ -44,6 +44,8 @@ pub(crate) struct TuiSettings {
     /// Notify through the terminal (OSC 9 or BEL) when a turn finishes or
     /// needs the user while the terminal is unfocused. Ignored under Herdr.
     pub(crate) notifications: bool,
+    /// Name the terminal window after the session (OSC 2).
+    pub(crate) window_title: bool,
     /// Show a transcript notice after a turn that re-billed a large uncached prompt.
     pub(crate) cache_miss_notices: bool,
     pub(crate) max_tool_output_lines: usize,
@@ -70,6 +72,7 @@ impl Default for TuiSettings {
             output_streaming: StreamingMode::default(),
             show_header_hints: true,
             notifications: true,
+            window_title: true,
             cache_miss_notices: false,
             max_tool_output_lines: 10,
             prompt_history_limit: DEFAULT_PROMPT_HISTORY_LIMIT,
@@ -110,7 +113,7 @@ impl TuiSettings {
         }
 
         let client_path = rho_dir.join("clients").join("tui.toml");
-        let doc = ConfigDocument::read(&client_path)?;
+        let doc = ConfigDocument::read_client(&client_path)?;
         let mut errors = unknown_keys(&doc, TUI_SETTINGS, &[]);
         load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
         if !errors.is_empty() {
@@ -159,7 +162,7 @@ pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
     let path = link_destination(&rho_dir.join("tui.toml"));
     let shown = || crate::paths::display(&path);
     let _lock = acquire_edit_lock(&path).with_context(shown)?;
-    let mut doc = ConfigDocument::read(&path)?;
+    let mut doc = ConfigDocument::read_client(&path)?;
     let before = doc.text();
     doc.set_value("theme", id.into());
     let text = doc.text();
@@ -201,6 +204,7 @@ pub(crate) static TUI_SETTINGS: &[&dyn AnySetting<TuiSettings>] = &[
     &OUTPUT_STREAMING,
     &SHOW_HEADER_HINTS,
     &NOTIFICATIONS,
+    &WINDOW_TITLE,
     &CACHE_MISS_NOTICES,
     &MAX_TOOL_OUTPUT_LINES,
     &PROMPT_HISTORY_LIMIT,
@@ -275,11 +279,23 @@ static NOTIFICATIONS: Setting<TuiSettings, bool> = Setting {
     key: "notifications",
     meta: meta(
         "Notifications",
-        "Desktop notification, or a terminal bell, when a turn finishes or needs you while the terminal is unfocused.",
+        "Desktop notification, or a terminal bell, when a session finishes, fails or needs you while the terminal is unfocused.",
     ),
     spec: (),
     get: |settings| settings.notifications,
     set: |settings, enabled| settings.notifications = enabled,
+    validate: any_value,
+};
+
+static WINDOW_TITLE: Setting<TuiSettings, bool> = Setting {
+    key: "window_title",
+    meta: meta(
+        "Window title",
+        "The session's title, after how many sessions need you.",
+    ),
+    spec: (),
+    get: |settings| settings.window_title,
+    set: |settings, shown| settings.window_title = shown,
     validate: any_value,
 };
 

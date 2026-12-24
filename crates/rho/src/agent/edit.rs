@@ -11,8 +11,9 @@ use crate::config_writer::edit_lock::{acquire_edit_lock, EditFileLock};
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
     AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy,
-    DevinAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel, SessionModel,
-    StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+    DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel,
+    SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
+    BUILTIN_TOOL_CAPABILITIES,
 };
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
@@ -67,7 +68,7 @@ impl AgentDefinition {
         // Only a Rho agent reports to its starter or opens on its starter's
         // model (see the parser).
         match next {
-            AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                 let _ = self.set_prompt_policy_kind("extend");
                 self.starter_hears = StarterHears::TurnEnds;
                 self.session_model = SessionModel::StartedSessions;
@@ -135,7 +136,8 @@ impl AgentDefinition {
             }
             AgentRuntimeSpec::Rho { .. }
             | AgentRuntimeSpec::Antigravity(_)
-            | AgentRuntimeSpec::Devin(_) => false,
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => false,
         }
     }
 
@@ -156,7 +158,8 @@ impl AgentDefinition {
             },
             AgentRuntimeSpec::ClaudeCli(_)
             | AgentRuntimeSpec::Antigravity(_)
-            | AgentRuntimeSpec::Devin(_) => !enabled,
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => !enabled,
         }
     }
 
@@ -322,7 +325,8 @@ impl AgentDefinition {
             AgentRuntimeSpec::Rho { model, .. } => *model = policy,
             AgentRuntimeSpec::ClaudeCli(_)
             | AgentRuntimeSpec::Antigravity(_)
-            | AgentRuntimeSpec::Devin(_) => {
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => {
                 unreachable!("external CLI runtimes expose a pass-through model")
             }
         }
@@ -341,7 +345,9 @@ impl AgentDefinition {
                     !matches!(level, ReasoningLevel::Off | ReasoningLevel::Minimal)
                 });
             }
-            AgentRuntimeSpec::Antigravity(_) | AgentRuntimeSpec::Devin(_) => {}
+            AgentRuntimeSpec::Antigravity(_)
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => {}
         }
     }
 
@@ -377,6 +383,8 @@ impl AgentDefinition {
             }
             AgentRuntimeSpec::Devin(_) if trimmed == "all" => Ok(()),
             AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Kiro(_) if trimmed == "all" => Ok(()),
+            AgentRuntimeSpec::Kiro(_) => Err(crate::kiro_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -421,6 +429,7 @@ impl AgentDefinition {
             }
             AgentRuntimeSpec::Antigravity(config) => toggle_closed_tool(&mut config.tools, name),
             AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Kiro(_) => Err(crate::kiro_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -442,7 +451,8 @@ impl AgentDefinition {
             }
             AgentRuntimeSpec::ClaudeCli(_)
             | AgentRuntimeSpec::Antigravity(_)
-            | AgentRuntimeSpec::Devin(_) => ToolsAllToggle::Unsupported,
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => ToolsAllToggle::Unsupported,
         }
     }
 
@@ -452,7 +462,8 @@ impl AgentDefinition {
                 tools: ToolPolicy::All,
                 ..
             }
-            | AgentRuntimeSpec::Devin(_) => "all".into(),
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => "all".into(),
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(tools),
                 ..
@@ -542,7 +553,7 @@ impl AgentDefinition {
     }
 
     /// Whether the agent runs every tool of its runtime: Rho's `all`, and
-    /// Devin's, whose definitions list none.
+    /// Devin's and Kiro's, whose definitions list none.
     pub(crate) fn runs_every_tool(&self) -> bool {
         matches!(
             self.runtime,
@@ -550,17 +561,20 @@ impl AgentDefinition {
                 tools: ToolPolicy::All,
                 ..
             } | AgentRuntimeSpec::Devin(_)
+                | AgentRuntimeSpec::Kiro(_)
         )
     }
 
-    /// The tools the definition names; none for Rho's `all` or Devin's.
+    /// The tools the definition names; none for Rho's `all`, Devin's or
+    /// Kiro's.
     pub(crate) fn tool_names(&self) -> Vec<String> {
         match &self.runtime {
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::All,
                 ..
             }
-            | AgentRuntimeSpec::Devin(_) => Vec::new(),
+            | AgentRuntimeSpec::Devin(_)
+            | AgentRuntimeSpec::Kiro(_) => Vec::new(),
             AgentRuntimeSpec::Rho {
                 tools: ToolPolicy::Allow(tools),
                 ..
@@ -613,7 +627,7 @@ impl AgentDefinition {
         }
         let closed_tools_empty = match &self.runtime {
             AgentRuntimeSpec::Antigravity(config) => config.tools.is_empty(),
-            AgentRuntimeSpec::Devin(_) => false,
+            AgentRuntimeSpec::Devin(_) | AgentRuntimeSpec::Kiro(_) => false,
             AgentRuntimeSpec::Rho { .. } | AgentRuntimeSpec::ClaudeCli(_) => return None,
         };
         let runtime = self.runtime.runtime();
@@ -672,6 +686,12 @@ fn build_runtime_spec(
             })
         }
         AgentRuntime::Devin => AgentRuntimeSpec::Devin(DevinAgentConfig {
+            model: model_policy
+                .selection()
+                .map(|selection| selection.model.clone()),
+            options: Default::default(),
+        }),
+        AgentRuntime::Kiro => AgentRuntimeSpec::Kiro(KiroAgentConfig {
             model: model_policy
                 .selection()
                 .map(|selection| selection.model.clone()),

@@ -13,7 +13,10 @@ use super::{
 };
 
 use crate::document::MAX_DOCUMENT_INPUT_BYTES;
-use crate::tool::ToolError;
+use crate::{
+    seen_files::{FileVersion, SeenFiles},
+    tool::ToolError,
+};
 
 /// Failures while scanning a UTF-8 window.
 #[derive(Debug, PartialEq, Eq)]
@@ -151,10 +154,6 @@ impl WindowScan {
         }
     }
 
-    fn bytes(&self) -> usize {
-        self.split.bytes
-    }
-
     fn push(&mut self, chunk: &[u8]) -> Result<(), ScanError> {
         self.utf8.push(chunk).map_err(|()| ScanError::InvalidUtf8)?;
         let start = self.start;
@@ -206,12 +205,15 @@ pub(crate) fn scan_window_bytes(
     scan.finish()
 }
 
-/// Paginate a large on-disk UTF-8 file without retaining every prefix.
+/// Paginate a large on-disk UTF-8 file without retaining every prefix. `seen`
+/// records the whole file, also when it turns out not to be UTF-8 text, but
+/// not when the window is past its end: another read can show it.
 pub(crate) async fn read_text_window(
     path: &Path,
     source_len: u64,
     offset: Option<usize>,
     limit: Option<usize>,
+    seen: &SeenFiles,
 ) -> Result<TextWindow<'static>, ToolError> {
     let (start, limit) = validate_window(offset, limit).map_err(ToolError::Message)?;
     if source_len > MAX_DOCUMENT_INPUT_BYTES as u64 {
@@ -221,22 +223,29 @@ pub(crate) async fn read_text_window(
         )));
     }
     let mut file = tokio::fs::File::open(path).await?;
-    let mut scan = WindowScan::new(start, limit);
+    let mut scan = Ok(WindowScan::new(start, limit));
+    let mut version = FileVersion::EMPTY;
+    let mut total = 0_usize;
     let mut buf = vec![0_u8; CHUNK_SIZE];
     loop {
         let read = file.read(&mut buf).await?;
         if read == 0 {
             break;
         }
-        let next = scan.bytes().saturating_add(read);
-        if next > MAX_DOCUMENT_INPUT_BYTES {
+        total = total.saturating_add(read);
+        if total > MAX_DOCUMENT_INPUT_BYTES {
             return Err(ToolError::Message(format!(
                 "document '{}' is larger than the {MAX_DOCUMENT_INPUT_BYTES} byte input limit",
                 path.display()
             )));
         }
-        scan.push(&buf[..read])
-            .map_err(|error| error.into_tool_error(path))?;
+        version.push(&buf[..read]);
+        scan = scan.and_then(|mut scan| scan.push(&buf[..read]).map(|()| scan));
     }
-    scan.finish().map_err(|error| error.into_tool_error(path))
+    let window = scan.and_then(WindowScan::finish);
+    match &window {
+        Ok(_) | Err(ScanError::InvalidUtf8) => seen.saw(path, version),
+        Err(ScanError::Message(_)) => {}
+    }
+    window.map_err(|error| error.into_tool_error(path))
 }

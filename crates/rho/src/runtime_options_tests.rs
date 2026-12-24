@@ -29,7 +29,8 @@ fn options(pairs: &[(&str, &str)]) -> RuntimeOptions {
 // Covers: what a session's runtime options may name, before any session
 // showed the agent's options and after: never on rho's loop, never the
 // option the runtime's model is (Devin's `devin_version` has no category)
-// or one of category model or mode, and, once seen, only an option the
+// or one of category model or mode, never what the run sets for its
+// permission mode or a choice about the person's data, and, once seen, only an option the
 // agent offers. A value is the first turn's to check, as the agent may
 // offer more than it showed then; so is any option of an unseen runtime.
 // Owner: runtime options (the check every entry point shares).
@@ -114,6 +115,26 @@ fn runtime_options_are_checked_against_what_the_agent_offers() {
             Some(&offered),
             Ok(()),
         ),
+        (
+            "Kiro's autopilot, which names no category",
+            AgentRuntime::Kiro,
+            options(&[("autopilot", "on")]),
+            None,
+            Err(RuntimeOptionError::PermissionMode {
+                agent: "Kiro",
+                id: "autopilot".into(),
+            }),
+        ),
+        (
+            "a choice about the person's data",
+            AgentRuntime::Kiro,
+            options(&[("contentCollection", "enabled")]),
+            None,
+            Err(RuntimeOptionError::PersonsOwn {
+                agent: "Kiro",
+                id: "contentCollection".into(),
+            }),
+        ),
     ];
     for (case, runtime, options, offered, expected) in cases {
         assert_eq!(
@@ -125,15 +146,17 @@ fn runtime_options_are_checked_against_what_the_agent_offers() {
 }
 
 // Covers: which offered options the runtime list shows a person: every
-// settable one for Claude Code and Antigravity, only `platform` for Devin,
-// so an option Devin adds later stays hidden, and none on rho's loop.
+// settable one for Claude Code and Antigravity, only `platform` for Devin
+// and `effortLevel` for Kiro, so an option either adds later stays hidden,
+// and none on rho's loop.
 // Owner: runtime options (the list `rho/runtime/list` serves).
 #[test]
-fn a_person_chooses_every_option_but_devins_hidden_ones() {
+fn a_person_chooses_every_option_but_hidden_ones() {
     let offered = vec![
         select("org_id", "org", &["org"]),
         select("repos", "", &["", "a/b"]),
         select("platform", "linux", &["linux", "macos"]),
+        select("effortLevel", "high", &["high"]),
         select("added_later", "x", &["x"]),
         select("model", "m", &["m"]),
         select("devin_version", "d", &["d"]),
@@ -149,6 +172,7 @@ fn a_person_chooses_every_option_but_devins_hidden_ones() {
         "org_id",
         "repos",
         "platform",
+        "effortLevel",
         "added_later",
         "devin_version",
     ]);
@@ -159,8 +183,15 @@ fn a_person_chooses_every_option_but_devins_hidden_ones() {
             AgentRuntime::ClaudeCli,
             AgentRuntime::Antigravity,
             AgentRuntime::Devin,
+            AgentRuntime::Kiro,
         ]
         .map(listed),
-        [Vec::new(), every.clone(), every, ids(&["platform"])]
+        [
+            Vec::new(),
+            every.clone(),
+            every,
+            ids(&["platform"]),
+            ids(&["effortLevel"])
+        ]
     );
 }

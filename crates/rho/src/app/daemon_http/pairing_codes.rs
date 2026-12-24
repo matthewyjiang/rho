@@ -151,20 +151,20 @@ pub(crate) struct MintedCode {
 pub(crate) enum CodeRefused {
     /// No code has that secret: it was never minted, was already
     /// redeemed, or expired and was pruned.
-    #[error("the pairing code is not one this machine issued, or it was already used")]
+    #[error("this code may have expired, been used or come from another machine; get a new code")]
     Unknown,
     /// The code expired before it was presented.
-    #[error("the pairing code expired; pair the device again")]
+    #[error("the pairing code expired; run `rho machines pair` again")]
     Expired,
     /// A link code presented to pair a device.
-    #[error("the code links a machine, not a device; redeem it with `rho/mesh/link` on the other machine")]
+    #[error("this code links machines; run `rho machines pair` for a pairing code")]
     ForLink,
     /// A device's code presented to link a machine.
-    #[error("the code pairs a device, not a machine; mint a link code with `rho/mesh/link_code`")]
+    #[error("this code pairs a device; run `rho machines link` for a link code")]
     ForDevice,
     /// A link code minted for another machine, which a linked machine
     /// vouched for.
-    #[error("the link code was minted for another machine, which a linked machine vouched for; ask for one for this machine")]
+    #[error("this link code is for another machine; get a new one for this machine")]
     ForAnotherMachine,
 }
 

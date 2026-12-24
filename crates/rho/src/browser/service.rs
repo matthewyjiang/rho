@@ -8,13 +8,15 @@
 //! `sandbox = false`, works without restarting the daemon.
 
 use super::config::BrowserConfig;
+use super::downloads::Unfinished;
 use super::drive::{PersonTabs, Refused};
 use super::view::{BrowserState, BrowserView, Driver};
 use super::watch::{Pointer, Watches};
 use super::{start, ReadConfig, VIEWPORT};
 use crate::daemon::DaemonPaths;
-use moves::Moves;
+use input::PersonInput;
 use rho_browser::cdp::{BrowserContextId, TargetId};
+use rho_browser::downloads::Downloads;
 use rho_browser::manager::{Context, Manager, ManagerOptions};
 use rho_browser::screencast::Fit;
 use rho_browser::tab::Viewport;
@@ -35,6 +37,7 @@ pub(crate) struct Browsers {
     read_config: ReadConfig,
     current: tokio::sync::Mutex<Service>,
     watches: Watches,
+    unfinished: Arc<Unfinished>,
 }
 
 /// What a browser call answers once the daemon is stopping.
@@ -72,6 +75,7 @@ impl Browsers {
     /// asks for its context.
     pub(crate) fn for_daemon(rho_home: &Path, read_config: ReadConfig) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
+            unfinished: Unfinished::new(rho_home),
             rho_home: rho_home.to_path_buf(),
             read_config,
             current: tokio::sync::Mutex::new(Service::NotStarted),
@@ -85,12 +89,13 @@ impl Browsers {
         this.map(|browsers| SessionBrowser {
             browsers: Arc::clone(browsers),
             session: session.clone(),
+            downloads: browsers.unfinished.of_session(session),
             view: Arc::new(watch::Sender::new(BrowserView::default())),
             watched: Arc::default(),
             control: Arc::default(),
             person_tabs: Arc::default(),
             following: Arc::default(),
-            moves: Arc::default(),
+            input: Arc::default(),
             pointer: Arc::new(watch::Sender::new(None)),
         })
     }
@@ -159,6 +164,8 @@ impl Browsers {
 pub(crate) struct SessionBrowser {
     browsers: Arc<Browsers>,
     session: SessionId,
+    /// What the session's browser downloads.
+    downloads: Downloads,
     view: Arc<watch::Sender<BrowserView>>,
     /// The context whose browser [`watch_close`] waits on, so one watcher
     /// runs per context, and a watcher whose context was replaced stays
@@ -174,8 +181,9 @@ pub(crate) struct SessionBrowser {
     /// Whether the view follows a person's driving
     /// ([`PersonTabs::follow`]).
     following: Arc<AtomicBool>,
-    /// A person's input on its way to the tabs, their moves merged.
-    moves: Arc<Moves>,
+    /// A person's input on its way to the tabs, their moves and wheel
+    /// events merged.
+    input: Arc<PersonInput>,
     /// The page's cursor under the person's pointer, which the watches of
     /// its tab send: none until the person's mouse input of their turn to
     /// drive, so every turn sends its first cursor.
@@ -230,7 +238,7 @@ impl SessionBrowser {
     async fn open_context(&self) -> Result<Context, String> {
         let manager = self.browsers.manager().await?;
         let context = manager
-            .context(&self.session)
+            .context_saving(&self.session, &self.downloads)
             .await
             .map_err(|error| start::failure_text(&error))?;
         // The service closed while this call started a browser, after its
@@ -241,6 +249,11 @@ impl SessionBrowser {
             return Err(STOPPING.to_owned());
         }
         Ok(context)
+    }
+
+    /// What the session's browser downloads.
+    pub(crate) fn downloads(&self) -> &Downloads {
+        &self.downloads
     }
 
     /// The session's browser as its clients see it, from now on.
@@ -319,34 +332,37 @@ impl SessionBrowser {
         lock(&self.person_tabs).iter().rev().find_map(Weak::upgrade)
     }
 
-    /// Starts tab `tab` loading `to` for a person.
+    /// Starts tab `tab` loading `to` for a person, once the page it leaves
+    /// has the input that came before.
     pub(crate) async fn person_navigate(
         &self,
         tab: String,
         to: BrowserDestination,
     ) -> Result<(), Refused> {
-        let tabs = self.driven_by_person()?;
+        // Not keeping the guard: a slow name lookup holds up no other client.
+        let (_, tabs) = self.after_input().await?;
         tabs.navigate(tab, to).await?;
         self.follow_person();
         Ok(())
     }
 
-    /// Opens, closes or switches to a tab for a person, answering the id of
-    /// a tab it opened.
+    /// Opens, closes or switches to a tab for a person, once the tabs have
+    /// the input that came before, answering the id of a tab it opened.
     pub(crate) async fn person_tab(
         &self,
         action: BrowserTabAction,
     ) -> Result<Option<String>, Refused> {
-        let tabs = self.driven_by_person()?;
+        let (_, tabs) = self.after_input().await?;
         let opened = tabs.tab(action).await?;
         self.follow_person();
         Ok(opened)
     }
 
     /// Closes the session's tabs and their browser context, whoever
-    /// drives.
+    /// drives, dropping the person's input that still waits.
     pub(crate) async fn close_tabs(&self) -> Result<(), Refused> {
-        self.person_tabs().ok_or(Refused::Closing)?.close().await;
+        let tabs = self.person_tabs().ok_or(Refused::Closing)?;
+        self.close_dropping_input(tabs.as_ref()).await;
         Ok(())
     }
 
@@ -693,5 +709,5 @@ mod tests;
 #[path = "service_hold_tests.rs"]
 mod hold_tests;
 
-#[path = "service_moves.rs"]
-mod moves;
+#[path = "service_input.rs"]
+mod input;

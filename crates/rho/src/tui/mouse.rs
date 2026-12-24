@@ -118,6 +118,9 @@ impl App {
         {
             self.go_to_message();
         }
+        if self.scroll_request_plan(kind, &ctx, Position { x: column, y: row }) {
+            return Ok(());
+        }
         let request_beside_message =
             ctx.request.is_some() && matches!(self.input_ui.composer(), ComposerMode::Input);
         if (composer_owns_choices || request_beside_message)
@@ -779,8 +782,7 @@ impl App {
         area: Rect,
         ctx: &mut FrameContext,
     ) -> Option<(Rect, usize, CopyHit)> {
-        if let Some(step) = self.setup_step() {
-            let origin = super::setup_screen::setup_composer_origin(area, step);
+        if let Some(origin) = self.setup_layout(area).map(|layout| layout.body) {
             let hit = self
                 .composer_frame(origin.width as usize, origin.height as usize)
                 .copy_hit?;

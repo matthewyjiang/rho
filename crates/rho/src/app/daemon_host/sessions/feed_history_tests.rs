@@ -3,8 +3,11 @@ use rho_protocol::{self as wire, EntryId, ErrorCode, HistoryEvent};
 
 use super::fit_message;
 use crate::app::{
-    daemon_host::sessions::feed::tests::{idle_feed, notice, saved, shown},
-    session_events::Boundary,
+    daemon_host::sessions::feed::{
+        replay::surfaces_tests::{self, feed_of, CREATE},
+        tests::{idle_feed, notice, saved, shown},
+    },
+    session_events::{Boundary, SavedTranscript},
 };
 
 fn id(entry: &str) -> EntryId {
@@ -122,6 +125,7 @@ fn history_pages_back_through_the_saved_entries() {
 #[test]
 fn a_page_fits_one_message() {
     let limit = super::PAGE_LIMIT;
+    let no_surfaces = SavedTranscript::default().surfaces();
     let cut = |index, entry: &str| Boundary {
         index,
         entry: id(entry),
@@ -152,7 +156,7 @@ fn a_page_fits_one_message() {
         ),
         ("two cut", [1, limit, 1], (vec![notice("c")], Some(id("b")))),
     ] {
-        let response = fit_message(page(sizes), &cuts, Some(id("before")));
+        let response = fit_message(page(sizes), &cuts, Some(id("before")), &no_surfaces);
         let events = response
             .events
             .into_iter()
@@ -161,7 +165,7 @@ fn a_page_fits_one_message() {
         assert_eq!((events, response.earlier), expected, "{name}");
     }
 
-    let alone = fit_message(page([1, 1, limit]), &cuts, None);
+    let alone = fit_message(page([1, 1, limit]), &cuts, None, &no_surfaces);
     assert_eq!(
         (
             alone.events.len(),
@@ -172,4 +176,65 @@ fn a_page_fits_one_message() {
         (1, true, Some(id("b")), Some(id("b"))),
         "an entry too large alone"
     );
+}
+
+// Covers: whole surfaces count toward the one message a page is, which
+// would otherwise close the client's connection: the page gives up older
+// entries for them, and its newest entry goes as saved when even that is
+// not enough, so a client paging back always gets it.
+// Owner: daemon session feed history
+#[test]
+fn whole_surfaces_keep_a_page_within_one_message() {
+    let limit = super::PAGE_LIMIT;
+    let feed = feed_of(&[("a", CREATE), ("a", "$/n = 2"), ("a", "$/n = 3")]);
+    let surfaces = feed.state().transcript.surfaces();
+    // The two updates: a call that opens and closes, twice, each event an
+    // entry.
+    let events: Vec<_> = feed
+        .state()
+        .transcript
+        .events_from(2)
+        .map(|event| event.event)
+        .collect();
+    let cuts = ["a", "b", "c"].map(id);
+    let cuts: Vec<_> = (1..)
+        .zip(cuts)
+        .map(|(index, entry)| Boundary { index, entry })
+        .collect();
+    // Per event of the page sent, whether it carries its surface whole.
+    for (name, sizes, expected) in [
+        ("room for all", [1; 4], vec![true, true, false, false]),
+        (
+            "no room beside the oldest",
+            [limit - 8, 1, 1, 1],
+            vec![true, false, false],
+        ),
+        (
+            "no room beside the newest",
+            [1, 1, 1, limit - 1],
+            vec![false],
+        ),
+    ] {
+        let page = events
+            .iter()
+            .zip(sizes)
+            .map(|(event, bytes)| (HistoryEvent::new(event.clone()), bytes))
+            .collect();
+        let response = fit_message(page, &cuts, Some(id("before")), &surfaces);
+        let whole: Vec<_> = response
+            .events
+            .iter()
+            .map(|sent| {
+                let (_, _, messages) = surfaces_tests::shown(&sent.event).unwrap();
+                messages[0].get("createSurface").is_some()
+            })
+            .collect();
+        let left_out = events.len() - expected.len();
+        let earlier = left_out.checked_sub(1).map(|cut| cuts[cut].entry.clone());
+        assert_eq!(
+            (whole, response.earlier),
+            (expected, earlier.or(Some(id("before")))),
+            "{name}"
+        );
+    }
 }

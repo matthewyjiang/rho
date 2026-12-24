@@ -1,6 +1,6 @@
 //! What the settings store needs of a file: whether it changed since the
-//! store last read it, its document, an edit no other writer can interleave
-//! with, and the revision of what it holds.
+//! store last read it, its document, an edit that keeps what anyone else
+//! saves meanwhile, and the revision of what it holds.
 
 use std::{
     collections::BTreeMap,
@@ -12,29 +12,60 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError, SettingEntry, SettingKey
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::ConfigDocument,
+    config::{ConfigDocument, SaveError, SavedChange},
     config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
-    daemon::FileIdentity,
     toml_text::TomlProblem,
 };
 
-/// A file's state as `stat` reports it. Comparing two tells whether the
-/// file was written in between, including by an editor that saves by
-/// renaming a new file over it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stat {
-    Missing,
-    File(FileIdentity),
-    /// `stat` failed for another reason; reading the file reports why.
-    Unreadable,
+/// What a file held when the store read it. Comparing two tells whether
+/// the file changed in between, which its `stat` does not always: an edit
+/// can leave the size, the inode and the modification time as they were.
+/// No `Debug`: `config.toml` can hold secrets.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Contents {
+    /// The file's text; empty for a missing file.
+    Text(String),
+    /// Someone else is still saving it, so what it holds is not settings.
+    Saving,
+    /// The file could not be read, for this reason.
+    Unreadable(String),
 }
 
-impl Stat {
-    pub(super) fn of(path: &Path) -> Self {
-        match std::fs::metadata(path) {
-            Ok(metadata) => Self::File(FileIdentity::of(&metadata)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::Missing,
-            Err(_) => Self::Unreadable,
+impl Contents {
+    /// What the file at `path` holds, once no save of it is under way
+    /// ([`crate::settled_file`]).
+    pub(super) fn read(path: &Path) -> Self {
+        Self::settled(crate::settled_file::read(path))
+    }
+
+    /// [`Self::read`], of a client's settings rather than `config.toml`.
+    pub(super) fn read_client(path: &Path) -> Self {
+        Self::settled(crate::settled_file::read_client(path))
+    }
+
+    /// [`Self::read`], waiting out a save without blocking the thread.
+    pub(super) async fn read_async(path: &Path) -> Self {
+        Self::settled(crate::settled_file::read_async(path).await)
+    }
+
+    fn settled(text: io::Result<Option<String>>) -> Self {
+        match text {
+            Ok(text) => Self::Text(text.unwrap_or_default()),
+            Err(error) if error.kind() == io::ErrorKind::ResourceBusy => Self::Saving,
+            Err(error) => Self::Unreadable(error.to_string()),
+        }
+    }
+
+    /// What the file held as `doc` was read from it.
+    pub(super) fn of(doc: &ConfigDocument) -> Self {
+        Self::Text(doc.source().to_owned())
+    }
+
+    pub(super) fn document(&self) -> Result<ConfigDocument, ReadError> {
+        match self {
+            Self::Text(text) => ConfigDocument::parse(text).map_err(ReadError::Parse),
+            Self::Saving => Err(ReadError::Saving),
+            Self::Unreadable(reason) => Err(ReadError::Io(reason.clone())),
         }
     }
 }
@@ -44,7 +75,7 @@ impl Stat {
 pub(super) enum ReadError {
     /// Someone else is still saving it, so what it holds is not settings.
     Saving,
-    Io(io::Error),
+    Io(String),
     /// Not valid TOML, so no change can be merged into it.
     Parse(TomlProblem),
 }
@@ -59,24 +90,10 @@ impl ReadError {
     }
 }
 
-/// The document at `path`, once no save of it is under way
-/// ([`crate::settled_file`]); a missing file is an empty one.
+/// The document at `path`, once no save of it is under way; a missing file
+/// is an empty one.
 pub(super) fn read(path: &Path) -> Result<ConfigDocument, ReadError> {
-    parsed(crate::settled_file::read(path))
-}
-
-/// [`read`], waiting out a save without blocking the thread.
-pub(super) async fn read_async(path: &Path) -> Result<ConfigDocument, ReadError> {
-    parsed(crate::settled_file::read_async(path).await)
-}
-
-fn parsed(text: io::Result<Option<String>>) -> Result<ConfigDocument, ReadError> {
-    match text {
-        Ok(Some(text)) => ConfigDocument::parse(&text).map_err(ReadError::Parse),
-        Ok(None) => Ok(ConfigDocument::default()),
-        Err(error) if error.kind() == io::ErrorKind::ResourceBusy => Err(ReadError::Saving),
-        Err(error) => Err(ReadError::Io(error)),
-    }
+    Contents::read(path).document()
 }
 
 /// Why nothing can start on the settings file shown as `path`, for a person.
@@ -97,14 +114,17 @@ pub(super) fn read_document(path: &Path) -> Result<ConfigDocument, RpcError> {
 
 /// A settings file open for a change, under its edit lock, which every
 /// writer of the file outside the daemon takes too: `rho login` recording a
-/// login, choosing a credential store, an agent edit. Nothing else writes
-/// the file between [`Edit::open`]'s read and the edit's drop.
+/// login, choosing a credential store, an agent edit. An editor takes no
+/// lock, so what it saves between [`Edit::open`]'s read and
+/// [`Edit::write`] is kept, with the change made on top.
 pub(super) struct Edit {
     _lock: EditFileLock,
     path: PathBuf,
-    original: String,
-    /// The file as it is now; the change edits it in place.
+    /// The file as it was read; the change edits it in place, and
+    /// [`Edit::write`] makes it what the file then holds.
     pub(super) doc: ConfigDocument,
+    /// What [`Edit::write`] changed in the file, or may have.
+    saved: Option<SavedChange>,
 }
 
 impl Edit {
@@ -137,31 +157,71 @@ impl Edit {
         Ok(Self {
             _lock: lock,
             path: path.to_owned(),
-            original: doc.text(),
             doc,
+            saved: None,
         })
     }
 
-    /// Writes the document if the change altered it, keeping the file
-    /// locked. Returns the file's `stat` taken under the lock, so the
-    /// store's next touch does not read its own write back.
-    pub(super) fn write(&self) -> Result<Stat, RpcError> {
-        if self.doc.text() != self.original {
-            self.doc.write(&self.path).map_err(write_error)?;
-        }
-        Ok(Stat::of(&self.path))
+    /// Saves the change, if it altered the document, keeping the file
+    /// locked. `check` accepts the document when someone else's edit landed
+    /// meanwhile and the change was made on top of it.
+    pub(super) fn write(
+        &mut self,
+        check: impl Fn(&ConfigDocument) -> Result<(), String>,
+    ) -> Result<(), RpcError> {
+        let (now, change) = self
+            .doc
+            .save(&self.path, check)
+            .inspect_err(|error| {
+                // What the file held at the swap is not known then, so an
+                // entry someone had set the same way is taken back too.
+                self.saved = error.may_have_saved().then(|| self.doc.planned_change());
+            })
+            .map_err(|error| write_error(&self.path, &error))?;
+        self.doc = now;
+        self.saved = Some(change);
+        Ok(())
     }
 
-    /// Writes back the text the file held when it was opened, after
-    /// [`Self::write`] changed it.
-    pub(super) fn write_original(&self) -> Result<(), RpcError> {
-        crate::settled_file::write(&self.path, &self.original)
-            .map_err(|error| write_error(error.into()))
+    /// Whether the file may hold the change: after [`Self::write`] worked,
+    /// and after it failed too late to leave the file as it was.
+    pub(super) fn may_have_saved(&self) -> bool {
+        self.saved.is_some()
+    }
+
+    /// Takes back the change after [`Self::write`] saved it, keeping what
+    /// anyone else saved since the file was opened, also an entry that
+    /// already said the same when this saved.
+    pub(super) fn take_back(&self) -> Result<(), RpcError> {
+        let Some(saved) = &self.saved else {
+            return Ok(());
+        };
+        saved
+            .take_back(&self.path)
+            .map_err(|error| write_error(&self.path, &error))
     }
 }
 
-fn write_error(error: anyhow::Error) -> RpcError {
-    RpcError::new(ErrorCode::InternalError, format!("{error:#}"))
+fn write_error(path: &Path, error: &SaveError) -> RpcError {
+    let message = match error {
+        // As for any other change the settings cannot take: a client names
+        // the file itself.
+        SaveError::Unusable(_) => error.to_string(),
+        SaveError::Read(_) | SaveError::Saving | SaveError::Replace(_) | SaveError::Overlap(_) => {
+            format!("could not write {}: {error}", path.display())
+        }
+    };
+    RpcError::new(save_error_code(error), message)
+}
+
+/// How a client takes a change that was not saved. It can retry a conflict
+/// after reading the settings again.
+pub(in crate::app::daemon_host) fn save_error_code(error: &SaveError) -> ErrorCode {
+    match error {
+        SaveError::Read(_) | SaveError::Replace(_) => ErrorCode::InternalError,
+        SaveError::Saving | SaveError::Overlap(_) => ErrorCode::ConfigConflict,
+        SaveError::Unusable(_) => ErrorCode::ConfigInvalid,
+    }
 }
 
 /// The revision of `values`: the SHA-256 of their JSON, so equal values

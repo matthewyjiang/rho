@@ -48,6 +48,11 @@ impl App {
     async fn commit_picker(&mut self, mut commit: PickerCommit<'_>) -> anyhow::Result<()> {
         let turn = commit.turn();
         let Some((action, value)) = self.active_picker_selection() else {
+            // Setup is its picker: a search without a match stays to be
+            // edited rather than close it.
+            if self.setup_step().is_some() {
+                return Ok(());
+            }
             self.input_ui.set_composer(ComposerMode::Input);
             self.set_status(match turn {
                 PickerTurn::Idle => "ready",
@@ -106,6 +111,7 @@ impl App {
             .execute_picker_action(action, &value, &mut commit)
             .await;
         if result.is_ok() {
+            self.close_ended_setup_choice();
             let preserve_status = matches!(turn, PickerTurn::Idle);
             self.restore_config_parent(restore_parent, preserve_status)?;
         }
@@ -281,10 +287,10 @@ impl App {
             return self.start_login_for_provider(&value, terminal).await;
         }
         let Some(group) = catalog::login_group(&value) else {
-            self.insert_entry(&Entry::Error(format!(
-                "unsupported login provider group '{value}'"
-            )));
-            self.set_status("login failed");
+            self.fail_sign_in(
+                "login failed",
+                format!("unsupported login provider group '{value}'"),
+            );
             return Ok(());
         };
         match provider_picker::login_group_next(group) {

@@ -6,8 +6,15 @@ use crate::tui::{
     daemon_events::{Rest, TurnState},
     rewind_actions::RewindConfirmation,
     tests::test_app,
+    turn_end::TurnEnd,
     ComposerMode, Entry, PickerItem, QueuedPrompt, StreamKind, UiPicker,
 };
+
+/// A turn at rest whose receipt says what `rest` alone does.
+fn resting(rest: Rest) -> TurnState {
+    let end = TurnEnd::of_rest(&rest);
+    TurnState::Resting(rest, end)
+}
 
 // Covers: a replayed chunk that continues the message a running turn
 // streams, as a reattach's tail brings, leaves the stream knowing what it
@@ -56,7 +63,7 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
     app.insert_entry(&Entry::User("prompt".into()));
     app.show_daemon_turn(TurnState::Running).await;
     // A turn that ends with no reply row of its own, as a tool-only one.
-    app.show_daemon_turn(TurnState::Resting(Rest::Ready)).await;
+    app.show_daemon_turn(resting(Rest::Ready)).await;
 
     assert!(matches!(
         app.history.entries(),
@@ -65,7 +72,7 @@ async fn reset_replay_during_a_turn_places_its_start_after_the_rebuilt_rows() {
             Entry::Assistant(earlier),
             Entry::User(_),
             Entry::Assistant(receipt),
-        ] if earlier.worked_for.is_none() && receipt.worked_for.is_some()
+        ] if earlier.receipt.is_none() && receipt.receipt.is_some()
     ));
 }
 
@@ -99,7 +106,7 @@ async fn a_failed_compaction_sends_the_follow_up_that_waited_for_it() {
             media: Vec::new(),
         });
 
-        app.show_daemon_turn(TurnState::Resting(rest)).await;
+        app.show_daemon_turn(resting(rest)).await;
 
         assert_eq!(app.start_follow_ups, sends, "{name}");
     }
@@ -162,7 +169,7 @@ async fn every_turn_end_rechecks_paths_found_missing() {
 
         std::fs::create_dir_all(workspace.path().join("src")).expect("mkdir");
         std::fs::write(workspace.path().join("src/new.rs"), "").expect("write");
-        app.show_daemon_turn(TurnState::Resting(rest)).await;
+        app.show_daemon_turn(resting(rest)).await;
 
         assert_eq!(linked_paths_after_checks(&mut app), 1, "{name}: after");
     }
@@ -190,7 +197,7 @@ async fn a_turn_end_leaves_no_rewind_confirmation_from_before_it() {
         )));
     let open_before = app.open_rewind_confirmation();
 
-    app.show_daemon_turn(TurnState::Resting(Rest::Ready)).await;
+    app.show_daemon_turn(resting(Rest::Ready)).await;
 
     assert_eq!(
         (open_before, app.open_rewind_confirmation()),

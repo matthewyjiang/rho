@@ -3,6 +3,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::tui::app_state::TurnUi;
 
 // Covers: rail rows keep identity · activity  elapsed when they fit, use the
 // pane width instead of a 52-col clamp, drop activity before chopping
@@ -61,7 +62,7 @@ fn rail_row_layout_assembles_columns() {
             name: "narrow hover trailing stays within the pane",
             identity: &["explorer"],
             activity: "read",
-            trailing: "⏎ attach · 4s",
+            trailing: "attach · 4s",
             width: 10,
             identity_intact: false,
             activity_shown: false,
@@ -142,18 +143,21 @@ fn jump_to_bottom_text_degrades_by_width() {
     }
 }
 
-fn responding_parent() -> (ActivityPhase, Option<ProviderRetryHint>) {
+fn responding_parent() -> (ActivityPhase, Option<PendingRetry>) {
     (ActivityPhase::Responding, None)
 }
 
-/// `working` agents beside `job_count` jobs.
-fn counts(working: usize, job_count: usize) -> BackgroundCounts {
+/// The key that lists the background work.
+const HINT: Option<&str> = Some("Alt+J");
+
+/// `working` agents beside `process_count` processes.
+fn counts(working: usize, process_count: usize) -> BackgroundCounts {
     BackgroundCounts {
         agents: AgentCounts {
             working,
             ..AgentCounts::default()
         },
-        job_count,
+        process_count,
         workflow_count: 0,
     }
 }
@@ -233,37 +237,35 @@ fn from_parent_and_background_selects_variant() {
     }
 }
 
-// Covers: live elapsed trails the widest status label and drops before the
-// status ladder degrades.
+// Covers: a narrowing line drops the key hint first, then the turn's time,
+// before the status degrades, and hints at the key only beside background
+// work.
 // Owner: pure unit (activity label assembly)
 #[test]
-fn activity_label_trails_elapsed_then_drops_it() {
+fn activity_label_drops_the_hint_then_elapsed() {
     let elapsed = Some(Duration::from_secs(15));
-    for status in [
-        ActivityStatus::Parent {
-            phase: ActivityPhase::Responding,
-            retry: None,
-            background: counts(0, 0),
-        },
-        ActivityStatus::Parent {
-            phase: ActivityPhase::Responding,
-            retry: None,
-            background: counts(2, 0),
-        },
-    ] {
+    let status = |processes| ActivityStatus::Parent {
+        phase: ActivityPhase::Responding,
+        retry: None,
+        background: counts(0, processes),
+    };
+    let cases = [
+        (status(1), "⠙ responding  ·  1 process · 15.0s · Alt+J"),
+        (status(0), "⠙ responding · 15.0s"),
+    ];
+    for (status, full) in cases {
         let widest = activity_status_labels(status).remove(0);
-        let timed = activity_label(80, status, elapsed);
-        assert!(
-            timed.starts_with(&widest) && timed.len() > widest.len(),
-            "{status:?}: {timed:?} should trail elapsed after {widest:?}"
-        );
+        assert_eq!(activity_label(80, status, elapsed, HINT), full);
         assert_eq!(
-            activity_label(display_width(&widest), status, elapsed),
-            widest,
-            "{status:?}: elapsed drops first"
+            activity_label(display_width(&widest), status, elapsed, HINT),
+            widest
         );
-        assert_eq!(activity_label(80, status, None), widest, "{status:?}");
     }
+    let full = "⠙ responding  ·  1 process · 15.0s · Alt+J";
+    assert_eq!(
+        activity_label(display_width(full) - 1, status(1), elapsed, HINT),
+        "⠙ responding  ·  1 process · 15.0s"
+    );
 }
 
 // Covers: with no turn under way the line shows no time, since the clock is
@@ -278,8 +280,8 @@ fn the_line_is_timed_and_spins_only_for_what_runs() {
             ActivityStatus::Background(counts(0, 1)),
             ActivityStatus::FinishedRowsOnly,
         ]
-        .map(|status| activity_label(80, status, elapsed)),
-        ["⠙ 1 job running", ""]
+        .map(|status| activity_label(80, status, elapsed, HINT)),
+        ["⠙ 1 process running · Alt+J", ""]
     );
 }
 
@@ -353,7 +355,7 @@ fn waiting_agents_are_not_counted_as_working() {
             asks_session: 1,
             queued: 1,
         },
-        job_count: 1,
+        process_count: 1,
         workflow_count: 0,
     };
     let only = |agents| BackgroundCounts {
@@ -377,7 +379,7 @@ fn waiting_agents_are_not_counted_as_working() {
         (
             ActivityStatus::Background(mixed),
             &[
-                "⠙ 1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ 1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 process",
                 "⠙ 1 needs input",
                 "⠙",
             ][..],
@@ -385,7 +387,7 @@ fn waiting_agents_are_not_counted_as_working() {
         (
             parent,
             &[
-                "⠙ thinking  ·  1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 job",
+                "⠙ thinking  ·  1 needs input · 2 agents working · 1 asks a session · 1 queued · 1 process",
                 "⠙ thinking · 1 needs input",
                 "⠙ 1 needs input",
                 "⠙",
@@ -461,4 +463,63 @@ fn select_capped_rail_rows_prioritizes_live_then_failures() {
     let (indices, hidden) = select_capped_rail_rows(&finished, 8, |row| row.live, |row| row.fail);
     assert_eq!(indices, [1]);
     assert_eq!(hidden, Some(2));
+}
+
+// Covers: the rail counts a retry's wait down to the retry, in whole seconds
+// that end at 1s. It names no longer wait than a run makes, and none once the
+// wait is over or when the provider named none.
+// Owner: pure unit (a countdown no PTY can hold still)
+#[test]
+fn a_retry_counts_its_wait_down() {
+    let now = Instant::now();
+    let after = |millis| now + Duration::from_millis(millis);
+    let wait = Some(Duration::from_secs(72));
+    let cases = [
+        (
+            ProviderErrorKind::RateLimit,
+            Some(Duration::from_secs(7_200)),
+            now,
+            "rate limited · retrying in 5m 00s",
+        ),
+        (
+            ProviderErrorKind::RateLimit,
+            wait,
+            now,
+            "rate limited · retrying in 1m 12s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(60_500),
+            "retrying in 12s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(71_900),
+            "retrying in 1s",
+        ),
+        (
+            ProviderErrorKind::Other,
+            wait,
+            after(72_000),
+            "retrying provider response",
+        ),
+        (
+            ProviderErrorKind::RateLimit,
+            None,
+            now,
+            "rate limited · retrying",
+        ),
+    ];
+    for (kind, retry_after, at, expected) in cases {
+        let mut turn = TurnUi::default();
+        turn.set_activity_phase(ActivityPhase::RetryingProvider);
+        let reason = ProviderStreamResetReason::RetryableFailure { kind, retry_after };
+        turn.set_provider_retry(ProviderRetryHint { reason }, now);
+        assert_eq!(
+            phase_label(turn.activity_phase(), turn.provider_retry_at(at)),
+            expected
+        );
+    }
 }

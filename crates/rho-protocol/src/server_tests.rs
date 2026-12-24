@@ -644,6 +644,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_UPLOAD_ABORT, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
+                (FS_WRITE, None, CAPABILITY_REQUIRED),
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),

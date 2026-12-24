@@ -10,8 +10,10 @@ use rho_protocol::{
 use super::{PassedUp, PeerBatch, PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd, Receipt};
 use crate::{
     app::{
-        boundary_results::BoundaryResults, boundary_sources::Reserved, mesh::addressed::here,
-        starter_report::ReportKind,
+        boundary_results::BoundaryResults,
+        boundary_sources::Reserved,
+        mesh::addressed::here,
+        starter_report::{Report, ReportKind},
     },
     display_transcript::{DisplayRow, DisplayTranscript},
 };
@@ -139,12 +141,12 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
     }
 }
 
-// Covers: an answer the model cut off or refused does not read as a
-// success, and a question needs the reader while a finished answer is only
-// notable. A report reads as its kind: only done as a success, and a session
-// that stopped without a report as a warning. A miss tells the starter that
-// a refused or blocked turn did its work, or files a question among routine
-// cards.
+// Covers: an answer the model cut off or refused does not read as a success,
+// and a question needs the reader while a finished answer is only notable. A
+// report reads as its kind: only done as a success, and one left blank, or a
+// session that stopped without a report, as a warning. A miss tells the
+// starter that a refused or blocked turn did its work, or files a question
+// among routine cards.
 // Owner: started-session notices.
 #[test]
 fn a_notice_reads_as_what_its_session_did() {
@@ -204,6 +206,16 @@ fn a_notice_reads_as_what_its_session_did() {
             reported(AnswerStop::EndTurn, ReportKind::Blocked),
             NotificationTone::Error,
             Outcome::Reported,
+            Urgency::Notable,
+        ),
+        (
+            PeerEvent::TurnEnded(PeerTurnEnd::Answered {
+                answer: " ".into(),
+                stop: AnswerStop::EndTurn,
+                report: Some(ReportKind::Done),
+            }),
+            NotificationTone::Warning,
+            Outcome::Unreported,
             Urgency::Notable,
         ),
         (
@@ -549,5 +561,79 @@ fn a_turn_hears_from_the_sessions_whose_notices_it_was_offered_or_delivered() {
             (expected, false),
             "{name}"
         );
+    }
+}
+
+// Covers: every report of a session waits beside the others and its later
+// news, in order, when a turn that took some puts them back too, and one
+// told again, as by a starter's load that races the turn's end, waits once.
+// Each is quoted under its kind. A miss drops a report that a newer notice
+// of its session arrived after, tells one twice, or passes a later text off
+// as the report.
+// Owner: started-session notices.
+#[test]
+fn a_report_waits_beside_its_sessions_later_news() {
+    #[derive(Clone, Copy, Debug)]
+    enum Told {
+        /// Tells the report that says this.
+        Report(&'static str),
+        /// Tells a plain end of a later turn, which answered this.
+        End(&'static str),
+        Take,
+        Restore,
+    }
+    use Told::{End, Report as Reports, Restore, Take};
+    let cases: [(&[Told], &[&str]); 5] = [
+        (&[Reports("one"), Reports("two")], &["one", "two"]),
+        (&[Reports("one"), Reports("one")], &["one"]),
+        (&[End("ended"), Reports("one")], &["one"]),
+        (
+            &[Reports("one"), Take, Reports("two"), Restore],
+            &["one", "two"],
+        ),
+        (
+            &[Reports("one"), Take, Reports("one"), End("ended"), Restore],
+            &["one", "ended"],
+        ),
+    ];
+    for (steps, expected) in cases {
+        let inbox = PeerInbox::default();
+        let made = ["one", "two"].map(|text| {
+            Report::new(
+                ReportKind::NeedsDecision,
+                text.to_owned(),
+                AnswerStop::EndTurn,
+            )
+        });
+        let mut taken = PeerBatch::default();
+        for step in steps {
+            let receipt = Receipt::new(|| {});
+            match step {
+                Reports(text) => {
+                    let report = made.iter().find(|report| report.text == *text).unwrap();
+                    inbox.tell_report(here("a"), /*name*/ None, report.clone(), receipt);
+                }
+                End(answer) => {
+                    let end = PeerTurnEnd::Answered {
+                        answer: (*answer).to_owned(),
+                        stop: AnswerStop::EndTurn,
+                        report: None,
+                    };
+                    inbox.tell_ended(here("a"), /*name*/ None, end, receipt);
+                }
+                Take => taken = inbox.take(),
+                Restore => inbox.restore(&taken),
+            }
+        }
+
+        let label = |text: &str| match text {
+            "ended" => "a".to_owned(),
+            _ => "a, reporting needs_decision".to_owned(),
+        };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|text| (label(text), (*text).to_owned()))
+            .collect();
+        assert_eq!(quoted(&inbox.take().prompt()), expected, "{steps:?}");
     }
 }

@@ -6,7 +6,10 @@ use super::session;
 use crate::app::pull_requests::{
     checkout::{Checkout, Worktree},
     gh::ReadError,
-    model::{BranchId, Budget, ChangeKey, Found, PrId, PrState, PrSummary, RepoId, Rollup},
+    model::{
+        BranchId, Budget, ChangeKey, Found, Mergeable, PrId, PrState, PrSummary, RepoId, Review,
+        Rollup,
+    },
     poller::BUDGET_FLOOR,
     record::LinkOrigin,
     service::{BranchRead, DefaultBranch, Snapshot, State, Trouble},
@@ -61,12 +64,14 @@ fn summary(number: u32, updated_at: &str) -> PrSummary {
         },
         opened_at: None,
         merged_at: None,
+        mergeable: Some(Mergeable::Conflicting),
+        review: Some(Review::Approved),
     }
 }
 
 /// [`summary`] as the wire sends it.
 fn sent(number: u32, updated_at: &str) -> wire::PullRequestSummary {
-    wire::PullRequestSummary::new(
+    let mut sent = wire::PullRequestSummary::new(
         wire::PullRequestId::new("github.com", "acme", "widgets", number),
         "Widgets",
         format!("https://github.com/acme/widgets/pull/{number}"),
@@ -74,7 +79,10 @@ fn sent(number: u32, updated_at: &str) -> wire::PullRequestSummary {
         wire::PullRequestRollup::Passing,
         "1a2b3c4d5e6f",
         updated_at,
-    )
+    );
+    sent.mergeable = Some(wire::PullRequestMergeable::Conflicting);
+    sent.review = Some(wire::PullRequestReview::Approved);
+    sent
 }
 
 /// PR 12 linked to the session by its user, read as `snapshot`.

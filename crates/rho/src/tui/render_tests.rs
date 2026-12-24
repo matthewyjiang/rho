@@ -338,7 +338,7 @@ fn picker_lists_more_items_on_a_taller_viewport() {
     let picker = UiPicker::models("models", items);
 
     let item_rows = |height: usize| {
-        list_picker_frame(&picker, 80, height)
+        list_picker_frame(&picker, 80, height, /*root_escape*/ None)
             .lines
             .iter()
             // Item rows carry a selection marker before the label.
@@ -346,10 +346,10 @@ fn picker_lists_more_items_on_a_taller_viewport() {
             .count()
     };
 
-    assert_eq!(item_rows(18), 8);
-    assert_eq!(item_rows(40), 30);
+    assert_eq!(item_rows(13), 8);
+    assert_eq!(item_rows(35), 30);
     // A viewport with no room left still shows the selected item.
-    assert_eq!(item_rows(4), 1);
+    assert_eq!(item_rows(1), 1);
 }
 
 // Covers: wrapped key-hint rows must reduce the item viewport so the extra
@@ -369,7 +369,7 @@ fn picker_reserves_wrapped_footer_rows() {
         ..Default::default()
     });
 
-    let lines = list_picker_frame(&picker, 80, 18).lines;
+    let lines = list_picker_frame(&picker, 80, 13, /*root_escape*/ None).lines;
     let item_rows = lines
         .iter()
         .filter(|line| line_text(line).contains("model-"))
@@ -509,14 +509,15 @@ fn error_entries_include_text_severity_marker() {
 // Owner: entry render layout.
 #[test]
 fn duration_receipt_leaves_a_blank_row_after_body() {
-    let elapsed = std::time::Duration::from_millis(2_300);
+    let receipt =
+        crate::tui::turn_end::TurnReceipt::worked(std::time::Duration::from_millis(2_300));
     let body_only = crate::tui::Entry::Assistant("Hello".into());
     let with_receipt = crate::tui::Entry::Assistant(crate::tui::AssistantEntry {
         text: "Hello".into(),
-        worked_for: Some(elapsed),
+        receipt: Some(receipt),
     });
     let summary_only =
-        crate::tui::Entry::Assistant(crate::tui::AssistantEntry::summary_only(elapsed));
+        crate::tui::Entry::Assistant(crate::tui::AssistantEntry::receipt_only(receipt));
 
     let without = entry_lines(
         &body_only, 40, /*max_tool_output_lines*/ 0, /*max_image_height*/ 0,

@@ -181,7 +181,8 @@ fn seen(fed: &Fed, id: u64) -> Seen {
 }
 
 // Covers: a request shown as waiting, or as having got what it did not,
-// after its end was missed: as capture restarted or lagged, or the page left.
+// after its end was missed: as capture restarted or lagged, or the page left;
+// or without its kind, which the browser forgets as capture restarts.
 // Owner: capture store
 #[test]
 fn an_unseen_end_is_not_guessed() {
@@ -211,6 +212,14 @@ fn an_unseen_end_is_not_guessed() {
         ..unseen(Gap::Restart)
     };
     assert_eq!(seen(&fed, 1), ended);
+
+    // The browser has forgotten what kind of request it was.
+    let mut fed = begun();
+    let session = fed.session.clone();
+    fed.store.requests.restarted(&session);
+    let response = json!({ "requestId": "1", "type": "Other", "response": { "status": 200 } });
+    fed.feed(&Origin::Page, "Network.responseReceived", response);
+    assert_eq!(fed.store.request(RequestId(1)).unwrap().kind, "Fetch");
 
     let mut fed = begun();
     let session = fed.session.clone();
