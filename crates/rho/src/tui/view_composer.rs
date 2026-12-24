@@ -147,6 +147,10 @@ impl App {
                 };
                 DividerCaption::new(captions, style)
             });
+        let calls = (slot == ComposerDividerSlot::Top)
+            .then(|| self.session_calls_caption())
+            .flatten();
+        let left = DividerCaption::joined(left, calls);
         // Stay on the top rule in every composer mode so overlays do not hide
         // the reviewer. Follow the rule color; warning only when no model.
         let right = (slot == ComposerDividerSlot::Top)
