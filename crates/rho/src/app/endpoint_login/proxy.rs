@@ -1,7 +1,7 @@
 //! A CLIProxyAPI sign-in is bound to the API base shown at the key prompt.
 
 use anyhow::Context;
-use rho_protocol::{ClientError, ErrorCode};
+use rho_protocol::ErrorCode;
 use rho_providers::{
     auth::login_dispatch::ProviderAuthentication,
     model::catalog::{self, LoginTarget},
@@ -39,7 +39,7 @@ impl ProxyLogin {
         credential_store::activate_from_config(&config, &repository.configured_path()?)?;
         let selection = credential_store::StoreSelection::resolve(
             credential_store::environment_backend()?,
-            config.credential_store,
+            credential_store::chosen_backend(config.credential_store)?,
         );
         let mut providers = config.providers;
         setup.apply(&mut providers)?;
@@ -121,7 +121,7 @@ impl ProxyLogin {
         }
         let providers = repository.update(|config| {
             let environment = credential_store::environment_backend()?;
-            let selected = credential_store::StoreSelection::resolve(environment, config.credential_store);
+            let selected = credential_store::StoreSelection::resolve(environment, credential_store::chosen_backend(config.credential_store)?);
             let same_store = credential_store::wire::kind(selected.backend) == daemon_store.store;
             if same_store && daemon_store.unreachable.is_some() && (!key.is_empty() || matches!(self.blank, Blank::Keep(_))) {
                 anyhow::bail!("the daemon cannot reach the credential store; check the selected store and restart login");
@@ -136,13 +136,16 @@ impl ProxyLogin {
         Ok((target, lock))
     }
 
-    /// A lost connection is not a refusal: the daemon can still finish a write.
+    /// The error of a key the daemon did not save, with the previous
+    /// endpoint restored when `refusal`, the code it refused the key with,
+    /// says it won't. A lost connection is not a refusal: the daemon can
+    /// still finish a write.
     pub(crate) fn key_failure(
         &self,
         repository: &ConfigRepository,
-        error: &anyhow::Error,
+        refusal: Option<ErrorCode>,
     ) -> anyhow::Error {
-        let reason = match error.downcast_ref::<ClientError>().and_then(ClientError::error_code) {
+        let reason = match refusal {
             Some(ErrorCode::KeyRefused) => "the endpoint refused the key",
             Some(ErrorCode::EnvironmentOverride) => "an environment key overrides the saved key",
             Some(ErrorCode::InvalidParams) => "the endpoint is no longer available",

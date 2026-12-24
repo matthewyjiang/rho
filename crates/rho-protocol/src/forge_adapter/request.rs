@@ -28,8 +28,14 @@ pub struct BranchRequest {
     pub host: String,
     /// The repository the branch is in.
     pub repo: Repo,
-    /// The branch, such as `fix/login`.
-    pub branch: String,
+    /// The branch, such as `fix/login`. Absent only for an adapter whose
+    /// `describe` gives `lookup` `commit`, when the head is detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit the checkout's head is at, whole. Sent only to an adapter
+    /// whose `describe` gives `lookup` `commit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_oid: Option<CommitId>,
 }
 
 impl BranchRequest {
@@ -37,7 +43,27 @@ impl BranchRequest {
         Self {
             host: host.into(),
             repo,
-            branch: branch.into(),
+            branch: Some(branch.into()),
+            head_oid: None,
+        }
+    }
+
+    /// The request of a head at `head_oid` on no branch.
+    pub fn detached(host: impl Into<String>, repo: Repo, head_oid: CommitId) -> Self {
+        Self {
+            host: host.into(),
+            repo,
+            branch: None,
+            head_oid: Some(head_oid),
+        }
+    }
+
+    /// This request, with the commit the head is at.
+    #[must_use]
+    pub fn at(self, head_oid: CommitId) -> Self {
+        Self {
+            head_oid: Some(head_oid),
+            ..self
         }
     }
 }

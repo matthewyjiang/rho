@@ -62,6 +62,7 @@ mod prompt_templates;
 #[doc(hidden)]
 pub mod pty;
 mod questionnaire;
+mod quiet_compaction;
 mod run_artifacts;
 mod runtime_options;
 mod runtime_sign_in;

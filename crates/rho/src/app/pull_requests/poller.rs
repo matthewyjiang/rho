@@ -311,6 +311,11 @@ impl Shared {
             link_branch_pull_requests(state, host, now)
         });
         let shown = due::shown(state, now);
+        let kept: HashSet<BranchId> = state
+            .interest
+            .sessions()
+            .filter_map(|(_, looked)| state.kept(looked.checkout()).cloned())
+            .collect();
         let State {
             sessions,
             snapshots,
@@ -364,13 +369,14 @@ impl Shared {
             }
         }
         // Forget the sessions that only ever asked for news, the branches
-        // no session has checked out, what no session links and no lookup
-        // found, and the details no session watches and no client shows.
+        // no session has checked out or keeps the PR of, what no session
+        // links and no lookup found, and the details no session watches and no client shows.
         sessions.retain(|_, entry| !entry.disposable());
         branches.retain(|branch, _| {
-            interest
-                .sessions()
-                .any(|(_, looked)| looked.checkout().branch() == Some(branch))
+            kept.contains(branch)
+                || interest
+                    .sessions()
+                    .any(|(_, looked)| looked.checkout().branch() == Some(branch))
         });
         let found: HashSet<&PrId> = branches
             .values()
@@ -426,6 +432,7 @@ fn link_branch_pull_requests(state: &mut State, host: &str, now: u64) -> HashMap
             let Checkout::Branch {
                 branch,
                 worktree: Worktree::Own { added_at },
+                ..
             } = interest.checkout()
             else {
                 return None;

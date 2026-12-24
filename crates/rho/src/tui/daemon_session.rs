@@ -656,7 +656,7 @@ impl DaemonSession {
                         // A lost connection still ends following, never sends
                         // prompts or answers on a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
-                        let response = link.request::<SessionAttach>(&params).await?;
+                        let response = link.ask::<SessionAttach>(&params).await?;
                         Ok(Reattached {
                             response,
                             relinked: None,
@@ -770,7 +770,7 @@ impl DaemonSession {
     /// daemon's, connecting again when it closed.
     pub(super) async fn connected_link(&self) -> anyhow::Result<Arc<Link>> {
         if matches!(*self.target.borrow(), Target::Unopened) {
-            return Ok(self.daemon.link().await?);
+            return Ok(self.daemon.reach().await?);
         }
         self.live_link()
     }

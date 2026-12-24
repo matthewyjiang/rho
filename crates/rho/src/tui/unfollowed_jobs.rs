@@ -8,10 +8,7 @@ use std::{sync::Arc, time::Instant};
 use rho_protocol::{methods::JobList, JobListParams, JobSummary};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
-use crate::{
-    app::daemon_client::{Daemon, DaemonError},
-    tui::daemon_jobs::RAIL_POLL,
-};
+use crate::{app::daemon_client::Daemon, tui::daemon_jobs::RAIL_POLL};
 
 type Answer = Result<Vec<JobSummary>, String>;
 
@@ -58,11 +55,8 @@ impl UnfollowedRead {
             self.answer = Some(answer);
             let daemon = Arc::clone(&self.daemon);
             tokio::spawn(async move {
-                let listed = daemon.request::<JobList>(&JobListParams {}).await;
-                let _ = sender.send(listed.map(|list| list.jobs).map_err(|error| match error {
-                    DaemonError::Unreachable(error) => error.reason().to_owned(),
-                    DaemonError::Request(error) => error.to_string(),
-                }));
+                let listed = daemon.ask::<JobList>(&JobListParams {}).await;
+                let _ = sender.send(listed.map(|list| list.jobs).map_err(|error| error.brief()));
             });
         }
         None

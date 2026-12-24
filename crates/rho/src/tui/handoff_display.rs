@@ -96,6 +96,9 @@ pub(super) fn running_card(handoff: &ContextHandoff) -> ToolCard {
 
 /// What the status line says while `handoff` runs.
 pub(super) fn running_status(handoff: &ContextHandoff) -> String {
+    if handoff.from == handoff.to {
+        return "continuing from a summary".into();
+    }
     format!("handing off to {}", side_label(&handoff.to))
 }
 

@@ -68,6 +68,9 @@ impl App {
             media,
             paste_segments,
         } = submission;
+        if self.refuse_command(&invocation) {
+            return Ok(());
+        }
         match command_route(invocation.id) {
             CommandRoute::Options => return self.execute_daemon_option_command(&invocation),
             CommandRoute::Prompt => {
@@ -131,6 +134,10 @@ impl App {
             }
             CommandId::Title => self.execute_title_command(&invocation),
             CommandId::Limits => self.execute_limits_command(terminal),
+            CommandId::Machines => {
+                self.execute_machines_command();
+                Ok(())
+            }
             CommandId::Spend => self.execute_spend_command(),
             CommandId::Todo => self.execute_todo_command(terminal),
             CommandId::RefreshModels => self.execute_refresh_models_command(terminal).await,

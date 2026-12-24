@@ -32,7 +32,7 @@ impl DaemonSession {
             return;
         };
         let _ = link
-            .request::<SessionDetach>(&SessionDetachParams { session })
+            .ask::<SessionDetach>(&SessionDetachParams { session })
             .await;
     }
 }

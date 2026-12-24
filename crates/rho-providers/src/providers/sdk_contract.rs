@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 
 use super::context_overflow::mentions_context_overflow;
 use crate::model::{ModelError, TransportError, TransportFailureKind};
+use crate::protocol::openai_responses::{public_incomplete_message, RESPONSE_INCOMPLETE};
 
 /// Converts an application [`ModelError`] into a sanitized public [`ProviderError`].
 ///
@@ -97,6 +98,16 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         }
         ModelError::ProviderReported { error_type, .. }
             if error_type == crate::protocol::openai_responses::REASONING_DEADLINE_EXCEEDED => persistent_timeout(),
+        ModelError::ProviderReported {
+            error_type,
+            message,
+            ..
+        } if error_type == RESPONSE_INCOMPLETE => ProviderError::new(
+            ProviderErrorKind::InvalidResponse,
+            public_incomplete_message(&message),
+            Retryability::Permanent,
+        )
+        .with_diagnostic(sanitize_diagnostic(&format!("{error_type}: {message}"))),
         ModelError::ProviderReported {
             kind,
             error_type,

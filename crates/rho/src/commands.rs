@@ -3,7 +3,7 @@ use thiserror::Error;
 mod availability;
 pub(crate) mod create_agent_turn;
 pub(crate) mod init_turn;
-pub(crate) use availability::CommandContext;
+pub(crate) use availability::{CommandContext, SessionEngine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
@@ -41,6 +41,7 @@ pub enum CommandId {
     Doctor,
     Jobs,
     Limits,
+    Machines,
     Export,
     Mcp,
     Title,
@@ -443,6 +444,14 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "limits",
         usage: "/limits",
         description: "show connected usage limits in an overlay",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Machines,
+        name: "machines",
+        usage: "/machines",
+        // Syncing settings joins this once the page can do it.
+        description: "link machines and change what each may do",
         argument_choices: &[],
     },
     CommandSpec {

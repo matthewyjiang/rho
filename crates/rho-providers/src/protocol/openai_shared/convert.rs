@@ -786,6 +786,8 @@ pub(crate) struct ResponsesResponse {
 
 #[derive(Deserialize)]
 struct ResponseOutput {
+    #[serde(rename = "type")]
+    kind: Option<String>,
     content: Option<Vec<ResponseContent>>,
 }
 
@@ -810,7 +812,9 @@ pub(crate) fn extract_response_text(response: ResponsesResponse) -> Result<Strin
         .output
         .unwrap_or_default()
         .into_iter()
-        .flat_map(|o| o.content.unwrap_or_default())
+        // Raw reasoning has text too, but it is no answer.
+        .filter(|item| item.kind.as_deref() != Some("reasoning"))
+        .flat_map(|item| item.content.unwrap_or_default())
     {
         if let Some(text) = content.text.filter(|text| !text.is_empty()) {
             content_texts.push(text);

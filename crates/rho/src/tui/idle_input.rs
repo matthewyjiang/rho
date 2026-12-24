@@ -253,10 +253,13 @@ impl App {
 
         match self.parse_input_command() {
             Ok(Some(invocation)) => {
+                // The composer keeps what is not sent.
+                if self.refuse_command(&invocation) {
+                    return Ok(());
+                }
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
                 {
-                    // The composer keeps what is not sent.
                     if !self.daemon_offers_built_in(invocation.id) {
                         self.daemon_command_unavailable(&invocation.name);
                         return Ok(());

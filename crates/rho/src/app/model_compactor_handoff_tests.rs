@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{
-    model::{Message, ModelIdentity, ServiceTier},
+    model::{Message, ModelEvent, ModelIdentity, ModelResponse, ModelStopReason, ServiceTier},
     provider::{ScriptedProvider, ScriptedTurn},
     ProviderError, ProviderErrorKind, Retryability,
 };
@@ -16,9 +16,18 @@ use super::{
 };
 use crate::compaction_metrics::{CompactionRunOutcome, CompactionTier};
 
+/// A summary a content filter stopped before any text.
+fn filtered() -> ScriptedTurn {
+    ScriptedTurn::streaming(
+        vec![ModelEvent::Stopped(ModelStopReason::Refusal)],
+        ModelResponse::Assistant(Vec::new()),
+    )
+}
+
 // Covers: a handoff summary comes from the outgoing model on its own cached
 // history first, then the configured summarizer, then the incoming model,
-// both on a transcript; a source that fails or does not fit falls through,
+// both on a transcript; a source that fails, is stopped by a content filter,
+// or does not fit falls through,
 // and the handoff fails only when every source does. An outgoing model that
 // did not write the history is never asked, and one the session no longer
 // runs gets no session service tier. The native tier never runs, and the
@@ -112,6 +121,24 @@ async fn handoff_summary_tries_outgoing_then_configured_then_incoming() {
             outgoing: Outgoing::Session,
             outgoing_turns: vec![failed()],
             configured_turns: Some(vec![failed()]),
+            incoming_turns: vec![summary_text()],
+            sent: vec![
+                (outgoing.clone(), cached()),
+                (configured.clone(), transcript(rho_sdk::ReasoningLevel::Low)),
+                (
+                    incoming.clone(),
+                    transcript(rho_sdk::ReasoningLevel::Medium),
+                ),
+            ],
+            last: "google/gemini-in",
+            outcome: CompactionRunOutcome::Completed,
+        },
+        Case {
+            name: "a content filter stopped the models before",
+            window: 100_000,
+            outgoing: Outgoing::Session,
+            outgoing_turns: vec![filtered()],
+            configured_turns: Some(vec![filtered()]),
             incoming_turns: vec![summary_text()],
             sent: vec![
                 (outgoing.clone(), cached()),
@@ -352,4 +379,41 @@ async fn second_handoff_before_any_reply_sends_no_request() {
         ),
         (1, 0)
     );
+}
+
+// Covers: a handoff to the model whose content filter stopped the summary, as
+// `/handoff` runs one, does not send it the conversation again
+// Owner: ModelCompactor handoff summary plans.
+#[tokio::test]
+async fn a_handoff_never_asks_a_model_again_after_its_content_filter() {
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("anthropic", "anthropic-messages", "claude-out"),
+        [filtered(), summary_text()],
+    );
+    let compactor = session_compactor(
+        provider.clone(),
+        RecordingUsage::default(),
+        Some(100_000),
+        None,
+    );
+    let itself = IncomingModel {
+        provider: Arc::new(provider.clone()),
+        reasoning: rho_sdk::ReasoningLevel::Medium,
+    };
+    let history = vec![
+        Message::System("system".into()),
+        Message::user_text("do the task"),
+        Message::assistant_text("done"),
+    ];
+
+    let result = compactor
+        .hand_off(cached_session_request(history), &itself, Outgoing::Session)
+        .await;
+
+    assert!(
+        matches!(&result, Err(rho_sdk::Error::Provider(error))
+            if error.message() == super::SUMMARY_FILTERED),
+        "{result:?}"
+    );
+    assert_eq!(provider.recorded_requests().len(), 1);
 }

@@ -54,6 +54,7 @@ mod daemon_asks;
 mod daemon_background;
 mod daemon_compaction;
 mod daemon_events;
+mod daemon_failure;
 mod daemon_gate;
 mod daemon_inputs;
 mod daemon_job;
@@ -138,6 +139,10 @@ mod info_overlay;
 mod inline_choice;
 mod inline_prompt_input;
 mod kiro_login;
+mod machines;
+mod machines_failures;
+mod machines_linking;
+mod machines_pages;
 mod proxy_monitor;
 mod request_band;
 mod request_focus;
@@ -219,6 +224,7 @@ mod sent_message;
 mod session_actions;
 mod session_attach;
 mod session_calls;
+mod session_engine;
 mod session_labels;
 mod session_requests;
 mod session_states;
@@ -651,8 +657,13 @@ struct App {
     /// What the list of sessions that just closed asked to open.
     sessions_view_opens: Option<agent_rail::ChildTarget>,
     sessions_leftovers: sessions_view::Leftovers,
+    /// What the `/machines` pages show.
+    machines: machines::MachinesUi,
     daemon_options: Option<rho_protocol::SessionOptions>,
     persistent_reasoning: Option<bool>,
+    /// What runs the session's turns, and what it cannot do; see
+    /// `session_engine`.
+    session_engine: Arc<crate::commands::SessionEngine>,
     daemon_option_requests: daemon_options::OptionRequests,
     /// The launch's `--model` on a saved session, until the person answers
     /// whether it may hand the conversation off.

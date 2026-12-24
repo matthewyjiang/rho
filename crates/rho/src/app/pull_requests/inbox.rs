@@ -323,6 +323,7 @@ impl PullRequestInbox {
         let Checkout::Branch {
             branch,
             worktree: Worktree::Own { added_at },
+            ..
         } = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await
         else {
             return;

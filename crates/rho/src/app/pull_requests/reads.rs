@@ -168,7 +168,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
                 Some(why) => Trouble::Refused(why),
                 None => Trouble::Failed(ReadError::Failed(format!(
                     "GitHub's answer left out the branch {}",
-                    branch.branch
+                    branch.head
                 ))),
             });
         if let Ok(Found::Pr(summary)) = &answered {
