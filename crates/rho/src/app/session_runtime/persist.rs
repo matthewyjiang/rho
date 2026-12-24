@@ -45,6 +45,7 @@ use super::{
     saved_settings::SettingsRecord,
     shown_outputs::{FinishedCall, UnsavedOutputs},
     subagent_links::linked_subagents,
+    tree::SavedTree,
     PromptScope, SessionRuntime, StartedSessions,
 };
 use crate::{
@@ -68,6 +69,8 @@ pub(crate) type CreateStoredSession = Box<dyn Fn() -> anyhow::Result<StoredSessi
 pub(crate) struct SessionStorage {
     cwd: PathBuf,
     file: SessionFile,
+    /// Reads the tree of `file` beside the runtime, from its first save on.
+    tree: SavedTree,
 }
 
 enum SessionFile {
@@ -100,6 +103,7 @@ impl SessionStorage {
         Self {
             cwd,
             file: SessionFile::Unsaved(create),
+            tree: SavedTree::default(),
         }
     }
 
@@ -107,6 +111,7 @@ impl SessionStorage {
     pub(crate) fn saved(stored: StoredSession) -> Self {
         Self {
             cwd: stored.cwd().to_path_buf(),
+            tree: SavedTree::of(&stored),
             file: SessionFile::Saved(stored),
         }
     }
@@ -116,6 +121,7 @@ impl SessionStorage {
         Self {
             cwd,
             file: SessionFile::Ephemeral,
+            tree: SavedTree::default(),
         }
     }
 
@@ -130,6 +136,11 @@ impl SessionStorage {
             SessionFile::Saved(stored) => Some(stored),
             SessionFile::Unsaved(_) | SessionFile::Ephemeral => None,
         }
+    }
+
+    /// The session's saved tree, for a reader that holds no runtime.
+    pub(super) fn saved_tree(&self) -> &SavedTree {
+        &self.tree
     }
 
     /// Whether the session is ever written, which the children it starts
@@ -149,6 +160,7 @@ impl SessionRuntime {
         if let SessionFile::Unsaved(create) = &self.storage.file {
             let stored = create()?;
             self.built.tools.bind_recall(Some(&stored));
+            self.storage.tree.saved_as(&stored);
             self.storage.file = SessionFile::Saved(stored);
         }
         Ok(self.storage.file())

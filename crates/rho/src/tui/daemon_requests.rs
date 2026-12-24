@@ -62,6 +62,7 @@ use crate::app::{
 };
 use crate::config::Config;
 
+mod calling_sessions;
 mod jobs_follow;
 mod reads;
 
@@ -294,11 +295,6 @@ impl SettingsWords {
     ) -> Option<DaemonView> {
         let why = match answer {
             Some(Ok(_)) => return self.saved.map(DaemonView::Status),
-            // Another client's change or a hand edit; this TUI's own writes
-            // conflict only across a daemon restart.
-            Some(Err(error)) if error.error_code() == Some(ErrorCode::ConfigConflict) => {
-                "the settings changed; try again".to_owned()
-            }
             Some(Err(ClientError::Rpc { error, .. })) => {
                 if error.code == ErrorCode::ConfigInvalid.code() {
                     let file = match &params.namespace {
@@ -716,6 +712,11 @@ impl DaemonRequests {
         self.control
             .send(Control::Read(Read::Jobs))
             .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn recheck_session_calls(&self) {
+        // Once the requests ended, nothing calls.
+        let _ = self.control.send(Control::Read(Read::SessionCalls));
     }
 
     pub(super) fn request_processes(

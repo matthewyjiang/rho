@@ -194,7 +194,7 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::HOOKS_CONTRACT_SCENARIO;
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
@@ -402,6 +402,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
     #[cfg(unix)]
+    request_draft::QUESTION_ESC_SCENARIO,
+    #[cfg(unix)]
     request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
     palette_click::SLASH_PALETTE_CLICK_SCENARIO,
@@ -534,6 +536,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     diff_viewer::DIFF_VIEWER_SCENARIO,
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
+    HOOK_FAILURE_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,

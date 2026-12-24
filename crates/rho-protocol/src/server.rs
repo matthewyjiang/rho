@@ -599,8 +599,8 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/tree`: list the loaded session's conversation
-    /// tree and its turns' workspace checkpoints, between its turns,
-    /// refusing while one runs.
+    /// tree and its turns' workspace checkpoints, leaving those out while a
+    /// turn runs.
     fn session_tree(
         &self,
         params: SessionTreeParams,

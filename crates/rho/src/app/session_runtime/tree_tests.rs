@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::model::{ContentBlock, Message};
 
-use super::SelectNodeError;
+use super::{ListCheckpoints, SelectNodeError};
 use crate::{
     app::session_runtime::{test_support::idle_runtime, SessionRuntime},
     config::Config,
@@ -150,7 +150,10 @@ async fn each_checkpoint_lists_on_the_row_its_turn_started_on() {
     });
 
     let rows = runtime
-        .tree_rows()
+        .handle()
+        .saved_tree()
+        .rows(ListCheckpoints::Yes)
+        .unwrap()
         .unwrap()
         .into_iter()
         .map(|row| {

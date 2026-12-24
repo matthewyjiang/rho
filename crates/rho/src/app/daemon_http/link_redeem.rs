@@ -84,8 +84,8 @@ fn redeem_link(
         .map_err(LinkRefused::Failed)?
         .map_err(|already| {
             LinkRefused::Linked(format!(
-                "{} is already linked with this machine, as {:?}; unlink it on both machines first, then link again",
-                this.name, already.name
+                "{} still lists this machine as {:?}; run `rho machines unlink {}` there, then link with a new code",
+                this.name, already.name, shell_words::quote(&already.name)
             ))
         })?;
     Ok(LinkResponse {
@@ -147,7 +147,7 @@ impl Redeemer {
             Err(LinkRefused::Code(CodeRefused::Expired)) => self.link_refused(
                 peer,
                 StatusCode::GONE,
-                "the link code expired; mint a new one",
+                "the link code expired; run `rho machines link` again for a new one",
             ),
             Err(LinkRefused::Code(why)) => self.code_refused(peer, why),
             Err(LinkRefused::Invalid(why)) => {

@@ -10,19 +10,19 @@ fn submission_preserves_machine_values_and_displays_labels() {
             vec![("rust", "Rust"), ("go", "Go")],
             SelectionMode::One,
             vec!["rust"],
-            "Rust",
+            "Choose → Rust",
         ),
         (
             vec![("yes", "Yes"), ("no", "No")],
             SelectionMode::One,
             vec!["yes"],
-            "Yes",
+            "Choose → Yes",
         ),
         (
             vec![("unit_tests", "Unit tests"), ("e2e", "End to end")],
             SelectionMode::Many,
             vec!["unit_tests", "e2e"],
-            "Unit tests, End to end",
+            "Choose → Unit tests, End to end",
         ),
     ] {
         let question = HostQuestion::new(
@@ -72,7 +72,7 @@ fn focused_default_requires_selection_and_returns_its_value() {
         composer.toggle_active_choice();
     });
     assert_eq!(host, HostInputResponse::new().answer("prompt", ["extend"]));
-    assert_eq!(display, "Extend");
+    assert_eq!(display, "Prompt mode? → Extend");
     request.validate(&host).unwrap();
 }
 

@@ -130,20 +130,14 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
     let rows = tree
         .turn_items()?
         .into_iter()
-        .map(|item| {
-            (
-                item.content,
-                (item.id, item.parent, item.run),
-                (item.depth, item.active),
-            )
-        })
+        .map(|item| (item.content, (item.id, item.parent, item.run), item.active))
         .collect::<Vec<_>>();
     // A node a turn saved after its prompt still names that prompt.
     assert_eq!(
         [&first_end, &second_end, &branch].map(|node| tree.turn_prompt(node)),
         ["first", "second", "other"].map(|prompt| Some(prompt.to_owned()))
     );
-    let row = |text: &str, run: &[&NodeId], parent: &NodeId, depth, active| {
+    let row = |text: &str, run: &[&NodeId], parent: &NodeId, active| {
         let run = run.iter().map(|&node| node.clone()).collect::<Vec<_>>();
         let id = run.last().unwrap().clone();
         let prompt = RowPrompt {
@@ -160,7 +154,7 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
                 end: None,
             },
             (id, Some(parent.clone()), run),
-            (depth, active),
+            active,
         )
     };
     assert_eq!(
@@ -169,17 +163,11 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
             (
                 SessionTreeItemContent::SessionStart,
                 (start.clone(), None, vec![start.clone()]),
-                (0, false)
-            ),
-            row("first", &[&first, &first_end], &start, 1, false),
-            row(
-                "second",
-                &[&second_start, &second_end],
-                &first_end,
-                2,
                 false
             ),
-            row("other", &[&branch], &first_end, 2, true),
+            row("first", &[&first, &first_end], &start, false),
+            row("second", &[&second_start, &second_end], &first_end, false),
+            row("other", &[&branch], &first_end, true),
         ]
     );
     Ok(())

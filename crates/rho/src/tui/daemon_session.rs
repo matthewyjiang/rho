@@ -726,6 +726,8 @@ impl DaemonSession {
         let mut views = vec![
             error,
             DaemonView::Turn(TurnState::Resting(Rest::Unfollowed, /*end*/ None)),
+            // The job reads' own word of it is not read any more.
+            DaemonView::SessionCalls(None),
         ];
         // Its connection is gone, and nothing reads its events now.
         // What it already sent still counts: a login that finished

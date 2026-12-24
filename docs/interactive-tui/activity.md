@@ -30,10 +30,21 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 
 ## Watch a subagent
 
-`/attach` or a rail click opens a read-only view of a delegated run in place. The parent session keeps running. The view shows the delegated prompt, reasoning, assistant output, tool activity, usage, and final state. A question the subagent asks shows as `waiting for an answer in the parent`, where you answer it, then as `answered`, or `timed out`. It has no message box and cannot submit prompts or change the subagent environment.
+`/attach` or a rail click opens a read-only view of a delegated run in place. The parent session keeps running. The view shows the delegated prompt, reasoning, assistant output, tool activity, usage, and final state. A question the subagent asks shows as `waiting for an answer in the parent`, where you answer it, then with its answers. It has no message box and cannot submit prompts or change the subagent environment.
 
 `/attach` opens a picker of subagents from the current directory, then the sessions this session started, each under the agent it runs as. It starts on running ones: a session shows while its turn runs or it waits on you. Ctrl-R includes finished transcripts and sessions between turns. Each badge is coloured by outcome (running, done, error, stopped). The side pane shows a run card: model and reasoning, elapsed time, tokens and cost when reported, the delegated task, and the newest output, final result, or error. A session's card shows its id and how long its turn ran. `Enter` on a session follows it between turns, as a click on its rail row does, so the overflow row's `/attach` reaches every session the rail has no room for.
 
 In the in-place view, Up, Down, Page Up, Page Down, Home, and End scroll. Tab, Shift-Tab, Left, and Right cycle other running subagents. Click a truncated tool card, or press Ctrl+O, to expand or collapse it. `q` or Escape returns to the composer. Ctrl-C quits Rho. If the parent hits an approval, questionnaire, or turn completion while you are attached, the footer notes it. The view does not yank you back.
 
 For external runtime runs, attach also shows `runtime_session_id` when present; for `claude-cli` runs you can open the Claude transcript with `claude-agent-acp --cli --resume <session-id>`. Storage and lifecycle: [Attachment and artifacts](/subagents/attachment-and-artifacts).
+
+## Other sessions
+
+The left end of the message box's top rule counts the daemon's other sessions that want you, the strongest reason only: `3 need you`, else `1 failed`, else `2 done`. `/jobs` and `/sessions` open them.
+
+- A session needs you while an approval or a question of its waits for a person.
+- It has failed or is done from the end of its turn until you open it, here, in another Rho terminal or in Rho UI. Watching it in `rho attach` or an ACP editor does not count as seen. A turn you stop is neither.
+- A session another session started counts only while it needs you: its starter reads how its turns end.
+- While the open session asks you something, the rule carries that request's keys instead.
+
+An unfocused terminal is [notified](/configuration) of the same, and the window's title carries the number that need you. Nothing is counted in a `--no-save` session, or with a daemon that is stopped or from before 3.14.

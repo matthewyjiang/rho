@@ -63,21 +63,28 @@ const EDIT_DIFF_STEPS: &[Step] = &[
         text: "Choose one color",
         timeout: STREAM,
     },
-    // The question is rendered in history before the interactive modal becomes
-    // active. Wait for the modal controls so Esc cannot race with host-input
-    // activation and interrupt the model instead of cancelling the question.
+    // The question is rendered in history before its form takes keys, which
+    // its key hints show.
     Step::WaitText {
-        text: "Esc cancel",
+        text: "Enter submit",
+        timeout: STREAM,
+    },
+    // The first Esc goes to the message box, the second stops the turn.
+    Step::Key(crate::keys::Key::Esc),
+    Step::WaitText {
+        text: "esc abort",
         timeout: STREAM,
     },
     Step::Key(crate::keys::Key::Esc),
     Step::WaitText {
-        text: "questionnaire cancelled",
+        text: "the turn withdrew the questions",
         timeout: STREAM,
     },
-    // The modal copy leaves with the composer. The status toast can paint
-    // before the retained card fact, so wait for that fact instead of asserting
-    // the modal text on the toast frame.
+    Step::WaitText {
+        text: "Type a message",
+        timeout: STREAM,
+    },
+    // The notice can paint before the retained card fact.
     Step::WaitText {
         text: "1. Choose one color",
         timeout: STREAM,

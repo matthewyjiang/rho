@@ -14,6 +14,10 @@ impl App {
         &mut self,
         value: &str,
     ) -> anyhow::Result<()> {
+        if crate::tui::agent_picker::is_skipped_file(value) {
+            self.input_ui.set_composer(ComposerMode::Input);
+            return Ok(());
+        }
         if self.open_selected_internal_agent_model_picker(value) {
             return Ok(());
         }

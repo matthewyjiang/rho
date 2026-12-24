@@ -209,6 +209,9 @@ pub(super) enum DaemonView {
     SubagentAdded(SessionId),
     /// The daemon's jobs, asked for to refresh the rails.
     Jobs(Result<Vec<rho_protocol::JobSummary>, String>),
+    /// The sessions that call the person; `None` once nothing follows the
+    /// jobs that say so.
+    SessionCalls(Option<Vec<super::session_states::Calling>>),
     /// The session's processes, asked for to refresh the process rail, and
     /// the output `asked` for the peek view.
     Processes {

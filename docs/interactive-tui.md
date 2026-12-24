@@ -87,15 +87,19 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `$` | Open skill autocomplete. Sending the prompt loads every mentioned [skill](/skills#load-a-skill-yourself) first |
 | `up` / `down` | Re-enter previous prompts from this and earlier sessions, or select a command or file while a picker is open |
 | `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
+| `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
 | `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
 | `alt-up` | Pull the most recent queued prompt back into the composer for editing |
+| `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
 | `ctrl-r` | Search previous prompts, newest first. Type to filter, then `enter` recalls the prompt into the composer; `down` steps forward and back to your draft. Configurable as `search_prompt_history`. Start a new session with `/new`; `reset_conversation` has no default key |
 | `ctrl-f` | Find text in the transcript. See [Find in the transcript](/interactive-tui/transcript#find-in-the-transcript). Configurable as `search_transcript` |
+| `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
 | `pageup` / `pagedown` | Scroll the transcript viewport |
 | `ctrl-g` | Open the current composer text in a non-empty `$VISUAL`, else `$EDITOR` |
 | `ctrl-end` | Jump the transcript viewport back to the bottom |
@@ -103,6 +107,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | left-click and drag | Select transcript text and copy it on release |
 | right-click | Paste clipboard text into the composer |
 | code block `COPY` | Copy the full code block contents |
+| `ctrl-v` / `alt-v` | Paste a clipboard image. `ctrl-v` is configurable as `paste_image` |
 | `ctrl-c` | Clear input, then quit if pressed again |
 | `ctrl-z` | Undo the last composer edit. Typing undoes a word at a time, and a run of `backspace` or `delete` undoes together. Configurable as `undo` |
 | `ctrl-shift-z` | Redo the last undone edit, on terminals that report it. A new edit clears the redo history. Configurable as `redo` |
@@ -179,8 +184,8 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/handoff [focus]` | Start the conversation over on the current model from a full summary, with none of the recent history kept word for word, for a long session whose context has gone stale. Optional text says what the summary should focus on, as `/compact`'s instructions do. It shows the same handoff card a model switch does. Press `esc` to cancel. |
 | `/skills` | Show available workspace skills and insert a `/skill:<name>` command for one. Running the inserted command loads the skill through the skill tool before the model responds. Add text after the command to include extra instructions in the same turn. |
 | `/theme` | Preview and apply a color theme. Lists the host terminal theme, built-in light/dark schemes, and custom files from `~/.rho/themes/`. Moving the selection previews colors; Enter saves. See [Theme](/interactive-tui/theme). |
-| `/hooks` | Reload [lifecycle hooks](/hooks) and open a single-pane overlay showing what each one will run: the resolved argv, working directory, timeout, and environment. Also names any project hooks file ignored because the workspace is not trusted. Press `Enter` or `Esc` to close. |
-| `/agents [create]` | With no argument, reload agent definitions and browse them grouped by source (yours, workflow, shared, built in, internal). Each agent shows a fact sheet (runtime `rho`, `claude-cli`, or `antigravity`; model policy; reasoning; tools; source file) and a short prompt excerpt. Enter edits agents under `~/.rho/agents` or the project, configures the model of a reserved internal agent, and opens the full prompt read-only for everything else. Press Delete on one of your agents to delete its definition file after confirmation. `/agents create [request]` starts the guided agent creator when the active agent has `skill`, `questionnaire`, `read_file`, `write`, and `rho`. The creator writes the file with `write`, then checks it with `rho` action `agents`. |
+| `/hooks` | Reload [lifecycle hooks](/hooks) and open a single-pane overlay showing what each one will run: the resolved argv, working directory, timeout, and environment, and a failed hook's latest failure. Also names any project hooks file ignored because the workspace is not trusted. Press `Enter` or `Esc` to close. |
+| `/agents [create]` | With no argument, reload agent definitions and browse them grouped by source (yours, workflow, shared, built in, internal), after any files that could not load and why. Each agent shows a fact sheet (runtime `rho`, `claude-cli`, or `antigravity`; model policy; reasoning; tools; source file) and a short prompt excerpt. Enter edits agents under `~/.rho/agents` or the project, configures the model of a reserved internal agent, and opens the full prompt read-only for everything else. Press Delete on one of your agents to delete its definition file after confirmation. `/agents create [request]` starts the guided agent creator when the active agent has `skill`, `questionnaire`, `read_file`, `write`, and `rho`. The creator writes the file with `write`, then checks it with `rho` action `agents`. |
 | `/create-agent [request]` | Alias for `/agents create`. |
 | `/init` | Survey the repository and create or update its root `AGENTS.md` with project-specific instructions. Preserves existing instructions with targeted edits. Start or switch sessions (`/new`, `/resume`) afterward to reload them. Requires skill, write, and file-edit tools; unavailable in Plan mode or during a model turn. See [Project and global instructions](/configuration#project-and-global-instructions). |
 | `/attach` | Open a picker of subagents from this directory and the sessions this one started. A subagent opens read-only in place; a session is followed, as `/jobs` attaches one. See [Activity rail](/interactive-tui/activity). |
@@ -240,7 +245,7 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 - **Questionnaires, approvals, and confirmation prompts:** click a choice to focus it and double-click to confirm it. Clicks are ignored until the prompt has been drawn, so a stray click cannot move an approval off **Deny** before you see it.
 - **`/`, `$`, and `@` palettes:** click a row to select it, and scroll over the palette to move the selection. Double-click completes the row like `tab`; it never runs a command.
 - **Panels and side chat** (`/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
-- **Status line:** click the model, provider, or reasoning to open `/model`; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
+- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
 - **Attachments:** click the `✕` after a queued attachment's label to remove it. Clicking the preview or label does nothing, and a double click removes only one attachment.
 
 ## Status line
@@ -271,13 +276,17 @@ Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want i
 
 A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
 
+`Esc` on a question or an approval also goes to the message box. It answers nothing: the request stays open above it, with what you chose, and `Tab` goes back. A second `Esc`, in the message box, stops the turn as usual, and the turn's requests close with it. In a request for a secret, `Esc` declines.
+
 With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
 
 ## Questionnaires
 
-A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc cancels the form. The footer under the choices lists the keys that apply.
+A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc goes to the message box and [leaves the form open](#requests-while-you-write). Ctrl+C clears the current answer, and a second Ctrl+C dismisses the form: the agent is told and goes on without an answer. The footer under the choices lists the keys that apply.
 
 You can also use the mouse. Click a question's tab to show it, and click a choice to select it; on a multi-select question, each click toggles the choice. Double-clicking a single-select choice confirms it like Enter.
+
+Afterwards the transcript shows each answer with its question.
 
 Confirmation prompts, such as deleting a session, work the same way: click an option to focus it, and double-click it to confirm.
 
@@ -289,9 +298,9 @@ its assumption; the form then shows a countdown such as `Continuing with nextest
 in 4:32`, with the assumption under it, and expires after the
 [questionnaire timeout](/configuration#questionnaire-timeout) (5 minutes by
 default). A form it truly needs you for has no fallback and waits until you
-submit or cancel it. A preselected default is never a fallback.
+submit or dismiss it. A preselected default is never a fallback.
 
-Any keyboard, paste, or mouse interaction pauses the countdown permanently for
+Any keyboard, paste, or mouse interaction, `Esc` included, pauses the countdown permanently for
 that form. Typing a message under the form does not; going to it with `Tab` does. Nothing automatically submits while you edit. Mouse movement counts
 as interaction, even without a click. Explicit submit still returns your answers
 with `source: "user"`. Expiry returns the fallback with

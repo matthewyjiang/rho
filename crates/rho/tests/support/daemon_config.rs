@@ -842,7 +842,7 @@ async fn a_stale_or_refused_change_writes_nothing() {
         [
             Err(RpcError::new(
                 ErrorCode::ConfigConflict,
-                "the settings changed since that revision; read them again",
+                "the settings changed meanwhile; try again",
             )),
             Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -916,7 +916,7 @@ async fn a_writers_quick_changes_do_not_conflict_with_each_other() {
                 Ok(()),
                 Err(RpcError::new(
                     ErrorCode::ConfigConflict,
-                    "the settings changed since that revision; read them again",
+                    "the settings changed meanwhile; try again",
                 )),
                 Ok(()),
                 Ok(()),

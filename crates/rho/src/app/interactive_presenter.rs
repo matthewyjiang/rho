@@ -483,10 +483,13 @@ impl InteractiveToolPresenter {
         FinishedToolPresentation {
             // Workflow receipts keep diagnostics and artifacts behind expansion,
             // with errors promoted to facts, and so do sessions calls. Skills
-            // and plan approvals also collapse to receipts, except failures
-            // use ordinary error cards.
+            // and plan approvals also collapse to receipts, and questions
+            // keep every answer, except failures use ordinary error cards.
             presentation: if matches!(view.kind, ToolKind::Workflow | ToolKind::Sessions)
-                || (matches!(view.kind, ToolKind::Skill | ToolKind::ExitPlanMode) && ok)
+                || (matches!(
+                    view.kind,
+                    ToolKind::Skill | ToolKind::ExitPlanMode | ToolKind::Questionnaire
+                ) && ok)
             {
                 rho_protocol::display::Presentation::SummaryCard(presented.card)
             } else {

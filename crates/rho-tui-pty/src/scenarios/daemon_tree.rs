@@ -24,7 +24,8 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 // list-only popup; restoring the first one makes the daemon continue from
 // it, so the screen replays the conversation without the second turn, the
 // next prompt is answered on that branch, the tree still lists the turn left
-// behind, and a TUI that reopens the session shows the branch too.
+// behind, indented as the branch it now is while the current conversation
+// stays flat, and a TUI that reopens the session shows the branch too.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     let home = IsolatedHome::new()?;
@@ -75,6 +76,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("/tree")?;
         harness.wait_for_text("hello second", SETTLE)?;
         harness.wait_for_text("hello third", SETTLE)?;
+        assert_only_the_branch_indents(&harness)?;
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_text_gone("Conversation tree", SETTLE)?;
 
@@ -124,6 +126,20 @@ fn assert_list_only_popup(harness: &PtyHarness) -> Result<()> {
             && screen.contains_text("Enter restore")
             && screen.contains_text("PgUp/PgDn"),
         "the tree popup is not a list with its keys:\n{}",
+        screen.debug_dump()
+    );
+    Ok(())
+}
+
+/// The current conversation's rows start at the list's edge, past the
+/// selection marker, and the turn left behind hangs off the first.
+fn assert_only_the_branch_indents(harness: &PtyHarness) -> Result<()> {
+    let screen = harness.screen();
+    ensure!(
+        ["│  hello first", "│  └ hello second", "│→ hello third"]
+            .iter()
+            .all(|row| screen.contains_text(row)),
+        "the tree does not indent just the branch:\n{}",
         screen.debug_dump()
     );
     Ok(())

@@ -24,6 +24,9 @@ use str_replace_format::str_replace_card;
 #[path = "interactive_presenter_plan_exit.rs"]
 mod plan_exit_format;
 
+#[path = "interactive_presenter_questionnaire.rs"]
+mod questionnaire_format;
+
 #[path = "interactive_presenter_search.rs"]
 mod search_format;
 use search_format::search_result_card;
@@ -306,19 +309,9 @@ pub(super) fn preview_card(
                 string_arg(arguments, "surface").filter(|surface| !surface.is_empty()),
             ),
         ),
-        ToolKind::Questionnaire => match crate::questionnaire::parse_request(arguments.clone()) {
-            Ok(request) => {
-                let primary = request.title.clone().or_else(|| Some(name.to_string()));
-                let mut card = kind_card(status, kind, ToolHeader::call("questionnaire", primary));
-                for (index, question) in request.questions.iter().enumerate() {
-                    card.push_fact(ToolFact::Text {
-                        text: format!("{}. {}", index + 1, question.question),
-                    });
-                }
-                card
-            }
-            Err(_) => kind_card(status, kind, ToolHeader::call(name, None)),
-        },
+        ToolKind::Questionnaire => {
+            questionnaire_format::card(arguments, /*answered*/ None, status)
+        }
         ToolKind::Other => {
             if name == "rho" {
                 return kind_card(
@@ -499,7 +492,12 @@ pub(super) fn finished_card(
             card
         }
         ToolKind::Questionnaire => {
-            preview_card(&view.kind, &view.name, Some(&view.arguments), cwd, status)
+            let mut card =
+                questionnaire_format::card(&view.arguments, ok.then_some(content), status);
+            if !ok {
+                push_error_output(&mut card, content);
+            }
+            card
         }
         ToolKind::Ui => {
             let mut card = preview_card(&view.kind, &view.name, Some(&view.arguments), cwd, status);

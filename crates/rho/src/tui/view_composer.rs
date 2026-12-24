@@ -147,6 +147,10 @@ impl App {
                 };
                 DividerCaption::new(captions, style)
             });
+        let calls = (slot == ComposerDividerSlot::Top)
+            .then(|| self.session_calls_caption())
+            .flatten();
+        let left = DividerCaption::joined(left, calls);
         // Stay on the top rule in every composer mode so overlays do not hide
         // the reviewer. Follow the rule color; warning only when no model.
         let right = (slot == ComposerDividerSlot::Top)
@@ -244,7 +248,7 @@ impl App {
             request @ (ComposerMode::Questionnaire(_)
             | ComposerMode::Approval(_)
             | ComposerMode::SecretAsk(_)) => self
-                .request_frame(request, width, viewport_height)
+                .request_frame(request, width, self.viewport_under_rails(viewport_height))
                 .expect("a request has a frame"),
             ComposerMode::Panel(_) | ComposerMode::Side => {
                 ComposerFrame::new(Vec::new(), Position { x: 0, y: 0 })
@@ -315,7 +319,7 @@ impl App {
         let keys = self.input_ui.request_keys(Instant::now());
         match request {
             ComposerMode::Questionnaire(questionnaire) => {
-                let frame = questionnaire_frame(questionnaire, width, keys);
+                let frame = questionnaire_frame(questionnaire, width, viewport_height, keys);
                 Some(ComposerFrame {
                     choice_hits: frame
                         .hits

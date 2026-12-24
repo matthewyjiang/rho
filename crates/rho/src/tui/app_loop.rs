@@ -7,7 +7,7 @@ use crate::herdr::{HerdrDelivery, HerdrSession};
 
 use super::herdr_resume::HerdrSyncStep;
 use super::notifications::Notification;
-use super::program_status::{BlockedKind, ProgramStatus, ProgramStatusReporter};
+use super::program_status::{BlockedKind, ProgramStatus};
 use super::questionnaire::Attention;
 use super::{
     media_attach, ActivityPhase, ActivityStatus, App, BackgroundCounts, ComposerMode, ExitReceipt,
@@ -61,9 +61,8 @@ impl App {
     pub(super) fn run<'a>(
         mut self,
         terminal: &'a mut DefaultTerminal,
-    ) -> impl std::future::Future<
-        Output = (anyhow::Result<Option<ExitReceipt>>, ProgramStatusReporter),
-    > + 'a {
+    ) -> impl std::future::Future<Output = (anyhow::Result<Option<ExitReceipt>>, Vec<u8>)> + 'a
+    {
         // Keep the event-loop future and its construction temporary off the
         // enclosing startup poll frames, which must fit Windows' main stack.
         Box::pin(async move {
@@ -71,9 +70,12 @@ impl App {
             let released = self.release_main_screen(terminal);
             // A loop error explains more than a failed release after it.
             let result = result.and_then(|receipt| released.map(|()| receipt).map_err(Into::into));
-            // Return the reporter on both success and error for startup's
-            // canonical teardown, without retaining App on its stack frame.
-            (result, self.program_status)
+            // What takes back this TUI's reports, on success and error alike,
+            // for startup's teardown to write last, without retaining App on
+            // its stack frame.
+            let mut farewell = self.program_status.clear().unwrap_or_default();
+            farewell.extend(self.window_title.show(None).unwrap_or_default());
+            (result, farewell)
         })
     }
 
@@ -278,7 +280,7 @@ impl App {
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         self.observe_questionnaire_input(&event);
-        self.notifier.observe_focus(&event);
+        self.observe_focus(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
@@ -352,6 +354,10 @@ impl App {
             .pull_requests_due_in(now)
             .map_or(timeout, |due| due.min(timeout));
         let timeout = self
+            .session_calls
+            .due_in(self.info.session.daemon.id(), now)
+            .map_or(timeout, |due| due.min(timeout));
+        let timeout = self
             .history
             .copy_notice()
             .and_then(|notice| notice.visible_until().checked_duration_since(now))
@@ -422,14 +428,24 @@ impl App {
         self.confirm_herdr_claim(key, session.as_ref(), delivery);
     }
 
-    /// Notifies an unfocused terminal, naming the session, unless config
-    /// turned notifications off or Herdr, which already shows pane state,
-    /// owns them.
+    /// Notifies of the open session, unless the daemon says which sessions
+    /// call, this one among them (`session_calls.rs`).
     fn send_notification(&self, notification: Notification) {
-        if !self.info.runtime.notifications || self.info.services.herdr.is_enabled() {
-            return;
+        if !self.session_calls.followed() && self.notifies() {
+            self.write_notification(notification, &self.session_name());
         }
-        if let Some(bytes) = self.notifier.encode(notification, &self.session_name()) {
+    }
+
+    /// Whether this TUI notifies: not when config turned it off, or under
+    /// Herdr, which already shows pane state.
+    pub(super) fn notifies(&self) -> bool {
+        self.info.runtime.notifications && !self.info.services.herdr.is_enabled()
+    }
+
+    /// Tells an unfocused terminal of `notification` in the session named
+    /// `session`.
+    pub(super) fn write_notification(&self, notification: Notification, session: &str) {
+        if let Some(bytes) = self.notifier.encode(notification, session) {
             super::notifications::write_to_terminal(&bytes);
         }
     }
@@ -578,6 +594,15 @@ impl App {
             .map(UserBlock::Auth)
     }
 
+    /// Says again what a program that had the terminal may have changed: the
+    /// window's title and, at the next report, the program status.
+    pub(super) fn terminal_returned(&mut self) {
+        self.program_status.invalidate();
+        if let Some(bytes) = self.window_title.show_again() {
+            super::notifications::write_to_terminal(&bytes);
+        }
+    }
+
     /// Writes a program status report the terminal has not heard yet.
     fn report_program_status(&mut self, status: ProgramStatus) {
         if let Some(bytes) = self.program_status.report(status) {
@@ -644,6 +669,7 @@ impl App {
         // (`daemon_jobs`).
         self.refresh_daemon_rail();
         self.refresh_pull_requests();
+        self.tell_session_calls();
         changed |= self.apply_finished_ui_tasks();
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
