@@ -86,7 +86,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `@` | Open workspace file path autocomplete |
 | `$` | Open skill autocomplete. Sending the prompt loads every mentioned [skill](/skills#load-a-skill-yourself) first |
 | `up` / `down` | Re-enter previous prompts from this and earlier sessions, or select a command or file while a picker is open |
-| `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
+| `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode. When the empty message box suggests your next message in gray, put it in the box to edit or send; the suggestion is never sent by itself |
 | `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |

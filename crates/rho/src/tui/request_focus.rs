@@ -247,6 +247,17 @@ impl InputUi {
         self.composer().is_request() || self.request_above_message().is_some()
     }
 
+    /// Whether a key pressed at `now` in the message box may still be one
+    /// held down for a request that just closed. Each such key starts the
+    /// pause again.
+    pub(in crate::tui) fn key_meant_for_closed_request(&mut self, now: Instant) -> bool {
+        let held = self.request_focus().hold.holds(now);
+        if held {
+            self.request_focus_mut().hold.key_ignored(now);
+        }
+        held
+    }
+
     /// The frame begun at `now` shows the open request, if one is on screen.
     pub(in crate::tui) fn mark_request_drawn(&mut self, now: Instant) {
         if self.request_on_screen() {
@@ -360,6 +371,9 @@ impl App {
             interrupted,
             hold: _,
         } = std::mem::take(self.input_ui.request_focus_mut());
+        if beside.is_some() || self.input_ui.composer().is_request() {
+            self.input_ui.request_focus_mut().hold = KeyHold::opened(Instant::now());
+        }
         if beside.is_some() {
             // `/side` comes back once the list of sessions closes.
             if self.sessions_view_open() {

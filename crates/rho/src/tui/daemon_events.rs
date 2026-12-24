@@ -172,6 +172,8 @@ pub(super) enum DaemonView {
         cost_usd_micros: u64,
     },
     Title(String),
+    /// The suggested next message, or `None` once it is withdrawn.
+    Suggestion(Option<String>),
     Options(Box<rho_protocol::SessionOptions>),
     ChildSessions(super::child_sessions::Update),
     PersistentReasoning(Option<bool>),
@@ -748,6 +750,7 @@ impl DaemonEvents {
             // The TUI shows no browser; the agent's tools report what it
             // did.
             SessionEvent::Browser { .. } => Vec::new(),
+            SessionEvent::Suggestion { text } => vec![DaemonView::Suggestion(text)],
             // `Unknown`, or an event a newer daemon sends.
             _ => Vec::new(),
         }

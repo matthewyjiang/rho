@@ -170,6 +170,10 @@ impl App {
             return Ok(());
         }
 
+        if self.handle_suggestion_key(key, std::time::Instant::now()) {
+            return Ok(());
+        }
+
         if self.handle_vim_key(key) {
             return Ok(());
         }

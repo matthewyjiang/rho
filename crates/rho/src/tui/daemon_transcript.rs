@@ -43,7 +43,11 @@ impl App {
                     self.clear_daemon_transcript();
                     self.reset_child_source();
                 }
-                DaemonView::InputsReset => self.drop_daemon_inputs(),
+                DaemonView::InputsReset => {
+                    self.drop_daemon_inputs();
+                    // The replay says one that still stands again.
+                    self.suggestion = None;
+                }
                 DaemonView::User(text) => {
                     self.finish_streams();
                     self.insert_entry(&Entry::User(text));
@@ -232,6 +236,7 @@ impl App {
                     cost_usd_micros,
                 } => self.show_daemon_cache_warm(warming, cost_usd_micros),
                 DaemonView::Title(title) => self.daemon_title = Some(title),
+                DaemonView::Suggestion(suggestion) => self.suggestion = suggestion,
                 DaemonView::PersistentReasoning(enabled) => self.show_persistent_reasoning(enabled),
                 DaemonView::Engine(engine) => {
                     self.session_engine = Arc::new(engine);
@@ -391,9 +396,14 @@ impl App {
     /// Shows the session's turn as the job's state says: the busy chrome,
     /// program status, and Herdr state an in-process turn shows while it
     /// runs, and how it ended once it rests.
-    async fn show_daemon_turn(&mut self, state: TurnState) {
+    pub(super) async fn show_daemon_turn(&mut self, state: TurnState) {
         self.finish_surface_replay();
         self.turn.set_queued(state == TurnState::Queued);
+        // It follows from the last turn that finished, and an unfollowed
+        // session cannot withdraw it.
+        if !matches!(state, TurnState::Resting(Rest::Ready, _)) {
+            self.suggestion = None;
+        }
         match state {
             TurnState::Queued => {
                 self.begin_daemon_turn();
@@ -462,6 +472,7 @@ impl App {
         self.turn.clear_tool_calls();
         self.clear_surfaces();
         self.set_todo_list(None);
+        self.suggestion = None;
         self.drop_daemon_inputs();
         self.turn.set_current_turn_start(None);
         self.daemon_compact_turn = None;
