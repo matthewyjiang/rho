@@ -18,7 +18,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 
 | 2.x key | Rho 3 location |
 | --- | --- |
-| Every `[display]` key except `theme` | Top level of `clients/tui.toml` |
+| Every `[display]` key except `theme` and `cache_miss_notices` | Top level of `clients/tui.toml` |
 | Top-level `zen_mode`, `show_reasoning_output`, `max_tool_output_lines`, `check_for_updates` | Top level of `clients/tui.toml` |
 | `behavior.check_for_updates`, `keybindings.editing_mode` | Top level of `clients/tui.toml` |
 | `display.theme`, `[keybindings]` chords | `tui.toml` |
@@ -30,7 +30,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 | `web_search_*_api_key`, `web_search.*_api_key` | The [credential store](/authentication-and-models#where-credentials-live) |
 | `web_search.hosted`, `web_search.provider`, `web_search_provider` | `web_search.mode` and `web_search.backend` |
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
-| `behavior.experimental_workspace_rewind` | Removed |
+| `behavior.experimental_workspace_rewind`, `display.cache_miss_notices` | Removed |
 
 - Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
