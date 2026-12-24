@@ -87,3 +87,24 @@ async fn an_unwaited_run_stops_with_its_last_caller() {
     let next = flight.get(take, gated(&runs, succeeding)).await;
     assert_eq!((next, runs.load(Ordering::SeqCst)), (Ok(Arc::new(7)), 2));
 }
+
+// Covers: a run not made to stop goes on once its only caller has left, and
+// the next caller gets its value instead of running again.
+// Owner: single flight.
+#[tokio::test]
+async fn an_unwaited_run_finishes_for_the_next_caller() {
+    let flight = SingleFlight::<u32>::default();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let take = |_: &Arc<u32>| true;
+    let (succeed, succeeding) = oneshot::channel();
+    let mut only = Box::pin(flight.get(take, gated(&runs, succeeding)));
+    assert!(futures_util::poll!(&mut only).is_pending());
+    drop(only);
+    succeed
+        .send(Ok(7))
+        .expect("the run still waits for its end");
+
+    let (_, unused) = oneshot::channel();
+    let next = flight.get(take, gated(&runs, unused)).await;
+    assert_eq!((next, runs.load(Ordering::SeqCst)), (Ok(Arc::new(7)), 1));
+}

@@ -18,8 +18,8 @@ type Flight<T> = Shared<BoxFuture<'static, Flown<T>>>;
 
 /// Keeps the value a run last gave and the run in flight, if any.
 ///
-/// A task runs it too, so it finishes and keeps its value even when
-/// every caller waiting on it stops waiting, unless it was made with
+/// A task polls the run too, so it finishes and keeps its value even when
+/// every caller stops waiting, unless this was made with
 /// [`Self::stopping_when_unwaited`]. A failure is kept only by the callers
 /// that waited for it: the next caller after it starts a new run.
 pub struct SingleFlight<T> {
@@ -36,8 +36,7 @@ enum Unwaited {
 
 struct State<T> {
     kept: Option<Arc<T>>,
-    /// Held by whoever polls it alone, so it is dropped with the last of
-    /// them.
+    /// Weak, so the run is dropped with the last of those polling it.
     running: Option<WeakShared<BoxFuture<'static, Flown<T>>>>,
 }
 
@@ -110,7 +109,6 @@ impl<T: Send + Sync + 'static> SingleFlight<T> {
         };
         let flight = run.boxed().shared();
         match self.unwaited {
-            // A task polls it too, so it ends with no caller left.
             Unwaited::Finishes => drop(tokio::spawn(flight.clone())),
             Unwaited::Stops => {}
         }
