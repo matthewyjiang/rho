@@ -735,9 +735,10 @@ async fn answered(
 }
 
 /// [`succeeded`] for a git command that must not outlive its caller, as one
-/// that asks a remote, so may wait on the network or on a person. It runs in a process tree of its own, which on Unix has
-/// no terminal, so ssh cannot stop it asking for a passphrase or a host key;
-/// dropping the future kills the whole tree, ssh included.
+/// that asks a remote, so may wait on the network or on a person. It runs in
+/// a process tree of its own, which on Unix has no terminal, so ssh cannot
+/// stop it asking for a passphrase or a host key; dropping the future kills
+/// the whole tree, ssh included.
 async fn supervised(
     dir: &Path,
     action: &str,

@@ -149,7 +149,8 @@ impl ToBringBack<'_> {
         let Some(hooks) = answered(self.git_dir, "config", get).await? else {
             return Ok(Vec::new());
         };
-        if Path::new(&hooks).is_absolute() {
+        // An empty one means no hooks.
+        if hooks.is_empty() || Path::new(&hooks).is_absolute() {
             return Ok(Vec::new());
         }
         let hooks = main_checkout(self.git_dir).await?.join(hooks);
@@ -214,7 +215,9 @@ impl ToBringBack<'_> {
     ) -> Result<(), WorktreeError> {
         if present(at)? {
             let (root, name) = self.folder_in_root()?;
+            // The next try has git forget it, if this one doesn't get to.
             let aside = Aside::deleted(root, name);
+            let aside = Aside::forgotten(&aside).unwrap_or(aside);
             std::fs::rename(at, &aside).map_err(|error| WorktreeError::Io {
                 path: at.to_owned(),
                 error,

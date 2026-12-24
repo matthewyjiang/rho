@@ -93,9 +93,9 @@ pub(super) fn is_folder(path: &Path) -> bool {
 
 /// Deletes the folder `dir` and everything in it, never following a
 /// symlink, nor `dir` itself when it is one, and making read-only folders
-/// writable first, as Go's module cache is. It deletes all it can and returns the first failure. Once
-/// `stop` says so it returns [`io::ErrorKind::Interrupted`], leaving the
-/// rest. Blocking.
+/// writable first, as Go's module cache is. It deletes all it can and returns
+/// the first failure. Once `stop` says so it returns
+/// [`io::ErrorKind::Interrupted`], leaving the rest. Blocking.
 pub(crate) fn remove_tree(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<()> {
     if stop() {
         return Err(io::ErrorKind::Interrupted.into());

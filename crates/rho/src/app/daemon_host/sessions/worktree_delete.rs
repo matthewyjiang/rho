@@ -310,9 +310,9 @@ impl Sessions {
 
     /// Steps 4 and 5: records that the folder deleted from `path`, now at
     /// `deleted`, is gone, and has git forget it; then says where its files
-    /// are. When either fails it says
-    /// why, and does with the folder what `unforgotten` says, or leaves it
-    /// waiting when what git forgot of it can't be put back.
+    /// are. When either fails it says why, and does with the folder what
+    /// `unforgotten` says, or leaves it waiting when what git forgot of it
+    /// can't be put back.
     async fn forget_folder(
         &self,
         path: &Path,
@@ -452,7 +452,13 @@ impl Sessions {
         let recorded = job.as_ref().and_then(JobRecord::removed_worktree);
         // Recorded before git forgets any, so none was forgotten: the
         // repository of one is away, and the session would never get it back.
-        if left.away && job.is_some() && recorded.is_none() && !path.exists() {
+        if left.away && job.is_some() && recorded.is_none() {
+            if path.exists() {
+                return Err(format!(
+                    "a worktree's repository is away, and something else is at {}, so the folder waits",
+                    path.display()
+                ));
+            }
             return keep_undeleted(deleted, path).map_err(|error| error.to_string());
         }
         let unforgotten = match left.begun || left.back {
