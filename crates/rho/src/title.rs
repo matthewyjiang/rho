@@ -319,10 +319,17 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
     Some(format!("{}…", kept.trim_end()))
 }
 
-/// Short activity label shared by the activity rail and attach picker.
+/// What the terminal calls a model that reasons, and one that replies: on the
+/// activity line, the agent rail, `/attach` and the advisor's card alike.
+pub(crate) const THINKING: &str = "thinking";
+pub(crate) const WRITING: &str = "writing";
+
+/// Short label for a run's saved activity, shared by the agent rail and the
+/// attach picker.
 pub(crate) fn activity_label(activity: Option<&str>) -> &str {
     match activity {
-        Some("assistant text") => "responding",
+        Some("assistant text") => WRITING,
+        Some("reasoning") => THINKING,
         Some(activity) => activity.strip_prefix("tool: ").unwrap_or(activity),
         None => "working",
     }

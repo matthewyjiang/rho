@@ -243,7 +243,7 @@ async fn streams_progress_before_completion_with_plain_final_output() {
                     "reasoning leaked into progress: {}",
                     progress.message()
                 );
-                if progress.metadata().command_summary_text() == Some("responding")
+                if progress.metadata().command_summary_text() == Some(crate::title::WRITING)
                     && progress.message().contains("prefer")
                 {
                     saw_partial = true;
@@ -261,7 +261,7 @@ async fn streams_progress_before_completion_with_plain_final_output() {
     let (advice, _usage) = consult.await.expect("advisor consultation");
 
     assert_eq!(advice, "prefer the simple path");
-    assert!(!advice.contains("responding"));
+    assert!(!advice.contains(crate::title::WRITING));
     assert!(!advice.contains("thinking"));
 }
 

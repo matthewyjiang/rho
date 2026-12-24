@@ -12,6 +12,7 @@ use super::{
     running_calls::RunningCalls,
     theme::Theme,
 };
+use crate::title::{THINKING, WRITING};
 
 /// Rows occupied by the spinner/jump activity rail.
 pub(super) const ACTIVITY_RAIL_ROWS: usize = 1;
@@ -212,8 +213,8 @@ impl ActivityPhase {
         match self {
             Self::Starting => "starting",
             Self::WaitingForProvider => "waiting for provider",
-            Self::Thinking => "thinking",
-            Self::Responding => "writing",
+            Self::Thinking => THINKING,
+            Self::Responding => WRITING,
             Self::PreparingTool => "preparing tool",
             // The line names the calls that run instead ([`RunningCalls`]).
             Self::RunningTool => "using a tool",
