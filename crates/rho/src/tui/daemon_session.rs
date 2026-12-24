@@ -93,7 +93,7 @@ pub(in crate::tui) use follow::CameBack;
 use follow::{EndedLink, Follow};
 pub(in crate::tui) use mcp::DaemonMcp;
 pub(in crate::tui) use queue::AlreadySent;
-use queue::Unconfirmed;
+use queue::{may_have_saved, Unconfirmed};
 use relink::{Reattached, Relink};
 use tool_sources::ToolSources;
 
@@ -732,19 +732,25 @@ impl DaemonSession {
     ) -> anyhow::Result<()> {
         self.live_link()?;
         let (key, resent) = self.prompt_key(&content);
-        let answer = self
+        let sent = self
             .requests
             .as_ref()
             .expect("attached session has requests")
-            .prompt(content.clone(), author, key.clone(), pinned)?;
+            .prompt(content.clone(), author, key.clone(), pinned);
         // The requests queue sends it under one idempotency key, again
         // on the restarted daemon when this one refused it as stopping,
         // which may be after its turn already saved the prompt: the
         // daemon runs it once.
-        let answer = match self.await_answer(answer).await {
+        let answer = match sent {
+            Ok(answer) => self.await_answer(answer).await,
+            Err(error) => Err(error),
+        };
+        let answer = match answer {
             Ok(answer) => answer,
             Err(error) => {
-                self.note_unconfirmed(content, key, &error);
+                if resent || may_have_saved(&error) {
+                    self.unconfirmed = Some(Unconfirmed { content, key });
+                }
                 return Err(error);
             }
         };

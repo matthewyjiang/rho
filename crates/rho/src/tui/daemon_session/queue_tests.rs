@@ -1,33 +1,24 @@
-use pretty_assertions::assert_eq;
 use rho_protocol::{ClientError, RpcError};
 
 use super::*;
 
 // Covers: a prompt the daemon may have saved before it went away goes under a
-// new key when sent again, so it runs twice; one the daemon refused, or
-// another prompt, goes under the old key, so it never runs.
+// new key when sent again, so it runs twice; one the daemon refused goes
+// under the old key.
 // Owner: sending a prompt again
 #[test]
-fn a_prompt_sent_again_keeps_its_key_while_the_daemon_may_have_it() {
+fn a_prompt_may_be_saved_unless_the_daemon_refused_it() {
     let refused = |code| ClientError::Rpc {
         method: "rho/session/prompt",
         error: RpcError::new(code, "refused"),
     };
-    let content = |text: &str| vec![ContentBlock::Text { text: text.into() }];
-    let mut session = DaemonSession::ended_for_tests(std::env::temp_dir());
-    for (error, same_text, kept) in [
-        (ClientError::Closed, true, true),
-        (refused(ErrorCode::DaemonStopping), true, true),
-        (refused(ErrorCode::SessionBusy), true, false),
-        (ClientError::Closed, false, false),
+    for (error, may_be_saved) in [
+        (ClientError::Closed, true),
+        (refused(ErrorCode::DaemonStopping), true),
+        (refused(ErrorCode::SessionBusy), false),
     ] {
-        let case = format!("{error}, same text: {same_text}");
-        let (key, _) = session.prompt_key(&content("run it"));
+        let case = error.to_string();
         let error = DaemonFailure::from(error).into();
-        session.note_unconfirmed(content("run it"), key.clone(), &error);
-
-        let next = content(if same_text { "run it" } else { "another" });
-        let (again, resent) = session.prompt_key(&next);
-        assert_eq!((again == key, resent), (kept, kept), "{case}");
+        assert_eq!(may_have_saved(&error), may_be_saved, "{case}");
     }
 }

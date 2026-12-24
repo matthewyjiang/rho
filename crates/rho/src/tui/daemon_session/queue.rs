@@ -15,8 +15,8 @@ use crate::tui::daemon_failure::DaemonFailure;
 /// have been saved. The same content sent again goes under the same key, so
 /// it does not run twice.
 pub(super) struct Unconfirmed {
-    content: Vec<ContentBlock>,
-    key: IdempotencyKey,
+    pub(super) content: Vec<ContentBlock>,
+    pub(super) key: IdempotencyKey,
 }
 
 /// The prompt is one whose answer never came, and its turn had begun by then.
@@ -74,23 +74,16 @@ impl DaemonSession {
             _ => (IdempotencyKey::new(uuid::Uuid::new_v4().to_string()), false),
         }
     }
+}
 
-    /// Notes the prompt of `content` sent under `key` when `error` leaves
-    /// open whether the daemon has it. One that stops may have saved it
-    /// before it refused it.
-    pub(super) fn note_unconfirmed(
-        &mut self,
-        content: Vec<ContentBlock>,
-        key: IdempotencyKey,
-        error: &anyhow::Error,
-    ) {
-        let failure = error.downcast_ref::<DaemonFailure>();
-        if failure.is_some_and(|failure| {
+/// Whether the daemon may have saved a prompt that failed with `error`. One
+/// that stops may have saved it before it refused it.
+pub(super) fn may_have_saved(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<DaemonFailure>()
+        .is_some_and(|failure| {
             failure.was_unanswered() || failure.error_code() == Some(ErrorCode::DaemonStopping)
-        }) {
-            self.unconfirmed = Some(Unconfirmed { content, key });
-        }
-    }
+        })
 }
 
 #[cfg(test)]

@@ -157,7 +157,12 @@ impl App {
         match self.handle_configurable_running_key(key, terminal)? {
             RunningKey::Unbound => {}
             RunningKey::Handled => return Ok(()),
-            RunningKey::QueuePrompt => return self.queue_prompt_after_turn(terminal).await,
+            RunningKey::QueuePrompt => {
+                self.queue_prompt_after_turn(terminal).await?;
+                self.input_ui.clear_paste_burst();
+                self.ctrl_c_streak = 0;
+                return Ok(());
+            }
             RunningKey::NewSession => return self.execute_new_command(terminal).await,
         }
 
