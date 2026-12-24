@@ -89,6 +89,10 @@ pub(crate) use wire::{
     write_changes,
 };
 
+#[path = "config_value_text.rs"]
+mod value_text;
+pub(crate) use value_text::setting_value_text;
+
 #[path = "config_migrate_2x.rs"]
 mod migrate_2x;
 
