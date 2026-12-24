@@ -273,11 +273,12 @@ RHO_TRUST_PROJECT_HOOKS=1 rho
   started from a linked machine.
 - **A session that Rho opens by itself**, such as for pull request news: if it
   trusted its project's hooks, it still does while the setting is on, and runs
-  without them once the setting is off. If you have never set it, Rho doesn't
-  open the session by itself. Open it yourself, or set it either way: news that
-  waited then opens the session at once if you set it in Rho UI, and with the
-  next news if you edit `config.toml`. A trigger's run waits for the trigger's
-  next run, or for you to open the session.
+  without them once the setting is off. If you have never set it, Rho opens the
+  session by itself only if its project has no hooks, and without the trust, so
+  hooks added later don't run. Otherwise, open it yourself, or set it either
+  way: news that waited then opens the session at once if you set it in Rho UI,
+  and with the next news if you edit `config.toml`. A trigger's run waits for
+  the trigger's next run, or for you to open the session.
 - **A bridge:** `RHO_TRUST_PROJECT_HOOKS` in the bridge's own environment does
   nothing. Use the setting.
 

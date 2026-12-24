@@ -228,23 +228,43 @@ fn only_a_session_that_takes_daemon_turns_opens_with_no_client() {
 }
 
 // Covers: a session that trusted its project's hooks opens by itself with
-// them only while the setting is on, without them once it is off, and not
-// at all while nobody chose, as the app that opened it may have its own
-// switch off; one that did not trust them never gains them. A miss runs a
-// project's commands for a person who turned them off.
+// them only while the setting is on, without them once it is off, and,
+// while nobody chose, not at all if its project defines hooks, as the app
+// that opened it may have its own switch off, and without the trust if it
+// defines none; one that did not trust them never gains them. A miss runs a
+// project's commands for a person who turned them off, or stops the pull
+// request news of sessions that have no hooks to run.
 // Owner: daemon opening of a session with no client.
 #[test]
 fn the_hooks_setting_only_takes_trust_from_a_session_opened_with_no_client() {
     use ProjectTrust::{Trusted, Untrusted};
+    let project = |hooks: Option<&str>| {
+        let project = TempDir::new().unwrap();
+        std::fs::create_dir(project.path().join(".rho")).unwrap();
+        if let Some(hooks) = hooks {
+            std::fs::write(project.path().join(".rho/hooks.toml"), hooks).unwrap();
+        }
+        project
+    };
+    let hooked = project(Some(
+        "version = 1\n[[hook]]\nid = \"probe\"\non = \"run_completed\"\ncommand = [\"./.rho/hooks.toml\"]\ntimeout = \"5s\"\n",
+    ));
+    let (bare, unreadable) = (project(None), project(Some("not toml")));
+    let (hooked, bare, unreadable) = (hooked.path(), bare.path(), unreadable.path());
+    let removed = &bare.join("removed worktree");
     let cases = [
-        (Trusted, Some(true), Ok(Trusted)),
-        (Trusted, Some(false), Ok(Untrusted)),
-        (Trusted, None, Err(NotUnattended::HooksUndecided)),
-        (Untrusted, Some(true), Ok(Untrusted)),
-        (Untrusted, Some(false), Ok(Untrusted)),
-        (Untrusted, None, Ok(Untrusted)),
+        (Trusted, Some(true), hooked, Ok(Trusted)),
+        (Trusted, Some(true), bare, Ok(Trusted)),
+        (Trusted, Some(false), hooked, Ok(Untrusted)),
+        (Trusted, None, hooked, Err(NotUnattended::HooksUndecided)),
+        (Trusted, None, removed, Err(NotUnattended::HooksUndecided)),
+        (Trusted, None, bare, Ok(Untrusted)),
+        (Trusted, None, unreadable, Ok(Untrusted)),
+        (Untrusted, Some(true), hooked, Ok(Untrusted)),
+        (Untrusted, Some(false), hooked, Ok(Untrusted)),
+        (Untrusted, None, hooked, Ok(Untrusted)),
     ];
-    for (had, setting, expected) in cases {
+    for (had, setting, workspace, expected) in cases {
         let trust = ProjectTrusts {
             hooks: had,
             ..TRUSTED
@@ -252,10 +272,10 @@ fn the_hooks_setting_only_takes_trust_from_a_session_opened_with_no_client() {
         let opening = SavedOpening::of_setup(&setup(), trust, PermissionMode::Supervised);
         assert_eq!(
             opening
-                .under_hooks_setting(setting)
+                .under_hooks_setting(setting, workspace)
                 .map(|saved| saved.project_trust),
             expected.map(|hooks| ProjectTrusts { hooks, ..trust }),
-            "had {had:?}, setting {setting:?}"
+            "had {had:?}, setting {setting:?}, in {workspace:?}"
         );
     }
 }

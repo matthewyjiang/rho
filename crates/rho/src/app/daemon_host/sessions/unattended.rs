@@ -16,9 +16,10 @@
 //! - Its project trust is the one it had. The login shell's
 //!   `RHO_TRUST_PROJECT_*` neither add to it nor take from it, so a
 //!   client that opened the session finds it trusting what it did. Only the
-//!   setting that trusts projects' hooks takes from it, turned off since;
-//!   while nobody ever set that, a session with hooks trust is not opened,
-//!   as the app that opened it may have its own switch off by now.
+//!   setting that trusts projects' hooks takes from it: turned off since,
+//!   or never set, as the app that opened the session may have its own
+//!   switch off by now. While never set, a session with hooks trust is not
+//!   opened at all if its project defines hooks.
 //! - Its grant is its last turn's, held to its job's limit.
 //! - It runs on the model its file keeps, or is not opened: the login may
 //!   lack that model's key, and nobody is there to see its conversation go
@@ -34,7 +35,7 @@
 //! rho last opened. It waits to be opened once, which its starter hears as
 //! it loads (see `restart_notice`).
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rho_protocol::{
     ChildThreads, ClientEnvironment, ErrorCode, IdleWake, RpcError, SecretAsks, SessionOptions,
@@ -85,7 +86,8 @@ pub(in crate::app::daemon_host) enum NotUnattended {
     /// Its client asked for no turns the daemon starts.
     #[error("this session takes no turns that Rho starts")]
     TakesNoTurns,
-    /// It ran its project's hooks, and nobody chose whether Rho trusts them.
+    /// It trusted its project's hooks, the project defines some, and nobody
+    /// chose whether Rho trusts them.
     #[error(
         "Rho can't open this session by itself: \"Trust projects' hooks\" was never set, on or off"
     )]
@@ -197,7 +199,7 @@ impl SavedOpening {
     /// client: one that takes the turns the daemon starts, as its client
     /// asked or because it reports to its starter. A host that runs a
     /// session's children wakes it itself. Whether its project's hooks may
-    /// run is [`Self::under_hooks_setting`]'s to say.
+    /// run is [`Self::of_job_under`]'s to say.
     pub(in crate::app::daemon_host) fn of_job(job: &JobRecord) -> Result<&Self, NotUnattended> {
         let saved = job.opening.as_ref().ok_or(NotUnattended::NothingSaved)?;
         let takes_turns = saved.child_threads == ChildThreads::Daemon
@@ -207,18 +209,35 @@ impl SavedOpening {
             .ok_or(NotUnattended::TakesNoTurns)
     }
 
-    /// This opening with what `setting`, the one that trusts projects'
-    /// hooks, leaves of the session's trust in its project's.
-    pub(in crate::app::daemon_host) fn under_hooks_setting(
-        &self,
+    /// [`Self::of_job`] with what `setting`, the one that trusts projects'
+    /// hooks, leaves of the session's trust in its project's: what every
+    /// opening with no client goes by.
+    pub(in crate::app::daemon_host) fn of_job_under(
+        job: &JobRecord,
         setting: Option<bool>,
     ) -> Result<Self, NotUnattended> {
+        Self::of_job(job)?.under_hooks_setting(setting, &job.workspace)
+    }
+
+    /// This opening, in `workspace`, under `setting`. While nobody chose, a
+    /// session that trusted hooks opens only where its project defines none,
+    /// and without the trust, so a hooks file that appears later does not
+    /// run. A folder that is gone, as a worktree the reopen adds back, may
+    /// define some.
+    fn under_hooks_setting(
+        &self,
+        setting: Option<bool>,
+        workspace: &Path,
+    ) -> Result<Self, NotUnattended> {
+        let may_define_hooks =
+            || !workspace.is_dir() || crate::hooks::project_defines_hooks(workspace);
         let mut opening = self.clone();
         match setting {
             Some(true) => {}
-            Some(false) => opening.project_trust.hooks = ProjectTrust::Untrusted,
-            None if self.trusts_hooks() => return Err(NotUnattended::HooksUndecided),
-            None => {}
+            None if self.trusts_hooks() && may_define_hooks() => {
+                return Err(NotUnattended::HooksUndecided)
+            }
+            Some(false) | None => opening.project_trust.hooks = ProjectTrust::Untrusted,
         }
         Ok(opening)
     }
@@ -399,9 +418,8 @@ impl Sessions {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
             return false;
         };
-        SavedOpening::of_job(&job)
-            .and_then(|saved| saved.under_hooks_setting(self.settings.last_hooks_setting()))
-            .is_err_and(|why| why == NotUnattended::HooksUndecided)
+        SavedOpening::of_job_under(&job, self.settings.last_hooks_setting())
+            == Err(NotUnattended::HooksUndecided)
     }
 
     /// [`Self::waits_for_hooks_setting`], the settings read again first if
@@ -433,8 +451,7 @@ impl Sessions {
         // Read again if it changed, so a hand edit that turned hooks off
         // counts.
         let settings = config_for_saved(&self.settings).await?;
-        let saved =
-            SavedOpening::of_job(&job)?.under_hooks_setting(settings.trust_project_hooks)?;
+        let saved = SavedOpening::of_job_under(&job, settings.trust_project_hooks)?;
         let with = match kept {
             Some(kept) => kept.holding(saved.project_trust),
             None => saved.open_with(login, job.grant.clone())?,

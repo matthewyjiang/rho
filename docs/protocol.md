@@ -1588,7 +1588,7 @@ A project's hooks run commands as the user, outside the sandbox, so its `.rho/ho
 
 An open session keeps the trust it opened with. A `rho/session/prompt` that doesn't send the variable never conflicts with it when the client declared `hooks_setting`; one that sends it is compared as [the other trust variables](#the-client-s-environment) are.
 
-When the daemon opens a session again by itself, as for pull request news, a session without the trust stays without it. One that had it keeps it while the setting is on, and opens without it once the setting is off. While the setting was never set, the daemon doesn't open such a session: no turn fails, the daemon's log says why, and a trigger shows it as the reason its run couldn't open the session. `rho/hooks/trust/set` opens the ones pull request news waits for.
+When the daemon opens a session again by itself, as for pull request news, a session without the trust stays without it. One that had it keeps it while the setting is on, and opens without it once the setting is off. While the setting was never set, the daemon opens such a session only if its project defines no hooks, and without the trust. Otherwise, or if the session's worktree was removed, it leaves it closed: no turn fails, the daemon's log says why, and a trigger shows it as the reason its run couldn't open the session. `rho/hooks/trust/set` opens the ones pull request news waits for.
 
 While the setting was never set, a new session that nothing started and that leaves hooks to the setting shows the person a card with the subject `project_hooks` in its first turn, if its project defines a hook. It isn't saved with the conversation. Only sessions on Rho's own runtime show it.
 

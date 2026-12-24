@@ -9,7 +9,7 @@ use rho_sdk::SessionId;
 use super::{persist, prompted, starter::latest_session_jobs, JobRegistry, WorkLeft};
 use crate::{
     app::daemon_host::{
-        jobs::{JobEvent, JobId, JobState, TurnEnd, TurnRecord},
+        jobs::{JobEvent, JobId, JobRecord, JobState, TurnEnd, TurnRecord},
         sessions::SavedOpening,
     },
     permission::PermissionMode,
@@ -51,14 +51,15 @@ impl JobRegistry {
         &self,
         hooks_setting: Option<bool>,
     ) -> HashSet<SessionId> {
-        latest_session_jobs(&self.lock())
+        let last: Vec<(SessionId, JobRecord)> = latest_session_jobs(&self.lock())
             .into_iter()
-            .filter(|(_, record)| {
-                SavedOpening::of_job(record)
-                    .and_then(|saved| saved.under_hooks_setting(hooks_setting))
-                    .is_ok()
-            })
-            .map(|(session, _)| session.clone())
+            .filter(|(_, record)| SavedOpening::of_job(record).is_ok())
+            .map(|(session, record)| (session.clone(), record.clone()))
+            .collect();
+        // Off the lock: it may read each project's hooks file.
+        last.into_iter()
+            .filter(|(_, record)| SavedOpening::of_job_under(record, hooks_setting).is_ok())
+            .map(|(session, _)| session)
             .collect()
     }
 
