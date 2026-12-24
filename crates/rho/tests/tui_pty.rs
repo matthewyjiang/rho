@@ -1690,6 +1690,13 @@ fn pull_request_folder() {
     assert_pass("pull_request_folder");
 }
 
+// Covers: `/pr` opens on a list for a session alone whose folder's
+// repositories have many pull requests. Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_folder_list() {
+    assert_pass("pull_request_folder_list");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]

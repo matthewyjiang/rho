@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    LinkedPullRequest, PullRequestId, PullRequestLinkOrigin, PullRequestRollup, PullRequestState,
-    PullRequestSummary, SessionId, SessionPullRequests,
+    BranchLookup, BranchPullRequest, LinkedPullRequest, PullRequestId, PullRequestLinkOrigin,
+    PullRequestRollup, PullRequestState, PullRequestSummary, SessionId, SessionPullRequests,
 };
 
 use super::{List, ListKey};
@@ -41,13 +41,15 @@ fn list() -> List {
     let member = |session: &str, depth, stream| Member {
         session: SessionId::new(session),
         title: session.into(),
+        folder: "/w".into(),
         depth,
         stream,
     };
-    List::new(Tree {
+    let tree = Tree {
         members: vec![member("top", 0, None), member("child", 1, Some(1))],
         leads: Vec::new(),
-    })
+    };
+    List::new(tree, SessionPullRequests::default())
 }
 
 fn answer(list: &mut List, sets: Vec<(&str, SessionPullRequests)>) {
@@ -116,6 +118,42 @@ fn selecting_one_takes_it_out_of_its_fold() {
         list.select(&id(2));
         assert_eq!(opens(&mut list), Some(2), "{state:?}");
     }
+}
+
+// Covers: a session alone waits for a read of what it holds already, or one
+// that holds nothing yet is said to have none.
+// Owner: pure logic.
+#[test]
+fn a_session_alone_is_read_once_its_own_are_known() {
+    let known = BranchPullRequest::new(None, BranchLookup::NotGit, None);
+    for (branch, read) in [(Some(known), true), (None, false)] {
+        let mut tree = list().tree;
+        tree.members.truncate(1);
+        // Its only other is a lead, whose work is not listed.
+        tree.leads = vec!["lead".into()];
+        let list = List::new(tree, SessionPullRequests::new(branch, Vec::new()));
+        assert_eq!(list.is_read(), read);
+    }
+}
+
+// Covers: the list is taken for all of it though the daemon leaves some
+// repositories out, or counts those of a folder once for each session in it.
+// Owner: pure logic.
+#[test]
+fn counts_the_repositories_left_out_once_for_each_folder() {
+    // The sessions work in `/w`, and were read a moment apart.
+    let set = |left_out| {
+        SessionPullRequests::default().with_repos(
+            Vec::new(),
+            left_out,
+            /*repos_cut_short*/ false,
+        )
+    };
+    let mut list = list();
+    answer(&mut list, vec![("top", set(12)), ("child", set(11))]);
+    assert_eq!(list.repos_left_out(), 12);
+    list.tree.members[1].folder = "/v".into();
+    assert_eq!(list.repos_left_out(), 23);
 }
 
 // Covers: a row goes on saying what another session that links the pull

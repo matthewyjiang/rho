@@ -1,8 +1,13 @@
-//! The list `/pr` opens on for a session that started others: every pull
-//! request of its tree on a row of its own, most pressing first. Typing
-//! filters it; `Enter` opens one, or what a row folds away.
+//! The list `/pr` opens on for a session that started others or has many pull
+//! requests: every one of its tree on a row of its own, most pressing first.
+//! Typing filters it; `Enter` opens one, or what a row folds away.
 
-use std::{collections::HashSet, ops::Range, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    path::Path,
+    time::Instant,
+};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
@@ -51,7 +56,7 @@ pub(super) enum ListKey {
 pub(super) struct List {
     tree: Tree,
     pull_requests: ListedPullRequests,
-    /// Whether any answer came yet.
+    /// Whether any answer came yet; for a session alone, one of its own.
     read: bool,
     /// Why the last read failed.
     unread: Option<String>,
@@ -66,11 +71,18 @@ pub(super) struct List {
 }
 
 impl List {
-    pub(super) fn new(tree: Tree) -> Self {
+    /// Of `tree`, with the pull requests of its own session so far: all there
+    /// are to read when it is alone.
+    pub(super) fn new(tree: Tree, own: SessionPullRequests) -> Self {
+        let read = tree.members.len() == 1 && own.branch.is_some();
+        let mut pull_requests = ListedPullRequests::new(LIST_EVERY);
+        if let Some(top) = tree.members.first() {
+            pull_requests.sets.insert(top.session.clone(), own);
+        }
         Self {
             tree,
-            pull_requests: ListedPullRequests::new(LIST_EVERY),
-            read: false,
+            pull_requests,
+            read,
             unread: None,
             selected: None,
             open: HashSet::new(),
@@ -473,7 +485,8 @@ impl List {
         ));
         let room = width.saturating_sub(2 + STATE_COLUMNS + number_columns + 2);
         // Titles say the most: a workstream takes a third of the room.
-        let stream_columns = if width >= ROOMY { room / 3 } else { 0 };
+        let has_stream = width >= ROOMY && self.tree.members.len() > 1;
+        let stream_columns = if has_stream { room / 3 } else { 0 };
         let mut title_columns = room - stream_columns;
         if listing.rank == Rank::FailingDraft {
             spans.push(Span::styled("draft ", Theme::dim()));
@@ -511,10 +524,12 @@ impl List {
                 ),
                 Theme::text(),
             )));
-            lines.push(Line::from(Span::styled(
-                format!(" {}", truncate_one_line(stream, width.saturating_sub(1))),
-                Theme::dim(),
-            )));
+            if !stream.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    format!(" {}", truncate_one_line(stream, width.saturating_sub(1))),
+                    Theme::dim(),
+                )));
+            }
         }
         if !self.filter.is_empty() {
             let label = " Search  > ";
@@ -533,6 +548,18 @@ impl List {
         lines
     }
 
+    /// How many repositories of the sessions' folders the daemon leaves out.
+    fn repos_left_out(&self) -> u32 {
+        let mut folders: HashMap<&Path, u32> = HashMap::new();
+        for member in &self.tree.members {
+            if let Some(set) = self.set_of(&member.session) {
+                let left_out = folders.entry(&member.folder).or_default();
+                *left_out = set.repos_left_out.max(*left_out);
+            }
+        }
+        folders.values().sum()
+    }
+
     /// What of the tree has no row, so nobody takes the list for all of it.
     fn not_listed(&self) -> Option<String> {
         let tree = &self.tree;
@@ -546,6 +573,11 @@ impl List {
         let mut parts = Vec::new();
         if missing > 0 {
             parts.push(plural(missing, "missing session"));
+        }
+        match self.repos_left_out() {
+            0 => {}
+            1 => parts.push("1 more repository".to_owned()),
+            more => parts.push(format!("{more} more repositories")),
         }
         parts.extend(tree.leads.iter().map(|title| format!("the lead “{title}”")));
         let last = parts.pop()?;
