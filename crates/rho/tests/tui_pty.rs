@@ -1310,6 +1310,14 @@ fn a_request_leaves_the_draft_and_its_keys_alone() {
     assert_pass("request_keeps_draft");
 }
 
+// Covers: Esc steps out of a question with its answers kept, the transcript
+// shows answers with their questions, and a dismissed form lets the turn go on.
+// Owner: interactive UX (PTY).
+#[test]
+fn esc_leaves_a_question_open_with_its_answers() {
+    assert_pass("question_esc_keeps_answers");
+}
+
 // Covers: a message that starts with a path or another word that is no
 // command is sent as typed; a mistyped command is named and kept.
 // Owner: interactive UX (PTY).
@@ -1424,7 +1432,7 @@ fn screen_text_selection_copies_composer_text() {
     assert_pass("screen_text_selection");
 }
 
-// Covers: Esc at a subagent's questionnaire while its parent's turn runs
+// Covers: dismissing a subagent's questionnaire while its parent's turn runs
 // dismisses only the questionnaire.
 // Owner: interactive delegated-questionnaire routing (PTY)
 #[test]
@@ -1470,7 +1478,8 @@ fn questionnaire_timeout_falls_back_unless_interrupted() {
     }
 }
 
-// Covers: a long supervised process approval can be inspected and cancelled.
+// Covers: a long supervised process approval can be inspected, left open
+// with Esc, and then cancelled with its turn.
 // Owner: interactive approval UX
 #[test]
 fn supervised_approval_can_be_inspected_and_cancelled() {

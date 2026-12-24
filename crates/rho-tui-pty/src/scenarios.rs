@@ -401,6 +401,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     request_draft::REQUEST_KEEPS_DRAFT_SCENARIO,
     #[cfg(unix)]
+    request_draft::QUESTION_ESC_SCENARIO,
+    #[cfg(unix)]
     request_draft::SLASH_WORD_SCENARIO,
     inline_choice_click::INLINE_CHOICE_CLICK_SCENARIO,
     palette_click::SLASH_PALETTE_CLICK_SCENARIO,

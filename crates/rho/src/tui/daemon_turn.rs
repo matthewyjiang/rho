@@ -254,10 +254,7 @@ impl App {
                     let control = self
                         .handle_running_terminal_events(event?, terminal)
                         .await;
-                    // Before any cancel: Esc at an approval denies it, then
-                    // cancels the turn, in that order.
-                    let cancelling = matches!(control, Ok(StreamControl::Interrupt));
-                    self.answer_daemon_input(terminal, cancelling).await?;
+                    self.answer_daemon_input(terminal).await?;
                     match control {
                         // Quitting leaves the turn to the daemon, unless
                         // nothing could follow it again: a session with no

@@ -3,9 +3,12 @@ use rho_sdk::{
 };
 use tokio::sync::oneshot;
 
+mod plan;
 mod render;
 mod timeout;
 
+pub(in crate::tui) use plan::PlanScroll;
+use plan::PlanView;
 pub(in crate::tui) use render::questionnaire_frame;
 
 use super::paste_burst::{next_word_boundary, previous_word_boundary};
@@ -65,6 +68,8 @@ pub(super) struct QuestionAnswerRequest {
     pub(super) request: HostInputRequest,
     pub(super) response: QuestionnaireResponseChannel,
     pub(super) notice: Option<String>,
+    /// The plan a plan approval asks about, as markdown.
+    pub(super) plan: Option<String>,
     pub(super) attention: Attention,
 }
 
@@ -87,6 +92,7 @@ pub(super) struct QuestionnaireComposer {
     active_index: usize,
     timeout: Option<timeout::QuestionnaireTimer>,
     attention: Attention,
+    plan: Option<PlanView>,
 }
 
 /// Pointer target painted by the questionnaire composer.
@@ -160,7 +166,22 @@ impl QuestionnaireComposer {
             active_index: 0,
             timeout: None,
             attention: Attention::User,
+            plan: None,
         }
+    }
+
+    /// The questionnaire, as the approval of `plan` when there is one.
+    pub(super) fn under(self, plan: Option<String>) -> Self {
+        Self {
+            plan: plan.map(PlanView::new),
+            ..self
+        }
+    }
+
+    /// Scrolls the plan; false when the form approves none, or shows all of
+    /// it.
+    pub(super) fn scroll_plan(&mut self, scroll: PlanScroll) -> bool {
+        self.plan.as_mut().is_some_and(|plan| plan.scroll(scroll))
     }
 
     /// The questionnaire, asking for `attention`.
@@ -395,9 +416,31 @@ impl QuestionnaireComposer {
                 return Err(format!("question {}: {error}", index + 1));
             }
         };
-        let display = submitted_questionnaire_entry(&self.request, &response);
+        let display = self.submitted_entry(&response);
         self.response.send_response(response);
         Ok(SubmittedQuestionnaire { display })
+    }
+
+    /// The answers as the transcript shows them, each after its question.
+    /// A plan approval's say enough alone, under its title.
+    fn submitted_entry(&self, response: &HostInputResponse) -> String {
+        let answers = self.request.questions().iter().filter_map(|question| {
+            let values = response.answers().get(question.id())?;
+            let answer = questionnaire_answer_display(question, values);
+            Some(if self.plan.is_some() {
+                answer
+            } else {
+                format!("{} → {answer}", question.prompt())
+            })
+        });
+        let titled = self.plan.is_some() || self.fields.len() > 1;
+        let title = request_title(&self.request).filter(|_| titled);
+        title
+            .map(str::to_owned)
+            .into_iter()
+            .chain(answers)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     pub(super) fn cancel_by_user(&mut self) {
@@ -845,39 +888,6 @@ fn normalize_text_answer(question: &HostQuestion, value: &str) -> Result<String,
     } else {
         Ok(answer)
     }
-}
-
-pub(super) fn submitted_questionnaire_entry(
-    request: &HostInputRequest,
-    response: &HostInputResponse,
-) -> String {
-    let answers = request
-        .questions()
-        .iter()
-        .filter_map(|question| {
-            response
-                .answers()
-                .get(question.id())
-                .map(|values| (question, values))
-        })
-        .collect::<Vec<_>>();
-    if let [(question, values)] = answers.as_slice() {
-        return questionnaire_answer_display(question, values);
-    }
-    let mut lines = Vec::new();
-    if let Some(title) = request_title(request) {
-        lines.push(title.to_string());
-    } else {
-        lines.push("questionnaire answers".into());
-    }
-    for (question, values) in answers {
-        let label = question.prompt();
-        lines.push(format!(
-            "{label}: {}",
-            questionnaire_answer_display(question, values)
-        ));
-    }
-    lines.join("\n")
 }
 
 fn questionnaire_answer_display(question: &HostQuestion, values: &[String]) -> String {
