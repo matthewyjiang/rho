@@ -122,7 +122,7 @@ impl SurfaceStore {
         )
     }
     pub(super) fn template_list(&self, surface: &str, scope: &Scope) -> Option<&Value> {
-        self.read(surface, &Pointer::parse(reconcile::list_path(scope)?).ok()?)
+        reconcile::template_list(self.processor.surface(surface)?, scope).map(|(_, list)| list)
     }
 
     pub(super) fn open_section(&mut self, surface: &str, target: &Target, open: bool) {
@@ -178,11 +178,18 @@ impl SurfaceStore {
     /// Writes what the user entered at `binding`, as a two-way binding
     /// does.
     pub(super) fn write(&mut self, surface: &str, binding: &Pointer, value: Value) {
-        let Some(surface) = self.processor.surface_mut(surface) else {
+        let Some(shown) = self.processor.surface_mut(surface) else {
             return;
         };
-        if let Err(error) = surface.set_data(binding, value) {
+        let previous = shown.data().get(binding);
+        let list_changed =
+            (value.is_array() || previous.is_some_and(Value::is_array)) && previous != Some(&value);
+        if let Err(error) = shown.set_data(binding, value) {
             tracing::debug!(%error, "a surface's data model refused a write");
+        } else if list_changed {
+            if let Some(local) = self.local.get_mut(surface) {
+                local.forget_list(&binding.to_string());
+            }
         }
     }
 

@@ -35,10 +35,37 @@ pub(super) fn payload(surface: &Surface, scope: &Scope, action: &Action) -> Opti
     Some(serde_json::json!([args, message]))
 }
 
-/// Template occurrences have positions, not stable IDs.
-pub(super) fn list_path(scope: &Scope) -> Option<&str> {
+/// The outermost list owns the positions of nested template rows too.
+pub(super) fn template_list<'a, 's>(
+    surface: &'a Surface,
+    scope: &'s Scope,
+) -> Option<(&'s str, &'a Value)> {
     scope.index()?;
-    Some(scope.path().rsplit_once('/')?.0)
+    let path = scope.path();
+    path.match_indices('/').find_map(|(end, _)| {
+        let parent = &path[..end];
+        let value = surface
+            .data()
+            .get(&rho_a2ui::Pointer::parse(parent).ok()?)?;
+        value.is_array().then_some((parent, value))
+    })
+}
+
+impl LocalState {
+    pub(super) fn forget_list(&mut self, path: &str) {
+        let kept = |target: &Target| {
+            target.scope.index().is_none()
+                || !target
+                    .scope
+                    .path()
+                    .strip_prefix(path)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        };
+        self.sections.retain(|target, _| kept(target));
+        self.selections.retain(|target, _| kept(target));
+        self.answers
+            .retain(|group, answer| kept(group) && kept(answer));
+    }
 }
 
 #[derive(Default)]
@@ -61,13 +88,11 @@ impl Snapshot {
                 continue;
             }
             let mut node = processor.resolve(id, &target.component, &target.scope)?;
-            if let Some(path) = list_path(&target.scope) {
-                if !graph.lists.contains_key(path) {
-                    let pointer = rho_a2ui::Pointer::parse(path).ok()?;
-                    graph
-                        .lists
-                        .insert(path.to_owned(), surface.data().get(&pointer)?.clone());
-                }
+            if let Some((path, list)) = template_list(surface, &target.scope) {
+                graph
+                    .lists
+                    .entry(path.to_owned())
+                    .or_insert_with(|| list.clone());
             }
             for value in node.properties.values_mut() {
                 surface_children(value, &mut pending);
@@ -86,16 +111,12 @@ impl Snapshot {
 
     pub(super) fn reconcile(self, before: Option<Self>, local: &mut LocalState) {
         if let Some(previous) = before {
-            let kept = |target: &Target| {
-                list_path(&target.scope)
-                    .is_none_or(|path| previous.lists.get(path) == self.lists.get(path))
-            };
-            local.sections.retain(|target, _| kept(target));
-            local.selections.retain(|target, _| kept(target));
-            local.answers.retain(|group, answer| {
-                if !kept(group) || !kept(answer) {
-                    return false;
+            for (path, list) in &previous.lists {
+                if self.lists.get(path) != Some(list) {
+                    local.forget_list(path);
                 }
+            }
+            local.answers.retain(|group, _| {
                 if local.sections.contains_key(group) {
                     self.unchanged(group, &previous)
                 } else {

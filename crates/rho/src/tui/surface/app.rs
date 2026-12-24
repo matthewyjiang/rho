@@ -149,7 +149,8 @@ impl App {
                 let same_stop =
                     matches!(view.keyboard, Keyboard::On { index: old, .. } if old == index);
                 if same_stop
-                    && ((incoming
+                    && (((incoming
+                        || !matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }))
                         && view.focused_list.as_ref()
                             != store.template_list(surface, &previous.target.scope))
                         || view.focused_context != store.event_context(surface, previous))

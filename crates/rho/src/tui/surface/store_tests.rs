@@ -53,18 +53,21 @@ fn pending_answers_belong_to_named_sections_not_row_positions() {
     let mut store = SurfaceStore::default();
     let notation =
         Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
-    let create = notation.compile(r#"$/items = ["A"]
+    let create = notation.compile(r#"$/items = [{pr: "A", choices: ["hold"]}]
 $/pr = "B"
 root = Column([named, List(_template($/items, row))])
 named = Collapsible("Approve?", Text("Ready"), actions=[Button(Text("Yes"), action=Event("approve", {pr: $/pr}))])
-row = Collapsible("Run?", Text("Ready"), actions=[Button(Text("Go"), action=Event("go"))])"#, "s").unwrap();
+row = List(_template($choices, option))
+option = Collapsible("Run?", Text("Ready"), actions=[Button(Text("Go"), action=Event("go"))])"#, "s").unwrap();
     store.apply(&call("start"), "s", &create);
     for pair in store.tree("s").unwrap().focusables.chunks_exact(2) {
         let group = pair[0].target.clone();
         store.open_section("s", &group, true);
         store.answered("s", group, pair[1].target.clone());
     }
-    let shift = notation.compile(r#"$/items = ["C"]"#, "s").unwrap();
+    let shift = notation
+        .compile(r#"$/items = [{pr: "C", choices: ["hold"]}]"#, "s")
+        .unwrap();
     store.apply(&call("replace"), "s", &shift);
     store.begin_replay();
     store.apply(&call("start"), "s", &create);
@@ -78,6 +81,15 @@ row = Collapsible("Run?", Text("Ready"), actions=[Button(Text("Go"), action=Even
         stops[3].control,
         Control::Button(Button::Ready { .. })
     ));
+    let row = &stops[2].target;
+    store.open_section("s", row, true);
+    store.answered("s", row.clone(), stops[3].target.clone());
+    store.write(
+        "s",
+        &Pointer::parse("/items").unwrap(),
+        json!([{"pr": "D", "choices":["hold"]}]),
+    );
+    assert_eq!(&store.tree("s").unwrap().focusables, &stops);
     let changed = notation.compile(r#"$/pr = "D""#, "s").unwrap();
     store.apply(&call("change"), "s", &changed);
     assert!(matches!(
