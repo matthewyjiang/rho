@@ -12,8 +12,9 @@
 //! A turn under way goes on in the daemon, its open approvals and questions
 //! with it, which show again on return. What only this TUI holds comes back
 //! on return too: the unsent text (`drafts`) and the side chat. The messages
-//! that wait in the session's queue run on in the daemon (`message_queue`). A switch that would lose something else is refused, and says
-//! what to do first ([`App::ensure_nothing_lost`]).
+//! that wait in the session's queue run on in the daemon (`message_queue`). A
+//! switch that would lose something else is refused, and says what to do first
+//! ([`App::ensure_nothing_lost`]).
 
 use std::path::PathBuf;
 

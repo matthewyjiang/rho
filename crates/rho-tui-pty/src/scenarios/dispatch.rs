@@ -84,10 +84,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     if name == super::daemon_switch::SCENARIO.id {
         return super::daemon_switch::run(runner);
     }
-    #[cfg(unix)]
     if name == super::daemon_queue::SCENARIO.id {
         return super::daemon_queue::run(runner);
     }
+    #[cfg(unix)]
     if name == super::daemon_leave::SCENARIO.id {
         return super::daemon_leave::run(runner);
     }

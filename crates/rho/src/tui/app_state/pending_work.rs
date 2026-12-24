@@ -16,9 +16,6 @@ use crate::tui::{
 pub(in crate::tui) struct PendingWorkUi {
     steering_prompts: VecDeque<QueuedPrompt>,
     accepted_steering: VecDeque<AcceptedSteering>,
-    /// Messages for the queue on their way to the daemon: only while one
-    /// key is handled.
-    outgoing: VecDeque<QueuedPrompt>,
     /// What waits in the daemon, as it last said.
     queue: SessionQueue,
     input_panel: PendingInputPanel,
@@ -58,10 +55,6 @@ impl PendingWorkUi {
 
     pub(in crate::tui) fn accepted_steering_mut(&mut self) -> &mut VecDeque<AcceptedSteering> {
         &mut self.accepted_steering
-    }
-
-    pub(in crate::tui) fn outgoing_mut(&mut self) -> &mut VecDeque<QueuedPrompt> {
-        &mut self.outgoing
     }
 
     pub(in crate::tui) fn queue(&self) -> &SessionQueue {

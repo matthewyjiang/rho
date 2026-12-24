@@ -92,6 +92,7 @@ use draft::Draft;
 pub(in crate::tui) use follow::CameBack;
 use follow::{EndedLink, Follow};
 pub(in crate::tui) use mcp::DaemonMcp;
+pub(in crate::tui) use queue::AlreadySent;
 use queue::Unconfirmed;
 use relink::{Reattached, Relink};
 use tool_sources::ToolSources;
@@ -642,8 +643,8 @@ impl DaemonSession {
 
     /// The connection this session is attached on. A new connection
     /// would not carry the attachment, so what is sent on it would run
-    /// unseen: a turn, or a steer the TUI then also keeps as a
-    /// follow-up once it reads the connection's loss.
+    /// unseen: a turn, or a steer the TUI then also puts back
+    /// in the message box once it reads the connection's loss.
     fn live_link(&self) -> anyhow::Result<Arc<Link>> {
         if let Some(why) = self.why_ended() {
             anyhow::bail!(why);
@@ -730,7 +731,7 @@ impl DaemonSession {
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<()> {
         self.live_link()?;
-        let key = self.prompt_key(&content);
+        let (key, resent) = self.prompt_key(&content);
         let answer = self
             .requests
             .as_ref()
@@ -740,12 +741,19 @@ impl DaemonSession {
         // on the restarted daemon when this one refused it as stopping,
         // which may be after its turn already saved the prompt: the
         // daemon runs it once.
-        if let Err(error) = self.await_answer(answer).await {
-            self.note_unconfirmed(content, key, &error);
-            return Err(error);
-        }
+        let answer = match self.await_answer(answer).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                self.note_unconfirmed(content, key, &error);
+                return Err(error);
+            }
+        };
         if let Following::Attached(attachment) = &mut self.following {
             attachment.saved = true;
+        }
+        // Its turn began the first time: this send ran nothing.
+        if resent && answer.sent_again && !answer.queued {
+            return Err(AlreadySent.into());
         }
         Ok(())
     }
@@ -754,10 +762,10 @@ impl DaemonSession {
     /// the session meanwhile, into `pending`: the prompt may queue behind
     /// a change that waits for the session to reattach after a restart,
     /// which only reading the session's detach brings about.
-    async fn await_answer(
+    async fn await_answer<T>(
         &mut self,
-        mut answer: oneshot::Receiver<anyhow::Result<()>>,
-    ) -> anyhow::Result<()> {
+        mut answer: oneshot::Receiver<anyhow::Result<T>>,
+    ) -> anyhow::Result<T> {
         loop {
             let Following::Attached(attachment) = &mut self.following else {
                 return answer.await.unwrap_or_else(|_| Err(anyhow::anyhow!(LOST)));

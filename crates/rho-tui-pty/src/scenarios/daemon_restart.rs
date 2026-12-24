@@ -31,6 +31,10 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 /// The idle composer's placeholder; a running turn shows `esc abort`.
 const IDLE_COMPOSER: &str = "Type a message";
 
+/// Writes a file unless the turn runs in Plan mode.
+const WRITE: &str =
+    r#"fixture tools call {"tool":"write","arguments":{"path":"made","content":"x"}}"#;
+
 // Covers: when the daemon restarts in place, the TUI attached to it
 // reconnects without an error, keeps the conversation, and its next prompt
 // runs in the restarted daemon, as does one sent just before the restart,
@@ -132,11 +136,16 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("fixture gated reply")?;
         harness.wait_for_text("reply waiting for release", STREAM)?;
         harness.inject_key(&Key::Alt('m'))?;
-        queue(&mut harness, 1, "queued over a restart")?;
+        queue(&mut harness, 1, WRITE)?;
         restart()?;
-        harness.wait_for_text("fixture response: queued over a restart", STREAM)?;
+        harness.wait_for_text("tools calls complete: 1", STREAM)?;
         harness.wait_for_text(IDLE_COMPOSER, SETTLE)?;
         harness.wait_for_text("Plan ·", SETTLE)?;
+        ensure!(
+            !home.workspace.join("made").exists(),
+            "the queued message ran before Plan mode, which was chosen first:\n{}",
+            harness.screen().debug_dump()
+        );
 
         harness.set_phase("settings_after_restart");
         open_category(&mut harness, "display", "Zen mode")?;

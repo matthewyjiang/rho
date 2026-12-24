@@ -41,13 +41,13 @@ use rho_protocol::{
     BackgroundItem, ConfigNamespace, ConfigSetParams, ConfigSetResponse, ConfigWriter,
     ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey, ProcessOutputParams, PromptAuthor,
     SessionBackgroundStopParams, SessionChange, SessionHooksReloadParams, SessionId,
-    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionRenameParams,
-    SessionReport, SessionRewindResponse, TreeNodeId,
+    SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptAnswer,
+    SessionRenameParams, SessionReport, SessionRewindResponse, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
 use self::{
-    in_turn::{Configure, InTurn, Prompt, Request},
+    in_turn::{Configure, InLine, InTurn, Prompt, Request, Rewind},
     jobs_follow::JobsFollow,
     reads::{Read, Reads},
 };
@@ -626,12 +626,12 @@ impl DaemonRequests {
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(Configure {
+            .send(Request::InLine(InLine::Configure(Configure {
                 change,
                 asked: Asked::ByApp { made_on },
                 pinned,
                 _unanswered: Arc::clone(&self.unanswered),
-            }))
+            })))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -639,7 +639,7 @@ impl DaemonRequests {
     /// was planned at.
     pub(super) fn rewind(&self, checkpoint: TreeNodeId, tip: TreeNodeId) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Rewind { checkpoint, tip })
+            .send(Request::InLine(InLine::Rewind(Rewind { checkpoint, tip })))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -659,12 +659,12 @@ impl DaemonRequests {
     /// still shows as an error; nothing reports that it finished.
     pub(super) fn carry(&self, change: SessionChange) -> anyhow::Result<()> {
         self.sender
-            .send(Request::Configure(Configure {
+            .send(Request::InLine(InLine::Configure(Configure {
                 change,
                 asked: Asked::AtLaunch,
                 pinned: None,
                 _unanswered: Arc::clone(&self.unanswered),
-            }))
+            })))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -678,25 +678,27 @@ impl DaemonRequests {
         Ok(answer)
     }
 
-    /// Queues a prompt, named by `key`; its answer arrives on the receiver. Whoever waits
-    /// on it must keep reading the session's detaches meanwhile: the prompt
-    /// may wait behind a change that waits for the session to reattach.
+    /// Queues a prompt, named by `key`; its answer arrives on the receiver.
+    /// Whoever waits on it must keep reading the session's detaches
+    /// meanwhile: the prompt may wait behind a change that waits for the
+    /// session to reattach.
     pub(super) fn prompt(
         &self,
         content: Vec<ContentBlock>,
         author: PromptAuthor,
         key: IdempotencyKey,
         pinned: Option<Arc<Link>>,
-    ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<()>>> {
+    ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<SessionPromptAnswer>>> {
         let (result, response) = oneshot::channel();
         self.sender
-            .send(Request::Prompt(Prompt {
+            .send(Request::InLine(InLine::Prompt(Prompt {
                 content,
                 author,
                 key,
                 pinned,
+                refused: None,
                 result,
-            }))
+            })))
             .map_err(|_| anyhow::anyhow!(LOST))?;
         Ok(response)
     }

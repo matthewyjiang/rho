@@ -33,12 +33,11 @@ impl App {
 
     pub(in crate::tui) fn pending_input_lines(&mut self, width: usize) -> Vec<Line<'static>> {
         let mut lines = self.held_input_lines(width);
-        let items = self.pending_input_refs();
-        if items.is_empty() {
+        if self.pending.is_empty() {
             self.pending.input_panel_mut().focused = false;
             return lines;
         }
-        self.clamp_pending_input_selection(items.len());
+        self.clamp_pending_input_selection(self.pending.len());
         let PendingInputPanel { focused, selected } = *self.pending.input_panel();
         let keybindings = &self.info.runtime.keybindings;
         // On the first header; with the keys, the panel's own go below.
@@ -49,26 +48,26 @@ impl App {
                 keybindings.manage_pending_input.chrome_label()
             )
         });
-        let (steers, messages) = items.split_at(self.pending.steers());
-        if !steers.is_empty() {
-            let header = format!("  pending input · {}", plural(steers.len(), "steer"));
+        let steers = self.pending.steers();
+        if steers > 0 {
+            let header = format!("  pending input · {}", plural(steers, "steer"));
             lines.push(header_line(
                 width,
                 &header,
                 Theme::text_strong(),
                 hint.take(),
             ));
-            for index in visible(selected, steers.len()) {
-                lines.push(self.pending_item_line(width, steers[index], index == selected));
+            for index in visible(selected, steers) {
+                lines.push(self.steer_line(width, index, index == selected));
             }
         }
-        if !messages.is_empty() {
-            let queue = self.pending.queue();
+        let queue = self.pending.queue();
+        if !queue.messages.is_empty() {
             let (header, style) = queue_header(queue);
             lines.push(header_line(width, &header, style, hint.take()));
             // A steer is selected otherwise, and the first goes next.
-            let selected = selected.checked_sub(steers.len());
-            for index in visible(selected.unwrap_or(0), messages.len()) {
+            let selected = selected.checked_sub(steers);
+            for index in visible(selected.unwrap_or(0), queue.messages.len()) {
                 lines.push(message_line(
                     width,
                     index + 1,
@@ -108,40 +107,27 @@ impl App {
             .collect()
     }
 
-    fn pending_item_line(
-        &self,
-        width: usize,
-        item: PendingInputRef,
-        selected: bool,
-    ) -> Line<'static> {
+    /// Steer `index`, those the daemon has before those it does not.
+    fn steer_line(&self, width: usize, index: usize, selected: bool) -> Line<'static> {
         let marker = if selected { "▸ " } else { "  " };
-        let (label, context, prompt, label_style) = match item {
-            PendingInputRef::AcceptedSteering(index) => {
-                let entry = &self.pending.accepted_steering()[index];
-                let context = if entry.delivered {
-                    "delivered"
-                } else {
-                    "current run"
-                };
-                ("STEER", context, &entry.prompt, Theme::warning())
-            }
-            PendingInputRef::LocalSteering(index) => (
-                "STEER",
+        let accepted = self.pending.accepted_steering();
+        let (context, prompt) = match accepted.get(index) {
+            Some(steer) if steer.delivered => ("delivered", &steer.prompt),
+            Some(steer) => ("current run", &steer.prompt),
+            None => (
                 "sending",
-                &self.pending.steering_prompts()[index],
-                Theme::warning(),
+                &self.pending.steering_prompts()[index - accepted.len()],
             ),
-            PendingInputRef::Queued(_) => unreachable!("the queue has rows of its own"),
         };
         // A steer shows its attachments as the composer labelled them.
         let prompt = render_user_entry(&prompt.display_prompt, &prompt.media);
         pending_item_line(
             width,
             marker,
-            label,
+            "STEER",
             context,
             &prompt,
-            label_style,
+            Theme::warning(),
             selected,
         )
     }

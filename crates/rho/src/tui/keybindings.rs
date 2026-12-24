@@ -16,6 +16,8 @@ pub(super) enum RunningKey {
     /// The key is bound to nothing here.
     Unbound,
     Handled,
+    /// The caller is to queue what the message box holds.
+    QueuePrompt,
     /// The caller is to open a new session, as `/new` does.
     NewSession,
 }
@@ -42,7 +44,7 @@ impl App {
         terminal: &mut Terminal<B>,
     ) -> anyhow::Result<RunningKey> {
         if self.info.runtime.keybindings.queue_prompt_matches(key) {
-            self.queue_prompt_after_turn()?;
+            return Ok(RunningKey::QueuePrompt);
         } else if self
             .info
             .runtime
@@ -210,57 +212,27 @@ mod tests {
     #[test]
     fn remapped_queue_prompt_queues_during_turn() {
         let mut app = test_app();
-        app.info.runtime.keybindings.queue_prompt = "ctrl+j".parse().unwrap();
-        app.input_ui.set_text("follow-up".into());
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-
-        assert_eq!(
-            app.handle_configurable_running_key(
-                key(KeyCode::Char('j'), KeyModifiers::CONTROL),
-                &mut terminal,
-            )
-            .unwrap(),
-            RunningKey::Handled
-        );
-        assert_eq!(app.pending.outgoing_mut().len(), 1);
-        assert_eq!(app.pending.outgoing_mut()[0].prompt, "follow-up");
-        assert!(app.input_ui.text().is_empty());
-
-        app.info.runtime.keybindings.queue_prompt = "ctrl+k".parse().unwrap();
-        app.input_ui.set_text("later".into());
-        assert_eq!(
-            app.handle_configurable_running_key(
-                key(KeyCode::Char('k'), KeyModifiers::CONTROL),
-                &mut terminal,
-            )
-            .unwrap(),
-            RunningKey::Handled
-        );
-        assert_eq!(app.pending.outgoing_mut().len(), 2);
-        assert_eq!(app.pending.outgoing_mut()[1].prompt, "later");
-
-        app.input_ui.set_text("ignored".into());
-        assert_eq!(
-            app.handle_configurable_running_key(
-                key(KeyCode::Enter, KeyModifiers::ALT),
-                &mut terminal
-            )
-            .unwrap(),
-            RunningKey::Unbound
-        );
-        assert_eq!(app.input_ui.text(), "ignored");
-        assert_eq!(app.pending.outgoing_mut().len(), 2);
-
-        assert_eq!(
-            app.handle_configurable_running_key(
-                key(KeyCode::Enter, KeyModifiers::CONTROL),
-                &mut terminal,
-            )
-            .unwrap(),
-            RunningKey::Handled
-        );
-        assert_eq!(app.pending.outgoing_mut().len(), 3);
-        assert!(app.input_ui.text().is_empty());
+        let cases = [
+            ("ctrl+j", KeyCode::Char('j'), KeyModifiers::CONTROL, true),
+            ("ctrl+k", KeyCode::Char('k'), KeyModifiers::CONTROL, true),
+            ("ctrl+k", KeyCode::Enter, KeyModifiers::ALT, false),
+            ("ctrl+k", KeyCode::Enter, KeyModifiers::CONTROL, true),
+        ];
+        for (chord, code, modifiers, queues) in cases {
+            app.info.runtime.keybindings.queue_prompt = chord.parse().unwrap();
+            let expected = if queues {
+                RunningKey::QueuePrompt
+            } else {
+                RunningKey::Unbound
+            };
+            assert_eq!(
+                app.handle_configurable_running_key(key(code, modifiers), &mut terminal)
+                    .unwrap(),
+                expected,
+                "{chord}: {modifiers:?} {code:?}"
+            );
+        }
     }
 
     // Covers: a config that already bound the new Ctrl+F search default to

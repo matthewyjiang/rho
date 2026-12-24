@@ -16,10 +16,15 @@ use std::time::Instant;
 use rho_protocol::{ErrorCode, PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
-    daemon_failure::DaemonFailure, daemon_prompt, daemon_session::CameBack, drafts,
-    during_turn::RunningTerminalError, message_queue::RESTART_TO_QUEUE,
-    pending_input::AcceptedSteering, App, ChatMedia, DefaultTerminal, Entry, FrameScheduler,
-    PasteSegment, QueuedPrompt, StreamControl, TurnPrompt,
+    daemon_failure::DaemonFailure,
+    daemon_prompt,
+    daemon_session::{AlreadySent, CameBack},
+    drafts,
+    during_turn::RunningTerminalError,
+    message_queue::RESTART_TO_QUEUE,
+    pending_input::AcceptedSteering,
+    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, QueuedPrompt,
+    StreamControl, TurnPrompt,
 };
 
 impl App {
@@ -176,7 +181,11 @@ impl App {
             Some(
                 TurnOutcome::Failed { .. } | TurnOutcome::Cancelled | TurnOutcome::TimedOut { .. },
             ) => {}
-            // It takes no message for later.
+            None if error.is::<AlreadySent>() => {
+                self.say_refused(
+                    "that message was already sent; send it again to repeat it".into(),
+                );
+            }
             None if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::SessionBusy)
                 && !self.info.session.daemon.keeps_messages() =>
             {
@@ -244,7 +253,11 @@ impl App {
             let mut needs_redraw = self.update_activity_panels(terminal)?;
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.finish_completed_inline_shells().await?;
-            needs_redraw |= self.poll_command_refresh(terminal).await?;
+            if self.poll_command_refresh(terminal).await? {
+                // It may have submitted what waited for it.
+                self.send_daemon_pending_input(terminal).await?;
+                needs_redraw = true;
+            }
             if needs_redraw {
                 self.draw_running_frame(terminal, &mut frame_scheduler)?;
             }
@@ -324,9 +337,9 @@ impl App {
         }
     }
 
-    /// Sends what the pending panel asked for since, then the steers and
-    /// messages queued meanwhile. A steer the daemon refuses, as once its turn
-    /// ended, goes as a message instead, with every one after it.
+    /// Sends what the pending panel asked for since, then the steers. One the
+    /// daemon refuses, as once its turn ended, goes as a message instead, with
+    /// every one after it.
     async fn send_daemon_pending_input(
         &mut self,
         terminal: &mut DefaultTerminal,
@@ -348,15 +361,13 @@ impl App {
                     let unsent: Vec<_> = std::iter::once(prompt)
                         .chain(self.pending.steering_prompts_mut().drain(..))
                         .collect();
-                    for prompt in unsent.into_iter().rev() {
-                        self.pending.outgoing_mut().push_front(prompt);
-                    }
                     self.select_pending_recall_target();
                     self.notify_status(format!("sent as a message instead: {error:#}"));
+                    self.send_messages(unsent, terminal).await?;
                 }
             }
         }
-        self.send_outgoing_messages(terminal).await
+        Ok(())
     }
 
     /// Withdraws the steer `id`, for `edit_prompt` to go back in the message

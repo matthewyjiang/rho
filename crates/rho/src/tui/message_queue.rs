@@ -42,37 +42,46 @@ impl App {
         self.pending_input_changed();
     }
 
-    /// Takes `prompt`, which left the message box, for the queue;
-    /// [`Self::send_outgoing_messages`] sends it.
-    pub(super) fn queue_prompt(&mut self, prompt: QueuedPrompt) {
-        self.reset_input_history_navigation();
-        self.clear_submitted_input();
-        if self.info.session.daemon.keeps_messages() {
-            self.pending.outgoing_mut().push_back(prompt);
-        } else {
-            self.give_back_prompt(prompt);
-            self.notify_status(RESTART_TO_QUEUE);
-        }
-    }
-
-    /// Sends the messages for the queue. One the daemon did not take, and
-    /// those after it, go back in the message box.
-    pub(super) async fn send_outgoing_messages(
+    /// Sends `prompt`, which leaves the message box, for the queue.
+    pub(super) async fn queue_prompt(
         &mut self,
+        prompt: QueuedPrompt,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        while let Some(prompt) = self.pending.outgoing_mut().pop_front() {
+        self.reset_input_history_navigation();
+        self.clear_submitted_input();
+        self.send_messages(vec![prompt], terminal).await
+    }
+
+    /// Sends `prompts` for the queue. One the daemon did not take, and those
+    /// after it, go back in the message box: all of them when it has no queue.
+    pub(super) async fn send_messages(
+        &mut self,
+        prompts: Vec<QueuedPrompt>,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        let mut prompts = prompts.into_iter();
+        if !self.info.session.daemon.keeps_messages() {
+            prompts
+                .rev()
+                .for_each(|prompt| self.give_back_prompt(prompt));
+            self.notify_status(RESTART_TO_QUEUE);
+            return Ok(());
+        }
+        while let Some(prompt) = prompts.next() {
             let turn = TurnPrompt::standard(prompt.prompt, prompt.display_prompt);
             let content = prompt_content(&turn, &prompt.media);
             let sent = self.info.session.daemon.queue_message(content).await;
             // Those of a failed one say why it failed.
-            self.show_taken_daemon_views(terminal).await?;
+            let shown = self.show_taken_daemon_views(terminal).await;
             if let Err(error) = sent {
-                while let Some(prompt) = self.pending.outgoing_mut().pop_back() {
-                    self.give_back_prompt(prompt);
-                }
+                prompts
+                    .by_ref()
+                    .rev()
+                    .for_each(|prompt| self.give_back_prompt(prompt));
                 self.prompt_not_sent(&error, turn, prompt.media, prompt.paste_segments);
             }
+            shown?;
         }
         Ok(())
     }

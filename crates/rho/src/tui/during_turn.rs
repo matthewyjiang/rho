@@ -157,6 +157,7 @@ impl App {
         match self.handle_configurable_running_key(key, terminal)? {
             RunningKey::Unbound => {}
             RunningKey::Handled => return Ok(()),
+            RunningKey::QueuePrompt => return self.queue_prompt_after_turn(terminal).await,
             RunningKey::NewSession => return self.execute_new_command(terminal).await,
         }
 
@@ -256,24 +257,25 @@ impl App {
                 if super::daemon_gate::command_route(invocation.id)
                     == super::daemon_gate::CommandRoute::Prompt
                 {
-                    self.queue_prompt(QueuedPrompt {
+                    let prompt = QueuedPrompt {
                         prompt,
                         display_prompt,
                         paste_segments,
                         media,
-                    });
-                    return Ok(());
+                    };
+                    return self.queue_prompt(prompt, terminal).await;
                 }
                 self.execute_command_during_turn(invocation, terminal)
                     .await?;
             }
             Err(_) if matches!(slash_word, Some(SlashWord::Command)) => {
-                self.queue_prompt(QueuedPrompt {
+                let prompt = QueuedPrompt {
                     prompt,
                     display_prompt,
                     paste_segments,
                     media,
-                });
+                };
+                self.queue_prompt(prompt, terminal).await?;
             }
             Ok(None) | Err(_) => {
                 self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
@@ -305,7 +307,10 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn queue_prompt_after_turn(&mut self) -> anyhow::Result<()> {
+    pub(super) async fn queue_prompt_after_turn(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
         if self.submission_waits_for_attachments() {
             return Ok(());
         }
@@ -331,13 +336,13 @@ impl App {
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
-        self.queue_prompt(QueuedPrompt {
+        let prompt = QueuedPrompt {
             prompt,
             display_prompt,
             paste_segments,
             media,
-        });
-        Ok(())
+        };
+        self.queue_prompt(prompt, terminal).await
     }
 
     /// Says why `invocation` cannot run while a turn does; false when it can.
@@ -438,13 +443,13 @@ impl App {
             super::daemon_gate::CommandRoute::Prompt => {
                 // Raw arguments keep `/agents create`'s sub-action.
                 let prompt = format!("/{} {}", invocation.name, invocation.raw_args.trim());
-                self.queue_prompt(QueuedPrompt {
+                let prompt = QueuedPrompt {
                     display_prompt: prompt.clone(),
                     prompt,
                     paste_segments: Vec::new(),
                     media: Vec::new(),
-                });
-                return Ok(());
+                };
+                return self.queue_prompt(prompt, terminal).await;
             }
             super::daemon_gate::CommandRoute::Ui => {}
         }

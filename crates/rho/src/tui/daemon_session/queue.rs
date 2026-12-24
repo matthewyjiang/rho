@@ -4,7 +4,7 @@
 
 use rho_protocol::{
     methods::{SessionQueueRead, SessionQueueRemove},
-    ContentBlock, DaemonFeature, IdempotencyKey, PromptAuthor, QueueRemoval,
+    ContentBlock, DaemonFeature, ErrorCode, IdempotencyKey, PromptAuthor, QueueRemoval,
     SessionQueueMessageParams, TurnId,
 };
 
@@ -18,6 +18,11 @@ pub(super) struct Unconfirmed {
     content: Vec<ContentBlock>,
     key: IdempotencyKey,
 }
+
+/// The prompt is one whose answer never came, and its turn had begun by then.
+#[derive(Debug, thiserror::Error)]
+#[error("that message was already sent")]
+pub(in crate::tui) struct AlreadySent;
 
 impl DaemonSession {
     /// Whether messages can wait in the daemon. One the TUI is not connected
@@ -62,16 +67,17 @@ impl DaemonSession {
         Ok(answer.outcome)
     }
 
-    /// The key to send `content` under.
-    pub(super) fn prompt_key(&mut self, content: &[ContentBlock]) -> IdempotencyKey {
+    /// The key to send `content` under, and whether it went under it before.
+    pub(super) fn prompt_key(&mut self, content: &[ContentBlock]) -> (IdempotencyKey, bool) {
         match self.unconfirmed.take() {
-            Some(sent) if sent.content == content => sent.key,
-            _ => IdempotencyKey::new(uuid::Uuid::new_v4().to_string()),
+            Some(sent) if sent.content == content => (sent.key, true),
+            _ => (IdempotencyKey::new(uuid::Uuid::new_v4().to_string()), false),
         }
     }
 
     /// Notes the prompt of `content` sent under `key` when `error` leaves
-    /// open whether the daemon has it.
+    /// open whether the daemon has it. One that stops may have saved it
+    /// before it refused it.
     pub(super) fn note_unconfirmed(
         &mut self,
         content: Vec<ContentBlock>,
@@ -79,8 +85,14 @@ impl DaemonSession {
         error: &anyhow::Error,
     ) {
         let failure = error.downcast_ref::<DaemonFailure>();
-        if failure.is_some_and(DaemonFailure::was_unanswered) {
+        if failure.is_some_and(|failure| {
+            failure.was_unanswered() || failure.error_code() == Some(ErrorCode::DaemonStopping)
+        }) {
             self.unconfirmed = Some(Unconfirmed { content, key });
         }
     }
 }
+
+#[cfg(test)]
+#[path = "queue_tests.rs"]
+mod tests;
