@@ -21,6 +21,7 @@ use super::{
     document::{shown, ConfigDocument},
     migrate_2x::{migrate_2x, Change, MigratedFile},
 };
+use crate::config_writer::{write_bytes_atomically, Replacement};
 
 /// What one upgrade did, for the startup notice and the TUI's note.
 #[derive(Debug, PartialEq, Eq)]
@@ -124,7 +125,7 @@ pub(crate) fn upgrade_2x(
         if let Some(existing) = &existing {
             back_up(&path, existing)?;
         }
-        write(&path, &text)?;
+        replace(&path, existing.as_deref(), &text)?;
     }
 
     let agent = ConfigDocument::from(migrated.agent);
@@ -162,7 +163,7 @@ pub(crate) fn upgrade_2x(
         already_set,
         secrets_error,
     };
-    write(config_path, &agent.text())?;
+    replace(config_path, Some(&original), &agent.text())?;
     // After `config.toml`, so the note tells only of an upgrade that was
     // done. A note that cannot be written costs only the TUI's copy of the
     // notice.
@@ -306,9 +307,21 @@ fn read(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
-fn write(path: &Path, text: &str) -> anyhow::Result<()> {
-    crate::settled_file::write(path, text)
-        .with_context(|| format!("failed to write {}", path.display()))
+/// Replaces `path`, which was read as `read`, with `text`. An edit someone
+/// saved since stays, and fails the upgrade: the next start runs it again
+/// on what the file then holds. Another rho upgrading the file at the same
+/// time leaves the same text, which is as good.
+fn replace(path: &Path, read: Option<&str>, text: &str) -> anyhow::Result<()> {
+    let replaced = crate::settled_file::replace(path, read, text)
+        .with_context(|| format!("failed to write {}", path.display()))?;
+    match replaced {
+        Replacement::Done => Ok(()),
+        Replacement::Changed if self::read(path)?.as_deref() == Some(text) => Ok(()),
+        Replacement::Changed => anyhow::bail!(
+            "{} was edited while rho updated it from the 2.x layout; start rho again",
+            path.display()
+        ),
+    }
 }
 
 /// Saves `contents` beside `path` as `<name>.2x.bak` and returns where. A
@@ -328,7 +341,8 @@ fn back_up(path: &Path, contents: &str) -> anyhow::Result<PathBuf> {
         number += 1;
         backup = path.with_file_name(format!("{name}.2x.bak.{number}"));
     }
-    write(&backup, contents)?;
+    write_bytes_atomically(&backup, contents.as_bytes())
+        .with_context(|| format!("failed to write {}", backup.display()))?;
     Ok(backup)
 }
 

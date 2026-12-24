@@ -1,6 +1,32 @@
 //! Process standard-stream helpers.
 
-use std::{io::IsTerminal, sync::OnceLock};
+use std::{
+    io::IsTerminal,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+};
+
+/// Whether a TUI holds the terminal, also while it lends it to an editor or
+/// a login.
+static TUI_DRAWS: AtomicBool = AtomicBool::new(false);
+
+/// Says whether a TUI draws on the terminal from now on, as it takes the
+/// terminal and gives it back.
+pub(crate) fn set_tui_draws(draws: bool) {
+    TUI_DRAWS.store(draws, Ordering::Relaxed);
+}
+
+/// Warns on stderr, or in the log while a TUI draws on the terminal, where
+/// the text would land on top of its frame.
+pub(crate) fn warn(warning: &str) {
+    if TUI_DRAWS.load(Ordering::Relaxed) {
+        tracing::warn!("{warning}");
+    } else {
+        eprintln!("warning: {warning}");
+    }
+}
 
 /// Whether stdin is a terminal, probed once per process.
 ///

@@ -21,6 +21,8 @@ use super::sdk_registry::{IdleDelivery, ToolBundle, ToolCaller};
 
 mod host;
 mod notation;
+mod reach;
+mod whole;
 
 #[cfg(test)]
 pub(crate) use host::express_prompt;
@@ -32,6 +34,7 @@ pub(crate) use host::{
     children as surface_children, SurfaceAction, SurfaceContent, SurfaceHost, SurfaceRequest,
     SurfaceViewer,
 };
+pub(crate) use whole::{deletion, whole_surface};
 
 pub(crate) const TOOL_NAME: &str = "ui";
 

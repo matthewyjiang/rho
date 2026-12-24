@@ -192,6 +192,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod pull_requests;
 mod questionnaire;
 mod questionnaire_input;
 mod reasoning_metadata;
@@ -207,7 +208,9 @@ mod secret_ask;
 mod sent_message;
 mod session_actions;
 mod session_attach;
+mod session_calls;
 mod session_picker;
+mod session_states;
 mod session_title;
 mod sessions_hub;
 mod sessions_hub_groups;
@@ -233,9 +236,9 @@ mod startup_prompt;
 pub(in crate::tui) mod terminal_graph;
 mod transcript_events;
 mod transcript_search;
+mod turn_end;
 // Always compiled: display_version() is used in release TUI chrome.
 // Matrix/herdr injection paths stay no-ops outside debug builds.
-mod github_pr;
 mod smoke_injection;
 mod status_overlay;
 mod statusline;
@@ -257,6 +260,7 @@ mod theme_actions;
 mod theme_picker;
 mod theme_scheme;
 mod theme_terminal;
+mod told_calls;
 mod tool_call_batch;
 mod tool_card_hover;
 mod tool_card_render;
@@ -270,6 +274,7 @@ mod usage_cost;
 mod view;
 mod view_composer;
 mod view_scroll;
+mod window_title;
 mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
@@ -511,7 +516,7 @@ pub struct ApplicationServices {
     pub diagnostics: crate::diagnostics::RuntimeDiagnostics,
     pub herdr: HerdrReporter,
 }
-pub(crate) use attachment::translate_run_event;
+pub(crate) use attachment::{translate_run_event, translate_running_call, CallWaits};
 pub(crate) use daemon_launch::{DaemonLaunch, InitialSettings, LaunchChange};
 pub(crate) use daemon_session::DaemonSession;
 pub(crate) use exit_receipt::{print_exit_receipt, ExitReceipt};
@@ -552,12 +557,8 @@ pub(crate) async fn run(mut info: TuiBootstrap) -> anyhow::Result<Option<ExitRec
             );
             app.spawn_initial_herdr_report();
             app.terminal_session = Some(TerminalSession::acquire(screen));
-            let (result, mut program_status) = app.run(&mut terminal).await;
-            // Teardown must clear the terminal record even when the loop
-            // exits through an error rather than its clean-return path.
-            if let Some(bytes) = program_status.clear() {
-                notifications::write_to_terminal(&bytes);
-            }
+            let (result, farewell) = app.run(&mut terminal).await;
+            notifications::write_to_terminal(&farewell);
             result
         }
         Err(error) => Err(error),
@@ -656,6 +657,8 @@ struct App {
     awaited_daemon_report: Option<rho_protocol::SessionReport>,
     /// The rails' job-list polling for the daemon session.
     daemon_rail: daemon_jobs::DaemonRail,
+    /// The session's pull requests, and when to ask for them again.
+    pull_requests: pull_requests::PullRequests,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.
@@ -690,6 +693,8 @@ struct App {
     /// What Herdr last heard about the session, so idle changes are re-sent.
     herdr_sync: herdr_resume::HerdrSync,
     notifier: notifications::TerminalNotifier,
+    session_calls: session_calls::SessionCalls,
+    window_title: window_title::WindowTitle,
     /// OSC 7501 reports; see `program_status`.
     program_status: program_status::ProgramStatusReporter,
     /// Last turn outcome, deferred until the event loop rests on input.

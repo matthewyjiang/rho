@@ -29,12 +29,16 @@ pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
 /// What `job` shows as: its live title, the newest; else a child's, kept
 /// once it ends; else its kind and the id a person names it by.
 pub(super) fn title(job: &JobSummary) -> String {
+    titled(job).unwrap_or_else(|| untitled(job))
+}
+
+/// The title of `job`, once it has one.
+pub(super) fn titled(job: &JobSummary) -> Option<String> {
     let titled = |title: &Option<String>| title.clone().filter(|title| !title.is_empty());
     job.live
         .as_ref()
         .and_then(|live| titled(&live.title))
         .or_else(|| job.child.as_ref().and_then(|child| titled(&child.title)))
-        .unwrap_or_else(|| untitled(job))
 }
 
 /// What a job with no title yet is called: its kind and the id a person

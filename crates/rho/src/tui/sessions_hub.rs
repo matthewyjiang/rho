@@ -177,7 +177,7 @@ fn session_row(
         } else {
             "resume"
         }),
-        search_terms: session_picker::message_search_terms(session),
+        search_terms: session_picker::session_search_terms(session),
         ..PickerItem::new(title, value)
     }
 }

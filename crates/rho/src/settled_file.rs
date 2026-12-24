@@ -28,7 +28,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::config::{permission_mode_in, FileMode};
+use crate::{
+    config::{permission_mode_in, FileMode},
+    config_writer::{replace_if_unchanged, ReplaceError, Replacement},
+};
 
 /// How long a file must stay the same. The longest a half-written file was
 /// measured to stay as it was, over saves by vim, nano, a shell, Node.js and
@@ -167,15 +170,22 @@ pub(crate) fn is_still_saving(error: &anyhow::Error) -> bool {
 }
 
 /// Replaces the settings file `path` with `text` at once, so no reader sees
-/// half of it, and reading it back here waits for nothing.
-pub(crate) fn write(path: &Path, text: &str) -> io::Result<()> {
-    crate::config_writer::write_bytes_atomically(path, text.as_bytes())?;
-    let written = Look {
-        text: Some(text.as_bytes().to_vec()),
-        changed: last_change(path),
-    };
-    remember(path, &written);
-    Ok(())
+/// half of it, if it still holds `read`; `None` expects no file there.
+/// Reading back what it wrote waits for nothing here.
+pub(crate) fn replace(
+    path: &Path,
+    read: Option<&str>,
+    text: &str,
+) -> Result<Replacement, ReplaceError> {
+    let replaced = replace_if_unchanged(path, read.map(str::as_bytes), text.as_bytes())?;
+    if replaced == Replacement::Done {
+        let written = Look {
+            text: Some(text.as_bytes().to_vec()),
+            changed: last_change(path),
+        };
+        remember(path, &written);
+    }
+    Ok(replaced)
 }
 
 impl Look {
@@ -284,6 +294,10 @@ fn settled() -> MutexGuard<'static, HashMap<PathBuf, Settled>> {
 fn remember(path: &Path, look: &Look) {
     let mut settled = settled();
     let last = settled.entry(path.to_owned()).or_default();
+    // Every touch of a file passes here, and most find it unchanged.
+    if look.found_the_same_as(&last.look) {
+        return;
+    }
     last.restricted = match look.text.as_deref().map(permission_mode_in) {
         Some(FileMode::Stricter) => true,
         Some(FileMode::Default | FileMode::Unset) | None => false,

@@ -111,6 +111,9 @@ mod plan_exit;
 mod process_rail;
 mod program_status;
 mod prompt_history_search;
+// Unix: its forge adapter is a shell script.
+#[cfg(unix)]
+mod pull_request_status;
 mod questionnaire;
 mod questionnaire_timeout;
 #[cfg(unix)]
@@ -146,6 +149,7 @@ mod todo_card;
 mod todo_progress;
 mod tool_card_hover;
 mod transcript_search;
+mod turn_ends;
 mod turn_notifications;
 mod type_during_stream;
 mod workflow;
@@ -189,7 +193,7 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::HOOKS_CONTRACT_SCENARIO;
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
@@ -212,7 +216,8 @@ use pickers::{
     PLUGIN_AGENT_MODEL_SCENARIO, VIEW_READ_ONLY_AGENT_PROMPT_STEPS,
 };
 use process_rail::{
-    PENDING_INPUT_BELOW_ACTIVITY_SCENARIO, PROCESS_RAIL_PEEK_SCENARIO, PROCESS_RAIL_SCENARIO,
+    ENDED_SERVICE_RAIL_SCENARIO, PENDING_INPUT_BELOW_ACTIVITY_SCENARIO, PROCESS_RAIL_PEEK_SCENARIO,
+    PROCESS_RAIL_SCENARIO,
 };
 use program_status::PROGRAM_STATUS_SCENARIO;
 use prompt_history_search::PROMPT_HISTORY_SEARCH_SCENARIO;
@@ -238,7 +243,7 @@ use steering::{
 };
 use streaming_controls::STREAMING_CONTROLS_SCENARIO;
 use subagent_rail::{
-    ATTACH_STARTED_SESSION_SCENARIO, STARTED_SESSION_RAIL_SCENARIO,
+    ATTACH_STARTED_SESSION_SCENARIO, QUEUED_SESSION_SCENARIO, STARTED_SESSION_RAIL_SCENARIO,
     SUBAGENT_FOLLOW_UP_RAIL_SCENARIO, SUBAGENT_RAIL_MOUSE_SCENARIO,
 };
 use supervised_approval::SUPERVISED_APPROVAL_STEPS;
@@ -406,6 +411,10 @@ const ALL_SCENARIOS: &[Scenario] = &[
     panel_pointer::PANEL_POINTER_SCENARIO,
     panel_pointer::SIDE_POINTER_SCENARIO,
     status_clicks::STATUSLINE_MODEL_CLICK_SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::SCENARIO,
+    #[cfg(unix)]
+    pull_request_status::AT_LAUNCH,
     status_clicks::STATUSLINE_NO_REASONING_CLICK_SCENARIO,
     status_clicks::ATTACHMENT_CLICK_REMOVE_SCENARIO,
     Scenario::new(
@@ -524,6 +533,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     diff_viewer::DIFF_VIEWER_SCENARIO,
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
+    HOOK_FAILURE_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
@@ -564,6 +574,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     #[cfg(unix)]
     pre_tree_session::SCENARIO,
     daemon_detach::SCENARIO,
+    turn_ends::SCENARIO,
     #[cfg(unix)]
     daemon_context::SCENARIO,
     #[cfg(unix)]
@@ -630,6 +641,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_openapi_startup::LOAD_RELEASE,
     #[cfg(unix)]
     daemon_config::DAEMON_CONFIG,
+    daemon_config::CONFIG_FEEDBACK,
     #[cfg(unix)]
     daemon_config::DAEMON_ADVISOR,
     Scenario::new(
@@ -810,6 +822,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     STARTED_SESSION_RAIL_SCENARIO,
     asks_parent::STARTED_SESSION_QUESTION_GOES_TO_USER_SCENARIO,
     ATTACH_STARTED_SESSION_SCENARIO,
+    QUEUED_SESSION_SCENARIO,
     #[cfg(unix)]
     quiet_subagent::QUIET_SUBAGENT_SCENARIO,
     #[cfg(unix)]
@@ -836,6 +849,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     keep_warm::KEEP_WARM_DAEMON_GONE_SCENARIO,
     keep_warm::KEEP_WARM_OFF_SCENARIO,
     PROCESS_RAIL_SCENARIO,
+    ENDED_SERVICE_RAIL_SCENARIO,
     PROCESS_RAIL_PEEK_SCENARIO,
     PENDING_INPUT_BELOW_ACTIVITY_SCENARIO,
     Scenario::new(

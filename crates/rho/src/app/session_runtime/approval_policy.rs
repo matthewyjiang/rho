@@ -14,7 +14,6 @@ use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 use rho_sdk::{ApprovalHandler, ApprovalRequestReceiver, ApprovalSession};
 
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::session_assembly::{ApprovalInputs, SessionApproval},
     config::Config,
     permission::{remember_allowed_workspace_writes, PermissionMode, SessionWriteLog},
@@ -137,10 +136,7 @@ pub(crate) fn ensure_auto_classifier_model(
     if config.permission_mode != PermissionMode::Auto {
         return Ok(());
     }
-    if config
-        .internal_agent_model(PERMISSION_CLASSIFIER_AGENT_ID)
-        .is_none()
-    {
+    if !crate::permission_classifier::model_configured(config) {
         anyhow::bail!(
             "permission mode auto requires a configured permission-classifier model (set it with /agents, /config in a daemon TUI, or config.toml [internal_agents.permission-classifier])"
         );

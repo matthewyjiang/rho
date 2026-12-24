@@ -157,7 +157,7 @@ impl ProxyLogin {
             .and_then(|providers| providers.activate());
         match restore {
             Ok(()) => anyhow::anyhow!("could not save the CLIProxyAPI key: {reason}"),
-            Err(err) => anyhow::anyhow!("could not save the CLIProxyAPI key: {reason}; could not restore the previous endpoint: {err}"),
+            Err(err) => anyhow::anyhow!("could not save the CLIProxyAPI key: {reason}; could not restore the previous endpoint: {err:#}"),
         }
     }
 }

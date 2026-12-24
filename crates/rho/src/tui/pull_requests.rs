@@ -1,0 +1,679 @@
+//! The pull request number on the status line, as the daemon reads it.
+//!
+//! The daemon reads pull requests, through whichever forge serves the
+//! repository; the TUI only asks. It asks when the followed session, the
+//! focus or the pull request shown changes, after a command that likely
+//! changed one, and then as often as the daemon's leases want. Between
+//! answers, each change arrives as an event.
+//!
+//! While someone is likely looking ([`Focus`]) the TUI shows the pull request
+//! (`rho/session/pull_request/show`): the daemon reads it every 30 seconds,
+//! with whether it conflicts and what reviewers decided. Otherwise it only
+//! lists it, which the daemon reads every 5 minutes, without those two: the
+//! last ones read stand until the head commit moves. A command that likely
+//! changed the pull request gets one show either way.
+//!
+//! The daemon looks a branch up for a session, so before the first prompt
+//! opens one, the TUI asks about the newest saved session of the same
+//! folder, whose branch is the same.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Weak},
+    time::{Duration, Instant},
+};
+
+use crossterm::event::{Event, MouseEvent, MouseEventKind};
+use rho_protocol::{
+    methods::{SessionPullRequestList, SessionPullRequestShow},
+    BranchLookup, ClientError, ErrorCode, LinkedPullRequest, PullRequestDetail,
+    PullRequestMergeable, PullRequestRead, PullRequestReview, PullRequestRollup, PullRequestState,
+    PullRequestSummary, PullRequestTarget, PullRequestTrouble, SessionId,
+    SessionPullRequestListParams, SessionPullRequestShowParams, SessionPullRequests,
+};
+
+use super::{
+    background_tasks::{TaskId, UiOutput},
+    statusline::{CwdExtra, CwdExtraTone},
+    App,
+};
+use crate::{
+    app::{
+        daemon_client::{Daemon, Link},
+        pull_requests::LISTED_LEASE,
+    },
+    session::catalog,
+};
+
+/// How often a pull request is shown again: the protocol's cadence, half
+/// the 60 seconds its lease lasts.
+const SHOW_EVERY: Duration = Duration::from_secs(30);
+
+/// How often the session is listed again, well within the 10 minutes its
+/// lease lasts. A list reads no forge, only the checkout (two `git`
+/// commands of 3 to 4 ms), so this is how soon a branch switched outside
+/// the TUI is looked up.
+const LIST_EVERY: Duration = Duration::from_secs(60);
+
+/// How often a folder's saved session is asked about while its branch is
+/// looked up for the first time: no event says when that ends, as the TUI
+/// does not follow that session. A lookup that fails has a trouble, which
+/// ends this.
+const LOOKING_EVERY: Duration = Duration::from_secs(5);
+
+/// How long a terminal that never reported its focus counts as looked at
+/// after launch and after each key or click. As long as the daemon goes on
+/// reading for a client that listed a session and went away, so a terminal
+/// left alone costs no more than that at the closer cadence either.
+const USED_FOR: Duration = LISTED_LEASE;
+
+/// Whether someone is likely looking at the terminal.
+#[derive(Clone, Copy, Debug)]
+enum Focus {
+    /// The terminal said it has the focus.
+    Gained,
+    /// The terminal said it has not.
+    Lost,
+    /// The terminal has said nothing, as tmux by default never does: how
+    /// long ago it was used has to tell.
+    Unreported { used: Instant },
+}
+
+impl Focus {
+    fn observe(&mut self, event: &Event, now: Instant) {
+        match event {
+            Event::FocusGained => *self = Self::Gained,
+            Event::FocusLost => *self = Self::Lost,
+            Event::Key(_)
+            | Event::Paste(_)
+            | Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(_),
+                ..
+            }) => {
+                if let Self::Unreported { used } = self {
+                    *used = now;
+                }
+            }
+            // The pointer may only pass over it.
+            Event::Mouse(_) | Event::Resize(..) => {}
+        }
+    }
+
+    fn is_looked_at(self, now: Instant) -> bool {
+        match self {
+            Self::Gained => true,
+            Self::Lost => false,
+            Self::Unreported { used } => now.saturating_duration_since(used) < USED_FOR,
+        }
+    }
+}
+
+/// Whose pull requests to ask about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Subject {
+    /// The followed session.
+    Session(SessionId),
+    /// The branch checked out in this folder, where the session is not
+    /// opened yet: asked through the newest session saved there.
+    Folder(PathBuf),
+}
+
+/// How closely the daemon should read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Interest {
+    Listed,
+    /// The branch's pull request, and the linked one that stands in for it
+    /// when it has none.
+    Shown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ask {
+    subject: Subject,
+    interest: Interest,
+}
+
+/// What the daemon answered an [`Ask`].
+#[derive(Debug)]
+struct Answer {
+    set: SessionPullRequests,
+    detail: Option<Box<PullRequestDetail>>,
+}
+
+/// How an ask ended.
+#[derive(Debug)]
+enum Outcome {
+    Answered(Answer),
+    /// The daemon on this connection is from before pull requests, so
+    /// nothing more is asked on it.
+    Unserved(Weak<Link>),
+    /// It could not answer now, or there was nothing to ask about.
+    Unanswered,
+}
+
+/// A finished ask.
+#[derive(Debug)]
+pub(super) struct Asked {
+    /// [`PullRequests::events`] when it was sent.
+    events: u64,
+    outcome: Outcome,
+}
+
+/// The session's pull requests, and what the TUI last asked of them.
+pub(super) struct PullRequests {
+    /// All of them, as the daemon last said: each answer and event replaces
+    /// the whole set.
+    set: SessionPullRequests,
+    /// The last detail read of the one shown.
+    detail: Option<Box<PullRequestDetail>>,
+    focus: Focus,
+    /// The last ask, and when it was sent.
+    asked: Option<(Ask, Instant)>,
+    /// An ask to send whatever [`Self::asked`] says, and how it reads.
+    owed: Option<PullRequestRead>,
+    /// How many events replaced the set, to tell an answer sent before one.
+    events: u64,
+    /// The last connection whose daemon serves no pull requests.
+    unserved: Weak<Link>,
+}
+
+/// What the status line shows.
+#[derive(Debug, PartialEq, Eq)]
+enum Mark {
+    /// Nothing new is known: what it shows stays.
+    Keep,
+    Clear,
+    Show(CwdExtra),
+}
+
+/// The pull request to show.
+enum Chosen<'a> {
+    /// The daemon has not looked the branch up, or did for another branch
+    /// than the one checked out.
+    Unknown,
+    Neither,
+    Branch(&'a PullRequestSummary),
+    Linked(&'a LinkedPullRequest),
+}
+
+/// The branch's pull request, else the newest linked one. `branch` is the
+/// one checked out.
+fn choose<'a>(set: &'a SessionPullRequests, branch: Option<&str>) -> Chosen<'a> {
+    let Some(looked_up) = &set.branch else {
+        return Chosen::Unknown;
+    };
+    // A checkout `git` could not read, as when it took too long, comes as no
+    // repository.
+    let unread = looked_up.lookup == BranchLookup::NotGit && branch.is_some();
+    let elsewhere = looked_up.branch.is_some() && looked_up.branch.as_deref() != branch;
+    if unread || elsewhere {
+        return Chosen::Unknown;
+    }
+    let newest = set.linked.iter().max_by_key(|link| link.linked_at);
+    if looked_up.lookup == BranchLookup::Looking {
+        // A lookup that fails may never end: a linked one still shows. One
+        // that waits for the budget does end.
+        return match (&looked_up.trouble, newest) {
+            (None | Some(PullRequestTrouble::Paused { .. }), _) | (_, None) => Chosen::Unknown,
+            (Some(_), Some(link)) => Chosen::Linked(link),
+        };
+    }
+    if let Some(pr) = set.branch_pull_request() {
+        return Chosen::Branch(pr);
+    }
+    newest.map_or(Chosen::Neither, Chosen::Linked)
+}
+
+/// Whether `detail` is of `pr` as it is now, by what the daemon reads a new
+/// detail for. A title alone moves none of it.
+fn is_current(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
+    let read = &detail.summary;
+    read.id == pr.id
+        && read.state == pr.state
+        && read.rollup == pr.rollup
+        && read.head_oid == pr.head_oid
+        && read.updated_at == pr.updated_at
+}
+
+/// Whether what `detail` says of conflicts and reviews still stands for `pr`:
+/// it is current, or of the same head commit. An adapter may leave the commit
+/// out, and one not known is not the same.
+fn stands(detail: &PullRequestDetail, pr: &PullRequestSummary) -> bool {
+    let read = &detail.summary;
+    let same_commit = !pr.head_oid.is_empty() && read.head_oid == pr.head_oid;
+    is_current(detail, pr) || (read.id == pr.id && same_commit)
+}
+
+/// How `pr` stands. Only a `detail` says whether it conflicts or a reviewer
+/// objects, for as long as it [`stands`]; without one, an open pull request
+/// with passing checks may not be ready, so it is not said to be.
+fn tone(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtraTone {
+    match pr.state {
+        PullRequestState::Merged => return CwdExtraTone::Accent,
+        PullRequestState::Closed => return CwdExtraTone::Plain,
+        PullRequestState::Open | PullRequestState::Draft => {}
+        // `Unknown`, or a state a newer daemon sends.
+        _ => return CwdExtraTone::Dim,
+    }
+    let detail = detail.filter(|detail| stands(detail, pr));
+    let objected = detail.is_some_and(|detail| {
+        detail.review == PullRequestReview::ChangesRequested
+            || detail.mergeable == PullRequestMergeable::Conflicting
+    });
+    if pr.rollup == PullRequestRollup::Failing || objected {
+        return CwdExtraTone::Error;
+    }
+    let checked = matches!(
+        pr.rollup,
+        PullRequestRollup::Passing | PullRequestRollup::None
+    );
+    let mergeable = detail.is_some_and(|detail| {
+        detail.mergeable == PullRequestMergeable::Clean
+            && matches!(
+                detail.review,
+                PullRequestReview::Approved | PullRequestReview::None
+            )
+    });
+    if pr.state == PullRequestState::Open && checked && mergeable {
+        CwdExtraTone::Success
+    } else {
+        CwdExtraTone::Dim
+    }
+}
+
+/// `pr` as the status line shows it. One that ended says so in a word, so
+/// it does not take its color to tell.
+fn extra(pr: &PullRequestSummary, detail: Option<&PullRequestDetail>) -> CwdExtra {
+    let number = pr.id.number;
+    let text = match pr.state {
+        PullRequestState::Merged => format!(" #{number} merged"),
+        PullRequestState::Closed => format!(" #{number} closed"),
+        _ => format!(" #{number}"),
+    };
+    CwdExtra::new(text, tone(pr, detail))
+}
+
+impl PullRequests {
+    /// The TUI launched at `now`. It first asks for a fresh read: the daemon
+    /// may last have read the branch long ago, and before the first prompt
+    /// no event tells what it reads next.
+    pub(super) fn launched(now: Instant) -> Self {
+        Self {
+            owed: Some(PullRequestRead::Fresh),
+            ..Self::new(Focus::Unreported { used: now })
+        }
+    }
+
+    /// None known, and none asked for yet.
+    fn new(focus: Focus) -> Self {
+        Self {
+            set: SessionPullRequests::default(),
+            detail: None,
+            focus,
+            asked: None,
+            owed: None,
+            events: 0,
+            unserved: Weak::new(),
+        }
+    }
+
+    /// Tracks the terminal's focus and use. Call for every terminal event
+    /// before any exclusive screen consumes it.
+    pub(super) fn observe(&mut self, event: &Event, now: Instant) {
+        self.focus.observe(event, now);
+    }
+
+    /// What to ask about `subject` at `now`. Only a show can read anew, so
+    /// a fresh read owed is one whoever looks; the ask after it is not.
+    fn ask(&self, subject: Subject, now: Instant) -> Ask {
+        let interest = if self.focus.is_looked_at(now) || self.owed == Some(PullRequestRead::Fresh)
+        {
+            Interest::Shown
+        } else {
+            Interest::Listed
+        };
+        Ask { subject, interest }
+    }
+
+    /// How long from `now` until `ask` is due; zero once it is.
+    fn due_in(&self, ask: &Ask, now: Instant) -> Duration {
+        let Some((_, at)) = self
+            .asked
+            .as_ref()
+            .filter(|(asked, _)| self.owed.is_none() && asked == ask)
+        else {
+            return Duration::ZERO;
+        };
+        let looking = self.set.branch.as_ref().is_some_and(|branch| {
+            branch.lookup == BranchLookup::Looking && branch.trouble.is_none()
+        });
+        let every = match (&ask.subject, &ask.interest) {
+            (Subject::Folder(_), _) if looking => LOOKING_EVERY,
+            (_, Interest::Listed) => LIST_EVERY,
+            (_, Interest::Shown) => SHOW_EVERY,
+        };
+        (*at + every).saturating_duration_since(now)
+    }
+
+    /// Takes the set an event carries.
+    fn replaced(&mut self, set: SessionPullRequests) {
+        self.events += 1;
+        self.set = set;
+    }
+
+    /// Takes how an ask ended. An event that came since it was sent is at
+    /// least as new, so its set stands; the detail may then be of the one
+    /// before, so another is owed.
+    fn ended(&mut self, asked: Asked, branch: Option<&str>, now: Instant) {
+        let answer = match asked.outcome {
+            Outcome::Answered(answer) => answer,
+            Outcome::Unserved(link) => {
+                self.unserved = link;
+                return;
+            }
+            Outcome::Unanswered => return,
+        };
+        if answer.detail.is_some() {
+            self.detail = answer.detail;
+        }
+        if asked.events == self.events {
+            self.set = answer.set;
+        } else {
+            self.owe_detail(branch, now);
+        }
+    }
+
+    /// Owes a show when the terminal is looked at and the one shown moved on
+    /// from the detail held.
+    fn owe_detail(&mut self, branch: Option<&str>, now: Instant) {
+        if self.focus.is_looked_at(now) && self.owed.is_none() && self.wants_detail(branch) {
+            self.owed = Some(PullRequestRead::Cached);
+        }
+    }
+
+    fn mark(&self, branch: Option<&str>) -> Mark {
+        match choose(&self.set, branch) {
+            Chosen::Unknown => Mark::Keep,
+            Chosen::Neither => Mark::Clear,
+            Chosen::Branch(pr) => Mark::Show(extra(pr, self.detail.as_deref())),
+            Chosen::Linked(link) => Mark::Show(match &link.summary {
+                Some(pr) => extra(pr, self.detail.as_deref()),
+                // Linked, and not read yet.
+                None => CwdExtra::new(format!(" #{}", link.id.number), CwdExtraTone::Dim),
+            }),
+        }
+    }
+
+    /// Whether the detail held is not of the pull request shown as it is
+    /// now, so another may change its color.
+    fn wants_detail(&self, branch: Option<&str>) -> bool {
+        let pr = match choose(&self.set, branch) {
+            Chosen::Branch(pr) => pr,
+            Chosen::Linked(LinkedPullRequest {
+                summary: Some(pr), ..
+            }) => pr,
+            Chosen::Linked(_) | Chosen::Unknown | Chosen::Neither => return false,
+        };
+        self.detail
+            .as_ref()
+            .is_none_or(|detail| !is_current(detail, pr))
+    }
+}
+
+/// Sends `ask`, reading as `read` says, with `branch` checked out. Never
+/// connects, and asks nothing on the connection `unserved`.
+async fn send(
+    daemon: Arc<Daemon>,
+    ask: Ask,
+    read: PullRequestRead,
+    branch: Option<String>,
+    unserved: Weak<Link>,
+) -> Outcome {
+    let Some(link) = daemon.current().await else {
+        return Outcome::Unanswered;
+    };
+    if unserved.ptr_eq(&Arc::downgrade(&link)) {
+        return Outcome::Unanswered;
+    }
+    match request(&link, ask, read, branch.as_deref()).await {
+        Ok(Some(answer)) => Outcome::Answered(answer),
+        Ok(None) => Outcome::Unanswered,
+        Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
+            Outcome::Unserved(Arc::downgrade(&link))
+        }
+        Err(_) => Outcome::Unanswered,
+    }
+}
+
+/// [`send`] on `link`; `None` when there is no session to ask about.
+async fn request(
+    link: &Link,
+    ask: Ask,
+    read: PullRequestRead,
+    branch: Option<&str>,
+) -> Result<Option<Answer>, ClientError> {
+    let (session, followed) = match ask.subject {
+        Subject::Session(session) => (session, true),
+        Subject::Folder(folder) => {
+            let newest = tokio::task::spawn_blocking(move || catalog::newest(&folder)).await;
+            let Ok(Ok(Some(newest))) = newest else {
+                return Ok(None);
+            };
+            (SessionId::new(newest), false)
+        }
+    };
+    let mut answer = match ask.interest {
+        Interest::Listed => {
+            let params = SessionPullRequestListParams::new(vec![session.clone()]);
+            let answer = link.request::<SessionPullRequestList>(&params).await?;
+            let Some(listed) = answer.sessions.into_iter().next() else {
+                return Ok(None);
+            };
+            Answer {
+                set: listed.pull_requests,
+                detail: None,
+            }
+        }
+        Interest::Shown => show(link, &session, PullRequestTarget::Branch, read).await?,
+    };
+    if !followed {
+        // Another session's links are not the new one's.
+        answer.set.linked.clear();
+    }
+    if let (Interest::Shown, Chosen::Linked(linked)) = (ask.interest, choose(&answer.set, branch)) {
+        let target = PullRequestTarget::Linked {
+            pull_request: linked.url.clone(),
+        };
+        // Unlinked meanwhile, or not readable: the branch's answer stands.
+        if let Ok(shown) = show(link, &session, target, read).await {
+            answer = shown;
+        }
+    }
+    Ok(Some(answer))
+}
+
+async fn show(
+    link: &Link,
+    session: &SessionId,
+    target: PullRequestTarget,
+    read: PullRequestRead,
+) -> Result<Answer, ClientError> {
+    let mut params = SessionPullRequestShowParams::new(session.clone(), target);
+    params.read = read;
+    let answer = link.request::<SessionPullRequestShow>(&params).await?;
+    Ok(Answer {
+        set: answer.pull_requests,
+        detail: answer.detail,
+    })
+}
+
+/// True when a finished shell command likely created, closed, or retargeted
+/// the current-branch PR.
+///
+/// One split over `command`, no allocation. Finds `gh` later followed by `pr`,
+/// or `git` later followed by `push`, after a path/`.exe` basename. Not limited
+/// to argv0, so `sudo gh pr create` and `cd src && git push` match. A hit only
+/// has the daemon read it again.
+fn command_may_change_pr(command: &str) -> bool {
+    let mut saw_gh = false;
+    let mut saw_git = false;
+    for token in command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '`'))
+        .filter(|token| !token.is_empty())
+    {
+        let name = tool_name(token);
+        if name.eq_ignore_ascii_case("gh") {
+            saw_gh = true;
+        } else if saw_gh && name.eq_ignore_ascii_case("pr") {
+            return true;
+        } else if name.eq_ignore_ascii_case("git") {
+            saw_git = true;
+        } else if saw_git && name.eq_ignore_ascii_case("push") {
+            return true;
+        }
+    }
+    false
+}
+
+fn tool_name(token: &str) -> &str {
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let Some(stem) = name.len().checked_sub(4).and_then(|end| name.get(..end)) else {
+        return name;
+    };
+    if name[stem.len()..].eq_ignore_ascii_case(".exe") {
+        stem
+    } else {
+        name
+    }
+}
+
+impl App {
+    /// What to ask the daemon at `now`; `None` once following ended.
+    fn pull_request_ask(&self, now: Instant) -> Option<Ask> {
+        let session = &self.info.session.daemon;
+        if session.ended() {
+            return None;
+        }
+        let subject = match session.id() {
+            Some(id) => Subject::Session(SessionId::new(id)),
+            None => Subject::Folder(session.workspace().to_path_buf()),
+        };
+        Some(self.pull_requests.ask(subject, now))
+    }
+
+    fn asking_pull_requests(&self) -> bool {
+        self.tasks.contains(|id| *id == TaskId::PullRequests)
+    }
+
+    /// How long until the pull requests are asked for again; `None` while
+    /// an ask runs, whose end wakes the loop, or when none will follow.
+    pub(super) fn pull_requests_due_in(&self, now: Instant) -> Option<Duration> {
+        if self.asking_pull_requests() {
+            return None;
+        }
+        Some(self.pull_requests.due_in(&self.pull_request_ask(now)?, now))
+    }
+
+    /// Asks the daemon for the session's pull requests once that is due.
+    /// The answer arrives as [`UiOutput::PullRequests`].
+    pub(super) fn refresh_pull_requests(&mut self) {
+        let now = Instant::now();
+        if self.asking_pull_requests() {
+            return;
+        }
+        let Some(ask) = self
+            .pull_request_ask(now)
+            .filter(|ask| self.pull_requests.due_in(ask, now).is_zero())
+        else {
+            return;
+        };
+        let read = self.pull_requests.owed.take().unwrap_or_default();
+        self.pull_requests.asked = Some((ask.clone(), now));
+        let events = self.pull_requests.events;
+        let daemon = self.info.session.daemon.daemon();
+        let branch = self.statusline.branch().map(str::to_owned);
+        let unserved = self.pull_requests.unserved.clone();
+        self.tasks.spawn(
+            TaskId::PullRequests,
+            async move {
+                Asked {
+                    events,
+                    outcome: send(daemon, ask, read, branch, unserved).await,
+                }
+            },
+            |result| UiOutput::PullRequests(result).into(),
+        );
+    }
+
+    /// Asks again at once, in place of an ask under way.
+    fn owe_pull_requests(&mut self, read: PullRequestRead) {
+        self.tasks.abort(|id| *id == TaskId::PullRequests);
+        self.pull_requests.owed = Some(read);
+    }
+
+    /// Focus: HEAD may have moved in the background. The focus itself makes
+    /// the next ask a show.
+    pub(super) fn refresh_workspace_on_focus(&mut self) {
+        if self.statusline.refresh_git_branch() {
+            self.owe_pull_requests(PullRequestRead::Cached);
+        }
+    }
+
+    /// The TUI follows another session, whose pull requests are its own.
+    pub(super) fn reset_pull_requests(&mut self) {
+        self.tasks.abort(|id| *id == TaskId::PullRequests);
+        self.statusline.update_cwd_extra(None);
+        self.pull_requests = PullRequests::new(self.pull_requests.focus);
+    }
+
+    /// After a finished shell or tool command. Asks again when HEAD moved,
+    /// and for a fresh read when the command itself can create or change
+    /// the branch's pull request.
+    pub(super) fn refresh_git_after_command(&mut self, command: Option<&str>) {
+        let moved = self.statusline.refresh_git_branch();
+        if command.is_some_and(command_may_change_pr) {
+            self.owe_pull_requests(PullRequestRead::Fresh);
+        } else if moved {
+            self.owe_pull_requests(PullRequestRead::Cached);
+        }
+    }
+
+    /// The daemon said the followed session's pull requests changed.
+    pub(super) fn show_daemon_pull_requests(&mut self, set: SessionPullRequests) {
+        self.pull_requests.replaced(set);
+        self.mark_pull_request();
+        if !self.asking_pull_requests() {
+            self.pull_requests
+                .owe_detail(self.statusline.branch(), Instant::now());
+        }
+    }
+
+    /// Returns whether the screen changed.
+    pub(super) fn apply_pull_requests(
+        &mut self,
+        result: Result<Asked, tokio::task::JoinError>,
+    ) -> bool {
+        if let Ok(asked) = result {
+            self.pull_requests
+                .ended(asked, self.statusline.branch(), Instant::now());
+            self.mark_pull_request();
+        }
+        true
+    }
+
+    fn mark_pull_request(&mut self) {
+        // The daemon may have seen a branch switch first.
+        if self.statusline.refresh_git_branch() {
+            self.owe_pull_requests(PullRequestRead::Cached);
+        }
+        match self.pull_requests.mark(self.statusline.branch()) {
+            Mark::Keep => {}
+            Mark::Clear => self.statusline.update_cwd_extra(None),
+            Mark::Show(extra) => self.statusline.update_cwd_extra(Some(extra)),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "pull_requests_tests.rs"]
+mod tests;

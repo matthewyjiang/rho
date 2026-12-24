@@ -115,3 +115,35 @@ fn captions_keep_the_right_identity_and_shrink_the_left_first() {
         );
     }
 }
+
+// Covers: of two captions on the left, the second loses its key hint before
+// the first shortens, and each keeps its own style.
+// Owner: composer divider layout
+#[test]
+fn joined_captions_shrink_the_second_first() {
+    let bold = Style::new().bold();
+    let joined = || {
+        DividerCaption::joined(
+            caption(&["shell · in context", "shell"]),
+            DividerCaption::new(["2 done · Ctrl+T", "2 done"], bold),
+        )
+    };
+    let cases = [
+        (44, "─ shell · in context · 2 done · Ctrl+T ─────"),
+        (34, "─ shell · in context · 2 done ────"),
+        (20, "─ shell · 2 done ───"),
+        (10, "──────────"),
+    ];
+    for (width, expected) in cases {
+        let line = labeled_divider_line(joined(), None, Style::new(), width);
+        assert_eq!(line_text(&line), expected, "{width}");
+    }
+    let line = labeled_divider_line(joined(), None, Style::new(), 20);
+    let styled: Vec<_> = line
+        .spans
+        .iter()
+        .filter(|span| span.style == bold)
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert_eq!(styled, ["2 done"]);
+}

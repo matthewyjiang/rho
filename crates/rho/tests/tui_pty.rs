@@ -25,6 +25,10 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_seen.rs"]
+mod seen;
+#[path = "support/tui_pty_session_calls.rs"]
+mod session_calls;
 #[path = "support/tui_pty_setup_resume.rs"]
 mod setup_resume;
 
@@ -69,8 +73,9 @@ fn daemon_handoff_gate() {
 }
 
 // Covers: a model switch and `/handoff` show as the handoff card, running,
-// done with its summary behind Ctrl+O, and failed; a switch during a turn
-// says it hands off after the turn.
+// done with its summary behind Ctrl+O, and failed; after a switch the
+// context meter agrees with `/context`; a switch during a turn says it hands
+// off after the turn.
 // Owner: interactive TUI (PTY).
 #[test]
 fn daemon_handoff() {
@@ -298,8 +303,8 @@ fn streaming_controls_persist_during_turn() {
     assert_pass("streaming_controls");
 }
 
-// Covers: an unfocused terminal gets OSC 9 for an approval and the finished
-// turn. Owner: interactive TUI event loop.
+// Covers: an unfocused terminal gets OSC 9, naming the session, for an approval
+// and for how a turn ended, unless the user stopped it. Owner: interactive TUI event loop.
 #[test]
 fn unfocused_terminal_is_notified() {
     assert_pass("turn_notifications");
@@ -552,7 +557,8 @@ fn submit_during_compact() {
 }
 
 // Covers: a completed /compact shows its card with the token reduction and
-// nothing else, and says the context compacted.
+// nothing else, says the context compacted, and leaves the context meter
+// agreeing with `/context`.
 // Owner: interactive TUI
 #[test]
 fn compact_completes() {
@@ -813,6 +819,22 @@ fn doctor_reports_the_session_mcp_servers() {
 #[test]
 fn hooks_overlay_shows_contract_and_dismisses() {
     assert_pass("hooks_contract");
+}
+
+// Covers: an observing hook that fails must show why in /hooks, which is the
+// only place it shows, and read as past once the hook ran without failing.
+// Owner: interactive TUI
+#[test]
+fn hooks_overlay_shows_a_hooks_latest_failure() {
+    assert_pass("hook_failure");
+}
+
+// Covers: an agent file that cannot load is listed in /agents with its reason
+// and never reported in the transcript, however often /agents opens.
+// Owner: interactive TUI
+#[test]
+fn agents_picker_lists_a_skipped_file_with_its_reason() {
+    assert_pass("invalid_user_agent");
 }
 
 // Covers: fragile interactive surfaces from issue #711. One test per scenario
@@ -1138,6 +1160,13 @@ fn a_started_session_is_on_the_agent_rail_and_a_click_follows_it() {
     assert_pass("started_session_rail");
 }
 
+// Covers: a session followed while its turn waits for a slot says it is
+// queued. Owner: interactive TUI as a daemon client
+#[test]
+fn a_followed_session_waiting_for_a_slot_says_queued() {
+    assert_pass("queued_session");
+}
+
 // Covers: a question a started session's parent left unanswered is the
 // user's: its rail row needs input, and following it asks and notifies the
 // user.
@@ -1197,6 +1226,13 @@ fn attach_view_quit_restores_the_terminal() {
 #[test]
 fn process_rail_stays_visible_after_turn_ends() {
     assert_pass("process_rail");
+}
+
+// Covers: the activity line stops spinning once a service ended and nothing
+// runs. Owner: interactive TUI
+#[test]
+fn process_rail_does_not_spin_over_an_ended_service() {
+    assert_pass("ended_service_rail");
 }
 
 // Covers: clicking a process rail row opens peek and q returns to the composer.
@@ -1479,6 +1515,22 @@ fn fast_command_suggestions_follow_model_switches() {
     }
 }
 
+// Covers: the status line's pull request comes from the daemon, through
+// `[forges]`: ready, conflicting, merged, in a new session, and linked.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_status() {
+    assert_pass("pull_request_status");
+}
+
+// Covers: a ready pull request is green after launch in a terminal that never
+// reports its focus, before any key.
+// Owner: interactive TUI (PTY).
+#[test]
+fn pull_request_at_launch() {
+    assert_pass("pull_request_at_launch");
+}
+
 // Covers: Tab completes one nested path component at a time in the inline
 // shell composer. Owner: interactive TUI
 #[test]
@@ -1744,6 +1796,14 @@ fn provider_outage_shows_the_wait_and_cancels() {
     assert_pass("provider_outage");
 }
 
+// Covers: a reply that was cut off, refused, failed or stopped says so, and
+// a stopped one still does once its session opens again.
+// Owner: interactive TUI
+#[test]
+fn a_turn_says_how_it_ended() {
+    assert_pass("turn_ends");
+}
+
 // Covers: the provider's own web search shows as a finished card with its
 // query.
 // Owner: interactive TUI
@@ -1814,6 +1874,16 @@ fn daemon_config_changes_settings_through_the_daemon() {
     assert_pass("daemon_config");
 }
 
+// Covers: a refused setting says why on the open page and never reads as
+// saved, `/config` search finds what it names, the status line follows a new
+// default model before the first prompt, and `/theme` saves its choice and
+// marks a broken theme file.
+// Owner: interactive TUI settings screen.
+#[test]
+fn config_says_what_happened() {
+    assert_pass("config_feedback");
+}
+
 // Covers: `/advisor on` without a model asks for one, Space filters its page,
 // the session's next turn takes the advisor, and `/advisor off` turns it off.
 // Owner: interactive TUI `/advisor` as a daemon client.
@@ -1838,7 +1908,8 @@ fn daemon_session_takes_context_added_without_a_turn() {
 }
 
 // Covers: `/add-dir` widens the daemon's session, which a reopening TUI
-// still lists, and `/context` and `/hooks` show the daemon's reports.
+// still lists, and `/context` and `/hooks` show the daemon's reports; `/hooks`
+// never calls a hooks file it could not read not found.
 // Owner: interactive TUI as a daemon client (#1667)
 #[test]
 fn daemon_session_adds_a_directory_and_reports_on_itself() {

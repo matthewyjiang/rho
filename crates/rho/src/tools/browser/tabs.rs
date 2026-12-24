@@ -8,11 +8,13 @@
 
 mod sizing;
 
+use super::redact;
 use super::refs::{Refs, StaleRef};
 use super::schema::NAVIGATION_LIMIT;
 use super::text::TabLine;
 use crate::browser::view::ViewTab;
 use crate::browser::{SessionBrowser, VIEWPORT};
+use rho_browser::capture::{Capture, TabCapture};
 use rho_browser::cdp::dom::{ResolveNode, ScrollIntoViewIfNeeded};
 use rho_browser::cdp::page::GetFrameTree;
 use rho_browser::cdp::runtime::{
@@ -63,6 +65,8 @@ pub(super) struct Tabs {
     /// The tabs the session closed that the browser may still list for a
     /// moment: `Target.closeTarget` answers before the tab is gone.
     closing: Vec<TargetId>,
+    /// The capture of the browser's tabs, unless it could not start.
+    capture: Option<Capture>,
     current: Option<String>,
     /// The mouse button a person driving the browser holds down.
     pub(super) person_button: super::person::HeldButton,
@@ -89,6 +93,9 @@ pub(super) struct OpenTab {
     loads: Arc<AtomicUsize>,
     /// The viewport the tab was last asked to render at.
     size: Viewport,
+    /// What its pages log and request, once found. Kept, so that it can
+    /// still be read when a page closed the tab.
+    capture: Option<TabCapture>,
 }
 
 /// What pages did to the session's tabs since the last look, as
@@ -295,6 +302,15 @@ impl SessionTabs {
         // with the browser that closed, or with the context the session
         // released.
         let lost_tabs = tabs.follow(context.id());
+        // Before the context's first tab opens, so that a tab is captured
+        // from its start, and so is one a page opens.
+        tabs.capture = match answer(Capture::of(context.connection(), redact::text)).await {
+            Ok(capture) => Some(capture),
+            Err(error) => {
+                tracing::warn!(%error, "could not capture the browser's console and network");
+                None
+            }
+        };
         Ok(Held {
             context,
             tabs,
@@ -370,11 +386,40 @@ impl Tabs {
         let tab = answer(Tab::open(context.connection(), context.id(), size))
             .await
             .map_err(|error| execution(format!("could not open a tab: {error}")))?;
+        // Waited for, so that the page the tab loads next is captured whole.
+        let capture = self.captured(tab.page().target_id()).await;
         self.opened += 1;
         let id = format!("tab-{}", self.opened);
         self.current = Some(id.clone());
-        self.open.push(OpenTab::new(id, tab, size));
+        self.open.push(OpenTab {
+            capture,
+            ..OpenTab::new(id, tab, size)
+        });
         Ok(self.open.last_mut().expect("just pushed"))
+    }
+
+    /// What tab `id`, or the current one, logged and requested.
+    pub(super) async fn capture_of(&mut self, id: Option<&str>) -> Result<TabCapture, ToolError> {
+        let open = self.get(id)?;
+        if let Some(capture) = &open.capture {
+            return Ok(capture.clone());
+        }
+        let target = open.tab.page().target_id().clone();
+        let Some(capture) = self.captured(&target).await else {
+            return Err(execution("This tab's console and network were not captured: the browser did not start capture, or the tab closed first. Open a new tab to try again."));
+        };
+        self.get(id)?.capture = Some(capture.clone());
+        Ok(capture)
+    }
+
+    /// The capture of `target`, once it listens.
+    async fn captured(&self, target: &TargetId) -> Option<TabCapture> {
+        let listening = self.capture.as_ref()?.listening(target);
+        let capture = tokio::time::timeout(CALL_LIMIT, listening).await.ok();
+        if capture.is_none() {
+            tracing::warn!(%target, limit = ?CALL_LIMIT, "a tab's capture did not start in time");
+        }
+        capture
     }
 
     /// Takes in the tabs pages in `context` opened since the last look, such
@@ -424,7 +469,12 @@ impl Tabs {
                 Ok(tab) => {
                     self.opened += 1;
                     let id = format!("tab-{}", self.opened);
-                    self.open.push(OpenTab::new(id.clone(), tab, size));
+                    // One not found yet is looked up when it is read.
+                    let capture = self.capture.as_ref();
+                    self.open.push(OpenTab {
+                        capture: capture.and_then(|capture| capture.tab(&target)),
+                        ..OpenTab::new(id.clone(), tab, size)
+                    });
                     found.taken.push(id);
                 }
                 // Closed, so that a tab the session could not take in stays
@@ -530,6 +580,7 @@ impl OpenTab {
             world: None,
             loads: Arc::default(),
             size,
+            capture: None,
         }
     }
 

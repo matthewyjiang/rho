@@ -315,11 +315,11 @@ impl ToolOutput {
 
     /// Attaches images to this completed output, replacing any prior images.
     ///
-    /// The runtime commits successful output's images on the model-visible
+    /// The runtime commits them on the model-visible
     /// [`ToolResult::images`](crate::model::ToolResult::images) as untrusted
-    /// tool data. Cancelled batches and terminal settlement discard images not
-    /// yet committed. Hosts read them from `ToolCompletion::Completed`; failed
-    /// output retains images but does not deliver them to the model.
+    /// tool data, whether or not the output is [`failed`](Self::failed).
+    /// Cancelled batches and terminal settlement discard images not yet
+    /// committed. Hosts read them from `ToolCompletion::Completed`.
     pub fn with_images(mut self, images: Vec<crate::model::ImageContent>) -> Self {
         self.images = images;
         self
