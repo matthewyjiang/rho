@@ -37,7 +37,7 @@ use super::{
     daemon_launch::DaemonLaunch,
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
-    render::truncate_one_line,
+    render::{truncate_keep_end, truncate_one_line},
     session_attach::AttachPhase,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
@@ -665,7 +665,7 @@ impl JobsView {
         let mut lines = Vec::new();
         let filtering = matches!(self.mode, Mode::Filter);
         if filtering || !self.filter.is_empty() {
-            lines.push(input_line("Filter", &self.filter, filtering));
+            lines.push(input_line("Filter", &self.filter, filtering, width));
         }
         match &self.mode {
             Mode::Browse | Mode::Filter => {}
@@ -675,14 +675,24 @@ impl JobsView {
                 } else {
                     "Message"
                 };
-                lines.push(input_line(label, text, /*typing*/ true));
+                lines.push(input_line(label, text, /*typing*/ true, width));
             }
             Mode::NewWorkspace(new) => {
-                lines.push(input_line("Workspace", &new.path, /*typing*/ true));
+                lines.push(input_line(
+                    "Workspace",
+                    &new.path,
+                    /*typing*/ true,
+                    width,
+                ));
                 lines.push(worktree_line(new.worktree));
             }
             Mode::NewPrompt(new) => {
-                lines.push(input_line("Prompt", &new.prompt, /*typing*/ true));
+                lines.push(input_line(
+                    "Prompt",
+                    &new.prompt,
+                    /*typing*/ true,
+                    width,
+                ));
                 lines.push(worktree_line(new.worktree));
             }
         }
@@ -779,11 +789,19 @@ async fn prompt(daemon: Arc<Daemon>, session: SessionId, text: String) -> Result
     daemon.request::<SessionPrompt>(&params).await.map(|_| ())
 }
 
-fn input_line(label: &str, text: &str, typing: bool) -> Line<'static> {
-    let cursor = if typing { "█" } else { "" };
+/// A field and its text. While `typing`, text too long for `width` keeps its
+/// end and the cursor.
+fn input_line(label: &str, text: &str, typing: bool, width: usize) -> Line<'static> {
+    let label = format!(" {label}: ");
+    let text = if typing {
+        let room = width.saturating_sub(super::display_width(&label));
+        truncate_keep_end(&format!("{text}█"), room)
+    } else {
+        text.to_owned()
+    };
     Line::from(vec![
-        Span::styled(format!(" {label}: "), Theme::dim()),
-        Span::styled(format!("{text}{cursor}"), Theme::text()),
+        Span::styled(label, Theme::dim()),
+        Span::styled(text, Theme::text()),
     ])
 }
 
