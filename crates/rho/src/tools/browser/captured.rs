@@ -514,7 +514,7 @@ async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> S
             "Request body: {length} bytes, not shown: over the {BODY_BYTES} rho reads of one.\n"
         )),
         // A page can send any amount to where it never arrives.
-        None => text.push_str("Request body: not shown. Its length comes with the headers really sent, which were not seen, so rho does not know that it is small enough to read.\n"),
+        None => text.push_str("Request body: not shown. No content-length was seen for it, so rho does not know that it is small enough to read.\n"),
         Some(_) => {
             let body = answer(capture.request_body(request)).await;
             let body = body.map(|body| (body.post_data, body.base64_encoded));
