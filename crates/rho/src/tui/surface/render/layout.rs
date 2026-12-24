@@ -1,8 +1,9 @@
 //! Compose surface rows and keep the focused control's range in the same coordinates.
 
 use super::{
-    block_width, display_width, framed, icon_glyph, side_by_side, Block, Node, Painter, Theme,
-    MIN_COLUMN, MIN_FRAMED, ROW_GAP,
+    buttons::{ActionColumns, MARKER},
+    framed, icon_glyph, push_failures, side_by_side, Block, Node, Painter, Theme, MIN_FRAMED,
+    ROW_GAP,
 };
 use crate::tui::markdown::{
     push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart,
@@ -23,6 +24,13 @@ impl Block {
             self.focus = Some(top + range.start..top + range.end);
         }
         self.lines.extend(other.lines);
+    }
+
+    pub(super) fn indented(mut self, indent: usize) -> Self {
+        for line in &mut self.lines {
+            line.spans.insert(0, Span::raw(" ".repeat(indent)));
+        }
+        self
     }
 
     pub(super) fn framed(mut self, width: usize, border: Style) -> Self {
@@ -53,6 +61,7 @@ impl Painter<'_> {
         }
     }
 
+    /// One item of the run that `columns` measured.
     pub(super) fn collapsible(
         &self,
         focus: usize,
@@ -60,24 +69,20 @@ impl Painter<'_> {
         icon: Option<&str>,
         actions: &[Node],
         content: Option<&Node>,
-        width: usize,
+        columns: &ActionColumns,
     ) -> Block {
-        let marker = if content.is_some() { "▾ " } else { "▸ " };
+        let ActionColumns { width, indent, .. } = *columns;
+        let marker = if content.is_some() { "▾" } else { "▸" };
+        let marker_style = self.label(Some(focus), Theme::accent());
+        let mut prefix = vec![Span::styled(format!("{marker} "), marker_style)];
+        // Where a neighbour has an icon, a title without one keeps its place.
+        prefix.push(match icon {
+            Some(name) => Span::styled(format!("{} ", icon_glyph(name)), Theme::accent()),
+            None => Span::raw(" ".repeat(indent - MARKER)),
+        });
         let style = self.label(Some(focus), Theme::text());
-        let mut prefix = vec![Span::styled(
-            marker,
-            self.label(Some(focus), Theme::accent()),
-        )];
-        if let Some(name) = icon {
-            prefix.push(Span::styled(icon_glyph(name), Theme::accent()));
-            prefix.push(Span::raw(" "));
-        }
-        let indent: usize = prefix.iter().map(|s| display_width(&s.content)).sum();
-        let actions = self.row(actions, width, super::RowFit::Natural);
-        let action_width = block_width(&actions.lines);
-        let remaining = width.saturating_sub(action_width + ROW_GAP);
-        let beside = action_width != 0 && remaining >= indent + MIN_COLUMN;
-        let head = if beside { remaining } else { width };
+        let (drawn, beside) = self.actions(actions, columns);
+        let head = beside.map_or(width, |used| width - used - ROW_GAP);
         let mut lines = Vec::new();
         push_wrapped_markdown_without_copy_button(
             &mut lines,
@@ -97,17 +102,24 @@ impl Painter<'_> {
         }
         lines[0].spans.splice(..1, prefix);
         let mut result = Block::plain(lines);
-        if beside {
-            result = Block::beside(vec![(head, result), (action_width, actions)]);
-        } else {
-            result.append(actions);
+        match beside {
+            Some(used) => result = Block::beside(vec![(head, result), (used, drawn)]),
+            None => result.append(drawn.indented(indent)),
+        }
+        let inner = width.saturating_sub(indent).max(1);
+        // A column is too narrow for what a button's checks say.
+        for action in actions {
+            if let Node::Button { failures, .. } = action {
+                let mut lines = Vec::new();
+                push_failures(&mut lines, failures, inner);
+                result.append(Block::plain(lines).indented(indent));
+            }
+        }
+        if let Some(focus) = &mut result.focus {
+            focus.end = result.lines.len();
         }
         if let Some(content) = content {
-            let mut body = self.block(content, width.saturating_sub(indent).max(1));
-            for line in &mut body.lines {
-                line.spans.insert(0, Span::raw(" ".repeat(indent)));
-            }
-            result.append(body);
+            result.append(self.block(content, inner).indented(indent));
         }
         if self.is_focused(Some(focus)) {
             result.focus = Some(0..result.lines.len());

@@ -7,6 +7,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthChar;
 
+mod buttons;
 mod layout;
 use super::{
     tree::{
@@ -252,6 +253,7 @@ impl Painter<'_> {
     fn column(&self, children: &[Node], width: usize, titled: Titled) -> Block {
         let mut column = Block::default();
         let mut above: Option<&Node> = None;
+        let mut columns = None;
         for (index, child) in children.iter().enumerate() {
             let block = match child {
                 Node::Text {
@@ -259,6 +261,27 @@ impl Painter<'_> {
                     role: TextRole::Body,
                 } if titled == Titled::Yes && index == 0 && is_bold_line(text) => {
                     Block::plain(self.text(text, TextRole::Heading, width))
+                }
+                Node::Collapsible {
+                    focus,
+                    title,
+                    icon,
+                    actions,
+                    content,
+                } => {
+                    if !matches!(above, Some(Node::Collapsible { .. })) {
+                        columns = None;
+                    }
+                    let columns = columns
+                        .get_or_insert_with(|| self.action_columns(&children[index..], width));
+                    self.collapsible(
+                        *focus,
+                        title,
+                        icon.as_deref(),
+                        actions,
+                        content.as_deref(),
+                        columns,
+                    )
                 }
                 child => self.block(child, width),
             };
@@ -310,7 +333,7 @@ impl Painter<'_> {
                 wrapped(&text, width, Theme::dim())
             }
             Node::Divider => vec![Line::from(Span::styled("─".repeat(width), Theme::dim()))],
-            Node::Row(children) => return self.row(children, width, RowFit::Share),
+            Node::Row(children) => return self.row(children, width),
             Node::Column(children) => return self.column(children, width, Titled::No),
             Node::Card(content) => {
                 return self
@@ -378,21 +401,9 @@ impl Painter<'_> {
                 }
                 return modal;
             }
-            Node::Collapsible {
-                focus,
-                title,
-                icon,
-                actions,
-                content,
-            } => {
-                return self.collapsible(
-                    *focus,
-                    title,
-                    icon.as_deref(),
-                    actions,
-                    content.as_deref(),
-                    width,
-                );
+            // A list of one, where no column measured its neighbours.
+            Node::Collapsible { .. } => {
+                return self.column(std::slice::from_ref(node), width, Titled::No);
             }
             Node::Button {
                 focus,
@@ -401,54 +412,7 @@ impl Painter<'_> {
                 failures,
             } => {
                 active = Some(*focus);
-                let button = self
-                    .view
-                    .tree
-                    .focusables
-                    .get(*focus)
-                    .map(|focusable| &focusable.control);
-                let enabled = matches!(button, Some(Control::Button(Button::Ready { .. })));
-                let sent = matches!(button, Some(Control::Button(Button::Sent)));
-                let focus = Some(*focus);
-                let fill = match variant {
-                    ButtonVariant::Borderless => None,
-                    ButtonVariant::Default | ButtonVariant::Primary if !enabled => {
-                        Some(Theme::command_block().patch(Theme::activity_rail_dim()))
-                    }
-                    ButtonVariant::Default => Some(Theme::command_block()),
-                    ButtonVariant::Primary => Some(Theme::accent_fill()),
-                };
-                let style = fill.unwrap_or_else(|| {
-                    if enabled {
-                        Theme::accent()
-                    } else {
-                        Theme::dim()
-                    }
-                });
-                let padding = if fill.is_some() { 4 } else { 2 };
-                let mut lines = wrapped(
-                    label,
-                    width.saturating_sub(padding).max(1),
-                    self.label(focus, style),
-                );
-                if lines.is_empty() {
-                    lines.push(Line::default());
-                }
-                let label_width = block_width(&lines);
-                for (row, line) in lines.iter_mut().enumerate() {
-                    let lead = if row == 0 && sent {
-                        "✓ "
-                    } else if row == 0 && fill.is_some() && self.is_focused(focus) {
-                        "▸ "
-                    } else {
-                        "  "
-                    };
-                    if let Some(fill) = fill {
-                        let pad = label_width.saturating_sub(line.width()) + 2;
-                        line.spans.push(Span::styled(" ".repeat(pad), fill));
-                    }
-                    line.spans.insert(0, Span::styled(lead, style));
-                }
+                let mut lines = self.button(*focus, label, *variant, /*least*/ 0, width);
                 push_failures(&mut lines, failures, width);
                 lines
             }
@@ -596,7 +560,7 @@ impl Painter<'_> {
 
     /// Children side by side at their natural widths when they fit, in
     /// equal columns when those are wide enough, and stacked otherwise.
-    fn row(&self, children: &[Node], width: usize, fit: RowFit) -> Block {
+    fn row(&self, children: &[Node], width: usize) -> Block {
         let stacked: Vec<Block> = children
             .iter()
             .map(|child| self.block(child, width))
@@ -610,7 +574,7 @@ impl Painter<'_> {
             return Block::beside(natural.into_iter().zip(stacked).collect());
         }
         let column = width.saturating_sub(gaps) / children.len().max(1);
-        if column < MIN_COLUMN || fit == RowFit::Natural {
+        if column < MIN_COLUMN {
             let mut result = Block::default();
             for block in stacked {
                 result.append(block);
@@ -683,7 +647,7 @@ fn sits_tight(above: &Node, below: &Node) -> bool {
 }
 
 /// The width a frame `width` columns wide leaves its content.
-fn frame_inner(width: usize) -> usize {
+const fn frame_inner(width: usize) -> usize {
     if width < MIN_FRAMED {
         width
     } else {
@@ -711,12 +675,6 @@ fn framed(content: Vec<Line<'static>>, width: usize, border: Style) -> Vec<Line<
     }
     lines.push(Line::from(Span::styled(format!("╰{rule}╯"), border)));
     lines
-}
-
-#[derive(PartialEq, Eq)]
-enum RowFit {
-    Natural,
-    Share,
 }
 
 fn block_width(lines: &[Line<'static>]) -> usize {

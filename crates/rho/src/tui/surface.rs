@@ -45,9 +45,18 @@ pub(super) struct SurfaceEntry {
 pub(super) struct SurfaceView {
     tree: std::sync::Arc<SurfaceTree>,
     keyboard: Keyboard,
-    /// A template's index can survive replacement of the item at it.
-    focused_list: Option<serde_json::Value>,
-    focused_context: Option<serde_json::Value>,
+    /// Boxed, since every transcript entry has room for a view.
+    stands_for: Box<StandsFor>,
+}
+
+/// The data behind the focused control, to notice when an update puts
+/// another item in its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StandsFor {
+    /// The list its template repeats for.
+    list: Option<serde_json::Value>,
+    /// What pressing it would send.
+    context: Option<serde_json::Value>,
 }
 
 /// What the keyboard does to a surface, as its view shows it.

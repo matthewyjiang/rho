@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::{
     focus::{is_focus_chord, EditKey, NavKey},
     tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target},
-    Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
+    Editing, Keyboard, StandsFor, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
 use crate::tui::{line_editor::LineEditor, tool_call_batch::LiveToolKey, App, ComposerMode, Entry};
 
@@ -151,9 +151,9 @@ impl App {
                 if same_stop
                     && (((incoming
                         || !matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }))
-                        && view.focused_list.as_ref()
+                        && view.stands_for.list.as_ref()
                             != store.template_list(surface, &previous.target.scope))
-                        || view.focused_context != store.event_context(surface, previous))
+                        || view.stands_for.context != store.event_context(surface, previous))
                 {
                     self.surfaces.focus = SurfaceFocus::Disarmed;
                 } else {
@@ -208,10 +208,12 @@ impl App {
                 Keyboard::Away { .. } => None,
             };
             Some(SurfaceView {
-                focused_list: focused
-                    .and_then(|f| store.template_list(&entry.surface, &f.target.scope))
-                    .cloned(),
-                focused_context: focused.and_then(|f| store.event_context(&entry.surface, f)),
+                stands_for: Box::new(StandsFor {
+                    list: focused
+                        .and_then(|f| store.template_list(&entry.surface, &f.target.scope))
+                        .cloned(),
+                    context: focused.and_then(|f| store.event_context(&entry.surface, f)),
+                }),
                 tree,
                 keyboard,
             })
