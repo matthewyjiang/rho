@@ -36,7 +36,6 @@ use crate::{
             engine::Engine,
             handoff::{self, NotHandedOff},
             hold::Held,
-            marks,
             queued::Queued,
             LoadedSession, TurnSlot,
         },
@@ -238,15 +237,13 @@ impl LoadedSession {
             .await
             .ok()
             .flatten()?
-            .into_plain_compaction();
+            .into_quiet_compaction();
         let prompt = runtime.begin_change();
         // From here on, stopping it cancels the prompt.
         if stop.token.is_cancelled() {
             return None;
         }
-        let active_at = marks::active_at(self, runtime);
         let result = handoff::run(self, runtime, &prompt, planned, &config).await;
-        marks::keep_done(self, runtime, active_at);
         if let Err(NotHandedOff::Failed { error, .. }) = result {
             tracing::warn!(
                 session = %self.id,

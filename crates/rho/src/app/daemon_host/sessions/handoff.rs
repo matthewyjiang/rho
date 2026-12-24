@@ -2,7 +2,7 @@
 //! `session_runtime/handoff.rs`): a compaction whose start carries the
 //! trigger `handoff`, its `handoff` event, then its end, with the `handoff`
 //! again, now with its summary, before a completion. A quiet session's (see
-//! `cache_warm/quiet.rs`) is a plain `automatic` compaction instead.
+//! `cache_warm/quiet.rs`) is an `automatic` compaction instead.
 //!
 //! A `model` change runs one before it switches (`configure_handoff.rs`),
 //! every turn checks before its first request that the session's model
@@ -54,7 +54,7 @@ pub(super) async fn run(
     planned: PlannedHandoff,
     config: &Config,
 ) -> Result<wire::CompactionCounts, NotHandedOff> {
-    let started = if planned.is_plain_compaction() {
+    let started = if planned.is_quiet_compaction() {
         session
             .live()
             .compaction_started(wire::CompactionTrigger::Automatic)

@@ -189,7 +189,8 @@ pub struct SessionSummary {
     /// The session's last user message, cut like `first_user_message`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_user_message: Option<String>,
-    /// Unix time, in seconds, of the session's last save.
+    /// Unix time, in seconds, of the session's last save. The compaction of
+    /// a quiet session does not count.
     pub updated_at: u64,
 }
 

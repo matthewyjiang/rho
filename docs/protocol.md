@@ -1067,7 +1067,7 @@ These methods let a frontend show and manage saved sessions without reading sess
 | `added_dirs` | The extra directories the session can reach that still exist; empty when none. |
 | `title`? | The session's title, once it has one. |
 | `first_user_message`?, `last_user_message`? | The first and last user messages as plain text on one line, their Markdown left out and cut at a word to 80 characters; an untitled session is labelled with the first. |
-| `updated_at` | When the session was last saved, in Unix seconds. |
+| `updated_at` | When the session was last saved, in Unix seconds. The compaction of a [quiet session](/configuration/compaction#quiet-sessions) does not count. |
 
 Sessions come newest first. A page holds `limit` sessions, 100 by default and at most 1000, and a larger `limit` gets `InvalidParams` naming the limit. When more sessions follow, `next_cursor` is an opaque string to send back as `cursor` for the next page. The walk never repeats a session, nor skips one when others are deleted between pages; a session saved during the walk moves ahead of the cursor and is missed, so list again from the first page for a fresh view. A `cursor` that is not one a list returned, such as a malformed one, gets `InvalidParams`.
 

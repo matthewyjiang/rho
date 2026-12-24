@@ -125,6 +125,8 @@ It happens only when:
 
 Work the session waits for, such as a session it started or an answer to its question, doesn't hold it back: the result reaches the session after the compaction. A prompt you send while the summary is written waits for it. The session starts over from a full summary, as after `/handoff`, and moves to its agent's [current instructions](#updated-instructions).
 
+This is no activity of the session: it keeps its place in session lists, and `rho -c` still opens the one you used last. Time the machine is asleep counts, so a laptop that wakes after the cache ran out compacts nothing.
+
 ### Summarizer model
 
 Set a model for the `compaction` internal agent to write summaries on a cheaper model. Run `/agents`, select `compaction`, and pick a model, or edit config. Model aliases work here.

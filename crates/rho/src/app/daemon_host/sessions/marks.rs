@@ -81,7 +81,6 @@ use crate::{
         daemon_host::jobs::TurnEnd,
         peer_sessions::PeerTurnEnd,
         pull_requests::{unix_ms, AllMerged, PullRequestInbox, PullRequests},
-        session_runtime::SessionRuntime,
         starter_report::{ReportKind, StarterReport},
     },
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
@@ -180,17 +179,13 @@ pub(super) struct Marked<'a> {
 }
 
 impl<'a> Marked<'a> {
-    fn of_rho(runtime: &'a SessionRuntime) -> Self {
-        Self {
-            file: runtime.saved_file(),
-            report: runtime.starter_report(),
-            pull_requests: runtime.tools().pull_requests(),
-        }
-    }
-
     pub(super) fn of(engine: &'a Engine) -> Self {
         match engine {
-            Engine::Rho(runtime) => Self::of_rho(runtime),
+            Engine::Rho(runtime) => Self {
+                file: runtime.saved_file(),
+                report: runtime.starter_report(),
+                pull_requests: runtime.tools().pull_requests(),
+            },
             Engine::Acp(turns) => Self {
                 file: Some(turns.file()),
                 report: turns.served().and_then(ServedTools::report),
@@ -309,21 +304,6 @@ fn done_since(session: &LoadedSession, marked: Marked<'_>, at: u64) -> u64 {
         None
     });
     updated_at.unwrap_or(at / 1000)
-}
-
-/// When `session`, run by `runtime`, was last active: before Rho saves
-/// something there that is no activity, for [`keep_done`].
-pub(super) fn active_at(session: &LoadedSession, runtime: &SessionRuntime) -> u64 {
-    done_since(session, Marked::of_rho(runtime), unix_ms())
-}
-
-/// Leaves `session` as finished as it was at `active_at`, though Rho saved
-/// something there since.
-pub(super) fn keep_done(session: &LoadedSession, runtime: &SessionRuntime, active_at: u64) {
-    let still = Remark::StillDone {
-        done_since: active_at,
-    };
-    remark_saved(session, Marked::of_rho(runtime), still);
 }
 
 /// How a turn ended, as its end is about to be told.

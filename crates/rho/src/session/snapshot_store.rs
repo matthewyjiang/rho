@@ -89,13 +89,15 @@ impl Session {
     }
 
     /// Saves `snapshot`, which `outcome` compacted, as a compaction node,
-    /// marked as a handoff when `handoff` names one.
+    /// marked as a handoff when `handoff` names one, and as no activity of
+    /// the session when it is `quiet`.
     pub(crate) fn save_compaction_snapshot(
         &self,
         snapshot: &SessionSnapshot,
         display_tail: &[Message],
         outcome: &rho_sdk::CompactionOutcome,
         handoff: Option<rho_protocol::ContextHandoff>,
+        quiet: bool,
     ) -> anyhow::Result<()> {
         let marks = NodeMarks {
             compaction: Some(StoredCompactionFacts {
@@ -106,6 +108,7 @@ impl Session {
                 cost_usd_micros: outcome.cost_usd_micros(),
                 handoff,
                 instructions: None,
+                quiet,
             }),
             ..NodeMarks::default()
         };
@@ -161,6 +164,7 @@ impl Session {
                 cost_usd_micros: None,
                 handoff: None,
                 instructions: None,
+                quiet: false,
             })
         });
         // Whichever save writes the compaction: the snapshot says whether it
@@ -263,6 +267,7 @@ impl Session {
                 cost_usd_micros: None,
                 handoff: Some(handoff),
                 instructions: None,
+                quiet: false,
             }),
             ..NodeMarks::default()
         };

@@ -140,6 +140,7 @@ impl SessionTree {
             cost_usd_micros: None,
             handoff: None,
             instructions: None,
+            quiet: false,
         }
     }
 

@@ -5446,7 +5446,7 @@
           ]
         },
         "updated_at": {
-          "description": "Unix time, in seconds, of the session's last save.",
+          "description": "Unix time, in seconds, of the session's last save. The compaction of\na quiet session does not count.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -24868,7 +24868,7 @@
           ]
         },
         "updated_at": {
-          "description": "Unix time, in seconds, of the session's last save.",
+          "description": "Unix time, in seconds, of the session's last save. The compaction of\na quiet session does not count.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

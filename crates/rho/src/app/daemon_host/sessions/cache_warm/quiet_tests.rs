@@ -30,7 +30,6 @@ use crate::{
     app::peer_sessions::{PeerTurnEnd, Receipt},
     config::ProviderConfigs,
     quiet_compaction::AGENT_LIFETIME,
-    session::SessionMark,
 };
 
 /// How long after its last request a test session's compaction is due, and
@@ -285,29 +284,11 @@ async fn compacting(
     let session = priced_session(sessions, root, Arc::clone(&provider) as _).await;
     session.compact_when_quiet(AGENT_LIFETIME);
     assert_eq!(prompt(sessions, &session, "do the task").await, None);
-    // Finished until later than any time in the test.
-    change_mark(&session, SessionMark::Done { at: LATER });
     advance(DUE).await;
     timeout(TEST_BUDGET, provider.asked.notified())
         .await
         .expect("the watcher compacts the session");
     (session, provider)
-}
-
-/// A time no mark of a test's own clock reaches, in unix seconds.
-const LATER: u64 = 1 << 40;
-
-fn change_mark(session: &LoadedSession, mark: SessionMark) {
-    let engine = session.engine.try_lock().unwrap();
-    let runtime = engine.as_ref().unwrap().as_rho().unwrap();
-    let file = runtime.saved_file().unwrap();
-    file.change_mark(|_, _| Some(mark)).unwrap();
-}
-
-fn mark(session: &LoadedSession) -> Option<SessionMark> {
-    let engine = session.engine.try_lock().unwrap();
-    let runtime = engine.as_ref().unwrap().as_rho().unwrap();
-    runtime.saved_file().unwrap().listed_mark().unwrap()
 }
 
 // Covers: a turn that runs on in a session this one started holds its
@@ -332,8 +313,7 @@ async fn only_a_result_that_waits_holds_a_quiet_compaction_back() {
 
 // Covers: a session marked before its first turn is compacted by its
 // watcher, which its clients see as an automatic compaction and no handoff;
-// that leaves a finished one finished, as of now; and a prompt that arrives
-// meanwhile waits, then runs on the summary.
+// and a prompt that arrives meanwhile waits, then runs on the summary.
 // Owner: daemon quiet compaction
 #[tokio::test]
 async fn a_prompt_during_a_quiet_compaction_runs_on_its_summary() {
@@ -352,17 +332,12 @@ async fn a_prompt_during_a_quiet_compaction_runs_on_its_summary() {
     let (ended_early, ()) = tokio::join!(prompted, opened);
 
     assert_eq!(ended_early, None);
-    let SessionMark::Done { at } = mark(&session).unwrap() else {
-        panic!("the compaction changed the mark");
-    };
     assert_eq!(
         (
-            at < LATER,
             history(&session).0,
             compactions(session.feed.buffered_for_tests()),
         ),
         (
-            true,
             vec!["user", "summary", "user", "assistant"],
             (
                 vec![

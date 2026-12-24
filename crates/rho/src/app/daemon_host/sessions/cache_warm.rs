@@ -31,7 +31,7 @@ use crate::{
     app::session_runtime::SessionRuntime,
     cache_warm::{
         halt_notice, ping_budget, CacheWarmOutcome, CacheWarmPing, CacheWarmer, PingResult,
-        WarmGate, WarmHalt, WarmLimits, WarmProgress, WarmStep, FALLBACK_PING_BUDGET,
+        WarmGate, WarmHalt, WarmLimits, WarmProgress, WarmStep, FALLBACK_PING_BUDGET, PING_MARGIN,
     },
     config::{Config, ProviderConfigs},
     tools::process::CacheWarmRoute,
@@ -294,8 +294,12 @@ async fn watch(session: Weak<LoadedSession>, changed: Arc<Notify>) {
                 tokio::select! {
                     () = changed.notified() => {}
                     // A duration, not `sleep_until`: a stepped clock stands
-                    // still while tokio's runs on.
-                    () = tokio::time::sleep(next.saturating_duration_since(now())) => {}
+                    // still while tokio's runs on. In parts within the
+                    // margin, since tokio's stands still while the machine
+                    // sleeps.
+                    () = tokio::time::sleep(
+                        next.saturating_duration_since(now()).min(PING_MARGIN / 2),
+                    ) => {}
                 }
             }
             // Nothing holds the cache or is due; only a turn changes that.
