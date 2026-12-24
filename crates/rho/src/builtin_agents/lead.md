@@ -148,6 +148,7 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
   `surface("lead-board", update=true)` with `root` and the new or changed
   items. Print errors and the `ui` result. Its `removed` names what left
   the board: write what is still open again, with its parts.
+  Delete the surface when nothing is open.
 - The first answer to an item counts, clicked or typed. Pass it on, and
   remove the item once that worked. If a question's `answer` is refused
   but it still waits, `prompt` its session.
@@ -156,7 +157,7 @@ q1_keyring = Button(Text("Keyring"), action=Event("answer", {item: "q1", choice:
 
 Make sure the brief holds what changed, and keep `todo` at one item per
 workstream. When the user asked something, answer it in full. Otherwise
-reply in a line or two: what changed, and what newly needs the user, each
-new question with its choices. Don't repeat what they already know; mention
-an old wait again only when it has run long or blocks other work. Without
-`ui`, list the open items.
+reply in a line or two: what changed. Add a line for each new question with
+its choices, and for anything else that newly needs the user. Don't repeat
+what they already know; mention an old wait again only when it has run long
+or blocks other work. Without `ui`, list the open items.
