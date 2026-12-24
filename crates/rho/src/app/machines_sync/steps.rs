@@ -10,12 +10,14 @@ use rho_protocol::{
         SharedOnlyHere, SharedSet, SharedSettings, SharedStart, SharedStartParams, SharedStatus,
         SharedStop, SharedStopParams,
     },
-    Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
+    Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams, SettingKey,
 };
+
+use crate::permission::PermissionMode;
 
 use super::{
     decision::{Decision, Request},
-    labels::plain,
+    labels::{plain, MODE},
     view::{Setting, Standing, Unreadable, View, Waiting},
 };
 
@@ -380,6 +382,28 @@ impl View {
     pub(crate) fn can_restore(&self) -> bool {
         self.setup.can_undo
     }
+
+    /// What a person reads before [`Stop::restore`], when it may loosen this
+    /// machine to Bypass: the daemon says that it can restore, not what.
+    /// `None` when it can't, as the machine is in Bypass or syncing never
+    /// settled its mode. It may also be said where nothing was replaced.
+    pub(crate) fn restore_allows(&self) -> Option<String> {
+        // While the settings can't be read, it may.
+        if let Some(mode) = self.holding(&SettingKey::new(MODE)) {
+            let here = mode.item.local.as_ref()?;
+            let settled_here = here.revision.is_some();
+            if !settled_here || self.labels.mode(&here.value) == Some(PermissionMode::Bypass) {
+                return None;
+            }
+        }
+        let (bypass, allows) = (
+            PermissionMode::Bypass.label(),
+            PermissionMode::Bypass.description(),
+        );
+        Some(format!(
+            "If syncing replaced {bypass} here, it may come back. {bypass}: {allows}"
+        ))
+    }
 }
 
 /// Stops syncing, leaving every link as it is: the labels of the settings
@@ -390,6 +414,14 @@ pub(crate) async fn stop(
     how: Stop,
 ) -> Result<Vec<String>, SyncError> {
     let writer = view.setup.writer.clone().ok_or(SyncError::NotSyncing)?;
+    // A stricter mode from another machine takes effect unasked, so Bypass
+    // may be what a restore brings back only since the person was asked.
+    if how.restore
+        && view.restore_allows().is_none()
+        && View::read(client).await?.restore_allows().is_some()
+    {
+        return Err(SyncError::Changed);
+    }
     let mut params = SharedStopParams::new(writer);
     params.undo = how.restore;
     if how.everywhere {

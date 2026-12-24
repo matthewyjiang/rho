@@ -13,6 +13,7 @@ use rho_protocol::{
 use rho_tui_pty::{Key, PtyHarness, PtySize, WaitTimeout};
 
 use super::{
+    machines_sync::left_bypass,
     mesh_join::{link, Machine},
     sessions::DEADLINE,
 };
@@ -393,6 +394,18 @@ async fn keep_threshold(machine: &Machine, percent: u64) {
         .request::<SharedOnlyHere>(&kept)
         .await
         .unwrap();
+}
+
+// Covers: the choice to restore this machine's previous settings says what
+// Bypass allows when that may come back.
+// Owner: the TUI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_choice_to_restore_says_that_bypass_may_come_back() {
+    let (node, _workstation) = left_bypass().await;
+    let mut terminal = Terminal::open(&node, 100);
+    terminal.command("/machines", "Stop syncing…");
+    terminal.enter("Stop syncing", "restore previous settings");
+    terminal.sees("Bypass: ");
 }
 
 // Covers: when a machine that syncs can't read its settings any more, the
