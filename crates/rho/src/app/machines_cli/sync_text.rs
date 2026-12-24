@@ -17,7 +17,10 @@ use crate::app::machines_sync::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum SyncState {
-    Off,
+    Off {
+        /// The linked machines that sync without this one.
+        machines: Vec<DaemonId>,
+    },
     On {
         /// The machines that sync, this one too, even while they sleep.
         machines: Vec<DaemonId>,
@@ -29,12 +32,13 @@ pub(super) enum SyncState {
 
 impl SyncState {
     pub(super) fn of(view: &View) -> Self {
-        if !view.is_syncing() {
-            return Self::Off;
-        }
         let machines = view.setup().machines.iter();
+        let machines = machines.map(|m| m.writer.machine.clone()).collect();
+        if !view.is_syncing() {
+            return Self::Off { machines };
+        }
         Self::On {
-            machines: machines.map(|m| m.writer.machine.clone()).collect(),
+            machines,
             counts: view.counts().ok(),
         }
     }
@@ -66,12 +70,8 @@ impl SyncState {
 
     /// The line it adds under the linked machine `id`.
     pub(super) fn there(&self, id: &DaemonId) -> Option<String> {
-        match self {
-            Self::On { machines, .. } if machines.contains(id) => {
-                Some("syncing settings".to_owned())
-            }
-            Self::On { .. } | Self::Off => None,
-        }
+        let (Self::On { machines, .. } | Self::Off { machines }) = self;
+        (machines.contains(id)).then(|| "syncing settings".to_owned())
     }
 }
 

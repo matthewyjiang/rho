@@ -93,7 +93,7 @@ pub(crate) enum Allows {
     /// Something this rho has no name for: it must be updated first.
     Unknown,
     /// This machine can't use the value beside its own settings, as when
-    /// that would lose a sign-in they name.
+    /// that would discard how its Auto classifier decides.
     Unusable,
 }
 

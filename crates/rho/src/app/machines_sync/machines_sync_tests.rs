@@ -333,7 +333,11 @@ fn a_value_says_what_it_allows_beyond_itself() {
 fn what_is_missing_is_never_shown_as_nothing() {
     let mut view = view(vec![]);
     let of = |id, received| SharedMachine::new(writer(id), received);
-    view.setup.machines = vec![of(HERE, true), of(MAC, false), of(FAR, true)];
+    view.setup.machines = vec![
+        of(HERE, /*received*/ true),
+        of(MAC, /*received*/ false),
+        of(FAR, /*received*/ true),
+    ];
     assert_eq!(view.others(), ["mac", FAR]);
     assert_eq!(view.missing(), ["mac"]);
     view.setup.machines[1].received = true;

@@ -216,19 +216,14 @@ pub(crate) async fn share(
 ) -> Result<View, SyncError> {
     let mut failed = None;
     for setting in shown {
-        match decide(client, view, setting, &Decision::ShareMine).await {
-            Ok(Outcome::Moved(_)) => {
-                failed.get_or_insert(SyncError::Changed);
-            }
-            Ok(_) => {}
-            Err(error) if error.may_retry() => {
-                failed.get_or_insert(SyncError::Changed);
-            }
-            Err(error @ (SyncError::Changed | SyncError::Daemon(ClientError::Rpc { .. }))) => {
-                failed.get_or_insert(error);
-            }
+        let error = match decide(client, view, setting, &Decision::ShareMine).await {
+            Ok(Outcome::Moved(_)) => SyncError::Changed,
+            Ok(_) => continue,
+            Err(error) if error.may_retry() => SyncError::Changed,
+            Err(error @ SyncError::Daemon(ClientError::Rpc { .. })) => error,
             Err(error) => return Err(error),
-        }
+        };
+        failed.get_or_insert(error);
     }
     let now = View::read(client).await?;
     match failed {

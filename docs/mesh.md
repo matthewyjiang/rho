@@ -460,9 +460,9 @@ left as it is
 
 A value you keep becomes this machine's **override**: it stays when the shared one changes. In a conflict you can keep yours too; the conflict stays open until a value is chosen for all machines. Using a value on all machines leaves the overrides of the others alone, and a machine asks for approval first if the value lets agents do more there. Leaving, also with Ctrl+C, changes nothing you didn't answer: this machine syncs, and `rho machines sync review` asks about the rest. `rho machines sync stop --restore` stops syncing and restores the values it replaced.
 
-`--keep-separate` asks nothing, and keeps every setting that differs as this machine's override. If a machine that syncs is asleep, `join` and `start` say that its settings aren't here yet, and `start` offers to share this machine's without it. Settings that differ there become conflicts once it's back. A linked machine you restricted is named before you confirm, as it receives the settings too once sync is turned on there. This machine takes no setting that comes by way of a machine it restricts or isn't linked with, not even through a third.
+`--keep-separate` asks nothing, and keeps every setting that differs as this machine's override. Run again, it keeps those that differ now. If a machine that syncs is asleep, `join` and `start` say that its settings aren't here yet, and `start` offers to share this machine's without it. Settings that differ there become conflicts once it's back. A linked machine you restricted is named before you confirm, as it receives the settings too once sync is turned on there. This machine takes no setting that comes by way of a machine it restricts or isn't linked with, not even through a third.
 
-`rho machines sync` says who syncs and what waits on this machine, and `rho machines` adds a line under each machine that syncs:
+`rho machines sync` says who syncs and what waits on this machine, and `rho machines` adds a line under each machine that syncs, also while this one doesn't:
 
 ```console
 workstation$ rho machines sync

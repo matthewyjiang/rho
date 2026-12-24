@@ -271,3 +271,44 @@ async fn a_yes_that_waits_for_a_sign_in_can_be_taken_back() {
         own
     );
 }
+
+// Covers: a machine that syncs is named at workstation's question, but stops
+// before the yes, so workstation's settings are shared only after another
+// question, which shows them.
+// Owner: the machines CLI over two real daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_the_question_did_not_name_are_asked_about_before_they_are_shared() {
+    let (workstation, node) = tokio::join!(Machine::serving(), Machine::start());
+    prepare(&workstation, "workstation", [7, 300, 80]).await;
+    link(&node, &workstation).await;
+    let others = async |count: usize| {
+        let known = async || {
+            let setup = (workstation.client)
+                .request::<SharedGet>(&SharedGetParams::default())
+                .await
+                .unwrap();
+            (setup.machines.len() == count).then_some(())
+        };
+        (workstation.sandbox)
+            .poll_until("whether node0 syncs, on workstation", known)
+            .await;
+    };
+    assert!(runs(&node, &["join", "--keep-separate"]).await);
+    others(1).await;
+
+    let mut starting = at_terminal(&workstation, &["start"]);
+    starting
+        .wait_for_raw_sequence_occurrences(b"sync workstation? [y/N] ", 1, WAIT)
+        .unwrap();
+    assert!(runs(&node, &["stop", "--yes"]).await);
+    others(0).await;
+    starting.inject_bytes(b"y\r").unwrap();
+    starting
+        .wait_for_raw_sequence_occurrences(b"share them? [y/N] ", 1, WAIT)
+        .unwrap();
+    let standing = async || held(&workstation).await.map(|(_, status)| status);
+    assert_eq!(standing().await, [const { SharedStatus::Separate }; 3]);
+    starting.inject_bytes(b"y\r").unwrap();
+    assert_eq!(starting.wait_for_exit(WAIT).unwrap(), 0);
+    assert_eq!(standing().await, [const { SharedStatus::Following }; 3]);
+}
