@@ -92,9 +92,9 @@ fn ignores_invalid_optional_cursor_and_selection() {
 // Owner: tui theme scheme catalog
 #[test]
 fn builtin_catalog_ids_are_unique_and_reserved() {
-    assert!(resolve_fixed_scheme(TERMINAL_THEME_ID).is_none());
-    assert!(resolve_fixed_scheme("").is_none());
-    assert!(resolve_fixed_scheme("missing-theme-xyz").is_none());
+    assert!(resolve_fixed_scheme(TERMINAL_THEME_ID).unwrap().is_none());
+    assert!(resolve_fixed_scheme("").unwrap().is_none());
+    assert!(resolve_fixed_scheme("missing-theme-xyz").unwrap().is_none());
 
     let mut ids: Vec<_> = BUILTIN_SCHEMES.iter().map(|spec| spec.id).collect();
     ids.sort_unstable();
@@ -105,7 +105,9 @@ fn builtin_catalog_ids_are_unique_and_reserved() {
     for spec in BUILTIN_SCHEMES {
         assert!(!is_terminal_theme_id(spec.id));
         assert!(is_builtin_theme_id(spec.id));
-        let resolved = resolve_fixed_scheme(spec.id).expect("builtin resolves");
+        let resolved = resolve_fixed_scheme(spec.id)
+            .unwrap()
+            .expect("builtin resolves");
         assert_eq!(resolved.source, ThemeSourceKind::Builtin);
         assert_eq!(resolved.id, spec.id);
     }
@@ -145,8 +147,10 @@ fn lists_custom_themes_from_injected_dir() {
     .unwrap();
     // Reserved built-in id must not be overridden by a file.
     fs::write(themes.join("one-half-dark.json"), "{}").unwrap();
-    // Malformed custom file is skipped, not fatal.
+    // A malformed custom file is listed as broken, not dropped, and so is
+    // an entry that is no file.
     fs::write(themes.join("broken.json"), "{not json").unwrap();
+    fs::create_dir(themes.join("folder.json")).unwrap();
 
     let items = list_themes_in(Some(&themes));
     let forest = items
@@ -158,20 +162,27 @@ fn lists_custom_themes_from_injected_dir() {
 
     assert!(items.iter().any(|item| item.id() == "one-half-dark"));
     assert!(items.iter().any(|item| item.id() == TERMINAL_THEME_ID));
-    assert!(!items.iter().any(|item| item.id() == "broken"));
+    for broken in ["broken", "folder"] {
+        assert!(items
+            .iter()
+            .any(|item| matches!(item, ThemeEntry::Broken { id, .. } if id == broken)));
+        assert!(resolve_fixed_scheme_in(broken, Some(&themes)).is_err());
+    }
     // Alphabetical by name
     let names: Vec<_> = items.iter().map(|item| item.name()).collect();
     let mut sorted = names.clone();
     sorted.sort_by_key(|a| a.to_ascii_lowercase());
     assert_eq!(names, sorted);
 
-    let loaded = resolve_fixed_scheme_in("forest", Some(&themes)).expect("load forest");
+    let loaded = resolve_fixed_scheme_in("forest", Some(&themes))
+        .unwrap()
+        .expect("load forest");
     assert_eq!(loaded.name, "Forest");
     assert_eq!(loaded.source, ThemeSourceKind::Custom);
 
     // Catalog entries already carry the scheme — no second resolve needed.
     match forest {
         ThemeEntry::Fixed(scheme) => assert_eq!(scheme.name, "Forest"),
-        ThemeEntry::Terminal => panic!("forest should be fixed"),
+        ThemeEntry::Terminal | ThemeEntry::Broken { .. } => panic!("forest should be fixed"),
     }
 }

@@ -244,9 +244,8 @@ pub(crate) async fn redeem(
     .await
     .map_err(|failed| match failed {
         PostFailed::NotFound => LinkFailed::Outdated(plain(name)),
-        failed @ (PostFailed::Stalled(_) | PostFailed::Why(_)) => {
-            far(format!("{name}'s bridge at {}: {failed}", pairing.url))
-        }
+        PostFailed::Unreachable => far(format!("can't reach Rho on {name}; check that it's online and run `rho machines link` there again")),
+        failed @ (PostFailed::Stalled(_) | PostFailed::Why(_)) => far(failed.to_string()),
     })?;
     let answer: LinkResponse = serde_json::from_slice(&answered).map_err(|_| {
         far(format!(
@@ -301,6 +300,8 @@ pub(crate) async fn redeem(
 /// Why a post to a far bridge brought back no body to read.
 #[derive(Debug, thiserror::Error)]
 enum PostFailed {
+    #[error("could not reach the other machine")]
+    Unreachable,
     /// It has no such endpoint: its rho is from before linking.
     #[error("it does not link machines (404)")]
     NotFound,
@@ -332,7 +333,10 @@ async fn post(
         .await
         .map_err(|unsent| match unsent {
             Unsent::Stalled(stalled) => PostFailed::Stalled(stalled),
-            Unsent::Failed(error) => why(format!("could not reach it: {error}")),
+            Unsent::Failed(error) => {
+                tracing::warn!(?error, "could not send link request");
+                PostFailed::Unreachable
+            }
         })?;
     let status = response.status();
     if status == StatusCode::NOT_FOUND {
@@ -346,7 +350,12 @@ async fn post(
         Ok(body)
     } else {
         let reason = plain(String::from_utf8_lossy(&body).trim());
-        Err(why(format!("it refused ({status}): {reason}")))
+        tracing::warn!(%status, "link request refused");
+        Err(why(if reason.is_empty() {
+            "the other machine refused the link".to_owned()
+        } else {
+            reason
+        }))
     }
 }
 

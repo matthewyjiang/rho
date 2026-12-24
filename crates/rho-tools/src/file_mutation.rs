@@ -2,7 +2,7 @@
 
 use std::{
     fs::{OpenOptions, Permissions},
-    io::{Seek, SeekFrom, Write},
+    io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -30,11 +30,17 @@ pub(crate) struct FileMutationOutcome {
 }
 
 /// Open and exclusively lock one existing file for a bounded rewrite.
-pub(crate) fn lock_for_rewrite(
+///
+/// The edit tools take this lock, the `write` tool for a file its agent saw
+/// before, and the daemon when a person saves a file. A `write` to a file its
+/// agent never saw takes none: it replaces whatever is there.
+///
+/// An error says what failed in full, and keeps the kind of its cause.
+pub fn lock_for_rewrite(
     path: &Path,
     display_path: &str,
     context: &str,
-) -> Result<std::fs::File, ToolError> {
+) -> io::Result<std::fs::File> {
     const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
     const INITIAL_BACKOFF: Duration = Duration::from_millis(2);
     const MAX_BACKOFF: Duration = Duration::from_millis(50);
@@ -43,9 +49,7 @@ pub(crate) fn lock_for_rewrite(
         .read(true)
         .write(true)
         .open(path)
-        .map_err(|error| {
-            ToolError::Message(format!("could not open {display_path}{context}: {error}"))
-        })?;
+        .map_err(|error| in_words(&format!("could not open {display_path}{context}"), error))?;
 
     let deadline = Instant::now() + LOCK_TIMEOUT;
     let mut backoff = INITIAL_BACKOFF;
@@ -54,38 +58,53 @@ pub(crate) fn lock_for_rewrite(
             Ok(()) => return Ok(file),
             Err(std::fs::TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
-                    return Err(ToolError::Message(format!(
-                        "could not lock {display_path}{context}: timed out after {}ms",
-                        LOCK_TIMEOUT.as_millis()
-                    )));
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!(
+                            "could not lock {display_path}{context}: timed out after {}ms",
+                            LOCK_TIMEOUT.as_millis()
+                        ),
+                    ));
                 }
                 std::thread::sleep(backoff);
                 backoff = (backoff * 2).min(MAX_BACKOFF);
             }
             Err(std::fs::TryLockError::Error(error)) => {
-                return Err(ToolError::Message(format!(
-                    "could not lock {display_path}{context}: {error}"
-                )));
+                return Err(in_words(
+                    &format!("could not lock {display_path}{context}"),
+                    error,
+                ));
             }
         }
     }
 }
 
+/// `error` with what failed before it, and still its kind.
+fn in_words(failed: &str, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{failed}: {error}"))
+}
+
+/// The tool error for one from [`lock_for_rewrite`] or
+/// [`locked_path_identity_matches`], whose text already says what failed.
+pub(crate) fn lock_error(error: io::Error) -> ToolError {
+    ToolError::Message(error.to_string())
+}
+
 /// Check that a locked handle still names the live regular-file path entry.
-pub(crate) fn locked_path_identity_matches(
+///
+/// Errors are like [`lock_for_rewrite`]'s: a path that is gone keeps its kind.
+pub fn locked_path_identity_matches(
     file: &std::fs::File,
     path: &Path,
     display_path: &str,
-) -> Result<bool, ToolError> {
-    let live = std::fs::symlink_metadata(path).map_err(|error| {
-        ToolError::Message(format!("failed to inspect live {display_path}: {error}"))
-    })?;
+) -> io::Result<bool> {
+    let live = std::fs::symlink_metadata(path)
+        .map_err(|error| in_words(&format!("failed to inspect live {display_path}"), error))?;
     if !live.file_type().is_file() {
         return Ok(false);
     }
-    same_file_identity(file, path).map_err(|error| {
-        ToolError::Message(format!("failed to compare live {display_path}: {error}"))
-    })
+    same_file_identity(file, path)
+        .map_err(|error| in_words(&format!("failed to compare live {display_path}"), error))
 }
 
 #[cfg(unix)]
@@ -170,7 +189,7 @@ impl RewriteFailure {
 pub(crate) fn rewrite_locked_file(
     file: &mut std::fs::File,
     display_path: &str,
-    original: &str,
+    original: &[u8],
     updated: &str,
 ) -> Result<(), ToolError> {
     rewrite_locked_file_tracked(
@@ -187,14 +206,14 @@ pub(crate) fn rewrite_locked_file(
 pub(crate) fn rewrite_locked_file_tracked(
     file: &mut std::fs::File,
     display_path: &str,
-    original: &str,
+    original: &[u8],
     updated: &str,
     fault: Option<&dyn RewriteFaultInjector>,
 ) -> Result<(), RewriteFailure> {
     if let Err(failure) = rewrite(
         file,
         display_path,
-        updated,
+        updated.as_bytes(),
         RewriteAttempt::Replacement,
         fault,
     ) {
@@ -227,7 +246,7 @@ struct RewriteAttemptFailure {
 fn rewrite(
     file: &mut std::fs::File,
     display_path: &str,
-    contents: &str,
+    contents: &[u8],
     attempt: RewriteAttempt,
     fault: Option<&dyn RewriteFaultInjector>,
 ) -> Result<(), RewriteAttemptFailure> {
@@ -246,7 +265,7 @@ fn rewrite(
             mutated: true,
         });
     }
-    file.write_all(contents.as_bytes())
+    file.write_all(contents)
         .map_err(|error| RewriteAttemptFailure {
             error: ToolError::Message(format!("could not write {display_path}: {error}")),
             mutated: true,

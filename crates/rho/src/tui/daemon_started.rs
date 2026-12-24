@@ -11,7 +11,7 @@ use rho_protocol::{JobState, JobSummary, SessionId};
 
 use super::{
     agent_rail::{RailState, StartedSession},
-    daemon_job::{self, ChildAgent, Waits},
+    daemon_job::{self, ChildAgent},
     daemon_jobs::{shows_on_rail, ENDED_RETENTION},
     App,
 };
@@ -105,10 +105,8 @@ fn started_session(
 
 /// What a started session's job says it is doing at `now` (Unix seconds).
 fn state(job: &JobSummary, now: u64) -> RailState {
-    match daemon_job::waits_on(job) {
-        Some(Waits::Person) => return RailState::NeedsInput,
-        Some(Waits::Session) => return RailState::AsksSession,
-        None => {}
+    if let Some(waits) = daemon_job::waits_on(job) {
+        return waits.into();
     }
     match job.state {
         JobState::Queued => RailState::Queued,

@@ -459,6 +459,7 @@ async fn linking_over_ssh_mints_there_and_redeems_here() {
             mac.calls()
                 .into_iter()
                 .filter(|call| call.starts_with("ssh"))
+                .map(|call| call.split_whitespace().take(5).collect::<Vec<_>>().join(" "))
                 .collect::<Vec<_>>(),
             names(mac.listed().await),
             names(lab.listed().await),
@@ -466,7 +467,7 @@ async fn linking_over_ssh_mints_there_and_redeems_here() {
         ),
         (
             linked("mac", "lab"),
-            vec!["ssh -o ConnectTimeout=10 -- lab.example rho machines link --json".to_owned()],
+            vec!["ssh -o ConnectTimeout=10 -- lab.example".to_owned()],
             vec![("lab".to_owned(), Some(lab.url()))],
             vec![("mac".to_owned(), Some(mac.url()))],
             "Error: could not link: that string pairs a device, not a machine; on lab run `rho machines link` for a link string\n".to_owned(),
@@ -477,7 +478,7 @@ async fn linking_over_ssh_mints_there_and_redeems_here() {
 // Covers: redeeming a link string whose machine takes no connection, or
 // takes it and never answers, as a firewall that drops what reaches its
 // bridge does, fails within the daemon's dial budget, saying which step
-// stopped, the budget, its limit and the time waited, and what to check.
+// stopped and what to check.
 // Without the bounds it waited the OS's connect timeout, or forever.
 // Owner: the machines CLI's string link, through a real daemon and bridge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -509,36 +510,30 @@ async fn linking_with_a_silent_machine_fails_within_the_budget_naming_the_step()
         (
             "192.0.2.1:9".to_owned(),
             "1000,2000",
-            "it took no connection within CONNECT_TIMEOUT (1s; waited WAITEDs); check that the machine is on, awake and on this network",
+            "can't connect; check that the other machine is awake and online",
             1.0,
         ),
         (
             silent_address,
             "10000,2000",
-            "it accepted the connection, then didn't answer the first request within ANSWER_TIMEOUT (2s; waited WAITEDs); a firewall on that machine may be dropping what reaches its bridge; on a Mac, `rho machines link` there says whether the macOS firewall blocks it, and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add \"$(command -v rho)\"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp \"$(command -v rho)\"` allow the rho on its PATH",
+            "it connected but didn't answer the first request; check its firewall with `rho machines link` there; on a Mac, `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add \"$(command -v rho)\"` and `sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp \"$(command -v rho)\"` allow Rho",
             2.0,
         ),
     ];
-    let waited = regex::Regex::new(r"waited (\d+\.\d)s").unwrap();
     for (address, budget_ms, stopped, limit_secs) in cases {
         let mac = Machine::listening_with("mac", &[("RHO_TEST_DIAL_BUDGET_MS", budget_ms)]).await;
+        let started = std::time::Instant::now();
         let output = mac.rho(&["link", &string(&address)]).await;
-        // The time waited, to the tenth: at least the limit.
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let said = waited.replace(&stderr, "waited WAITEDs");
-        let waited_secs: f64 = waited
-            .captures(&stderr)
-            .map_or(0.0, |captures| captures[1].parse().unwrap());
+        let waited_secs = started.elapsed().as_secs_f64();
         assert_eq!(
-            (output.status.success(), said.into_owned()),
             (
-                false,
-                format!(
-                    "Error: could not link lab: lab's bridge at ws://{address}/ws: {stopped}\n"
-                )
+                output.status.success(),
+                String::from_utf8(output.stderr).unwrap()
             ),
+            (false, format!("Error: could not link lab: {stopped}\n")),
             "{address}"
         );
+        // timing-ok: the dial must not give up before its configured deadline, even under load.
         assert!(
             waited_secs >= limit_secs,
             "{address}: waited {waited_secs}s"

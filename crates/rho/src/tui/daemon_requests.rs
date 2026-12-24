@@ -36,11 +36,13 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        ConfigSet, SessionConfigure, SessionDelete, SessionHooksReload, SessionInspect,
-        SessionMcpReload, SessionPrompt, SessionRename, SessionRewind, SessionRewindPreview,
+        ConfigSet, SessionBackgroundStop, SessionConfigure, SessionDelete, SessionHooksReload,
+        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
+        SessionRewindPreview,
     },
-    ClientEnvironment, ClientError, ConfigSetParams, ConfigWriter, ContentBlock, ErrorCode,
-    HooksReloadOutcome, IdempotencyKey, ProcessOutputParams, PromptAuthor, SessionChange,
+    BackgroundItem, ClientEnvironment, ClientError, ConfigNamespace, ConfigSetParams,
+    ConfigSetResponse, ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, IdempotencyKey,
+    ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
     SessionConfigureParams, SessionDeleteParams, SessionHooksReloadParams, SessionId,
     SessionInspectParams, SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams,
     SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
@@ -53,6 +55,7 @@ use self::{
     reads::{Read, Reads},
 };
 use super::{
+    daemon_background::BackgroundUpdate,
     daemon_events::{DaemonView, PreviewAsked, ReportRefusal},
     daemon_options::change_failure,
 };
@@ -62,6 +65,7 @@ use crate::app::{
 };
 use crate::config::Config;
 
+mod calling_sessions;
 mod jobs_follow;
 mod reads;
 
@@ -258,6 +262,8 @@ enum Control {
 enum Change {
     /// Reloads the session's MCP servers, for `/mcp reload`.
     ReloadMcp,
+    /// Stops a piece of the session's background work.
+    StopBackground(BackgroundItem),
     Rename(String),
     /// Reloads the session's hooks, then reads its hooks report, for
     /// `/hooks`.
@@ -267,11 +273,61 @@ enum Change {
         sessions: Vec<String>,
         result: oneshot::Sender<Vec<Result<(), String>>>,
     },
-    /// A settings write; `label` names it in a refusal.
+    /// A settings write, whose end `words` says.
     SetConfig {
         params: ConfigSetParams,
-        label: String,
+        words: SettingsWords,
     },
+}
+
+/// What the TUI says of a settings write once the daemon answered it.
+#[derive(Clone, Debug)]
+pub(super) struct SettingsWords {
+    /// Names what was written in a refusal.
+    pub(super) label: String,
+    /// The status once it saved; `None` for a write nobody asked for by
+    /// name.
+    pub(super) saved: Option<String>,
+}
+
+impl SettingsWords {
+    /// What the TUI shows of the write `params`, answered `answer`; `None`
+    /// when the connection was gone.
+    fn view(
+        self,
+        params: &ConfigSetParams,
+        answer: Option<Result<ConfigSetResponse, ClientError>>,
+    ) -> Option<DaemonView> {
+        let why = match answer {
+            Some(Ok(_)) => return self.saved.map(DaemonView::Status),
+            Some(Err(ClientError::Rpc { error, .. })) => {
+                if error.code == ErrorCode::ConfigInvalid.code() {
+                    let file = match &params.namespace {
+                        ConfigNamespace::Client { name } => format!("clients/{name}.toml"),
+                        ConfigNamespace::Agent => "config.toml".to_owned(),
+                        // Non-exhaustive, and the TUI writes no other.
+                        _ => "the settings file".to_owned(),
+                    };
+                    format!("{file}: {}", error.message)
+                } else {
+                    // The label names the setting of a single change; of
+                    // several, the message says which was refused.
+                    match params.changes.as_slice() {
+                        [change] => error.message.strip_prefix(&format!("`{}`: ", change.key())),
+                        _ => None,
+                    }
+                    .unwrap_or(&error.message)
+                    .to_owned()
+                }
+            }
+            Some(Err(error)) => error.to_string(),
+            None => LOST.to_owned(),
+        };
+        Some(DaemonView::SettingRefused(format!(
+            "could not save {}: {why}",
+            self.label
+        )))
+    }
 }
 
 /// Deletes saved sessions through the daemon, which can let go of one it
@@ -355,6 +411,45 @@ impl DaemonRequests {
                                 None => Err(LOST.to_owned()),
                             };
                             let _ = views.send(DaemonView::McpReloaded(result));
+                        });
+                    }
+                    // A process has a grace to end in, so the stop runs
+                    // beside the other control requests.
+                    Change::StopBackground(item) => {
+                        let mut target = control_target.clone();
+                        let views = control_views.clone();
+                        tokio::spawn(async move {
+                            let answer = on_attachment(&mut target, |link, session| {
+                                let work = item.clone();
+                                async move {
+                                    link.request::<SessionBackgroundStop>(
+                                        &SessionBackgroundStopParams { session, work },
+                                    )
+                                    .await
+                                }
+                            })
+                            .await;
+                            let error = match answer {
+                                Some((_, Ok(_))) => return,
+                                // The daemon's refusal of a stop says so itself.
+                                Some((_, Err(ClientError::Rpc { error, .. })))
+                                    if error.error_code() == Some(ErrorCode::InvalidParams) =>
+                                {
+                                    error.message
+                                }
+                                Some((_, Err(ClientError::Rpc { error, .. }))) => {
+                                    format!("could not stop background work: {}", error.message)
+                                }
+                                Some((_, Err(error))) => {
+                                    format!("could not stop background work: {error}")
+                                }
+                                None => format!("could not stop background work: {LOST}"),
+                            };
+                            let _ =
+                                views.send(DaemonView::Background(BackgroundUpdate::NotStopped {
+                                    item,
+                                    error,
+                                }));
                         });
                     }
                     Change::ReloadHooks => {
@@ -457,7 +552,7 @@ impl DaemonRequests {
                         }
                         let _ = result.send(answers);
                     }
-                    Change::SetConfig { mut params, label } => {
+                    Change::SetConfig { mut params, words } => {
                         params.writer = Some(writer.clone());
                         let answer = on_connection(&mut control_target, &daemon, |link| {
                             let params = params.clone();
@@ -466,22 +561,9 @@ impl DaemonRequests {
                         .await;
                         // `rho/config/changed`, not this response, updates
                         // what the TUI shows.
-                        let view = match answer {
-                            Some(Ok(_)) => continue,
-                            Some(Err(error))
-                                if error.error_code() == Some(ErrorCode::ConfigConflict) =>
-                            {
-                                // Another client's change or a hand edit;
-                                // this TUI's own writes conflict only
-                                // across a daemon restart.
-                                DaemonView::Status("settings changed; try again".into())
-                            }
-                            Some(Err(error)) => {
-                                DaemonView::Error(format!("could not save {label}: {error}"))
-                            }
-                            None => DaemonView::Error(format!("could not save {label}: {LOST}")),
-                        };
-                        let _ = control_views.send(view);
+                        if let Some(view) = words.view(&params, answer) {
+                            let _ = control_views.send(view);
+                        }
                     }
                 }
             }
@@ -676,12 +758,29 @@ impl DaemonRequests {
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
+    pub(super) fn recheck_session_calls(&self) {
+        // Once the requests ended, nothing calls.
+        let _ = self.control.send(Control::Read(Read::SessionCalls));
+    }
+
     pub(super) fn request_processes(
         &self,
         output: Option<ProcessOutputParams>,
     ) -> anyhow::Result<()> {
         self.control
             .send(Control::Read(Read::Processes(output)))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn request_background_ended(&self) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Read(Read::BackgroundEnded))
+            .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    pub(super) fn stop_background(&self, item: BackgroundItem) -> anyhow::Result<()> {
+        self.control
+            .send(Control::Change(Change::StopBackground(item)))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 
@@ -698,9 +797,13 @@ impl DaemonRequests {
     }
 
     /// Writes settings without waiting for the active turn.
-    pub(super) fn set_config(&self, params: ConfigSetParams, label: String) -> anyhow::Result<()> {
+    pub(super) fn set_config(
+        &self,
+        params: ConfigSetParams,
+        words: SettingsWords,
+    ) -> anyhow::Result<()> {
         self.control
-            .send(Control::Change(Change::SetConfig { params, label }))
+            .send(Control::Change(Change::SetConfig { params, words }))
             .map_err(|_| anyhow::anyhow!(LOST))
     }
 

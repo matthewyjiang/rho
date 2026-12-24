@@ -11,9 +11,10 @@
 //! that session's workspace (`daemon_switch`).
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
@@ -36,22 +37,50 @@ use super::{
     daemon_launch::DaemonLaunch,
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
-    render::truncate_one_line,
+    render::{truncate_keep_end, truncate_one_line},
     session_attach::AttachPhase,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
 use crate::app::daemon_client::{Daemon, DaemonError};
 
+mod hints;
+mod read;
 mod rows;
 
+use hints::Hint;
+use read::UnfollowedRead;
 use rows::{groups, Group, Row, Status};
 
-const BROWSE_FOOTER: &str =
-    "↑↓ · Enter attach · m message · c cancel · n new · / filter · Tab next ask · Esc close";
-const ASK_FOOTER: &str =
-    "y allow once · a allow for session · d deny · ↑↓ · Enter attach · Esc close";
-const INPUT_FOOTER: &str = "Enter confirm · Esc cancel";
-const NEW_FOOTER: &str = "Enter confirm · Tab worktree · Esc cancel";
+/// The daemon's jobs, as far as this TUI could read them.
+enum Listing {
+    /// Before the first answer.
+    Loading,
+    Listed(Vec<JobSummary>),
+    /// Why the last read failed. What it listed before may have changed
+    /// since, so none of it shows.
+    Unreadable(String),
+}
+
+impl Listing {
+    fn jobs(&self) -> &[JobSummary] {
+        match self {
+            Self::Listed(jobs) => jobs,
+            Self::Loading | Self::Unreadable(_) => &[],
+        }
+    }
+}
+
+/// A session being started, as typed.
+#[derive(Debug)]
+struct NewSession {
+    /// The directory it works in.
+    path: String,
+    /// Whether it works in a git worktree of its own there (#1673), which
+    /// Tab toggles.
+    worktree: bool,
+    /// Its first prompt.
+    prompt: String,
+}
 
 /// What the view's keys go to.
 #[derive(Debug)]
@@ -64,15 +93,10 @@ enum Mode {
     /// one is under way as the message is sent, and starts its next when
     /// none is.
     Message { session: SessionId, text: String },
-    /// Typing the directory a new session works in, and whether it works
-    /// in a git worktree of its own there (#1673), which Tab toggles.
-    NewWorkspace { path: String, worktree: bool },
+    /// Typing the directory a new session works in.
+    NewWorkspace(NewSession),
     /// Typing the new session's first prompt.
-    NewPrompt {
-        workspace: PathBuf,
-        worktree: bool,
-        text: String,
-    },
+    NewPrompt(NewSession),
 }
 
 /// The `/jobs` overlay.
@@ -88,8 +112,8 @@ pub(super) struct JobsView {
     /// agent. Another workspace may not define it, so a session there runs
     /// as its default.
     launch: DaemonLaunch,
-    /// The daemon's jobs as last listed; `None` before the first answer.
-    jobs: Option<Vec<JobSummary>>,
+    jobs: Listing,
+    unfollowed: UnfollowedRead,
     selected: Option<JobId>,
     filter: String,
     mode: Mode,
@@ -99,6 +123,10 @@ pub(super) struct JobsView {
     /// them, by the session each was for, which `m` on that session takes
     /// up again.
     drafts: Arc<Mutex<HashMap<SessionId, String>>>,
+    /// The new sessions left unstarted, with Esc once they had a prompt or
+    /// because the start failed before the prompt was sent; `n` takes up
+    /// the last again.
+    new_drafts: Arc<Mutex<Vec<NewSession>>>,
     /// The session whose turn the last key, `c`, asked to cancel, which a
     /// second `c` confirms.
     cancel_armed: Option<SessionId>,
@@ -125,12 +153,14 @@ impl JobsView {
             daemon,
             followed,
             launch,
-            jobs: None,
+            jobs: Listing::Loading,
+            unfollowed: UnfollowedRead::default(),
             selected: None,
             filter: String::new(),
             mode: Mode::Browse,
             notice: Arc::default(),
             drafts: Arc::default(),
+            new_drafts: Arc::default(),
             cancel_armed: None,
             attach: None,
             panel: PanelState::default(),
@@ -138,11 +168,11 @@ impl JobsView {
     }
 
     fn groups(&self) -> Vec<Group> {
-        groups(self.jobs.as_deref().unwrap_or_default(), &self.filter)
+        groups(self.jobs.jobs(), &self.filter)
     }
 
     fn job(&self, id: &JobId) -> Option<&JobSummary> {
-        self.jobs.as_ref()?.iter().find(|job| &job.id == id)
+        self.jobs.jobs().iter().find(|job| &job.id == id)
     }
 
     fn selected_job(&self) -> Option<&JobSummary> {
@@ -150,30 +180,41 @@ impl JobsView {
     }
 
     /// Takes the daemon's latest list, keeping the selection on its job
-    /// while that is listed. The first list selects the followed session's
-    /// job. Returns whether the selection's rows may have moved or grown,
-    /// so the view scrolls to them again.
+    /// while that is listed. With no selection yet, it selects the followed
+    /// session's job. Returns whether the selection's rows may have moved or
+    /// grown, so the view scrolls to them again.
     fn show(&mut self, jobs: Vec<JobSummary>) -> bool {
         let before = self.cursor_place();
-        if self.jobs.is_none() {
+        if self.selected.is_none() {
             self.selected = jobs
                 .iter()
                 .find(|job| job.session.is_some() && job.session == self.followed)
                 .map(|job| job.id.clone());
         }
-        self.jobs = Some(jobs);
+        self.jobs = Listing::Listed(jobs);
         self.select_listed();
         before != self.cursor_place()
     }
 
-    /// Where the selection is in the list, and whether its job asks
-    /// something, which shows under its row.
-    fn cursor_place(&self) -> (Option<usize>, bool) {
+    /// Where the selection is in the list, how many rows down to it say why
+    /// their job failed, and whether its job asks something: the last two
+    /// show under their rows.
+    fn cursor_place(&self) -> (Option<usize>, usize, bool) {
+        let rows: Vec<Row> = self
+            .groups()
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .collect();
         let at = self
             .selected
             .as_ref()
-            .and_then(|selected| self.listed().iter().position(|job| job == selected));
-        (at, self.open_request().is_some())
+            .and_then(|selected| rows.iter().position(|row| &row.job == selected));
+        let reasons = rows
+            .iter()
+            .take(at.map_or(0, |at| at + 1))
+            .filter(|row| row.reason.is_some())
+            .count();
+        (at, reasons, self.open_request().is_some())
     }
 
     /// Moves the selection to a listed row when it names none.
@@ -231,14 +272,11 @@ impl JobsView {
     }
 
     fn say(&self, notice: impl Into<String>) {
-        *self.notice.lock().unwrap_or_else(PoisonError::into_inner) = Some(notice.into());
+        *lock(&self.notice) = Some(notice.into());
     }
 
     fn notice(&self) -> Option<String> {
-        self.notice
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.notice).clone()
     }
 
     /// Sends `request` without waiting; a refusal becomes the notice
@@ -252,8 +290,7 @@ impl JobsView {
         let request = request(Arc::clone(&self.daemon));
         tokio::spawn(async move {
             if let Err(error) = request.await {
-                *notice.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some(format!("could not {what}: {error}"));
+                *lock(&notice) = Some(format!("could not {what}: {error}"));
             }
         });
     }
@@ -291,7 +328,7 @@ impl JobsView {
     /// goes to: the job's own, or for a run, the session that started it.
     /// Enter opens a subagent's run itself (see `selected_run`).
     fn session_of_selected(&self) -> Option<&SessionId> {
-        let jobs = self.jobs.as_ref()?;
+        let jobs = self.jobs.jobs();
         let mut job = self.selected_job()?;
         // Each step goes up one job, so a chain is never longer than the
         // list.
@@ -320,6 +357,9 @@ impl JobsView {
     /// in a row on it: `c` copies in every other panel, and a cancelled
     /// turn does not come back.
     fn cancel(&mut self) {
+        if self.selected_job().is_none() {
+            return;
+        }
         let Some(session) = self.session_of_selected() else {
             return self.say("could not cancel job: no session of the daemon's started it");
         };
@@ -336,6 +376,9 @@ impl JobsView {
     }
 
     fn begin_message(&mut self) {
+        if self.selected_job().is_none() {
+            return;
+        }
         let Some(session) = self.session_of_selected() else {
             return self.say("could not message job: no session of the daemon's started it");
         };
@@ -343,19 +386,14 @@ impl JobsView {
         if self.waits_on_request(&session) {
             return self.say("could not message job: it waits on a request; answer it first");
         }
-        let text = self
-            .drafts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&session)
-            .unwrap_or_default();
+        let text = lock(&self.drafts).remove(&session).unwrap_or_default();
         self.mode = Mode::Message { session, text };
     }
 
     /// Whether `session`'s turn waits on a request of its own, as last
     /// listed.
     fn waits_on_request(&self, session: &SessionId) -> bool {
-        self.jobs.iter().flatten().any(|job| {
+        self.jobs.jobs().iter().any(|job| {
             job.kind == JobKind::Session
                 && job.session.as_ref() == Some(session)
                 && job.state == JobState::WaitingForInput
@@ -364,7 +402,7 @@ impl JobsView {
 
     /// Whether `session`'s job has a turn under way, as last listed.
     fn turn_under_way(&self, session: &SessionId) -> bool {
-        self.jobs.iter().flatten().any(|job| {
+        self.jobs.jobs().iter().any(|job| {
             job.kind == JobKind::Session
                 && job.session.as_ref() == Some(session)
                 && job.state.in_progress()
@@ -375,10 +413,12 @@ impl JobsView {
         let workspace = self
             .selected_project()
             .unwrap_or_else(|| self.launch.cwd.clone());
-        self.mode = Mode::NewWorkspace {
+        let draft = lock(&self.new_drafts).pop();
+        self.mode = Mode::NewWorkspace(draft.unwrap_or_else(|| NewSession {
             path: workspace.to_string_lossy().into_owned(),
             worktree: false,
-        };
+            prompt: String::new(),
+        }));
     }
 
     /// Runs the input a mode held once Enter confirmed it.
@@ -403,34 +443,23 @@ impl JobsView {
                 self.send("send the message", move |daemon| async move {
                     let sent = message(daemon, session.clone(), text.clone(), under_way).await;
                     if sent.is_err() {
-                        drafts
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert(session, text);
+                        lock(&drafts).insert(session, text);
                     }
                     sent
                 });
             }
-            Mode::NewWorkspace { path, worktree } => {
-                let workspace = PathBuf::from(path.trim());
-                if workspace.is_absolute() {
-                    self.mode = Mode::NewPrompt {
-                        workspace,
-                        worktree,
-                        text: String::new(),
-                    };
+            Mode::NewWorkspace(new) => {
+                if Path::new(new.path.trim()).is_absolute() {
+                    self.mode = Mode::NewPrompt(new);
                 } else {
                     // Kept, so the path is fixed rather than typed again.
-                    self.mode = Mode::NewWorkspace { path, worktree };
+                    self.mode = Mode::NewWorkspace(new);
                     self.say("could not start session: the workspace must be an absolute path");
                 }
             }
-            Mode::NewPrompt { text, .. } if text.trim().is_empty() => {}
-            Mode::NewPrompt {
-                workspace,
-                worktree,
-                text,
-            } => {
+            Mode::NewPrompt(new) if new.prompt.trim().is_empty() => {}
+            Mode::NewPrompt(new) => {
+                let workspace = PathBuf::from(new.path.trim());
                 let mut setup = self.launch.setup.clone();
                 // Saved even under `--no-save`: no client follows it, so
                 // one kept in memory alone is discarded once idle, and
@@ -446,20 +475,36 @@ impl JobsView {
                 let agent = (resolved(&workspace) == resolved(&self.launch.cwd))
                     .then(|| self.launch.agent.clone())
                     .flatten();
+                let params = SessionNewParams {
+                    cwd: workspace,
+                    environment: ClientEnvironment::of_this_process(),
+                    agent,
+                    setup,
+                    parent: None,
+                    grant: None,
+                    worktree: new.worktree,
+                };
+                let new_drafts = Arc::clone(&self.new_drafts);
+                let drafts = Arc::clone(&self.drafts);
+                let notice = Arc::clone(&self.notice);
                 self.send("start session", |daemon| async move {
-                    let params = SessionNewParams {
-                        cwd: workspace,
-                        environment: ClientEnvironment::of_this_process(),
-                        agent,
-                        setup,
-                        parent: None,
-                        grant: None,
-                        worktree,
+                    let session = match open(&daemon, &params).await {
+                        Ok(session) => session,
+                        Err(error) => {
+                            lock(&new_drafts).push(new);
+                            return Err(error);
+                        }
                     };
-                    let opened = daemon.request::<SessionNew>(&params).await?;
-                    // Nothing runs in a checkout the person kept it out of.
-                    crate::worktree::require(worktree, opened.worktree.as_ref())?;
-                    Ok::<_, anyhow::Error>(prompt(daemon, opened.session, text).await?)
+                    let sent = prompt(daemon, session.clone(), new.prompt.clone()).await;
+                    if let Err(error) = sent {
+                        // The session is there, so `m` on it tries again
+                        // rather than `n`, which would open another.
+                        lock(&drafts).insert(session, new.prompt);
+                        *lock(&notice) = Some(format!(
+                            "could not send the prompt: {error}; m on the new session retries"
+                        ));
+                    }
+                    Ok(())
                 });
             }
         }
@@ -470,8 +515,9 @@ impl JobsView {
         match &mut self.mode {
             Mode::Browse => None,
             Mode::Filter => Some(&mut self.filter),
-            Mode::Message { text, .. } | Mode::NewPrompt { text, .. } => Some(text),
-            Mode::NewWorkspace { path, .. } => Some(path),
+            Mode::Message { text, .. } => Some(text),
+            Mode::NewPrompt(new) => Some(&mut new.prompt),
+            Mode::NewWorkspace(new) => Some(&mut new.path),
         }
     }
 
@@ -483,22 +529,20 @@ impl JobsView {
                 // Kept, so a request that held it back can be answered
                 // from the list first.
                 Mode::Message { session, text } if !text.trim().is_empty() => {
-                    self.drafts
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(session, text);
+                    lock(&self.drafts).insert(session, text);
+                }
+                Mode::NewWorkspace(new) | Mode::NewPrompt(new) if !new.prompt.trim().is_empty() => {
+                    lock(&self.new_drafts).push(new);
                 }
                 Mode::Browse
                 | Mode::Message { .. }
-                | Mode::NewWorkspace { .. }
-                | Mode::NewPrompt { .. } => {}
+                | Mode::NewWorkspace(_)
+                | Mode::NewPrompt(_) => {}
             },
             (_, KeyCode::Enter) => self.confirm(),
             (_, KeyCode::Tab) => {
-                if let Mode::NewWorkspace { worktree, .. } | Mode::NewPrompt { worktree, .. } =
-                    &mut self.mode
-                {
-                    *worktree = !*worktree;
+                if let Mode::NewWorkspace(new) | Mode::NewPrompt(new) = &mut self.mode {
+                    new.worktree = !new.worktree;
                 }
             }
             (_, KeyCode::Backspace) => {
@@ -553,7 +597,7 @@ impl JobsView {
                     (None, Some(session)) => {
                         self.attach = Some(ChildTarget::Session(session.clone()));
                     }
-                    (None, None) if self.selected.is_some() => {
+                    (None, None) if self.selected_job().is_some() => {
                         self.say("could not attach job: no session of the daemon's started it");
                         return PanelKeyOutcome::Handled;
                     }
@@ -580,12 +624,17 @@ impl JobsView {
         let mut selected_rows = None;
         let groups = self.groups();
         if groups.is_empty() {
-            let empty = match (&self.jobs, self.filter.is_empty()) {
-                (None, _) => "Loading jobs",
-                (Some(_), true) => "No jobs are running",
-                (Some(_), false) => "No jobs match the filter",
+            let (empty, style) = match (&self.jobs, self.filter.is_empty()) {
+                (Listing::Loading, _) => ("Loading jobs".to_owned(), Theme::dim()),
+                (Listing::Unreadable(error), _) => {
+                    (format!("could not list jobs: {error}"), Theme::warning())
+                }
+                (Listing::Listed(_), true) => ("No jobs are running".to_owned(), Theme::dim()),
+                (Listing::Listed(_), false) => {
+                    ("No jobs match the filter".to_owned(), Theme::dim())
+                }
             };
-            lines.extend(indented_wrapped_lines(empty, 1, width, Theme::dim()));
+            lines.extend(indented_wrapped_lines(&empty, 1, width, style));
         }
         for group in groups {
             lines.push(Line::styled(
@@ -596,6 +645,10 @@ impl JobsView {
                 let selected = self.selected.as_ref() == Some(&row.job);
                 let first = lines.len();
                 lines.push(row_line(row, selected, width));
+                if let Some(reason) = &row.reason {
+                    let reason = truncate_one_line(reason, width.saturating_sub(5));
+                    lines.push(Line::styled(format!("     {reason}"), Theme::dim()));
+                }
                 if selected {
                     lines.extend(self.request_lines(width));
                     selected_rows = Some(first..lines.len());
@@ -612,7 +665,7 @@ impl JobsView {
         let mut lines = Vec::new();
         let filtering = matches!(self.mode, Mode::Filter);
         if filtering || !self.filter.is_empty() {
-            lines.push(input_line("Filter", &self.filter, filtering));
+            lines.push(input_line("Filter", &self.filter, filtering, width));
         }
         match &self.mode {
             Mode::Browse | Mode::Filter => {}
@@ -622,15 +675,25 @@ impl JobsView {
                 } else {
                     "Message"
                 };
-                lines.push(input_line(label, text, /*typing*/ true));
+                lines.push(input_line(label, text, /*typing*/ true, width));
             }
-            Mode::NewWorkspace { path, worktree } => {
-                lines.push(input_line("Workspace", path, /*typing*/ true));
-                lines.push(worktree_line(*worktree));
+            Mode::NewWorkspace(new) => {
+                lines.push(input_line(
+                    "Workspace",
+                    &new.path,
+                    /*typing*/ true,
+                    width,
+                ));
+                lines.push(worktree_line(new.worktree));
             }
-            Mode::NewPrompt { text, worktree, .. } => {
-                lines.push(input_line("Prompt", text, /*typing*/ true));
-                lines.push(worktree_line(*worktree));
+            Mode::NewPrompt(new) => {
+                lines.push(input_line(
+                    "Prompt",
+                    &new.prompt,
+                    /*typing*/ true,
+                    width,
+                ));
+                lines.push(worktree_line(new.worktree));
             }
         }
         if let Some(notice) = self.notice() {
@@ -700,6 +763,18 @@ async fn message(
     }
 }
 
+/// Opens a session as `params` say.
+async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
+    let opened = daemon.request::<SessionNew>(params).await?;
+    // Nothing runs in a checkout the person kept it out of.
+    crate::worktree::require(params.worktree, opened.worktree.as_ref())?;
+    Ok(opened.session)
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Starts a turn of `session` on `text`, as the person at this TUI.
 async fn prompt(daemon: Arc<Daemon>, session: SessionId, text: String) -> Result<(), DaemonError> {
     let params = SessionPromptParams {
@@ -714,11 +789,19 @@ async fn prompt(daemon: Arc<Daemon>, session: SessionId, text: String) -> Result
     daemon.request::<SessionPrompt>(&params).await.map(|_| ())
 }
 
-fn input_line(label: &str, text: &str, typing: bool) -> Line<'static> {
-    let cursor = if typing { "█" } else { "" };
+/// A field and its text. While `typing`, text too long for `width` keeps its
+/// end and the cursor.
+fn input_line(label: &str, text: &str, typing: bool, width: usize) -> Line<'static> {
+    let label = format!(" {label}: ");
+    let text = if typing {
+        let room = width.saturating_sub(super::display_width(&label));
+        truncate_keep_end(&format!("{text}█"), room)
+    } else {
+        text.to_owned()
+    };
     Line::from(vec![
-        Span::styled(format!(" {label}: "), Theme::dim()),
-        Span::styled(format!("{text}{cursor}"), Theme::text()),
+        Span::styled(label, Theme::dim()),
+        Span::styled(text, Theme::text()),
     ])
 }
 
@@ -744,7 +827,14 @@ fn row_line(row: &Row, selected: bool, width: usize) -> Line<'static> {
     let status_style = match row.status {
         Status::NeedsInput => Theme::warning().add_modifier(Modifier::BOLD),
         Status::Running | Status::AsksSession => Theme::accent(),
-        Status::Queued | Status::Idle | Status::Ended => Theme::dim(),
+        // As the agent rail groups them (`daemon_started::state`).
+        Status::Failed | Status::TimedOut => Theme::error(),
+        Status::Queued
+        | Status::Idle
+        | Status::Completed
+        | Status::Cancelled
+        | Status::Interrupted
+        | Status::Unknown => Theme::dim(),
     };
     let title_style = if selected {
         Theme::text_strong().add_modifier(Modifier::BOLD)
@@ -787,8 +877,8 @@ impl PanelBody for JobsView {
         "Jobs"
     }
 
-    fn footer(&self) -> &str {
-        match &self.mode {
+    fn footer(&self, width: usize) -> Cow<'_, str> {
+        let hints: &[Hint] = match &self.mode {
             Mode::Browse => match self.open_request() {
                 Some((
                     _,
@@ -796,12 +886,13 @@ impl PanelBody for JobsView {
                         ask: Ask::Approval(_),
                         ..
                     },
-                )) => ASK_FOOTER,
-                Some(_) | None => BROWSE_FOOTER,
+                )) => hints::ASK,
+                Some(_) | None => hints::BROWSE,
             },
-            Mode::Filter | Mode::Message { .. } => INPUT_FOOTER,
-            Mode::NewWorkspace { .. } | Mode::NewPrompt { .. } => NEW_FOOTER,
-        }
+            Mode::Filter | Mode::Message { .. } => hints::INPUT,
+            Mode::NewWorkspace(_) | Mode::NewPrompt(_) => hints::NEW,
+        };
+        hints::fit(hints, width).into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
@@ -819,16 +910,15 @@ impl PanelBody for JobsView {
     fn handle_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
         // A notice is of the request before this key, and only `c` right
         // after `c` confirms a cancel.
-        *self.notice.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        *lock(&self.notice) = None;
         if key.code != KeyCode::Char('c') {
             self.cancel_armed = None;
         }
         match self.mode {
             Mode::Browse => self.browse_key(key),
-            Mode::Filter
-            | Mode::Message { .. }
-            | Mode::NewWorkspace { .. }
-            | Mode::NewPrompt { .. } => self.typing_key(key),
+            Mode::Filter | Mode::Message { .. } | Mode::NewWorkspace(_) | Mode::NewPrompt(_) => {
+                self.typing_key(key)
+            }
         }
     }
 
@@ -869,6 +959,31 @@ impl App {
                 reveal_panel_cursor(view.as_mut(), area);
             }
         }
+    }
+
+    /// Says in an open `/jobs` that the jobs could not be read, and why.
+    pub(super) fn show_jobs_unreadable(&mut self, error: String) {
+        if let ComposerMode::Panel(PanelOverlay::Jobs(view)) = self.input_ui.composer_mut() {
+            view.jobs = Listing::Unreadable(error);
+        }
+    }
+
+    /// Reads the jobs for an open `/jobs` once this TUI's session ended with
+    /// its daemon, so the view says that none runs and lists the jobs of the
+    /// next one. Returns whether the view changed.
+    pub(super) fn read_jobs_unfollowed(&mut self, terminal: &DefaultTerminal) -> bool {
+        if !self.info.session.daemon.ended() {
+            return false;
+        }
+        let ComposerMode::Panel(PanelOverlay::Jobs(view)) = self.input_ui.composer_mut() else {
+            return false;
+        };
+        match view.unfollowed.poll() {
+            Some(Ok(jobs)) => self.show_jobs_view(&jobs, terminal),
+            Some(Err(error)) => self.show_jobs_unreadable(error),
+            None => return false,
+        }
+        true
     }
 
     /// Attaches the child a closed `/jobs` asked for, in `phase`.

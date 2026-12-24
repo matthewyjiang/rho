@@ -124,7 +124,7 @@ async fn answering_the_form_produces_the_matching_action() {
         );
     }
 
-    // Cancel: dismissing the form cancels the turn.
+    // Cancel: the turn was cancelled while the form was open.
     let (cancelled, ()) = tokio::join!(service.elicit(colour_request()), async {
         let question = questions.recv().await.expect("the form reached the caller");
         let _ = question.reply.send(Err(rho_sdk::Error::Cancelled));

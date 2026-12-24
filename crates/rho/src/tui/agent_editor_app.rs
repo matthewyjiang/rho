@@ -14,6 +14,10 @@ impl App {
         &mut self,
         value: &str,
     ) -> anyhow::Result<()> {
+        if crate::tui::agent_picker::is_skipped_file(value) {
+            self.input_ui.set_composer(ComposerMode::Input);
+            return Ok(());
+        }
         if self.open_selected_internal_agent_model_picker(value) {
             return Ok(());
         }
@@ -371,7 +375,7 @@ impl App {
             }
             // The server advertises models only after `session/new`, so
             // there is no list to pick from before a run.
-            AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
                 self.open_agent_text_input(AgentField::Model, draft.model_text());
                 return;
             }

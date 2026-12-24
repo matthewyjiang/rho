@@ -28,6 +28,8 @@ use crate::{
     config::{InternalAgentModelConfig, ModelKind},
     devin_runtime::auth::{DevinProbeError, DevinStatus},
     herdr::HerdrReporter,
+    kiro_runtime::auth::{KiroStatus, SignIn},
+    kiro_runtime::executable::KiroExecutableError,
     plugins::{PluginLoadReport, PluginLoadSummary},
     prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::{McpLoadMode, McpSessionSummary},
@@ -39,6 +41,10 @@ pub(super) const ANTIGRAVITY_LABEL: &str = "agy";
 /// The `/doctor` row's name for Devin, marked while it is a preview.
 pub(super) fn devin_label() -> String {
     crate::agent::AgentRuntime::Devin.label().into_owned()
+}
+/// The `/doctor` row's name for Kiro, marked while it is a preview.
+pub(super) fn kiro_label() -> String {
+    crate::agent::AgentRuntime::Kiro.label().into_owned()
 }
 pub(super) const RTK_LABEL: &str = "rtk";
 
@@ -208,6 +214,25 @@ pub(super) fn devin_check(status: &Result<DevinStatus, DevinProbeError>) -> Doct
             "not signed in (run /login devin)",
         )
         .with_hint(format!("devin {}", status.version)),
+    }
+}
+
+/// Informational when not installed, signed out, or when `kiro-cli whoami`
+/// said neither: only Kiro's own refusal stops a run.
+pub(super) fn kiro_check(status: &Result<KiroStatus, KiroExecutableError>) -> DoctorCheck {
+    let id = DoctorCheckId::Kiro;
+    let status = match status {
+        Err(KiroExecutableError::BinaryMissing { .. }) => {
+            return DoctorCheck::new(id, kiro_label(), DoctorStatus::Info, "not installed")
+        }
+        Ok(status) => status,
+    };
+    match status.sign_in {
+        SignIn::In => DoctorCheck::new(id, kiro_label(), DoctorStatus::Ok, status.description()),
+        SignIn::Out | SignIn::Unknown => {
+            DoctorCheck::new(id, kiro_label(), DoctorStatus::Info, status.description())
+                .with_hint(status.program())
+        }
     }
 }
 

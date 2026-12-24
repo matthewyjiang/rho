@@ -5,7 +5,7 @@ use super::Event;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 
 /// How many events a subscriber may fall behind before it is cut off with
 /// [`StreamEnd::Lagged`]. Loading github.com/rust-lang/rust with the `Page`,
@@ -43,6 +43,25 @@ impl EventStream {
             Some(event) => Ok(event),
             None if self.lagged.load(Ordering::Acquire) => Err(StreamEnd::Lagged),
             None => Err(StreamEnd::Closed),
+        }
+    }
+}
+
+impl EventStream {
+    /// How many events are queued.
+    pub(crate) fn waiting(&self) -> usize {
+        self.receiver.len()
+    }
+
+    /// The next event already queued, if any, without waiting for one.
+    pub(crate) fn queued(&mut self) -> Result<Option<Arc<Event>>, StreamEnd> {
+        match self.receiver.try_recv() {
+            Ok(event) => Ok(Some(event)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) if self.lagged.load(Ordering::Acquire) => {
+                Err(StreamEnd::Lagged)
+            }
+            Err(TryRecvError::Disconnected) => Err(StreamEnd::Closed),
         }
     }
 }

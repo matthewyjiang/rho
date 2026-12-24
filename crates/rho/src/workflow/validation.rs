@@ -434,13 +434,17 @@ fn validate_output_reference(
 }
 
 impl AgentRuntime {
-    /// External CLI runtimes (Claude Code, Antigravity, Devin) mutate
+    /// External CLI runtimes (Claude Code, Antigravity, Devin, Kiro) mutate
     /// the workspace.
     pub(crate) fn is_external_cli(self) -> bool {
         match self {
             Self::Rho => false,
             // A retired runtime never runs; binding refuses it first.
-            Self::ClaudeCli | Self::Antigravity | Self::Devin | Self::RetiredCursor => true,
+            Self::ClaudeCli
+            | Self::Antigravity
+            | Self::Devin
+            | Self::Kiro
+            | Self::RetiredCursor => true,
         }
     }
 }
@@ -452,6 +456,7 @@ impl fmt::Display for AgentRuntime {
             Self::ClaudeCli => "claude-cli",
             Self::Antigravity => "antigravity",
             Self::Devin => "devin",
+            Self::Kiro => "kiro",
             Self::RetiredCursor => "cursor",
         })
     }

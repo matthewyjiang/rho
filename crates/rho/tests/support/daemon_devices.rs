@@ -825,13 +825,7 @@ async fn push_setup_and_remove_reach_a_running_daemon_without_a_restart() {
     // The daemon's store is the one its config names, as a user sets it;
     // `rho daemon push` writes there whatever its shell's
     // `RHO_CREDENTIAL_STORE` says.
-    sandbox.set_config("bypass", "");
-    let config = std::fs::read_to_string(&sandbox.isolated.config_path).unwrap();
-    std::fs::write(
-        &sandbox.isolated.config_path,
-        config.replace("[behavior]\n", "[behavior]\ncredential_store = \"file\"\n"),
-    )
-    .unwrap();
+    sandbox.set_config("bypass", "credential_store = \"file\"\n");
     let key = sandbox.isolated.home.join("AuthKey_ABC123DEFG.p8");
     std::fs::write(&key, TEST_P8).unwrap();
     let key = key.display().to_string();

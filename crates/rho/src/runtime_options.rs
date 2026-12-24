@@ -72,6 +72,7 @@ pub(crate) fn model_option(runtime: AgentRuntime) -> Option<&'static str> {
         AgentRuntime::ClaudeCli => Some(crate::claude_runtime::models::MODEL_CONFIG_ID),
         AgentRuntime::Antigravity => Some(crate::antigravity_runtime::models::MODEL_CONFIG_ID),
         AgentRuntime::Devin => Some(crate::devin_runtime::models::MODEL_CONFIG_ID),
+        AgentRuntime::Kiro => Some(crate::kiro_runtime::models::MODEL_CONFIG_ID),
     }
 }
 
@@ -83,6 +84,7 @@ pub(crate) fn seen(runtime: AgentRuntime) -> Option<&'static SeenOptionsCache> {
         AgentRuntime::ClaudeCli => Some(&crate::claude_runtime::models::OPTIONS_CACHE),
         AgentRuntime::Antigravity => Some(&crate::antigravity_runtime::models::CACHE),
         AgentRuntime::Devin => Some(&crate::devin_runtime::models::CACHE),
+        AgentRuntime::Kiro => Some(&crate::kiro_runtime::models::CACHE),
     }
 }
 
@@ -101,7 +103,8 @@ pub(crate) fn settable(
 
 /// The settable options of `runtime`'s agent among `offered` that a person
 /// chooses, which `rho/runtime/list` lists: all of them for Claude Code and
-/// Antigravity, and Devin's [`crate::devin_runtime::models::PERSON_OPTIONS`].
+/// Antigravity, Devin's [`crate::devin_runtime::models::PERSON_OPTIONS`], and
+/// Kiro's [`crate::kiro_runtime::models::PERSON_OPTIONS`].
 /// A session may still name any settable one ([`check`]).
 pub(crate) fn person_options(
     runtime: AgentRuntime,
@@ -112,6 +115,9 @@ pub(crate) fn person_options(
         AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => true,
         AgentRuntime::Devin => {
             crate::devin_runtime::models::PERSON_OPTIONS.contains(&option.id.as_str())
+        }
+        AgentRuntime::Kiro => {
+            crate::kiro_runtime::models::PERSON_OPTIONS.contains(&option.id.as_str())
         }
     })
 }
@@ -126,6 +132,10 @@ pub(crate) enum RuntimeOptionError {
     Model { agent: &'static str, id: String },
     #[error("`{id}` is {agent}'s permission mode, which the session's permission mode sets; change that instead")]
     PermissionMode { agent: &'static str, id: String },
+    #[error(
+        "`{id}` is a choice about your data in {agent}, which rho never sets; change it in {agent}"
+    )]
+    PersonsOwn { agent: &'static str, id: String },
     #[error("{agent} offers no option `{id}`; it offers {offered}")]
     Unknown {
         agent: &'static str,
@@ -142,7 +152,8 @@ pub(crate) enum RuntimeOptionError {
 /// has seen them; without them only what the runtime itself rules out is
 /// refused. Their values are the first turn's to check, against what the
 /// agent offers then, which may have grown since, as a repository added to
-/// a Devin org does; that turn names the values the agent takes.
+/// a Devin org does; that turn names the values the agent takes. So is an
+/// option not seen that the agent offers only on some models.
 pub(crate) fn check(
     runtime: AgentRuntime,
     options: &RuntimeOptions,
@@ -163,6 +174,9 @@ pub(crate) fn check(
             continue;
         };
         let Some(option) = offered.iter().find(|option| option.id.to_string() == id) else {
+            if depends_on_model(runtime, id) {
+                continue;
+            }
             let ids = settable(runtime, offered)
                 .map(|option| format!("`{}`", option.id))
                 .collect::<Vec<_>>();
@@ -186,6 +200,41 @@ pub(crate) fn check(
     Ok(())
 }
 
+/// Whether `runtime`'s agent offers option `id` only on some models.
+fn depends_on_model(runtime: AgentRuntime, id: &str) -> bool {
+    match runtime {
+        AgentRuntime::Rho
+        | AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin => false,
+        AgentRuntime::Kiro => crate::kiro_runtime::models::OPTIONS_BY_MODEL.contains(&id),
+    }
+}
+
+/// Whether `runtime`'s runs set option `id` from the permission mode, for
+/// an option its agent offers without the category that would say so.
+fn mode_option(runtime: AgentRuntime, id: &str) -> bool {
+    match runtime {
+        AgentRuntime::Rho
+        | AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin => false,
+        AgentRuntime::Kiro => crate::kiro_runtime::models::MODE_OPTIONS.contains(&id),
+    }
+}
+
+/// Whether option `id` of `runtime`'s agent is a choice about the person's
+/// data, which rho never sets.
+fn persons_own(runtime: AgentRuntime, id: &str) -> bool {
+    match runtime {
+        AgentRuntime::Rho
+        | AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin => false,
+        AgentRuntime::Kiro => id == crate::kiro_runtime::models::CONTENT_COLLECTION,
+    }
+}
+
 /// Refuses option `id` of `runtime`'s agent, of `category`, when it is no
 /// runtime option: the session's model or permission mode sets it.
 fn reserved(
@@ -200,8 +249,11 @@ fn reserved(
     {
         return Err(RuntimeOptionError::Model { agent, id });
     }
-    if category == Some(&SessionConfigOptionCategory::Mode) {
+    if category == Some(&SessionConfigOptionCategory::Mode) || mode_option(runtime, &id) {
         return Err(RuntimeOptionError::PermissionMode { agent, id });
+    }
+    if persons_own(runtime, &id) {
+        return Err(RuntimeOptionError::PersonsOwn { agent, id });
     }
     Ok(())
 }

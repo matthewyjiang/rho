@@ -164,7 +164,8 @@ impl MessagingSupport {
         match runtime {
             super::agent_binding::BoundRuntime::ClaudeCli { .. }
             | super::agent_binding::BoundRuntime::Antigravity { .. }
-            | super::agent_binding::BoundRuntime::Devin { .. } => {
+            | super::agent_binding::BoundRuntime::Devin { .. }
+            | super::agent_binding::BoundRuntime::Kiro { .. } => {
                 let (handle, inbox) = crate::cli_runtime::parent_messages::message_channel();
                 RuntimeMessagingPorts {
                     messaging: Self::Queued { messages: handle },
@@ -518,6 +519,7 @@ impl AgentExecutor {
             crate::workflow::AgentRuntime::ClaudeCli
             | crate::workflow::AgentRuntime::Antigravity
             | crate::workflow::AgentRuntime::Devin
+            | crate::workflow::AgentRuntime::Kiro
             | crate::workflow::AgentRuntime::RetiredCursor => (
                 // Checked now to fail the node early; `apply_frozen` checks
                 // again just before spawn, on the launch's own `PATH`.

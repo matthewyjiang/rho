@@ -16,6 +16,8 @@ use crate::tui::{
         display_width, editable_input_visual_lines, input_visual_lines, styled_line,
         truncate_one_line, visual_caret_position, wrap_line_at_whitespace, LineFill,
     },
+    request_band::REQUEST_FRAME_ROWS,
+    request_focus::RequestKeys,
     theme::Theme,
 };
 
@@ -30,16 +32,55 @@ pub(in crate::tui) struct QuestionnaireFrame {
 pub(in crate::tui) fn questionnaire_frame(
     questionnaire: &QuestionnaireComposer,
     width: usize,
+    viewport_height: usize,
+    keys: RequestKeys,
 ) -> QuestionnaireFrame {
     let width = width.max(1);
+    let form = form_frame(questionnaire, width, keys);
+    let Some(plan) = &questionnaire.plan else {
+        return form;
+    };
+    // The choices keep their rows, and the plan has the rest.
+    let height = viewport_height.saturating_sub(REQUEST_FRAME_ROWS + form.lines.len());
+    let mut lines = plan.frame(width, height, keys);
+    let rows = lines.len();
+    lines.extend(form.lines);
+    QuestionnaireFrame {
+        lines,
+        cursor: Position {
+            y: form.cursor.y.saturating_add(rows as u16),
+            ..form.cursor
+        },
+        hits: form
+            .hits
+            .into_iter()
+            .map(|hit| ComposerHit {
+                lines: hit.lines.start + rows..hit.lines.end + rows,
+                ..hit
+            })
+            .collect(),
+    }
+}
+
+/// The form's own rows, packed when a plan needs the room.
+fn form_frame(
+    questionnaire: &QuestionnaireComposer,
+    width: usize,
+    keys: RequestKeys,
+) -> QuestionnaireFrame {
+    let packed = questionnaire.plan.is_some();
     let questions = questionnaire.request.questions();
     let mut lines = Vec::new();
     let mut hits = Vec::new();
 
-    push_header_lines(&mut lines, questionnaire, width);
+    if !packed {
+        push_header_lines(&mut lines, questionnaire, width, keys);
+    }
     if questions.len() > 1 {
         push_tab_lines(&mut lines, &mut hits, questionnaire, width);
-        lines.push(Line::raw(""));
+        if !packed {
+            lines.push(Line::raw(""));
+        }
     }
 
     let active = questionnaire.active_index;
@@ -55,10 +96,12 @@ pub(in crate::tui) fn questionnaire_frame(
         width,
     );
 
-    lines.push(Line::raw(""));
+    if !packed {
+        lines.push(Line::raw(""));
+    }
     for part in crate::tui::composer_chrome::wrap_footer_parts(footer_parts(questionnaire), width) {
         lines.push(styled_line(
-            truncate_one_line(&part, width),
+            truncate_one_line(&keys.hints(part), width),
             width,
             Theme::dim(),
             LineFill::Natural,
@@ -75,6 +118,7 @@ fn push_header_lines(
     lines: &mut Vec<Line<'static>>,
     questionnaire: &QuestionnaireComposer,
     width: usize,
+    keys: RequestKeys,
 ) {
     let request = &questionnaire.request;
     if let Some(title) = request_title(request) {
@@ -83,7 +127,9 @@ fn push_header_lines(
     if let Some(reason) = request.reason() {
         push_hanging_text(lines, "", reason, width, Theme::text());
     }
-    if let Some((notice, assumption)) = questionnaire.timeout_notice(std::time::Instant::now()) {
+    if let Some((notice, assumption)) =
+        questionnaire.timeout_notice(std::time::Instant::now(), keys)
+    {
         push_hanging_text(lines, "", &notice, width, Theme::input_prompt());
         if let Some(assumption) = assumption {
             push_hanging_text(lines, "", assumption, width, Theme::dim());
@@ -338,15 +384,24 @@ fn footer_parts(questionnaire: &QuestionnaireComposer) -> Vec<&'static str> {
         parts.push("type for other");
     }
     if questionnaire.fields.len() > 1 {
-        parts.push("Shift+Tab previous");
-        parts.push("Tab next");
+        // Past either end they go to a message below, or nowhere.
+        if !questionnaire.on_first_question() {
+            parts.push("Shift+Tab previous");
+        }
+        if !questionnaire.on_last_question() {
+            parts.push("Tab next");
+        }
     }
     if questionnaire.on_last_question() {
         parts.push("Enter submit");
     } else {
         parts.push("Enter next");
     }
-    parts.push("Esc cancel");
+    parts.push("Esc message");
+    // A plan approval has its own choice for that.
+    if questionnaire.plan.is_none() {
+        parts.push("Ctrl+C dismiss");
+    }
     parts
 }
 

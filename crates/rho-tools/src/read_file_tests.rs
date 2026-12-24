@@ -59,6 +59,7 @@ async fn falls_back_to_numbered_text_when_an_ascii_signature_is_not_a_decodable_
         None,
         UNBOUNDED,
         /*host_files*/ None,
+        &SeenFiles::default(),
     )
     .await
     .unwrap();
@@ -84,6 +85,7 @@ async fn keeps_binary_image_reads_successful_when_preview_decoding_fails() {
         None,
         UNBOUNDED,
         /*host_files*/ None,
+        &SeenFiles::default(),
     )
     .await
     .unwrap();
@@ -188,6 +190,7 @@ async fn reports_truncated_document_extraction() {
         None,
         UNBOUNDED,
         /*host_files*/ None,
+        &SeenFiles::default(),
     )
     .await
     .unwrap();
@@ -266,6 +269,7 @@ async fn rejects_documents_over_the_input_limit() {
         None,
         UNBOUNDED,
         /*host_files*/ None,
+        &SeenFiles::default(),
     )
     .await
     {
@@ -306,10 +310,18 @@ async fn host_served_range_reads_check_the_disk_kind_first() {
     let read = |path: std::path::PathBuf| {
         let host = Arc::clone(&host);
         async move {
-            read_file_content(&path, "f", Some(2), Some(1), UNBOUNDED, Some(&host))
-                .await
-                .map(|output| output.content)
-                .map_err(|error| error.to_string().contains("UTF-8"))
+            read_file_content(
+                &path,
+                "f",
+                Some(2),
+                Some(1),
+                UNBOUNDED,
+                Some(&host),
+                &SeenFiles::default(),
+            )
+            .await
+            .map(|output| output.content)
+            .map_err(|error| error.to_string().contains("UTF-8"))
         }
     };
 

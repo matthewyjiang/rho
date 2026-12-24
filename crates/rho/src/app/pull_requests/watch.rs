@@ -64,7 +64,7 @@ pub(crate) fn evaluate(watch: &WatchState, read: &PrDetail, _now: u64) -> Report
 
     let mut changes = checks(&mut next, &read.checks, read.checks_to_come(), baseline);
     changes.extend(remarks(&mut next, read));
-    changes.extend(conflict(&mut next, read.mergeable, baseline));
+    changes.extend(conflict(&mut next, read.mergeable(), baseline));
     let comment_loop = comment_loop(&mut next, &changes, head_moved);
     Report {
         changes,
