@@ -155,3 +155,58 @@ async fn the_runs_own_message_goes_first_and_starts_no_turn() {
 
     assert_eq!((in_turn, at_end), (Some("own".to_owned()), None));
 }
+
+// Covers: while the inbox holds, the turn in flight takes no message, not
+// even one that arrives as it waits for one, and the held messages go as
+// the next turns, in order, a withdrawn steer skipped; once it holds no
+// more, a held one reaches the turn in flight. A miss steers a message into
+// the message an agent is ending its turn on, or loses or reorders it.
+// Owner: parent message inbox.
+#[test]
+fn a_held_inbox_keeps_messages_for_the_next_turn() {
+    use futures_util::FutureExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let holds = Arc::new(AtomicBool::new(false));
+    let (handle, mut inbox) = message_channel();
+    inbox.hold_while({
+        let holds = Arc::clone(&holds);
+        move || holds.load(Ordering::SeqCst)
+    });
+    let texts = |message: Option<ParentMessage>| message.map(|message| message.framed());
+    let steer = |text: &str| {
+        let text = text.to_owned();
+        let (message, ticket) =
+            ParentMessage::steer(vec![PromptBlock::Text { text }], Vec::new(), String::new());
+        handle.send_message(message).unwrap();
+        ticket
+    };
+
+    let mut waiting = Box::pin(inbox.recv());
+    assert!(waiting.as_mut().now_or_never().is_none());
+    holds.store(true, Ordering::SeqCst);
+    let withdrawn = steer("withdrawn");
+    let taken_as_held = waiting.as_mut().now_or_never().flatten().is_some();
+    drop(waiting);
+    withdrawn.withdraw();
+    steer("first");
+    steer("second");
+    let taken_while_held = inbox.recv().now_or_never().flatten().is_some();
+    let next = [(); 2].map(|()| texts(inbox.take_next_or_close()));
+    steer("third");
+    let still_held = inbox.recv().now_or_never().flatten().is_some();
+    holds.store(false, Ordering::SeqCst);
+    let released = texts(inbox.recv().now_or_never().flatten());
+
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        (taken_as_held, taken_while_held, next, still_held, released),
+        (
+            false,
+            false,
+            [text("first"), text("second")],
+            false,
+            text("third")
+        )
+    );
+}

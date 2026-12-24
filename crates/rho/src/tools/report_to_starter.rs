@@ -27,7 +27,7 @@ impl SdkTool for ReportToStarter {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         rho_sdk::model::ToolSpec {
             name: TOOL_NAME.into(),
-            description: "Report to the session that started you. Your turns tell it nothing unless you call this: call it once your whole task is done (done), when you can't go on without a decision it or a person must make (needs_decision), or when something you can't fix stops you (blocked). Your final message of this turn is the report it reads, so write it after this call, then end your turn. Don't report progress.".into(),
+            description: "Report to the session that started you. Your turns tell it nothing unless you call this: call it once your whole task is done (done), when you can't go on without a decision it or a person must make (needs_decision), or when something you can't fix stops you (blocked). The next message you write that calls no tool is the report it reads, so write it right after this call, then end your turn. Nothing you say later changes it: to correct a report, call this again and write a new one. Don't report progress.".into(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -59,7 +59,7 @@ impl SdkTool for ReportToStarter {
                 })?;
             self.report.mark(kind);
             Ok(ToolOutput::text(format!(
-                "Reported {}. Write your report as your final message, then end your turn.",
+                "Reported {}. Write your report as your next message, calling no more tools, then end your turn.",
                 kind.as_str()
             ))
             .metadata(ToolMetadata::new().operation(OperationKind::Other(TOOL_NAME.into()))))

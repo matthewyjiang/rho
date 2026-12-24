@@ -49,7 +49,10 @@ use super::{
 };
 use crate::{
     added_dirs::AddedDirs,
-    app::{active_prompt::ActivePrompt, subagent_manager::SubagentManager},
+    app::{
+        active_prompt::ActivePrompt, starter_report::StarterReport,
+        subagent_manager::SubagentManager,
+    },
     session::{
         tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
         Session as StoredSession, SessionPersistence, SessionProvenance,
@@ -208,6 +211,7 @@ impl SessionRuntime {
             rollback,
             state: self.durable_state(),
             subagents: self.built.tools.subagents().cloned(),
+            report: self.starter_report().cloned(),
             display: Mutex::new(display),
         }));
         self.built
@@ -511,6 +515,20 @@ enum Rollback {
     Never,
 }
 
+/// The text of `message`, if it is a model reply that calls no tool, which
+/// its turn ends on unless something makes the turn go on.
+fn ending_reply(message: &Message) -> Option<String> {
+    message
+        .completed_assistant_content()?
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(Some(text.as_str())),
+            ContentBlock::ToolCall(_) => Some(None),
+            ContentBlock::Image(_) => None,
+        })
+        .collect()
+}
+
 struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
@@ -521,6 +539,10 @@ struct CheckpointStore {
     /// The session's subagents, whose runs saves link the rows of the
     /// `agent` calls that started them to.
     subagents: Option<SubagentManager>,
+    /// Where the turn makes its reports, for a session that reports to its
+    /// starter. The run saves each model reply as it is complete, before
+    /// anything makes the turn go on past it.
+    report: Option<StarterReport>,
     display: Mutex<TurnDisplay>,
 }
 
@@ -533,6 +555,11 @@ impl CheckpointStore {
 
     /// Saves `snapshot` to the session file.
     fn save_now(&self, snapshot: SessionSnapshot) -> anyhow::Result<()> {
+        if let Some(report) = &self.report {
+            if let Some(reply) = snapshot.history().last().and_then(ending_reply) {
+                report.replied(&reply);
+            }
+        }
         let snapshot = self.state.decorate(snapshot);
         if let Some(stored) = &self.stored {
             let mut display = self.lock_display();
