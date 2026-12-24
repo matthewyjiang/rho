@@ -4,6 +4,10 @@
 //! request to the module that owns it.
 
 use super::*;
+use rho_protocol::methods::{
+    SharedGetParams, SharedItem, SharedOnlyHereParams, SharedSetParams, SharedSetup,
+    SharedStartParams, SharedStopParams, SharedStopResponse,
+};
 
 impl SettingsService for DaemonHost {
     async fn inherit_started_sessions(
@@ -11,6 +15,30 @@ impl SettingsService for DaemonHost {
         params: SessionStartedInheritParams,
     ) -> Result<SessionStartedInheritResponse, RpcError> {
         self.sessions.inherit_started_sessions(params).await
+    }
+
+    async fn shared_get(
+        &self,
+        _: SharedGetParams,
+    ) -> Result<(SharedSetup, tokio::sync::watch::Receiver<()>), RpcError> {
+        let changes = self.shared_setup.changed();
+        Ok((self.shared_setup.get().await?, changes))
+    }
+
+    async fn shared_start(&self, _: SharedStartParams) -> Result<SharedSetup, RpcError> {
+        self.shared_setup.start().await
+    }
+
+    async fn shared_stop(&self, params: SharedStopParams) -> Result<SharedStopResponse, RpcError> {
+        self.shared_setup.stop(params).await
+    }
+
+    async fn shared_set(&self, params: SharedSetParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.set(params).await
+    }
+
+    async fn shared_only_here(&self, params: SharedOnlyHereParams) -> Result<SharedItem, RpcError> {
+        self.shared_setup.only_here(params).await
     }
 
     async fn get_monitor(

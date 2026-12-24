@@ -805,7 +805,7 @@ impl Sessions {
     }
 
     /// The daemon's settings.
-    pub(super) fn settings(&self) -> &ConfigStore {
+    pub(super) fn settings(&self) -> &Arc<ConfigStore> {
         &self.settings
     }
 

@@ -527,6 +527,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), SessionReportData::Unknown),
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
+        (
+            "SharedStatus",
+            reads_as(unseen_kind(), SharedStatus::Unknown),
+        ),
         ("SkillAccess", reads_as(unseen(), SkillAccess::Unknown)),
         ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
         ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
