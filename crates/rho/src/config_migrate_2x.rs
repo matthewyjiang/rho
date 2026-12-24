@@ -51,8 +51,10 @@ pub(crate) enum Change {
         from: String,
         to: String,
     },
-    /// Nothing reads the key: a grouped key overrode it, or it is retired.
+    /// 2.x ignored the key, here because a grouped key overrode it.
     Dropped { key: String },
+    /// Rho no longer has the setting, and it had no effect before.
+    Retired { key: String },
     /// A plaintext web-search key, now in [`Migrated::secrets`].
     Secret { key: String },
 }
@@ -170,7 +172,7 @@ const MOVES: &[(&str, MigratedFile, &str)] = &[
     ),
 ];
 
-/// Keys 2.x saved on every write that nothing reads any more.
+/// Settings rho no longer has, whose removal changed nothing.
 const RETIRED: &[&str] = &[
     "behavior.experimental_workspace_rewind",
     "display.cache_miss_notices",
@@ -281,7 +283,7 @@ pub(crate) fn migrate_2x(doc: DocumentMut) -> Migrated {
     for key in RETIRED {
         if agent.get(key).is_some() {
             agent.remove(key);
-            report.push(Change::Dropped { key: (*key).into() });
+            report.push(Change::Retired { key: (*key).into() });
         }
     }
 
