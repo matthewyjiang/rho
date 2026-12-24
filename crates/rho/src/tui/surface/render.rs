@@ -17,7 +17,7 @@ use super::{
     Editing, Keyboard, SurfaceView,
 };
 use crate::tui::{
-    markdown::{render_markdown, CodeFenceState},
+    markdown::{push_wrapped_markdown_without_copy_button, CodeFenceState, StreamLineStart},
     render::{clip_line, display_width, push_wrapped_text, spans_display_width, LineFill},
     theme::Theme,
 };
@@ -279,7 +279,15 @@ impl Painter<'_> {
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
-        let mut lines = render_markdown(text, width, &mut CodeFenceState::default()).lines;
+        // A surface registers no code blocks, so a COPY button would do nothing.
+        let mut lines = Vec::new();
+        push_wrapped_markdown_without_copy_button(
+            &mut lines,
+            text,
+            width,
+            &mut CodeFenceState::default(),
+            StreamLineStart::Fresh,
+        );
         let style = match role {
             TextRole::Heading => Theme::input_prompt(),
             TextRole::Body => return lines,
