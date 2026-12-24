@@ -283,6 +283,18 @@ impl Catalog {
         &BASIC
     }
 
+    /// Rho's additions to the basic catalog. Register both catalogs to
+    /// display surfaces produced by Rho's `ui` tool.
+    #[must_use]
+    pub fn rho() -> &'static Self {
+        static RHO: LazyLock<Catalog> = LazyLock::new(|| {
+            let document =
+                serde_json::from_str(include_str!("rho.json")).expect("the Rho catalog is JSON");
+            Catalog::from_json(document).expect("the Rho catalog is valid")
+        });
+        &RHO
+    }
+
     /// Loads a v1.0 catalog document.
     ///
     /// Every component and function is checked, then those that the

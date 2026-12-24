@@ -346,6 +346,9 @@ impl Following {
         for (guid, refusal) in self.refusals(held) {
             self.cancel(guid, refusal);
         }
+        if let Some((guid, refusal)) = self.short_of_space() {
+            self.cancel(guid, refusal);
+        }
         for running in self.running.values().filter(|one| one.cancelled.is_none()) {
             self.report(
                 running.key,
@@ -393,6 +396,40 @@ impl Following {
             }
         }
         refusals
+    }
+
+    /// The download to cancel for want of space, and why, if one is to be:
+    /// of those that would not leave the reserve free, each judged as if it
+    /// ran alone, the one that began last.
+    fn short_of_space(&self) -> Option<(String, Failure)> {
+        let space = &self.downloads.options().space;
+        // Before the files' sizes, so bytes that come in between are not
+        // missing from both, which could end a download that fits.
+        let free = space.free(self.dir.path())?;
+        let going = self
+            .running
+            .iter()
+            .filter(|(_, one)| one.cancelled.is_none());
+        let unfit = going.filter_map(|(guid, one)| {
+            // In this order, as the browser renames the one to the other.
+            let file = self.partial(guid).metadata();
+            let file = file.or_else(|_| self.finished(guid).metadata());
+            let received = file.map_or(one.file, |file| file.len());
+            let bytes = one.total.unwrap_or(0).max(received);
+            let needed = space.reserve.saturating_add(bytes - received);
+            (free.bytes < needed).then_some((one.order, guid, received, bytes))
+        });
+        let (_, guid, received, bytes) = unfit.max()?;
+        space.may_cancel(free).then(|| {
+            let refusal = Failure::TooLittleFree {
+                of: free.of,
+                reserve: space.reserve,
+                free: free.bytes,
+                received,
+                bytes,
+            };
+            (guid.clone(), refusal)
+        })
     }
 
     /// Why `running` may not go on whatever else runs, if it may not.
@@ -445,7 +482,16 @@ impl Following {
         }
         self.held = None;
         let held = self.held().await;
-        let refusal = self.refusals(held).into_iter().find(|(one, _)| one == guid);
+        let mut refusal = self.refusals(held).into_iter().find(|(one, _)| one == guid);
+        // Asked here too, or files that each finish between two looks could
+        // fill the disk.
+        let goes_on = |one: &Running| one.cancelled.is_none();
+        if refusal.is_none() && self.running.get(guid).is_some_and(goes_on) {
+            match self.short_of_space() {
+                Some((last, why)) if last != guid => self.cancel(last, why),
+                short => refusal = short,
+            }
+        }
         let Some(running) = self.running.remove(guid) else {
             return;
         };

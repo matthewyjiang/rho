@@ -60,6 +60,7 @@ fn summary(number: u32, updated_at: &str) -> PrSummary {
         change: ChangeKey {
             updated_at: updated_at.into(),
             head_oid: "1a2b3c4d5e6f".into(),
+            repos: Vec::new(),
             rollup: Rollup::Passing,
         },
         opened_at: None,

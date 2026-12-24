@@ -1,6 +1,7 @@
 //! `/attach` overlay: pick a child to watch, a workspace subagent by role,
 //! title, and activity, which opens read-only in place, or a session the
-//! followed session started, which attaching follows as `/jobs` does.
+//! followed session started, which attaching follows as `/jobs` does. In a
+//! started session the first row is the one that started it: the way back.
 
 use std::path::Path;
 
@@ -11,11 +12,12 @@ use crate::title::activity_label;
 
 use super::{
     agent_rail::{ChildTarget, RailState, StartedSession, SubagentAttachTarget},
+    daemon_started::StartedSessions,
     picker::{DetailBlock, DetailField, DetailSheet, DetailTone, ExcerptAnchor, OverlayChrome},
-    session_attach::AttachPhase,
     session_picker::short_session_id,
     usage_cost::format_token_count,
-    App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
+    App, ComposerMode, DefaultTerminal, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout,
+    UiPicker,
 };
 
 const RUNNING_ONLY_KEYS_HINT: &str = "↑↓ agents · Ctrl-R show finished";
@@ -173,17 +175,25 @@ pub(super) fn run_target(
 
 fn picker(
     candidates: &[AttachCandidate],
-    sessions: &[StartedSession],
+    sessions: &StartedSessions,
     filter: WorkspaceRunFilter,
 ) -> UiPicker {
-    let items = visible_candidates(candidates, filter)
+    // The way back lists whatever its session is doing.
+    let items = sessions
+        .starter()
+        .map(starter_item)
         .into_iter()
-        .map(candidate_item)
+        .chain(
+            visible_candidates(candidates, filter)
+                .into_iter()
+                .map(candidate_item),
+        )
         .chain(
             sessions
+                .listed()
                 .iter()
                 .filter(|started| listed_under(started.state, filter))
-                .map(session_item),
+                .map(started_item),
         )
         .collect();
     let running_only = matches!(filter, WorkspaceRunFilter::RunningOnly);
@@ -241,22 +251,41 @@ fn listed_under(state: RailState, filter: WorkspaceRunFilter) -> bool {
     }
 }
 
-/// A started session's row, under the agent it runs as, which attaching
-/// follows.
-fn session_item(started: &StartedSession) -> PickerItem {
+/// A started session's row, under the agent it runs as.
+fn started_item(started: &StartedSession) -> PickerItem {
+    let section = started.agent.clone().unwrap_or_else(|| "session".into());
+    session_item(
+        started,
+        section,
+        "a session this one started: attaching follows it",
+    )
+}
+
+/// The row of the session that started the followed one.
+fn starter_item(starter: &StartedSession) -> PickerItem {
+    session_item(
+        starter,
+        "started by".into(),
+        "started this session: attaching goes back to it",
+    )
+}
+
+/// A session's row, which attaching follows. `note` says what it is to the
+/// followed one.
+fn session_item(session: &StartedSession, section: String, note: &str) -> PickerItem {
     PickerItem {
-        section: Some(started.agent.clone().unwrap_or_else(|| "session".into())),
-        detail: Some(session_detail(started).into()),
-        badge: Some(rail_badge(started.state, None)),
+        section: Some(section),
+        detail: Some(session_detail(session, note).into()),
+        badge: Some(rail_badge(session.state, None)),
         selection_verb: Some("attach"),
-        search_terms: vec![started.session.as_str().to_owned()],
-        ..PickerItem::new(started.title.clone(), started.session.as_str().to_owned())
+        search_terms: vec![session.session.as_str().to_owned()],
+        ..PickerItem::new(session.title.clone(), session.session.as_str().to_owned())
     }
 }
 
 /// Session card: what it is and how long its turn ran. Its transcript is
 /// the session itself, which attaching follows.
-fn session_detail(started: &StartedSession) -> DetailSheet {
+fn session_detail(started: &StartedSession, note: &str) -> DetailSheet {
     let turn = match started.elapsed {
         Some(elapsed) => DetailField::new(
             "Turn",
@@ -281,7 +310,7 @@ fn session_detail(started: &StartedSession) -> DetailSheet {
                 turn,
             ]),
             DetailBlock::Rule,
-            DetailBlock::Muted("a session this one started: attaching follows it".into()),
+            DetailBlock::Muted(note.into()),
         ],
     }
 }
@@ -494,7 +523,7 @@ impl App {
         let detail_scroll = open.detail_scroll;
         let mut next = picker(
             &self.sync_attach_candidates(),
-            self.daemon_rail.sessions.listed(),
+            &self.daemon_rail.sessions,
             self.attach_run_filter,
         );
         // Rows come and go as children start and end; Enter must keep
@@ -508,19 +537,22 @@ impl App {
         self.input_ui.set_composer(ComposerMode::Picker(next));
     }
 
-    /// Attaches the child the row `value` names, in `phase`.
-    pub(super) async fn submit_attach_selection(&mut self, value: &str, phase: AttachPhase<'_>) {
+    /// Attaches the child the row `value` names.
+    pub(super) async fn submit_attach_selection(
+        &mut self,
+        value: &str,
+        terminal: &mut DefaultTerminal,
+    ) {
         let session = self
             .daemon_rail
             .sessions
-            .listed()
-            .iter()
+            .rows()
             .find(|started| started.session.as_str() == value)
             .map(|started| ChildTarget::Session(started.session.clone()));
         let child = session
             .or_else(|| run_target(&self.sync_attach_candidates(), value).map(ChildTarget::Run));
         match child {
-            Some(child) => self.attach_child(child, phase).await,
+            Some(child) => self.attach_child(child, terminal).await,
             None => self.set_status("could not attach agent: it is no longer listed"),
         }
     }
@@ -540,7 +572,7 @@ impl App {
         let candidates = self.sync_attach_candidates();
         self.input_ui.set_composer(ComposerMode::Picker(picker(
             &candidates,
-            self.daemon_rail.sessions.listed(),
+            &self.daemon_rail.sessions,
             self.attach_run_filter,
         )));
         match listing_error {

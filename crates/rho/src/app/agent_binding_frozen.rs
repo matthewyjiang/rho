@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{
     acp::{frozen_antigravity_runtime, frozen_devin_runtime, frozen_kiro_runtime},
-    AgentBinder, BoundAgent, BoundRuntime,
+    AgentBinder, AgentRole, BoundAgent, BoundRuntime,
 };
 use crate::{
     agent::{
@@ -98,6 +98,7 @@ impl AgentBinder {
         };
         Ok(BoundAgent {
             origin: None,
+            role: AgentRole::Workflow,
             definition,
             fingerprint,
             runtime,

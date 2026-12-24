@@ -12,21 +12,25 @@ use super::{
     model_picker,
     model_switch::{SwitchOutcome, SwitchTrigger},
     picker::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn},
-    provider_picker,
-    session_attach::AttachPhase,
-    App, ComposerMode, Entry, UiPicker,
+    provider_picker, App, ComposerMode, Entry, UiPicker,
 };
 
 enum PickerCommit<'a> {
     Idle { terminal: &'a mut DefaultTerminal },
-    DuringTurn,
+    DuringTurn { terminal: &'a mut DefaultTerminal },
 }
 
 impl PickerCommit<'_> {
+    fn terminal(&mut self) -> &mut DefaultTerminal {
+        match self {
+            Self::Idle { terminal } | Self::DuringTurn { terminal } => terminal,
+        }
+    }
+
     fn turn(&self) -> PickerTurn {
         match self {
             Self::Idle { .. } => PickerTurn::Idle,
-            Self::DuringTurn => PickerTurn::DuringTurn,
+            Self::DuringTurn { .. } => PickerTurn::DuringTurn,
         }
     }
 }
@@ -41,8 +45,10 @@ impl App {
 
     pub(in crate::tui) async fn submit_picker_selection_during_turn(
         &mut self,
+        terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.commit_picker(PickerCommit::DuringTurn).await
+        self.commit_picker(PickerCommit::DuringTurn { terminal })
+            .await
     }
 
     async fn commit_picker(&mut self, mut commit: PickerCommit<'_>) -> anyhow::Result<()> {
@@ -167,16 +173,11 @@ impl App {
                 Ok(())
             }
             PickerAction::ResumeSession => {
-                let PickerCommit::Idle { terminal } = commit else {
-                    unreachable!("resume commit is idle-only");
-                };
-                self.submit_resume_selection(value, terminal).await
+                self.submit_resume_selection(value, commit.terminal()).await
             }
             PickerAction::ManageSessions => {
-                let PickerCommit::Idle { terminal } = commit else {
-                    unreachable!("sessions commit is idle-only");
-                };
-                self.submit_sessions_selection(value, terminal).await
+                self.submit_sessions_selection(value, commit.terminal())
+                    .await
             }
             PickerAction::SelectTreeNode => {
                 let PickerCommit::Idle { terminal } = commit else {
@@ -210,11 +211,7 @@ impl App {
                 self.submit_workflow_selection(value, terminal).await
             }
             PickerAction::AttachAgent => {
-                let phase = match commit {
-                    PickerCommit::Idle { terminal } => AttachPhase::Idle { terminal },
-                    PickerCommit::DuringTurn => AttachPhase::DuringTurn,
-                };
-                self.submit_attach_selection(value, phase).await;
+                self.submit_attach_selection(value, commit.terminal()).await;
                 Ok(())
             }
             PickerAction::Dismiss | PickerAction::ViewMcpServers | PickerAction::ViewDiff => Ok(()),

@@ -60,7 +60,7 @@ pub use read::{
     read_status, read_summary, AnswerError,
 };
 pub use request::{
-    ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo,
+    ActRequest, Action, BranchRequest, HostRequest, MergeMethod, PullRequestRequest, Repo, RepoHead,
 };
 pub use scalar::{
     CommitId, InvalidCommitId, InvalidTimestamp, InvalidWebUrl, OrLater, Timestamp, WebUrl,

@@ -22,6 +22,7 @@ use crate::app::session_control::{
     SteerResult, Titled, WaitResult,
 };
 use crate::paths::dir_name;
+use crate::presentation::tool_output::strip_escapes;
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -201,6 +202,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
                 summary.push_str(" · more available");
             }
             card.push_fact(meta(summary));
+            // Kept whole: the transcript names the commands the session ran.
             card.body = body(window.text.lines().map(str::to_owned).collect());
             card
         }
@@ -255,19 +257,29 @@ fn list_card(card: impl Fn(String) -> ToolCard, listed: ListResult, arguments: &
         .map(|standing| standing.chars().count())
         .max()
         .unwrap_or_default();
+    let ids: Vec<String> = listed
+        .sessions
+        .iter()
+        .map(|entry| short_id(entry.session.as_str()))
+        .collect();
+    let id_width = ids
+        .iter()
+        .map(|id| id.chars().count())
+        .max()
+        .unwrap_or_default();
     let rows = listed
         .sessions
         .iter()
         .zip(&standings)
-        .map(|(entry, standing)| {
+        .zip(&ids)
+        .map(|((entry, standing), id)| {
             let title = entry.title.as_deref().unwrap_or("untitled");
             let place = match &entry.worktree {
                 Some(tree) => format!("worktree {}", tree.branch),
                 None => dir_name(&entry.workspace),
             };
             format!(
-                "{standing:state_width$}  {}  {:40}  {place}",
-                short_id(entry.session.as_str()),
+                "{standing:state_width$}  {id:id_width$}  {:40}  {place}",
                 super::truncate(title, 40),
             )
             .trim_end()
@@ -331,11 +343,12 @@ fn wait_card(
             push_answer(&mut card, &mut lines, text);
         }
         Some(TurnOutcome::Failed { error }) => {
-            let first = error.message.lines().next().unwrap_or_default();
+            let message = strip_escapes(&error.message);
+            let first = message.lines().next().unwrap_or_default();
             card.push_fact(ToolFact::Error {
                 text: super::truncate(first, 160),
             });
-            lines.extend(error.message.lines().map(str::to_owned));
+            lines.extend(message.lines().map(str::to_owned));
         }
         Some(TurnOutcome::TimedOut { timeout_ms }) => card.push_fact(ToolFact::Meta {
             text: format!("timed out after {}s", timeout_ms / 1000),
@@ -362,6 +375,7 @@ fn wait_card(
 
 /// A final answer: its first line on the card, all of it to expand.
 fn push_answer(card: &mut ToolCard, body: &mut Vec<String>, text: &str) {
+    let text = strip_escapes(text);
     let first = text.lines().map(str::trim).find(|line| !line.is_empty());
     if let Some(first) = first {
         card.push_fact(ToolFact::Meta {

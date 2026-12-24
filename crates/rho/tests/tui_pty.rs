@@ -451,6 +451,14 @@ fn mcp_connect_release_starts_the_held_turn() {
     assert_pass("mcp_connect_release");
 }
 
+// Covers: a first turn held during MCP connect is not lost with its session,
+// which was never saved: the next new session has it in the message box.
+// Owner: interactive TUI
+#[test]
+fn mcp_hold_leave_gives_the_prompt_to_the_next_session() {
+    assert_pass("mcp_hold_leave");
+}
+
 // Covers: esc must return a turn held during MCP connect to the composer.
 // Owner: interactive TUI
 #[test]
@@ -537,6 +545,14 @@ fn cancelled_steer_keeps_attachments() {
     assert_pass("cancelled_steer_keeps_attachments");
 }
 
+// Covers: Esc put a steer the model already took back in the composer, though
+// it stays in the conversation, so it was easily sent twice
+// Owner: interactive TUI
+#[test]
+fn cancel_keeps_delivered_steer() {
+    assert_pass("cancel_keeps_delivered_steer");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
@@ -565,6 +581,15 @@ fn submit_during_compact() {
 #[test]
 fn compact_completes() {
     assert_pass("compact_completes");
+}
+
+// Covers: a compaction that moves the session to its agent's edited
+// instructions says so below its card, and the next one, with nothing to
+// move to, does not.
+// Owner: interactive TUI
+#[test]
+fn compact_updates_instructions() {
+    assert_pass("compact_updates_instructions");
 }
 
 // Covers: idle usage calibration must survive into the next prompt's visible
@@ -1262,7 +1287,8 @@ fn surface_form_is_edited_and_submitted_from_the_keyboard() {
 
 // Covers: Esc on a surface during a turn returns the keyboard to the
 // composer instead of aborting the turn, typing then goes to the composer,
-// and Alt+U returns to the surface.
+// and Alt+U returns to the surface. Under NO_COLOR the button the keyboard
+// is on still shows.
 // Owner: interactive TUI
 #[test]
 fn surface_escape_returns_the_keyboard_to_the_composer() {
@@ -1426,6 +1452,13 @@ fn composer_attachment_click_removes_it() {
 #[test]
 fn text_selection_highlight_follows_drag_before_release() {
     assert_pass("text_selection_drag");
+}
+
+// Covers: tool cards show stderr, plain text and true search counts.
+// Owner: interactive TUI
+#[test]
+fn tool_card_output() {
+    assert_pass("tool_card_output");
 }
 
 // Covers: hovering a collapsed tool card lifts its text and reverts on exit,
@@ -1725,6 +1758,29 @@ fn daemon_jobs_view_lists_projects_and_answers_a_prompt() {
     assert_pass("daemon_jobs_view");
 }
 
+// Covers: Ctrl+T lists every session beside a turn, answers another
+// project's ask only once Tab was pressed, and opens that session.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_answers_and_opens_another_project() {
+    assert_pass("daemon_sessions_list");
+}
+
+// Covers: the sessions list starts, stops, renames, messages, opens and
+// deletes a session.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_acts_on_a_session() {
+    assert_pass("daemon_sessions_list_actions");
+}
+
+// Covers: the list opens no saved session in a TUI under `--no-save`.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_sessions_list_opens_nothing_under_no_save() {
+    assert_pass("daemon_sessions_list_no_save");
+}
+
 // Covers: `/jobs` starts a session, cancels its turn, messages it, filters
 // the list, and attaches to it (#1668).
 // Owner: interactive TUI as a daemon client
@@ -2003,6 +2059,14 @@ fn daemon_restores_an_earlier_turn_from_the_tree() {
 #[test]
 fn daemon_tui_switches_the_session_it_follows() {
     assert_pass("daemon_switch");
+}
+
+// Covers: a session is left while its turn runs, and its queued messages and
+// unsent text come back on return, after a kill and after a quit.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_leaves_a_running_session_and_keeps_unsent_text() {
+    assert_pass("daemon_leave");
 }
 
 // Covers: the TUI opens its daemon session with the first prompt, so an

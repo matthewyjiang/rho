@@ -152,3 +152,48 @@ fn reserved_tab_events_normalize_shift() {
         }
     }
 }
+
+// Covers: a config that already uses Ctrl+T, for any binding, still loads and
+// keeps its key there, and the list then has none; setting both to one key is
+// an error, as is a key the composer needs.
+// Owner: keybinding configuration parsing
+#[test]
+fn sessions_key_yields_to_configs_that_use_it() {
+    let both = |cycle: Option<&str>, sessions: Option<&str>| {
+        Ok((cycle.map(str::to_owned), sessions.map(str::to_owned)))
+    };
+    let cases = [
+        ("", both(Some("alt+m"), Some("ctrl+t"))),
+        ("open_editor = \"ctrl+t\"", both(Some("alt+m"), None)),
+        ("undo = \"ctrl+t\"", both(Some("alt+m"), None)),
+        (
+            "cycle_permission_mode = \"ctrl+t\"",
+            both(Some("ctrl+t"), None),
+        ),
+        ("open_sessions = \"alt+m\"", both(None, Some("alt+m"))),
+        (
+            "open_editor = \"ctrl+t\"\nopen_sessions = \"alt+t\"",
+            both(Some("alt+m"), Some("alt+t")),
+        ),
+        (
+            "open_editor = \"ctrl+t\"\nopen_sessions = \"ctrl+t\"",
+            Err(()),
+        ),
+        (
+            "cycle_permission_mode = \"alt+t\"\nopen_sessions = \"alt+t\"",
+            Err(()),
+        ),
+        ("open_sessions = \"tab\"", Err(())),
+    ];
+    for (text, expected) in cases {
+        let parsed = toml::from_str::<Keybindings>(text)
+            .map(|keys| {
+                (
+                    keys.cycle_permission_mode.map(|key| key.to_string()),
+                    keys.open_sessions.map(|key| key.to_string()),
+                )
+            })
+            .map_err(|_| ());
+        assert_eq!(parsed, expected, "{text}");
+    }
+}

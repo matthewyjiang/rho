@@ -4,6 +4,8 @@
 
 use std::{
     ffi::{CString, OsStr},
+    fs::File,
+    io::Read,
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
 };
@@ -77,8 +79,10 @@ fn has_controlling_terminal() -> bool {
 /// Where the child's `execvp` would find `program` on `path`, the `PATH` it
 /// will run with, or the default search path when it has none; relative
 /// entries count from `cwd`, the folder it will run in. `None` for a program
-/// that names a folder, which needs no search, and one not found, which the
-/// child's own start then reports.
+/// that names a folder, which needs no search, one not found, which the
+/// child's own start then reports, and one that may need `execvp` to start
+/// (`starts_without_execvp`). Unlike `execvp`, it does not go on to a later
+/// entry when the program it found has no interpreter to run it.
 ///
 /// std looks a bare name up itself, with `posix_spawn`, only on this
 /// process's `PATH`: for a child whose environment sets or clears `PATH` it
@@ -95,12 +99,36 @@ pub fn program_on_path(program: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Opt
     } else {
         "/usr/bin:/bin"
     }));
-    path.as_bytes().split(|byte| *byte == b':').find_map(|dir| {
-        // An empty entry is the working folder, as for the shell.
-        let dir = cwd.join(OsStr::from_bytes(dir));
-        let found = dir.join(program);
-        is_executable_file(&found).then_some(found)
-    })
+    path.as_bytes()
+        .split(|byte| *byte == b':')
+        .find_map(|dir| {
+            // An empty entry is the working folder, as for the shell.
+            let dir = cwd.join(OsStr::from_bytes(dir));
+            let found = dir.join(program);
+            is_executable_file(&found).then_some(found)
+        })
+        .filter(|found| starts_without_execvp(found))
+}
+
+/// Whether the kernel starts `path` by itself, as a `#!` script or a native
+/// binary. The child's `execvp` runs a script without `#!` with `sh`, so
+/// anything else, or a file this process cannot read, is left to it: that
+/// costs a fork rather than a failed start.
+///
+/// Reads the file's first 4 bytes, which the start itself reads next.
+fn starts_without_execvp(path: &Path) -> bool {
+    let mut magic = [0; 4];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && matches!(
+            &magic,
+            [b'#', b'!', ..]
+                | b"\x7fELF"
+                // Mach-O, 64-bit and universal.
+                | [0xcf, 0xfa, 0xed, 0xfe]
+                | [0xca, 0xfe, 0xba, 0xbe]
+        )
 }
 
 /// Whether `path` is a regular file this process may execute, as `execvp`
@@ -144,6 +172,9 @@ mod tests {
         program(&first, "tool", 0o644); // not executable: skipped
         program(&second, "tool", 0o755);
         program(&cwd, "here", 0o755);
+        // Without `#!`, only the child's `execvp` starts it, with `sh`.
+        program(&second, "plain", 0o755);
+        fs::write(second.join("plain"), "echo plain\n").unwrap();
         fs::create_dir(first.join("folder")).unwrap(); // a folder: skipped
         program(&second, "folder", 0o755);
         let path = format!("{}:{}", first.display(), second.display());
@@ -152,6 +183,7 @@ mod tests {
             ("tool", Some(path.as_str()), Some(second.join("tool"))),
             ("folder", Some(path.as_str()), Some(second.join("folder"))),
             ("missing", Some(path.as_str()), None),
+            ("plain", Some(path.as_str()), None),
             // An empty entry is the child's working folder.
             ("here", Some(":"), Some(cwd.join("here"))),
             ("here", Some(path.as_str()), None),

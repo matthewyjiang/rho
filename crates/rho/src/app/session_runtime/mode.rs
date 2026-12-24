@@ -280,6 +280,7 @@ impl SessionRuntime {
                 hooks: self.built.hooks.as_ref(),
                 diagnostics: self.built.diagnostics.clone(),
                 recall: self.built.tools.recall_store(),
+                next_prompt: self.built.next_prompt.clone(),
                 model_requests: self.build.host.model_requests.clone(),
             },
             *max_steps,

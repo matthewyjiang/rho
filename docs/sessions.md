@@ -37,7 +37,7 @@ New sessions use one folder per session:
   seen-files.jsonl # which version of each file the agent last saw
 ```
 
-The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. They are never sent to a model. So a session file can hold file contents from edits, including a secret, also when workspace rewind is off; exports leave the diffs out. A one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without the diffs and leave them in the file.
+The transcript keeps the diff of each file change and how many tools each `codemode` script called, so the TUI shows a resumed session's tool cards as they were. It also keeps the [surfaces](/tools-workspace#surfaces) a script showed, so they come back with the session. They are never sent to a model. So a session file can hold file contents from edits, including a secret, also when workspace rewind is off; exports leave the diffs and those surfaces out. A one-line value given through [`request_secret`](/tools-workspace#secrets) is masked. Older Rho versions open these sessions without them and leave them in the file.
 
 Rho still opens legacy flat transcripts directly:
 
@@ -443,6 +443,33 @@ The picker and `-c` skip sessions with no messages, such as one whose process wa
 The picker and session list stay scoped to the current workspace. Inside the TUI, use `/resume` to open the saved-session picker or `/resume <id>` to switch directly. Both reject sessions owned by another workspace. In the picker, press `Delete` (`Fn+Delete` on a Mac laptop) to remove the selected session after a confirmation prompt; `escape` cancels.
 
 To work across every directory, use `/sessions` inside the TUI. It opens a full-width session manager that groups saved sessions by directory, with the current directory first. Worktrees of the same Git repository share one section: the current worktree lists its sessions, and each other worktree shows as one row. Directories that no longer exist collect under a final `MISSING DIRECTORIES` section. Press Enter on a session in the current directory to resume it, or on a directory row to narrow the list to that directory. You can inspect and delete sessions from other directories, but Rho asks you to start it in that directory before resuming so tools and project context cannot stay bound to the wrong workspace. Press `Delete` on a session to delete it, or on a directory row to delete the reviewed saved sessions in that directory, along with the unlisted run, subagent, and workflow node sessions saved there; both ask for confirmation. When saved sessions refer to workspace directories that no longer exist, the picker adds a cleanup row that deletes the reviewed sessions after confirmation. The current session is never deleted.
+
+### Leave a session
+
+You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/sessions`, `/jobs`, `/attach`, or a click in the activity rail. A running turn goes on in the [daemon](/daemon), and an approval or question it waits on shows again when you return.
+
+Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
+
+Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
+
+Rho refuses to leave while that would lose something, and says why:
+
+- a `--no-save` session while a turn runs or a message waits; between turns only `/new` leaves it, and drops it
+- a `!` command that still runs
+- a sign-in under way, or an attachment that still loads
+- a question you started to answer
+- a workflow that waits to start
+- settings changes the daemon does not have yet: it takes one at a time, so a second one waits for the turn to end
+- a turn that is just ending, which may still read your message
+- a `--prompt` from the command line that has not been sent yet
+
+Lost on leaving:
+
+- what you typed in a form an agent drew
+- `!!` commands and their output
+- `!` output in a new session, before its first message
+
+A side chat stays until you quit.
 
 ### One process per session
 

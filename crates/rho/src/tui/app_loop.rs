@@ -82,6 +82,7 @@ impl App {
 
     async fn run_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<ExitReport> {
         self.show_taken_daemon_views(terminal).await?;
+        self.restore_draft();
         // After the replay the attach already delivered, so the note follows
         // a resumed conversation rather than opening it.
         if let Some(note) = self.info.services.config_upgrade_note.take() {
@@ -186,6 +187,7 @@ impl App {
                 || self.jobs_view_open()
                 // Its times pass with nothing running.
                 || self.background_view_open()
+                || self.sessions_view_open()
                 || self.process_panel.is_active()
                 || self.questionnaire_timeout_running()
             {
@@ -220,7 +222,7 @@ impl App {
                     self.show_daemon_views(views, terminal).await?;
                     needs_redraw = true;
                 }
-                () = super::proxy_monitor::advance(self.input_ui.composer_mut()) => {
+                () = super::panel_overlay::advance(self.input_ui.composer_mut()) => {
                     needs_redraw = true;
                 }
                 outcome = media_attach::next_media_attach_completion(&mut self.media_attach_tasks), if media_attach_pending => {
@@ -239,9 +241,10 @@ impl App {
             }
         }
         self.prompt_history.flush();
+        let queued = self.finish_drafts(terminal).await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
-        Ok(self.exit_report())
+        Ok(self.exit_report(queued))
     }
 
     fn poll_background<'a>(

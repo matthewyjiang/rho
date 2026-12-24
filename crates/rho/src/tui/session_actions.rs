@@ -178,7 +178,7 @@ impl App {
     }
 
     // Checked before the daemon opens the session.
-    fn ensure_resume_saves(&self) -> anyhow::Result<()> {
+    pub(super) fn ensure_resume_saves(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.info.session.no_save,
             "resume unavailable with --no-save; start Rho without it to resume"

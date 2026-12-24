@@ -162,14 +162,17 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        match self
-            .switch_daemon_session(super::daemon_launch::DaemonTarget::New, terminal)
+        if let Err(error) = self
+            .switch_daemon_session(
+                super::daemon_launch::DaemonTarget::New,
+                "new session",
+                terminal,
+            )
             .await
         {
-            Ok(()) => self.set_status("new session"),
-            Err(error) => self.insert_entry(&Entry::Error(format!(
+            self.insert_entry(&Entry::Error(format!(
                 "could not start new session: {error:#}"
-            ))),
+            )));
         }
         Ok(())
     }

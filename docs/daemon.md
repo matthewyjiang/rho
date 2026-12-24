@@ -39,9 +39,11 @@ Stopping the daemon also ends the commands and background processes your session
 `rho` opens the TUI as a client of the daemon. Things that work differently from Rho 2:
 
 - Quitting the TUI leaves a running turn going. The exit message shows `rho --resume <id>`. Run it later to see the reply, even one that finished while the TUI was closed.
+- You can open another session while a turn runs. The turn goes on, and [your unsent text waits](/sessions#leave-a-session) for you.
 - A new session reaches the daemon with its first prompt. If you open `rho` and quit without typing, nothing is left behind.
 - `/model`, `/permissions`, and the other settings commands change the current session. A change you make during a turn applies when the turn ends.
 - A workflow or background process that a turn started keeps running after the turn ends. When it finishes, the daemon starts a new turn that gives the model the result, whether or not a TUI is open. A process started as a service, such as a dev server, starts no turn: its result waits for your next message.
+- `Ctrl+T` lists every session with its [state](/interactive-tui#all-sessions).
 - `/jobs` lists everything the daemon runs, in every project. From there you can answer questions, send messages, cancel work, and open sessions ([Interactive TUI](/interactive-tui)).
 - `/login` opens the browser on the machine where the TUI runs. Sessions use the new sign-in from their next prompt.
 - You can't delete a session from a picker while the daemon has it loaded.
@@ -54,7 +56,7 @@ Launch flags work as follows:
 - `--config` is refused. Every session uses the config in your Rho home. Set `RHO_HOME` to use another one.
 - A `--no-save` session exists only in the daemon's memory. Quitting the TUI cancels its turn, and a daemon restart loses it.
 
-With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open.
+With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open, while a process started with `keep_warm` runs. The `process` tool offers `keep_warm` only on models Rho can warm: those of `openai` and of custom hosts with `api = "responses"`, for example, but not of [`openai-codex`](/providers/openai-codex), `xai` or `anthropic`.
 
 ## Sessions and jobs
 

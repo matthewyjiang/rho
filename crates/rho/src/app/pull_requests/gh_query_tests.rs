@@ -475,6 +475,7 @@ fn a_full_read_takes_what_the_watch_needs() {
             change: ChangeKey {
                 updated_at: "2026-11-22T06:00:00Z".to_owned(),
                 head_oid: "1a2b3c4".to_owned(),
+                repos: Vec::new(),
                 rollup: Rollup::Passing,
             },
             opened_at: None,

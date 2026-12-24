@@ -478,11 +478,11 @@ pub struct PullRequestSummary {
     pub state: PullRequestState,
     /// Its checks, rolled up.
     pub rollup: PullRequestRollup,
-    /// The commit its head branch is at.
+    /// The commit its head branch is at, in its own repository.
     pub head_oid: String,
-    /// The forge's timestamp of its last update. When it, `head_oid`, or
-    /// `rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer
-    /// detail; so it does when `mergeable` says something else than the last
+    /// The forge's timestamp of its last update. When it, `head_oid`,
+    /// `rollup`, or a head of `repos` moved, a [`SESSION_PULL_REQUEST_SHOW`]
+    /// returns a newer detail; so it does when `mergeable` says something else than the last
     /// detail did, other than `undetermined`.
     pub updated_at: String,
     /// Whether it merges into its base. `undetermined` while the forge
@@ -494,11 +494,21 @@ pub struct PullRequestSummary {
     /// Where its review is. Absent as `mergeable` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<PullRequestReview>,
+    /// Each repository it changes, its own among them, with its head there,
+    /// when it changes more than one. Empty when it changes one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<PullRequestRepoHead>,
+    /// With `repos`, what the person sees of every head there: one value,
+    /// not a commit, that moves when any of them does. A merge or a pinned
+    /// custom action sends it back as `seen`, beside `head_oid`, and is
+    /// refused without it. Absent without `repos`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
 }
 
 impl PullRequestSummary {
-    /// Builds it from each of its fields but `mergeable` and `review`,
-    /// which it leaves absent.
+    /// Builds it from each of its fields but `mergeable`, `review`,
+    /// `repos` and `seen`, which it leaves absent.
     pub fn new(
         id: PullRequestId,
         title: impl Into<String>,
@@ -518,6 +528,36 @@ impl PullRequestSummary {
             updated_at: updated_at.into(),
             mergeable: None,
             review: None,
+            repos: Vec::new(),
+            seen: None,
+        }
+    }
+}
+
+/// One of the repositories a pull request changes, on the pull request's
+/// host, and its head there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct PullRequestRepoHead {
+    pub owner: String,
+    /// The repository's name.
+    pub name: String,
+    /// The commit the pull request's head branch is at there. Empty when a
+    /// forge adapter does not say.
+    pub head_oid: String,
+}
+
+impl PullRequestRepoHead {
+    /// Builds it from each of its fields.
+    pub fn new(
+        owner: impl Into<String>,
+        name: impl Into<String>,
+        head_oid: impl Into<String>,
+    ) -> Self {
+        Self {
+            owner: owner.into(),
+            name: name.into(),
+            head_oid: head_oid.into(),
         }
     }
 }

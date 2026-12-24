@@ -17,8 +17,9 @@ use super::{
 /// What one read learned of one pull request.
 pub(super) enum Read {
     /// Its summary only: it did not change, its detail could not follow,
-    /// or a branch lookup found it.
-    Summary(PrSummary),
+    /// or a branch lookup found it. Boxed, as a detail is: a summary is
+    /// several times the size of a refusal or a failure.
+    Summary(Box<PrSummary>),
     /// Boxed: a detail is several times the size of the other reads.
     Detail(Box<PrDetail>),
     /// The forge answered without it: no such PR, or one the account can't
@@ -126,7 +127,7 @@ pub(super) fn keep(state: &mut State, reads: &Reads, now: u64) {
         let snapshot = state.snapshots.entry(pr.clone()).or_default();
         snapshot.asked_at = Some(now);
         match read {
-            Read::Summary(summary) => snapshot.saw_summary(summary.clone(), now),
+            Read::Summary(summary) => snapshot.saw_summary(PrSummary::clone(summary), now),
             Read::Detail(detail) => snapshot.saw_detail(PrDetail::clone(detail), now),
             Read::Refused(why) => snapshot.trouble = Some(Trouble::Refused(why.clone())),
             Read::Failed(error) => snapshot.trouble = Some(Trouble::Failed(error.clone())),
@@ -173,7 +174,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
         if let Ok(Found::Pr(summary)) = &answered {
             reads
                 .prs
-                .insert(summary.id.clone(), Read::Summary((**summary).clone()));
+                .insert(summary.id.clone(), Read::Summary(summary.clone()));
         }
         reads.branches.insert(branch.clone(), answered);
     }
@@ -183,7 +184,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
     let mut answered: HashMap<PrId, Read> = HashMap::new();
     for (pr, found) in links {
         let read = match found {
-            Found::Pr(summary) => Read::Summary(*summary),
+            Found::Pr(summary) => Read::Summary(summary),
             Found::None | Found::OnlyForks(_) => Read::Refused(no_such(&pr)),
         };
         answered.insert(pr, read);

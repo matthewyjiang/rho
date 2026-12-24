@@ -270,6 +270,7 @@ pub(super) enum PanelOverlay {
     Todo(super::todo_overlay::TodoOverlay),
     Jobs(Box<super::jobs_view::JobsView>),
     Background(Box<super::background_view::BackgroundView>),
+    Sessions(Box<super::sessions_view::SessionsView>),
 }
 
 impl ComposerMode {

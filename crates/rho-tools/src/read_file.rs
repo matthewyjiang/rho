@@ -167,7 +167,7 @@ pub(super) async fn read_file_content(
     // below, and then windows the host's text.
     let ranged = offset.is_some() || limit.is_some();
     if ranged && !route.is_host() {
-        check_document_size(path, source_len, seen).await?;
+        check_document_size(path, display_path, source_len, &route, seen).await?;
         if source_len > CHUNK_SIZE as u64 {
             let window = read_text_window(path, source_len, offset, limit, seen).await?;
             return Ok(ReadFileContent::text(
@@ -219,7 +219,7 @@ pub(super) async fn read_file_content(
         .await;
     }
 
-    check_document_size(path, source_len, seen).await?;
+    check_document_size(path, display_path, source_len, &route, seen).await?;
     let mut bytes = Vec::with_capacity(source_len as usize);
     bytes.extend_from_slice(&header[..header_len]);
     (&mut file)
@@ -266,9 +266,19 @@ pub(super) async fn read_file_content(
 
 /// Records a file too large to show. Nothing else reads it whole, so it is
 /// read only if there is a record to bring up to date: without one, `write`
-/// checks nothing.
-async fn saw_too_large(path: &Path, seen: &SeenFiles) -> std::io::Result<()> {
+/// checks nothing. The host's text counts if it holds the file, as `write`
+/// compares it; no buffer is expected to hold a file that is not UTF-8.
+async fn saw_too_large(
+    path: &Path,
+    display_path: &str,
+    route: &TextRoute,
+    seen: &SeenFiles,
+) -> Result<(), ToolError> {
     if seen.version(path).is_none() {
+        return Ok(());
+    }
+    if let Some(text) = route.read_if_held(path, display_path).await? {
+        seen.saw(path, FileVersion::of(text.as_bytes()));
         return Ok(());
     }
     let mut file = tokio::fs::File::open(path).await?;
@@ -286,11 +296,13 @@ async fn saw_too_large(path: &Path, seen: &SeenFiles) -> std::io::Result<()> {
 
 async fn check_document_size(
     path: &Path,
+    display_path: &str,
     source_len: u64,
+    route: &TextRoute,
     seen: &SeenFiles,
 ) -> Result<(), ToolError> {
     if source_len > MAX_DOCUMENT_INPUT_BYTES as u64 {
-        saw_too_large(path, seen).await?;
+        saw_too_large(path, display_path, route, seen).await?;
         return Err(ToolError::Message(format!(
             "document '{}' is {source_len} bytes; the input limit is {MAX_DOCUMENT_INPUT_BYTES} bytes",
             path.display()
@@ -311,7 +323,7 @@ async fn read_image_content(
     let source_len = file.metadata().await?.len();
     let content = format!("{mime_type} image ({source_len} bytes)");
     if source_len > MAX_IMAGE_FILE_BYTES {
-        saw_too_large(path, seen).await?;
+        saw_too_large(path, display_path, &TextRoute::Disk, seen).await?;
         return Ok(ReadFileContent::without_window(
             content,
             max_output_bytes,
@@ -328,7 +340,7 @@ async fn read_image_content(
         .read_to_end(&mut bytes)
         .await?;
     if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
-        saw_too_large(path, seen).await?;
+        saw_too_large(path, display_path, &TextRoute::Disk, seen).await?;
         return Ok(ReadFileContent::without_window(
             content,
             max_output_bytes,

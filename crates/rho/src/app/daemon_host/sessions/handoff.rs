@@ -16,8 +16,8 @@ use super::{turn::DaemonView, LoadedSession};
 use crate::app::{
     session_events::CompactionEnd,
     session_runtime::{
-        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SessionRuntime,
-        UnsavedCompaction,
+        CommandRejected, InsertedMessage, PlannedHandoff, PromptScope, SavedCompaction,
+        SessionRuntime, UnsavedCompaction,
     },
 };
 use crate::{config::Config, display_transcript::side_label};
@@ -61,6 +61,11 @@ pub(super) async fn run(
     if let (Ok(Some(_)), Some(keep)) = (&result, &session.cache_warm) {
         keep.prefix_rewritten();
     }
+    let notice = result
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .and_then(SavedCompaction::notice);
     let (end, done) = match result {
         Ok(Some(ref saved)) => (
             CompactionEnd::HandedOff {
@@ -80,7 +85,8 @@ pub(super) async fn run(
             )
         }
     };
-    let ended = session.live().compaction_ended(end);
+    let mut ended = session.live().compaction_ended(end);
+    ended.extend(notice);
     let ended = super::cost::priced(ended, &session.id).await;
     session.feed.publish(ended);
     if done.is_ok() {
@@ -120,7 +126,8 @@ pub(super) async fn run_change(
 pub(super) enum Gate {
     /// Its model reads all of the history.
     Open,
-    /// Its prompt was cancelled while the history was handed off.
+    /// Its prompt was cancelled while the history was handed off, or refused
+    /// before, as the daemon stops.
     Cancelled,
 }
 
@@ -147,7 +154,9 @@ pub(super) async fn before_turn(
         // `begin_prompt` refuses first; kept for a turn that skipped it.
         Err(UnsavedCompaction) => anyhow::bail!(super::turn::UNSAVED_COMPACTION),
     };
-    view.accepted();
+    if !view.accept() {
+        return Ok(Gate::Cancelled);
+    }
     let to = side_label(&planned.handoff().to);
     match run(&view.session, runtime, prompt, planned, config).await {
         Ok(_) => Ok(Gate::Open),

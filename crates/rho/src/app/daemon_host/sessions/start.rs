@@ -324,19 +324,20 @@ impl Sessions {
             mut start,
             message,
         } = sent;
-        // An answer that is already in wins over the stop, so a prompt the
-        // turn saved is not reported refused. Once the daemon stops, the
-        // turn goes on until the stop drains it.
+        // Once the daemon stops, the turn goes on until the stop drains it.
         tokio::select! {
             biased;
-            start = start.wait_for(|start| *start != PromptStart::Pending) => match start.as_deref() {
-                Ok(PromptStart::Began) => {}
-                Ok(PromptStart::Ended(outcome)) => return Err(ended_early(outcome)),
-                // Only a turn the daemon's stop interrupted, or one whose
-                // task the exiting runtime dropped, never says.
-                Ok(PromptStart::Pending) | Err(_) => return Err(stopping()),
-            },
-            () = self.stopping.cancelled() => return Err(stopping()),
+            _ = start.wait_for(|start| *start != PromptStart::Pending) => {}
+            () = self.stopping.cancelled() => {}
+        }
+        // Read again: the turn may have answered as the stop came, and
+        // accepts nothing from here on (see `DaemonView::accept`).
+        match &*start.borrow() {
+            PromptStart::Began => {}
+            PromptStart::Ended(outcome) => return Err(ended_early(outcome)),
+            // Only a turn the daemon's stop interrupted, or one whose task
+            // the exiting runtime dropped, never says.
+            PromptStart::Pending => return Err(stopping()),
         }
         let response = SessionPromptResponse { turn: id };
         if !sent_again {

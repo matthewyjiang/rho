@@ -588,6 +588,7 @@ fn format_shell_output(stdout: &str, stderr: &str, footer: ShellFooter<'_>) -> S
 pub struct ShellContent {
     pub notice: Option<String>,
     pub stdout: String,
+    pub stderr: String,
     pub exit_code: Option<i64>,
     /// Non-numeric exit token (for example `signal`) when no exit code is present.
     pub exit_status: Option<String>,
@@ -680,26 +681,18 @@ fn apply_shell_footer(parsed: &mut ShellContent, footer: Option<&str>) {
     }
 }
 
+/// Splits `body` at its last `stderr:` label, as stdout may print one too.
+/// Text without labels is stdout.
 fn apply_shell_body(parsed: &mut ShellContent, body: &str) {
-    if body.is_empty() {
-        return;
-    }
-    if let Some(stdout) = body.strip_prefix("stdout:\n") {
-        parsed.stdout = stdout
-            .rsplit_once("\n\nstderr:")
-            .map_or(stdout, |(stdout, _)| stdout)
-            .trim_end()
-            .to_string();
-        return;
-    }
-    if body.starts_with("stderr:\n") {
-        return;
-    }
-    parsed.stdout = body
-        .rsplit_once("\n\nstderr:")
-        .map_or(body, |(stdout, _)| stdout)
-        .trim_end()
-        .to_string();
+    let (stdout, stderr) = match body.strip_prefix("stderr:\n") {
+        Some(stderr) => ("", stderr),
+        None => {
+            let body = body.strip_prefix("stdout:\n").unwrap_or(body);
+            body.rsplit_once("\n\nstderr:\n").unwrap_or((body, ""))
+        }
+    };
+    parsed.stdout = stdout.trim_end().to_string();
+    parsed.stderr = stderr.trim_end().to_string();
 }
 
 #[cfg(test)]

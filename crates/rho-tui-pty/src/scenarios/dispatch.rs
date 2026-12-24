@@ -85,6 +85,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
         return super::daemon_switch::run(runner);
     }
     #[cfg(unix)]
+    if name == super::daemon_leave::SCENARIO.id {
+        return super::daemon_leave::run(runner);
+    }
+    #[cfg(unix)]
     if name == super::daemon_lazy_session::SCENARIO.id {
         return super::daemon_lazy_session::run(runner);
     }
@@ -120,6 +124,10 @@ pub fn run_named(runner: &ScenarioRunner, name: &str) -> Result<ScenarioOutcome>
     #[cfg(unix)]
     if name == super::daemon_jobs_view::SCENARIO.id {
         return super::daemon_jobs_view::run(runner);
+    }
+    #[cfg(unix)]
+    if name == super::daemon_sessions_list::SCENARIO.id {
+        return super::daemon_sessions_list::run(runner);
     }
     #[cfg(unix)]
     if name == super::daemon_jobs_problems::STOPPED_SCENARIO.id {

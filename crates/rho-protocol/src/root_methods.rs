@@ -571,6 +571,7 @@ pub use crate::methods::PullRequestMergeMethod;
 pub use crate::methods::PullRequestMergeable;
 pub use crate::methods::PullRequestPost;
 pub use crate::methods::PullRequestRead;
+pub use crate::methods::PullRequestRepoHead;
 pub use crate::methods::PullRequestReview;
 pub use crate::methods::PullRequestRollup;
 pub use crate::methods::PullRequestScheduled;

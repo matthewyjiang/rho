@@ -8,10 +8,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::session_temp_dir::{self, SessionTempDir};
 #[cfg(test)]
 use crate::subagent::RunStatus;
-use crate::subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME};
+use crate::{
+    drafts::{DraftError, DraftOwner, DraftStore},
+    paths::drafts_database_path,
+    session_temp_dir::{self, SessionTempDir},
+    subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME},
+};
 
 use super::{
     id_match::short_id,
@@ -662,11 +666,36 @@ impl<'a> BatchDelete<'a> {
     ///
     /// Best effort: the sessions are already gone from disk, and a leftover
     /// row is ignored by readers and dropped by the next reconcile, so an
-    /// index failure must not report a finished delete as failed.
+    /// index failure must not report a finished delete as failed. The same
+    /// holds for their drafts, which nothing shows again.
     fn finish(self) {
+        if let Err(error) = self.remove_drafts() {
+            tracing::warn!(%error, "could not drop the drafts of deleted sessions");
+        }
         if let Err(error) = index::remove_sessions(self.session_root, &self.removed) {
             tracing::warn!(%error, "could not drop deleted sessions from the session index");
         }
+    }
+
+    /// Drops what the TUI kept unsent for every deleted session, in the rho
+    /// home the sessions are in.
+    fn remove_drafts(&self) -> Result<(), DraftError> {
+        let Some(rho_dir) = self
+            .session_root
+            .parent()
+            .filter(|_| !self.removed.is_empty())
+        else {
+            return Ok(());
+        };
+        let Some(store) = DraftStore::open_existing(drafts_database_path(rho_dir))? else {
+            return Ok(());
+        };
+        let owners: Vec<_> = self
+            .removed
+            .iter()
+            .map(|(_, id)| DraftOwner::session(id))
+            .collect();
+        store.remove(&owners)
     }
 }
 

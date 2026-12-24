@@ -75,7 +75,7 @@ pub(super) fn notification_card_sections(
     if hidden > 0 && !show_full_body {
         push_indented(
             &mut body,
-            &format!("… {hidden} more lines"),
+            &format!("… {hidden} more line{}", super::plural_suffix(hidden)),
             content_width,
             Theme::dim(),
         );

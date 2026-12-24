@@ -24,10 +24,9 @@ use ratatui::{
     text::{Line, Span},
 };
 use rho_protocol::{
-    methods::{SessionAnswer, SessionCancel, SessionNew, SessionPrompt, SessionSteer},
-    Ask, ClientEnvironment, ContentBlock, ErrorCode, InputAnswer, InputRequest, JobId, JobKind,
-    JobState, JobSummary, PromptAuthor, SessionAnswerParams, SessionCancelParams, SessionId,
-    SessionNewParams, SessionPart, SessionPromptParams, SessionSteerParams,
+    methods::{SessionAnswer, SessionCancel},
+    Ask, InputAnswer, InputRequest, JobId, JobKind, JobState, JobSummary, SessionAnswerParams,
+    SessionCancelParams, SessionId,
 };
 
 use super::{
@@ -35,20 +34,19 @@ use super::{
     approval::ApprovalPrompt,
     daemon_job::{child_run, waits_on, ChildAgent, Waits},
     daemon_launch::DaemonLaunch,
+    key_hints::{self, Hint},
     overlay_panel::{reveal_panel_cursor, terminal_area, PanelBody, PanelKeyOutcome, PanelState},
     panel_text::indented_wrapped_lines,
     render::{truncate_keep_end, truncate_one_line},
-    session_attach::AttachPhase,
+    session_requests::{message, new_session, open, prompt},
+    unfollowed_jobs::UnfollowedRead,
     App, ComposerMode, DefaultTerminal, PanelOverlay, Theme,
 };
-use crate::app::daemon_client::{Daemon, DaemonError};
+use crate::app::daemon_client::Daemon;
 
 mod hints;
-mod read;
 mod rows;
 
-use hints::Hint;
-use read::UnfollowedRead;
 use rows::{groups, Group, Row, Status};
 
 /// The daemon's jobs, as far as this TUI could read them.
@@ -459,31 +457,7 @@ impl JobsView {
             }
             Mode::NewPrompt(new) if new.prompt.trim().is_empty() => {}
             Mode::NewPrompt(new) => {
-                let workspace = PathBuf::from(new.path.trim());
-                let mut setup = self.launch.setup.clone();
-                // Saved even under `--no-save`: no client follows it, so
-                // one kept in memory alone is discarded once idle, and
-                // attaching finds a session by its file.
-                setup.without.remove(&SessionPart::Saving);
-                // The same directory however each path spells it: the
-                // daemon lists a workspace canonicalized, and a typed path
-                // or the followed workspace's need not be. A path that does not resolve
-                // is compared as written.
-                let resolved = |path: &PathBuf| {
-                    crate::paths::canonicalize(path).unwrap_or_else(|_| path.clone())
-                };
-                let agent = (resolved(&workspace) == resolved(&self.launch.cwd))
-                    .then(|| self.launch.agent.clone())
-                    .flatten();
-                let params = SessionNewParams {
-                    cwd: workspace,
-                    environment: ClientEnvironment::of_this_process(),
-                    agent,
-                    setup,
-                    parent: None,
-                    grant: None,
-                    worktree: new.worktree,
-                };
+                let params = new_session(&self.launch, Path::new(new.path.trim()), new.worktree);
                 let new_drafts = Arc::clone(&self.new_drafts);
                 let drafts = Arc::clone(&self.drafts);
                 let notice = Arc::clone(&self.notice);
@@ -732,61 +706,8 @@ impl JobsView {
     }
 }
 
-/// Hands `text` to `session`: steers its turn when one is `under_way`,
-/// else starts its next. The list that said which is up to a poll old, so
-/// a turn that ended or began since takes the message the other way.
-async fn message(
-    daemon: Arc<Daemon>,
-    session: SessionId,
-    text: String,
-    under_way: bool,
-) -> Result<(), DaemonError> {
-    let steer = |daemon: Arc<Daemon>, session: SessionId, text: String| async move {
-        let params = SessionSteerParams { session, text };
-        daemon.request::<SessionSteer>(&params).await.map(|_| ())
-    };
-    let refused_as = |error: &DaemonError, code: ErrorCode| matches!(error, DaemonError::Request(error) if error.error_code() == Some(code));
-    if under_way {
-        match steer(Arc::clone(&daemon), session.clone(), text.clone()).await {
-            Err(error) if refused_as(&error, ErrorCode::NotSteerable) => {
-                prompt(daemon, session, text).await
-            }
-            steered => steered,
-        }
-    } else {
-        match prompt(Arc::clone(&daemon), session.clone(), text.clone()).await {
-            Err(error) if refused_as(&error, ErrorCode::SessionBusy) => {
-                steer(daemon, session, text).await
-            }
-            prompted => prompted,
-        }
-    }
-}
-
-/// Opens a session as `params` say.
-async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
-    let opened = daemon.request::<SessionNew>(params).await?;
-    // Nothing runs in a checkout the person kept it out of.
-    crate::worktree::require(params.worktree, opened.worktree.as_ref())?;
-    Ok(opened.session)
-}
-
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Starts a turn of `session` on `text`, as the person at this TUI.
-async fn prompt(daemon: Arc<Daemon>, session: SessionId, text: String) -> Result<(), DaemonError> {
-    let params = SessionPromptParams {
-        session,
-        content: vec![ContentBlock::Text { text }],
-        timeout_ms: None,
-        environment: ClientEnvironment::of_this_process(),
-        idempotency_key: None,
-        grant: None,
-        author: PromptAuthor::Person,
-    };
-    daemon.request::<SessionPrompt>(&params).await.map(|_| ())
 }
 
 /// A field and its text. While `typing`, text too long for `width` keeps its
@@ -892,7 +813,7 @@ impl PanelBody for JobsView {
             Mode::Filter | Mode::Message { .. } => hints::INPUT,
             Mode::NewWorkspace(_) | Mode::NewPrompt(_) => hints::NEW,
         };
-        hints::fit(hints, width).into()
+        key_hints::fit(hints, width).into()
     }
 
     fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
@@ -968,28 +889,31 @@ impl App {
         }
     }
 
-    /// Reads the jobs for an open `/jobs` once this TUI's session ended with
-    /// its daemon, so the view says that none runs and lists the jobs of the
-    /// next one. Returns whether the view changed.
+    /// Reads the jobs for an open `/jobs` or list of sessions once this TUI's
+    /// session ended with its daemon, so the view says that none runs and
+    /// lists the jobs of the next one. Returns whether the view changed.
     pub(super) fn read_jobs_unfollowed(&mut self, terminal: &DefaultTerminal) -> bool {
         if !self.info.session.daemon.ended() {
             return false;
         }
-        let ComposerMode::Panel(PanelOverlay::Jobs(view)) = self.input_ui.composer_mut() else {
-            return false;
-        };
-        match view.unfollowed.poll() {
-            Some(Ok(jobs)) => self.show_jobs_view(&jobs, terminal),
-            Some(Err(error)) => self.show_jobs_unreadable(error),
-            None => return false,
+        match self.input_ui.composer_mut() {
+            ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.read_unfollowed(),
+            ComposerMode::Panel(PanelOverlay::Jobs(view)) => {
+                match view.unfollowed.poll() {
+                    Some(Ok(jobs)) => self.show_jobs_view(&jobs, terminal),
+                    Some(Err(error)) => self.show_jobs_unreadable(error),
+                    None => return false,
+                }
+                true
+            }
+            _ => false,
         }
-        true
     }
 
-    /// Attaches the child a closed `/jobs` asked for, in `phase`.
-    pub(super) async fn attach_from_jobs_view(&mut self, phase: AttachPhase<'_>) {
+    /// Attaches the child a closed `/jobs` asked for.
+    pub(super) async fn attach_from_jobs_view(&mut self, terminal: &mut DefaultTerminal) {
         if let Some(child) = self.jobs_view_attach.take() {
-            self.attach_child(child, phase).await;
+            self.attach_child(child, terminal).await;
         }
     }
 }
