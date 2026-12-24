@@ -218,8 +218,10 @@ impl App {
                 self.open_config_page(ConfigPage::Category { namespace, id });
             }
             ConfigRow::SessionReasoning => return self.cycle_daemon_reasoning(),
-            ConfigRow::SessionFastMode => return self.set_daemon_fast(""),
-            ConfigRow::SessionPersistentReasoning => return self.set_persistent_reasoning(""),
+            ConfigRow::SessionFastMode => return self.set_daemon_fast(/*on*/ None),
+            ConfigRow::SessionPersistentReasoning => {
+                return self.set_persistent_reasoning(/*on*/ None);
+            }
             ConfigRow::SetPermissionMode { mode } => {
                 self.close_value_page();
                 self.set_daemon_permission(mode)?;

@@ -290,6 +290,7 @@ mod workflow_hub;
 mod workflow_panel;
 // Separate full-screen mode for an active workflow run. The chat hub hands off
 // through terminal suspend when starting or resuming a run.
+mod setting_command;
 mod settings_screen;
 pub(crate) mod workflow;
 mod workspace;
