@@ -24,7 +24,10 @@ fn compact_diff_rows_two_files_without_blank_separator() {
     assert_eq!(
         parse_unified_diff(diff)
             .into_iter()
-            .map(|file| (file.path, file.added, file.removed))
+            .map(|file| {
+                let (added, removed) = row_stats(&file.rows);
+                (file.path, added, removed)
+            })
             .collect::<Vec<_>>(),
         stats
     );
@@ -55,11 +58,11 @@ fn compact_diff_rows_number_context_and_mark_hunk_gaps() {
     let diff = "\
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -40,3 +40,3 @@
+@@ -40,2 +40,2 @@
  keep
 -old
 +new
-@@ -80,2 +80,3 @@
+@@ -80 +80,2 @@
  tail
 +added
 ";
@@ -76,6 +79,60 @@ fn compact_diff_rows_number_context_and_mark_hunk_gaps() {
     );
 }
 
+// Covers: changed lines that begin with `-- ` or `++ ` read as file headers
+// in a diff's text; they stay content, and neither they nor a line ended by
+// a lone carriage return hide the rest of the hunk or the next file.
+// Owner: pure unit (diff parser)
+#[test]
+fn changed_lines_that_look_like_file_headers_stay_content() {
+    let write = |path: &str, old: &str, new: &str| {
+        similar::TextDiff::from_lines(old, new)
+            .unified_diff()
+            .context_radius(1)
+            .header(&format!("a/{path}"), &format!("b/{path}"))
+            .to_string()
+    };
+    let diff = [
+        write("q.sql", "one\n-- old\ntwo\n", "one\n-- new\n++ more\ntwo\n"),
+        write("cr.txt", "a\rb\n", "a\rc\n"),
+        write("last.txt", "++ old\n", "x\n"),
+    ]
+    .join("\n\n");
+    let row = |kind, line, text: &str| DiffRow::new(kind, Some(line), text);
+    let file = |path: &str, rows| ParsedDiffFile {
+        path: path.into(),
+        rows,
+    };
+    use DiffRowKind::{Added, Context, Removed};
+    assert_eq!(
+        parse_unified_diff(&diff),
+        vec![
+            file(
+                "q.sql",
+                vec![
+                    row(Context, 1, "one"),
+                    row(Removed, 2, "-- old"),
+                    row(Added, 2, "-- new"),
+                    row(Added, 3, "++ more"),
+                    row(Context, 4, "two"),
+                ]
+            ),
+            file(
+                "cr.txt",
+                vec![
+                    row(Context, 1, "a"),
+                    row(Removed, 2, "b"),
+                    row(Added, 2, "c"),
+                ]
+            ),
+            file(
+                "last.txt",
+                vec![row(Removed, 1, "++ old"), row(Added, 1, "x")]
+            ),
+        ]
+    );
+}
+
 #[test]
 fn deleted_file_keeps_old_path_not_dev_null() {
     let diff = "\
@@ -88,8 +145,7 @@ fn deleted_file_keeps_old_path_not_dev_null() {
     let files = parse_unified_diff(diff);
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "src/gone.rs");
-    assert_eq!(files[0].added, 0);
-    assert_eq!(files[0].removed, 2);
+    assert_eq!(row_stats(&files[0].rows), (0, 2));
     assert_eq!(
         compact_diff_rows_from_files(&files, /*include_file_headers*/ true),
         vec![
