@@ -1,128 +1,135 @@
+use std::time::UNIX_EPOCH;
+
 use pretty_assertions::assert_eq;
 
 use super::*;
 
-/// Environment variables a case sets.
-type Vars = Vec<(&'static str, &'static str)>;
-
-fn source(config: &str, credentials: &str, profile: &str) -> ProfileSource {
-    let files = ProfileFiles::parse(config, credentials);
-    profile_source(&files.profile(profile).unwrap(), &files)
+fn message(error: ModelError) -> String {
+    match error {
+        ModelError::Credentials(message) => message,
+        other => panic!("{other}"),
+    }
 }
 
 #[test]
-fn classifies_a_profile_by_its_credential_keys() {
-    let sso = ProfileSource::Sso(SsoProfile {
-        start_url: "https://example.test/start".into(),
-        region: "us-east-1".into(),
-        account_id: "111122223333".into(),
-        role_name: "Dev".into(),
-    });
+fn reads_version_one_process_output() {
     let cases = [
         (
-            "static keys",
-            "",
-            "[p]\naws_access_key_id = AKID\naws_secret_access_key = secret\naws_session_token = token\n",
-            ProfileSource::Static(AwsCredentials::new(
+            r#"{"Version":1,"AccessKeyId":"AKID","SecretAccessKey":"s","SessionToken":"t","Expiration":"2030-01-01T00:00:00Z"}"#,
+            Ok(AwsCredentials::new(
                 "AKID",
-                "secret",
-                Some("token".into()),
-                None,
+                "s",
+                Some("t".into()),
+                Some(UNIX_EPOCH + Duration::from_secs(1_893_456_000)),
             )),
         ),
         (
-            "process",
-            "[profile p]\ncredential_process = helper --json\n",
-            "",
-            ProfileSource::Process("helper --json".into()),
+            r#"{"Version":1,"AccessKeyId":"AKID","SecretAccessKey":"s"}"#,
+            Ok(AwsCredentials::new("AKID", "s", None, None)),
         ),
         (
-            "sso session",
-            "[profile p]\nsso_session = s\nsso_account_id = 111122223333\nsso_role_name = Dev\n[sso-session s]\nsso_start_url = https://example.test/start\nsso_region = us-east-1\n",
-            "",
-            sso.clone(),
+            r#"{"Version":2,"AccessKeyId":"AKID","SecretAccessKey":"s"}"#,
+            Err("the AWS CLI printed credentials version 2; only version 1 is supported"),
         ),
         (
-            "legacy sso",
-            "[profile p]\nsso_start_url = https://example.test/start\nsso_region = us-east-1\nsso_account_id = 111122223333\nsso_role_name = Dev\n",
-            "",
-            sso,
+            r#"{"Version":1,"AccessKeyId":"AKID","SecretAccessKey":"s","Expiration":"soon"}"#,
+            Err("the AWS CLI printed an unreadable Expiration"),
         ),
         (
-            "an incomplete SSO profile is refused, not skipped",
-            "[profile p]\nsso_session = s\nsso_account_id = 1\n[sso-session s]\nsso_start_url = u\n",
-            "[p]\naws_access_key_id = AKID\naws_secret_access_key = secret\n",
-            ProfileSource::Unsupported(
-                "the AWS SSO profile is incomplete; it needs sso_start_url, sso_region, sso_account_id, and sso_role_name",
-            ),
+            "not json",
+            Err("the AWS CLI did not print version 1 credentials JSON"),
         ),
-        (
-            "role assumption is refused, not skipped",
-            "[profile p]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = default\n",
-            "[p]\naws_access_key_id = AKID\naws_secret_access_key = secret\n",
-            ProfileSource::Unsupported(
-                "assuming a role from an AWS profile (role_arn) is not supported; use a profile with SSO, static keys, or credential_process",
-            ),
-        ),
-        ("region only", "[profile p]\nregion = us-west-2\n", "", ProfileSource::Empty),
     ];
-    for (name, config, credentials, expected) in cases {
-        assert_eq!(source(config, credentials, "p"), expected, "{name}");
+    for (stdout, expected) in cases {
+        let parsed = parse_process_output(stdout.as_bytes()).map_err(message);
+        assert_eq!(parsed, expected.map_err(String::from), "{stdout}");
+    }
+}
+
+#[test]
+fn exports_the_configured_profile_or_leaves_the_choice_to_the_cli() {
+    assert_eq!(
+        [export_arguments(None), export_arguments(Some("work"))],
+        [
+            vec!["configure", "export-credentials", "--format", "process"],
+            vec![
+                "configure",
+                "export-credentials",
+                "--format",
+                "process",
+                "--profile",
+                "work"
+            ],
+        ]
+    );
+}
+
+#[tokio::test]
+async fn explains_a_missing_or_failing_cli() {
+    let missing = AwsCliCredentials::with_program(None, "rho-test-no-such-aws-cli")
+        .credentials()
+        .await
+        .map_err(message);
+    let cases = [
+        (
+            missing.map(drop),
+            Err("the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests".to_owned()),
+        ),
+        (
+            Err(message(export_failure(
+                Some("work"),
+                b"\nThe SSO session associated with this profile has expired.\n",
+            ))),
+            Err("`aws configure export-credentials --profile work` failed: The SSO session associated with this profile has expired. Sign in to the AWS profile, for example with `aws sso login --profile work`, or set [providers.aws-bedrock] profile".to_owned()),
+        ),
+        (
+            Err(message(export_failure(None, b""))),
+            Err("`aws configure export-credentials` failed. Sign in to the AWS profile, for example with `aws sso login`, or set [providers.aws-bedrock] profile".to_owned()),
+        ),
+    ];
+    for (index, (actual, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(actual, expected, "case {index}");
     }
 }
 
 #[tokio::test]
-async fn resolves_through_the_chain_in_order() {
-    let home = tempfile::tempdir().unwrap();
-    let aws = home.path().join(".aws");
-    std::fs::create_dir_all(&aws).unwrap();
-    std::fs::write(
-        aws.join("credentials"),
-        "[default]\naws_access_key_id = AKIDFILE\naws_secret_access_key = file\n",
-    )
-    .unwrap();
-    let home = home.path().to_str().unwrap().to_owned();
-    let client = crate::reqwest_client_builder().build().unwrap();
-    let cases: [(&str, Vars, Result<&str, &str>); 4] = [
+async fn exports_again_only_near_expiry_or_when_credentials_are_refused() {
+    let now = SystemTime::now();
+    let lasting =
+        |id: &str| AwsCredentials::new(id, "s", None, Some(now + Duration::from_secs(3600)));
+    let expiring =
+        |id: &str| AwsCredentials::new(id, "s", None, Some(now + Duration::from_secs(60)));
+    let never = |id: &str| AwsCredentials::new(id, "s", None, None);
+    // Each case: what the CLI hands out, then the key id of two reads, a
+    // replacement of the first, and a read after it.
+    let cases = [
         (
-            "environment keys win over the profile",
-            vec![
-                ("AWS_ACCESS_KEY_ID", "AKIDENV"),
-                ("AWS_SECRET_ACCESS_KEY", "env"),
-            ],
-            Ok("AKIDENV"),
-        ),
-        ("default profile", vec![], Ok("AKIDFILE")),
-        (
-            "a named profile that does not exist",
-            vec![("AWS_PROFILE", "nope")],
-            Err("AWS profile 'nope' is not in the AWS config or credentials file"),
+            "lasting credentials are reused until refused",
+            vec![lasting("A"), lasting("B")],
+            ["A", "A", "B", "B"],
         ),
         (
-            "nothing configured",
-            vec![
-                ("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent/credentials"),
-                ("AWS_EC2_METADATA_DISABLED", "true"),
-            ],
-            Err("no AWS credentials found; set AWS_PROFILE or AWS_ACCESS_KEY_ID, run `aws sso login`, or configure the default profile"),
+            "credentials near expiry are exported again",
+            vec![expiring("A"), lasting("B")],
+            // B already replaced A, so refusing A exports nothing more.
+            ["A", "B", "B", "B"],
+        ),
+        (
+            "credentials without an expiry are reused until refused",
+            vec![never("A"), never("B")],
+            ["A", "A", "B", "B"],
         ),
     ];
-    for (name, vars, expected) in cases {
-        let env = AwsEnvironment::read(|key| {
-            (key == "HOME").then(|| home.clone()).or_else(|| {
-                vars.iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, v)| (*v).to_owned())
-            })
-        });
-        let resolved = CredentialChain::new(env, client.clone())
-            .credentials()
-            .await;
-        let resolved = match &resolved {
-            Ok(credentials) => Ok(credentials.access_key_id()),
-            Err(ModelError::Credentials(message)) => Err(message.as_str()),
-            Err(other) => panic!("{name}: {other}"),
-        };
-        assert_eq!(resolved, expected, "{name}");
+    for (name, exported, expected) in cases {
+        let source = AwsCliCredentials::canned(exported);
+        let first = source.credentials().await.unwrap();
+        let second = source.credentials().await.unwrap();
+        let replaced = source.replace(&first).await.unwrap();
+        let after = source.credentials().await.unwrap();
+        assert_eq!(
+            [&first, &second, &replaced, &after].map(AwsCredentials::access_key_id),
+            expected,
+            "{name}"
+        );
     }
 }

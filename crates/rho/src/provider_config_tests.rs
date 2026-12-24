@@ -564,8 +564,9 @@ fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
 }
 
 // Covers: Bedrock stays off, and never contacts AWS, until its table exists;
-// the table round-trips with or without a region, a configured region picks
-// the runtime endpoint, and a region that is not a region fails to load.
+// the table round-trips with or without a region and profile, a configured
+// region picks the runtime endpoint, a configured profile reaches discovery,
+// and a region or profile that cannot be one fails to load.
 // Owner: provider config
 #[test]
 fn aws_bedrock_is_off_until_its_table_is_configured() {
@@ -577,11 +578,15 @@ fn aws_bedrock_is_off_until_its_table_is_configured() {
     let path = dir.path().join("config.toml");
     let target = dir.path().join("saved.toml");
     let cases = [
-        ("", Ok((true, None))),
-        ("[providers.aws-bedrock]\n", Ok((false, None))),
+        ("", Ok((true, None, None))),
+        ("[providers.aws-bedrock]\n", Ok((false, None, None))),
         (
-            "[providers.aws-bedrock]\nregion = 'eu-west-1'\n",
-            Ok((false, Some(eu_west_1.as_str()))),
+            "[providers.aws-bedrock]\nregion = 'eu-west-1'\nprofile = 'work'\n",
+            Ok((false, Some(eu_west_1.as_str()), Some("work"))),
+        ),
+        (
+            "[providers.aws-bedrock]\nprofile = '--debug'\n",
+            Err("providers.aws-bedrock.profile"),
         ),
         (
             "[providers.aws-bedrock]\nregion = 'eu-west-1.example.test'\n",
@@ -598,17 +603,24 @@ fn aws_bedrock_is_off_until_its_table_is_configured() {
             config.save(Some(target.clone())).unwrap();
             let saved = Config::load(Some(target.clone())).unwrap();
             assert_eq!(config.providers, saved.providers, "{table}");
+            let endpoint = saved.resolved_provider_endpoint("aws-bedrock");
+            let profile = match saved.provider_model_endpoint("aws-bedrock", endpoint.as_ref()) {
+                rho_providers::model::provider_models::ProviderModelEndpoint::Bedrock {
+                    profile,
+                    ..
+                } => profile.map(String::from),
+                other => panic!("{table}: {other:?}"),
+            };
             (
                 saved.providers.awaits_endpoint_login(bedrock),
-                saved
-                    .resolved_provider_endpoint("aws-bedrock")
-                    .map(String::from),
+                endpoint.map(String::from),
+                profile,
             )
         });
         match expected {
-            Ok((off, endpoint)) => assert_eq!(
+            Ok((off, endpoint, profile)) => assert_eq!(
                 loaded.ok(),
-                Some((off, endpoint.map(String::from))),
+                Some((off, endpoint.map(String::from), profile.map(String::from))),
                 "{table}"
             ),
             Err(field) => {

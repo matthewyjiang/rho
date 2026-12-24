@@ -2,7 +2,7 @@
 title: AWS Bedrock
 ---
 
-Rho can run Anthropic Claude models through AWS Bedrock. It sends the Anthropic Messages body to Bedrock's `InvokeModelWithResponseStream` and `InvokeModel` APIs and signs each request with AWS Signature Version 4, using the credentials the AWS CLI would use. Rho stores no AWS credentials.
+Rho can run Anthropic Claude models through AWS Bedrock. It sends the Anthropic Messages body to Bedrock's `InvokeModelWithResponseStream` and `InvokeModel` APIs and signs each request with AWS Signature Version 4, using credentials from the AWS CLI. Rho stores no AWS credentials.
 
 The provider is off until you add its table to `config.toml`. Until then Rho lists no Bedrock models and contacts no AWS endpoint.
 
@@ -11,9 +11,10 @@ The provider is off until you add its table to `config.toml`. Until then Rho lis
 | Setting | Value |
 | --- | --- |
 | Provider | `aws-bedrock` |
-| Auth | `none` (the AWS credential chain) |
+| Auth | `none` (credentials from `aws configure export-credentials`) |
 | Turned on by | `[providers.aws-bedrock]` |
-| Region | `region` in the table, else `AWS_REGION`, `AWS_DEFAULT_REGION`, or the profile's `region` |
+| Region | `region` in the table, else `AWS_REGION` or `AWS_DEFAULT_REGION` |
+| Profile | `profile` in the table, else the AWS CLI's choice (`AWS_PROFILE`, then `default`) |
 | Endpoint | The region's Bedrock runtime endpoint |
 | Model source | Bedrock `ListInferenceProfiles` |
 | Metadata | [models.dev `anthropic`](https://models.dev/providers/anthropic), by the Claude model each profile serves |
@@ -21,11 +22,12 @@ The provider is off until you add its table to `config.toml`. Until then Rho lis
 
 ## Turn it on
 
-Add the table, with or without a region:
+Add the table. Both keys are optional:
 
 ```toml
 [providers.aws-bedrock]
 region = "us-west-2"
+profile = "work"
 ```
 
 Then run `/refresh-models` and pick a model, for example:
@@ -38,18 +40,21 @@ Remove the table to turn the provider off again.
 
 ## Credentials
 
-Rho reads the AWS settings of whoever runs the session. A daemon session uses its client's environment, not the daemon's. Rho looks for credentials in this order and uses the first it finds:
+Rho needs AWS CLI v2 on `PATH`. Before the first request, and again five minutes before the credentials expire, Rho runs:
 
-1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` for temporary credentials.
-2. The profile named by `AWS_PROFILE` (default `default`) in `~/.aws/config` and `~/.aws/credentials`, or the files `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` name. A profile can use IAM Identity Center (`sso_session` or `sso_start_url`), static keys, or `credential_process`.
-3. Container credentials from `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or `AWS_CONTAINER_CREDENTIALS_FULL_URI`.
-4. The EC2 instance role through IMDSv2. Set `AWS_EC2_METADATA_DISABLED=true` to skip it.
+```bash
+aws configure export-credentials --format process [--profile <profile>]
+```
 
-For IAM Identity Center, sign in with `aws sso login --profile <name>` first. Rho reads the cached token and does not refresh an expired one. A profile that assumes a role (`role_arn`) or uses a web identity token file fails with an error instead of falling through to other credentials. Wrap such a profile in `credential_process` if you need it.
+The command runs without a shell and must finish within 60 seconds. `--profile` is passed when the table sets `profile`. Otherwise the AWS CLI picks the profile from `AWS_PROFILE`, then `default`. Whatever the AWS CLI can sign in with works: IAM Identity Center, a role to assume (`role_arn` with `source_profile` or `credential_source`), web identity, static keys, `credential_process`, environment keys, container credentials, or the EC2 instance role. Rho reads no AWS config files itself.
 
-When `AWS_BEARER_TOKEN_BEDROCK` is set, Rho sends that Bedrock API key as a bearer token instead of signing.
+Rho caches the exported credentials until five minutes before their `Expiration`. When Bedrock refuses a request with `ExpiredTokenException` or `InvalidSignatureException`, Rho exports again and resends the request once.
 
-Credentials with an expiry are fetched again five minutes before they expire.
+Rho runs the AWS CLI with the AWS variables of whoever runs the session. A daemon session uses its client's environment, not the daemon's.
+
+If the AWS CLI is missing, or the export fails (for example because an IAM Identity Center session expired), the request fails with the AWS CLI's message. Sign in again, for example with `aws sso login --profile <name>`, and retry.
+
+When `AWS_BEARER_TOKEN_BEDROCK` is set, Rho sends that Bedrock API key as a bearer token instead of signing, and does not run the AWS CLI.
 
 ## Permissions
 
@@ -66,8 +71,8 @@ Prompt caching uses the same `cache_control` breakpoints as the [Anthropic provi
 ## Environment and automation
 
 ```bash
-export AWS_PROFILE=work
-export AWS_REGION=us-west-2
+export AWS_PROFILE=work # or profile in the table
+export AWS_REGION=us-west-2 # or region in the table
 rho --provider aws-bedrock \
   --model aws-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0 \
   run "review this project"

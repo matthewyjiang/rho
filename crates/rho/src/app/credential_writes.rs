@@ -22,10 +22,7 @@ use http::StatusCode;
 use rho_providers::{
     auth::login_dispatch::ProviderAuthentication,
     credentials::{self, CredentialError, CredentialStore},
-    model::{
-        provider_models::{check_api_key, ProviderModelEndpoint},
-        ModelError,
-    },
+    model::{provider_models::check_api_key, ModelError},
     provider::{self, ProviderAuthKind, ProviderDescriptor},
 };
 
@@ -278,10 +275,7 @@ impl ApiKeyAuth {
             return Ok(KeyCheck::NoModelListing);
         }
         let base = config.resolved_provider_endpoint(self.descriptor.name);
-        let endpoint = base.as_ref().map_or(
-            ProviderModelEndpoint::ProviderOwned,
-            ProviderModelEndpoint::OpenAiCompatible,
-        );
+        let endpoint = config.provider_model_endpoint(self.descriptor.name, base.as_ref());
         let Err(error) = check_api_key(self.auth, key, endpoint).await else {
             return Ok(KeyCheck::Accepted);
         };

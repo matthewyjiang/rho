@@ -9,7 +9,7 @@ This index lists every first-party provider Rho ships. Shared concepts such as c
 | `openai` | `api-key` | [OpenAI](/providers/openai) |
 | `openai-codex` | `codex` | [OpenAI (Codex OAuth)](/providers/openai-codex) |
 | `anthropic` | `anthropic-api-key` | [Anthropic](/providers/anthropic) |
-| `aws-bedrock` | `none` (AWS credential chain), off until configured | [AWS Bedrock](/providers/aws-bedrock) |
+| `aws-bedrock` | `none` (AWS CLI credentials), off until configured | [AWS Bedrock](/providers/aws-bedrock) |
 | `google` | `google-api-key` | [Google Gemini](/providers/google-gemini) |
 | `github-copilot` | `github-copilot` | [GitHub Copilot](/providers/github-copilot) |
 | `xai` | `xai-api-key`, `xai-oauth` | [SpaceXSI](/providers/xai) |

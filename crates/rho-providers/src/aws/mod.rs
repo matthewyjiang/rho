@@ -1,23 +1,23 @@
-//! AWS request signing, region selection, and the standard credential chain,
-//! for the Bedrock provider.
+//! AWS request signing, region selection, and credentials from the AWS
+//! CLI, for the Bedrock provider.
 //!
 //! Every value comes from an [`AwsEnvironment`] snapshot, read through the
 //! caller's credential store, so a daemon session signs with its client's
 //! AWS settings rather than the daemon's.
 
-use std::{collections::BTreeMap, fmt, path::PathBuf};
+use std::{collections::BTreeMap, fmt};
 
 use crate::model::ModelError;
 
 pub(crate) mod credentials;
-mod profile;
 pub(crate) mod sigv4;
-mod sources;
 
-pub(crate) use credentials::{AwsCredentials, CredentialChain};
-pub(crate) use profile::ProfileFiles;
+pub(crate) use credentials::{AwsCliCredentials, AwsCredentials};
 
-/// The AWS variables Rho reads, in the order the chain consults them.
+/// The variables Rho reads and hands to the AWS CLI, which resolves
+/// credentials from them: the profile, its files, keys in the environment,
+/// and the settings of container, web identity, and instance credentials.
+/// `PATH` and the home directory locate the CLI and `~/.aws`.
 const VARIABLES: &[&str] = &[
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
@@ -28,6 +28,10 @@ const VARIABLES: &[&str] = &[
     "AWS_DEFAULT_REGION",
     "AWS_CONFIG_FILE",
     "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CA_BUNDLE",
+    "AWS_ROLE_ARN",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
     "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
     "AWS_CONTAINER_CREDENTIALS_FULL_URI",
     "AWS_CONTAINER_AUTHORIZATION_TOKEN",
@@ -37,6 +41,7 @@ const VARIABLES: &[&str] = &[
     "AWS_BEARER_TOKEN_BEDROCK",
     "HOME",
     "USERPROFILE",
+    "PATH",
 ];
 
 /// Variables whose values are secrets and never appear in `Debug` output.
@@ -70,47 +75,10 @@ impl AwsEnvironment {
         self.vars.get(name).map(String::as_str)
     }
 
-    /// The profile `AWS_PROFILE` (or `AWS_DEFAULT_PROFILE`) names, and
-    /// whether one was named at all.
-    pub(crate) fn profile(&self) -> (&str, ProfileChoice) {
-        match self
-            .get("AWS_PROFILE")
-            .or_else(|| self.get("AWS_DEFAULT_PROFILE"))
-        {
-            Some(name) => (name, ProfileChoice::Named),
-            None => ("default", ProfileChoice::Default),
-        }
-    }
-
-    fn home(&self) -> Option<PathBuf> {
-        self.get("HOME")
-            .or_else(|| self.get("USERPROFILE"))
-            .map(PathBuf::from)
-    }
-
-    /// A configured file path with a leading `~/` expanded, or `fallback`
-    /// under the home directory's `.aws`.
-    fn aws_file(&self, variable: &str, fallback: &str) -> Option<PathBuf> {
-        match self.get(variable) {
-            Some(path) => match path.strip_prefix("~/") {
-                Some(rest) => self.home().map(|home| home.join(rest)),
-                None => Some(PathBuf::from(path)),
-            },
-            None => self.home().map(|home| home.join(".aws").join(fallback)),
-        }
-    }
-
-    pub(crate) fn config_file(&self) -> Option<PathBuf> {
-        self.aws_file("AWS_CONFIG_FILE", "config")
-    }
-
-    pub(crate) fn credentials_file(&self) -> Option<PathBuf> {
-        self.aws_file("AWS_SHARED_CREDENTIALS_FILE", "credentials")
-    }
-
-    pub(crate) fn sso_cache_dir(&self) -> Option<PathBuf> {
-        self.home()
-            .map(|home| home.join(".aws").join("sso").join("cache"))
+    /// Each variable Rho reads, with its value in this snapshot or `None`
+    /// when the snapshot does not set it.
+    pub(crate) fn variables(&self) -> impl Iterator<Item = (&'static str, Option<&str>)> + '_ {
+        VARIABLES.iter().map(|name| (*name, self.get(name)))
     }
 }
 
@@ -128,38 +96,22 @@ impl fmt::Debug for AwsEnvironment {
     }
 }
 
-/// Whether the profile was named by the environment or is the implicit
-/// `default`. A named profile that does not exist is an error; a missing
-/// `default` lets the chain go on to container and instance credentials.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProfileChoice {
-    Named,
-    Default,
-}
-
 /// The region requests go to: `configured`, then `AWS_REGION`, then
-/// `AWS_DEFAULT_REGION`, then the selected profile's `region`.
+/// `AWS_DEFAULT_REGION`.
 pub(crate) fn resolve_region(
     configured: Option<&str>,
     env: &AwsEnvironment,
-    files: &ProfileFiles,
 ) -> Result<String, ModelError> {
     let region = configured
-        .map(str::to_owned)
-        .or_else(|| env.get("AWS_REGION").map(str::to_owned))
-        .or_else(|| env.get("AWS_DEFAULT_REGION").map(str::to_owned))
-        .or_else(|| {
-            files
-                .profile(env.profile().0)
-                .and_then(|profile| profile.get("region").map(str::to_owned))
-        })
+        .or_else(|| env.get("AWS_REGION"))
+        .or_else(|| env.get("AWS_DEFAULT_REGION"))
         .ok_or_else(|| {
             ModelError::Credentials(
-                "no AWS region; set region under [providers.aws-bedrock], AWS_REGION, or the profile's region".into(),
+                "no AWS region; set region under [providers.aws-bedrock] or AWS_REGION".into(),
             )
         })?;
-    validate_region(&region)?;
-    Ok(region)
+    validate_region(region)?;
+    Ok(region.to_owned())
 }
 
 /// A region is used in a host name, so it may only hold lowercase letters,

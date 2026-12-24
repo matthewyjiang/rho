@@ -7,11 +7,7 @@ type Vars = Vec<(&'static str, &'static str)>;
 
 #[test]
 fn picks_the_region_in_precedence_order() {
-    let files = ProfileFiles::parse(
-        "[default]\nregion = us-west-1\n[profile work]\nregion = eu-west-1\n",
-        "",
-    );
-    let cases: [(Option<&str>, Vars, Result<&str, ()>); 6] = [
+    let cases: [(Option<&str>, Vars, Result<&str, ()>); 5] = [
         (
             Some("ap-south-1"),
             vec![("AWS_REGION", "us-east-2")],
@@ -30,8 +26,7 @@ fn picks_the_region_in_precedence_order() {
             vec![("AWS_DEFAULT_REGION", "us-east-1")],
             Ok("us-east-1"),
         ),
-        (None, vec![("AWS_PROFILE", "work")], Ok("eu-west-1")),
-        (None, vec![], Ok("us-west-1")),
+        (None, vec![("AWS_PROFILE", "work")], Err(())),
         // A region becomes part of a host name.
         (Some("us-east-1.evil.test/"), vec![], Err(())),
     ];
@@ -42,7 +37,7 @@ fn picks_the_region_in_precedence_order() {
                 .map(|(_, value)| (*value).to_owned())
         });
         assert_eq!(
-            resolve_region(configured, &env, &files).map_err(drop),
+            resolve_region(configured, &env).map_err(drop),
             expected.map(str::to_owned),
             "{configured:?} {vars:?}"
         );

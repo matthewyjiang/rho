@@ -48,6 +48,8 @@ pub struct ProviderBuildOptions {
     async_tools: BTreeSet<String>,
     /// Prefer xAI hosted image generation when the transport supports it.
     hosted_image_generation: bool,
+    /// The AWS profile Bedrock exports credentials for.
+    aws_profile: Option<String>,
 }
 
 impl ProviderBuildOptions {
@@ -81,6 +83,7 @@ impl ProviderBuildOptions {
             hosted_web_search: true,
             async_tools: BTreeSet::new(),
             hosted_image_generation: true,
+            aws_profile: None,
         })
     }
 
@@ -151,6 +154,20 @@ impl ProviderBuildOptions {
         self
     }
 
+    /// Signs Bedrock requests as AWS profile `profile` instead of the one
+    /// `AWS_PROFILE` selects. Fails for providers that do not sign with AWS
+    /// credentials, rather than being silently ignored.
+    pub fn aws_profile(mut self, profile: impl Into<String>) -> Result<Self, ModelError> {
+        if self.profile.provider.runtime != ProviderRuntime::Bedrock {
+            return Err(ModelError::InvalidResponse(format!(
+                "an AWS profile is configurable only for aws-bedrock, not '{}'",
+                self.profile.provider_name()
+            )));
+        }
+        self.aws_profile = Some(profile.into());
+        Ok(self)
+    }
+
     pub(crate) fn provider(&self) -> &str {
         self.profile.provider_name()
     }
@@ -192,13 +209,13 @@ pub enum ProviderCredential {
     GitHubCopilot(GitHubCopilotAuthManager),
     Xai(XaiAuthManager),
     OpenAiCompatible(CompatibleAuth),
-    /// Bedrock signs with the AWS chain these settings select.
+    /// Bedrock signs with credentials the AWS CLI exports for these settings.
     Aws(AwsEnvironmentCredential),
 }
 
 /// The AWS settings of the party a Bedrock provider signs for: the
-/// `AWS_*` variables, plus `HOME` to find `~/.aws`. Credentials are resolved
-/// from them, and cached, on the first request.
+/// `AWS_*` variables, plus `HOME` and `PATH`. The AWS CLI exports
+/// credentials with them on the first request, and they are cached.
 pub struct AwsEnvironmentCredential(crate::aws::AwsEnvironment);
 
 impl AwsEnvironmentCredential {
@@ -293,7 +310,12 @@ impl ProviderBuilder {
                 Ok(Arc::new(provider))
             }
             (ProviderRuntime::Bedrock, ProviderCredential::Aws(AwsEnvironmentCredential(env))) => {
-                let transport = BedrockTransport::new(client.clone(), endpoint_url, env)?;
+                let transport = BedrockTransport::new(
+                    client.clone(),
+                    endpoint_url,
+                    env,
+                    self.options.aws_profile,
+                )?;
                 Ok(Arc::new(AnthropicProvider::new_bedrock(
                     self.options.model,
                     client,

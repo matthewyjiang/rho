@@ -1,31 +1,32 @@
-//! The standard AWS credential chain, in the order the AWS CLI uses:
+//! AWS credentials from the AWS CLI.
 //!
-//! 1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (with `AWS_SESSION_TOKEN`).
-//! 2. The selected profile in the shared files: IAM Identity Center (SSO)
-//!    through the `aws sso login` token cache, static keys, or
-//!    `credential_process`.
-//! 3. Container credentials (`AWS_CONTAINER_CREDENTIALS_*`).
-//! 4. EC2 instance metadata (IMDSv2), unless `AWS_EC2_METADATA_DISABLED`.
-//!
-//! A profile that assumes a role (`role_arn`) or uses a web identity token is
-//! refused with a message instead of being skipped, so a request never runs
-//! as a different identity than the profile names.
+//! Rho does not resolve AWS credentials itself. It runs
+//! `aws configure export-credentials --format process`, which prints the
+//! credentials the CLI would use for the selected profile from whatever
+//! source the profile names: IAM Identity Center, a role to assume, static
+//! keys, `credential_process`, or container or instance credentials. The
+//! command runs without a shell and with the caller's AWS variables, and its
+//! output is cached until shortly before the credentials expire.
 
 use std::{
+    ffi::OsString,
     fmt,
     time::{Duration, SystemTime},
 };
 
+use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use super::{
-    profile::{Profile, ProfileFiles},
-    sources, AwsEnvironment, ProfileChoice,
-};
+use super::AwsEnvironment;
 use crate::model::ModelError;
 
-/// Credentials this close to expiry are fetched again before use.
+/// Credentials this close to expiry are exported again before use.
 const REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// How long the CLI may take, which covers a role it assumes or a
+/// `credential_process` it runs.
+const EXPORT_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most characters of the CLI's error output an error repeats.
+const STDERR_LIMIT: usize = 400;
 
 /// One set of AWS credentials. `Debug` shows only the access key id.
 #[derive(Clone, PartialEq, Eq)]
@@ -80,105 +81,147 @@ impl fmt::Debug for AwsCredentials {
     }
 }
 
-/// How a profile supplies credentials.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ProfileSource {
-    Static(AwsCredentials),
-    Sso(SsoProfile),
-    Process(String),
-    /// A source Rho does not run, with the reason shown to the user.
-    Unsupported(&'static str),
-    /// The profile has no credential keys; the chain goes on.
-    Empty,
+/// The `credential_process` JSON (version 1) that
+/// `aws configure export-credentials --format process` prints.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ProcessOutput {
+    version: u32,
+    access_key_id: String,
+    secret_access_key: String,
+    session_token: Option<String>,
+    expiration: Option<String>,
 }
 
-/// The IAM Identity Center keys of one profile.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SsoProfile {
-    pub(crate) start_url: String,
-    pub(crate) region: String,
-    pub(crate) account_id: String,
-    pub(crate) role_name: String,
+fn credential_error(message: impl Into<String>) -> ModelError {
+    ModelError::Credentials(message.into())
 }
 
-/// Classifies `profile` the way the AWS CLI orders its providers: role
-/// assumption and web identity first, then SSO, static keys, and
-/// `credential_process`.
-pub(crate) fn profile_source(profile: &Profile, files: &ProfileFiles) -> ProfileSource {
-    if profile.get("role_arn").is_some() {
-        return ProfileSource::Unsupported(
-            "assuming a role from an AWS profile (role_arn) is not supported; use a profile with SSO, static keys, or credential_process",
-        );
+pub(super) fn parse_process_output(stdout: &[u8]) -> Result<AwsCredentials, ModelError> {
+    let output: ProcessOutput = serde_json::from_slice(stdout)
+        .map_err(|_| credential_error("the AWS CLI did not print version 1 credentials JSON"))?;
+    if output.version != 1 {
+        return Err(credential_error(format!(
+            "the AWS CLI printed credentials version {}; only version 1 is supported",
+            output.version
+        )));
     }
-    if profile.get("web_identity_token_file").is_some() {
-        return ProfileSource::Unsupported(
-            "web identity AWS profiles are not supported; export the role's credentials instead",
-        );
-    }
-    if profile.get("sso_account_id").is_some() || profile.get("sso_session").is_some() {
-        let session = profile
-            .get("sso_session")
-            .and_then(|name| files.sso_session(name));
-        let read = |key: &str| {
-            session
-                .as_ref()
-                .and_then(|session| session.get(key))
-                .or_else(|| profile.get(key))
-                .map(str::to_owned)
-        };
-        return match (
-            read("sso_start_url"),
-            read("sso_region"),
-            profile.get("sso_account_id"),
-            profile.get("sso_role_name"),
-        ) {
-            (Some(start_url), Some(region), Some(account_id), Some(role_name)) => {
-                ProfileSource::Sso(SsoProfile {
-                    start_url,
-                    region,
-                    account_id: account_id.to_owned(),
-                    role_name: role_name.to_owned(),
-                })
-            }
-            _ => ProfileSource::Unsupported(
-                "the AWS SSO profile is incomplete; it needs sso_start_url, sso_region, sso_account_id, and sso_role_name",
-            ),
-        };
-    }
-    if let (Some(access_key_id), Some(secret_access_key)) = (
-        profile.get("aws_access_key_id"),
-        profile.get("aws_secret_access_key"),
-    ) {
-        return ProfileSource::Static(AwsCredentials::new(
-            access_key_id,
-            secret_access_key,
-            profile.get("aws_session_token").map(str::to_owned),
-            None,
-        ));
-    }
-    if let Some(command) = profile.get("credential_process") {
-        return ProfileSource::Process(command.to_owned());
-    }
-    ProfileSource::Empty
+    let expires_at = output
+        .expiration
+        .as_deref()
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(value)
+                .map(SystemTime::from)
+                .map_err(|_| credential_error("the AWS CLI printed an unreadable Expiration"))
+        })
+        .transpose()?;
+    Ok(AwsCredentials::new(
+        output.access_key_id,
+        output.secret_access_key,
+        output.session_token,
+        expires_at,
+    ))
 }
 
-/// Resolves and caches credentials for one environment.
-pub(crate) struct CredentialChain {
+/// The CLI arguments that export `profile`'s credentials, or those of the
+/// profile the environment selects.
+pub(super) fn export_arguments(profile: Option<&str>) -> Vec<&str> {
+    let mut arguments = vec!["configure", "export-credentials", "--format", "process"];
+    if let Some(profile) = profile {
+        arguments.extend(["--profile", profile]);
+    }
+    arguments
+}
+
+/// The error for an export that exited unsuccessfully, with what the CLI
+/// printed and how to sign in.
+pub(super) fn export_failure(profile: Option<&str>, stderr: &[u8]) -> ModelError {
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut detail = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((cut, _)) = detail.char_indices().nth(STDERR_LIMIT) {
+        detail.truncate(cut);
+        detail.push('…');
+    }
+    let (flag, login) = match profile {
+        Some(profile) => (
+            format!(" --profile {profile}"),
+            format!("aws sso login --profile {profile}"),
+        ),
+        None => (String::new(), "aws sso login".to_owned()),
+    };
+    let detail = detail.trim_end_matches('.');
+    let detail = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(": {detail}")
+    };
+    credential_error(format!(
+        "`aws configure export-credentials{flag}` failed{detail}. Sign in to the AWS profile, for example with `{login}`, or set [providers.aws-bedrock] profile"
+    ))
+}
+
+/// Where credentials are exported from.
+enum Export {
+    /// The AWS CLI, run as `program`.
+    Cli { program: OsString },
+    /// Canned credentials, one per export, for tests.
+    #[cfg(test)]
+    Canned(std::sync::Mutex<std::collections::VecDeque<AwsCredentials>>),
+}
+
+/// Exports and caches the AWS credentials of one environment and profile.
+pub(crate) struct AwsCliCredentials {
     env: AwsEnvironment,
-    client: reqwest::Client,
+    /// The profile `--profile` names. `None` leaves the choice to the CLI,
+    /// which reads `AWS_PROFILE`.
+    profile: Option<String>,
+    export: Export,
     cached: Mutex<Option<AwsCredentials>>,
 }
 
-impl CredentialChain {
-    pub(crate) fn new(env: AwsEnvironment, client: reqwest::Client) -> Self {
+impl AwsCliCredentials {
+    pub(crate) fn new(env: AwsEnvironment, profile: Option<String>) -> Self {
+        Self::with_export(
+            env,
+            profile,
+            Export::Cli {
+                program: "aws".into(),
+            },
+        )
+    }
+
+    fn with_export(env: AwsEnvironment, profile: Option<String>, export: Export) -> Self {
         Self {
             env,
-            client,
+            profile,
+            export,
             cached: Mutex::new(None),
         }
     }
 
-    /// Cached credentials while they stay usable, else a fresh resolve.
+    /// A source that runs `program` instead of `aws`.
+    #[cfg(test)]
+    pub(crate) fn with_program(profile: Option<&str>, program: &str) -> Self {
+        Self::with_export(
+            AwsEnvironment::default(),
+            profile.map(str::to_owned),
+            Export::Cli {
+                program: program.into(),
+            },
+        )
+    }
+
+    /// A source that hands out `credentials` in order, one per export.
+    #[cfg(test)]
+    pub(crate) fn canned(credentials: Vec<AwsCredentials>) -> Self {
+        Self::with_export(
+            AwsEnvironment::default(),
+            None,
+            Export::Canned(std::sync::Mutex::new(credentials.into())),
+        )
+    }
+
+    /// Cached credentials while they stay usable, else a fresh export.
     pub(crate) async fn credentials(&self) -> Result<AwsCredentials, ModelError> {
         let mut cached = self.cached.lock().await;
         if let Some(credentials) = cached
@@ -187,59 +230,79 @@ impl CredentialChain {
         {
             return Ok(credentials.clone());
         }
-        let credentials = self.resolve().await?;
+        let credentials = self.export().await?;
         *cached = Some(credentials.clone());
         Ok(credentials)
     }
 
-    async fn resolve(&self) -> Result<AwsCredentials, ModelError> {
-        let env = &self.env;
-        if let (Some(access_key_id), Some(secret_access_key)) = (
-            env.get("AWS_ACCESS_KEY_ID"),
-            env.get("AWS_SECRET_ACCESS_KEY"),
-        ) {
-            return Ok(AwsCredentials::new(
-                access_key_id,
-                secret_access_key,
-                env.get("AWS_SESSION_TOKEN").map(str::to_owned),
-                None,
-            ));
+    /// Credentials to replace `refused`, which AWS rejected as expired or
+    /// invalid before their stated expiry. Exports again unless another
+    /// request already replaced them.
+    pub(crate) async fn replace(
+        &self,
+        refused: &AwsCredentials,
+    ) -> Result<AwsCredentials, ModelError> {
+        let mut cached = self.cached.lock().await;
+        if let Some(credentials) = cached.as_ref().filter(|credentials| {
+            *credentials != refused && credentials.usable_at(SystemTime::now())
+        }) {
+            return Ok(credentials.clone());
         }
-        let files = ProfileFiles::load(env);
-        let (name, choice) = env.profile();
-        match files.profile(name) {
-            Some(profile) => match profile_source(&profile, &files) {
-                ProfileSource::Static(credentials) => return Ok(credentials),
-                ProfileSource::Sso(sso) => {
-                    return sources::sso(&self.client, env, name, &sso).await;
-                }
-                ProfileSource::Process(command) => return sources::process(&command).await,
-                ProfileSource::Unsupported(reason) => {
-                    return Err(ModelError::Credentials(reason.into()));
-                }
-                ProfileSource::Empty => {}
-            },
-            None if choice == ProfileChoice::Named => {
-                return Err(ModelError::Credentials(format!(
-                    "AWS profile '{name}' is not in the AWS config or credentials file"
-                )));
+        let credentials = self.export().await?;
+        *cached = Some(credentials.clone());
+        Ok(credentials)
+    }
+
+    async fn export(&self) -> Result<AwsCredentials, ModelError> {
+        let program = match &self.export {
+            Export::Cli { program } => program,
+            #[cfg(test)]
+            Export::Canned(queue) => {
+                return queue
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .ok_or_else(|| credential_error("no canned credentials left"));
             }
-            None => {}
-        }
-        if let Some(credentials) = sources::container(&self.client, env).await? {
-            return Ok(credentials);
-        }
-        if !env
-            .get("AWS_EC2_METADATA_DISABLED")
-            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-        {
-            if let Some(credentials) = sources::instance_metadata(&self.client, env).await {
-                return Ok(credentials);
+        };
+        let mut command = tokio::process::Command::new(program);
+        command.args(export_arguments(self.profile.as_deref()));
+        for (name, value) in self.env.variables() {
+            match value {
+                Some(value) => {
+                    command.env(name, value);
+                }
+                // The caller's AWS settings replace this process's, but the
+                // CLI still needs a home and a PATH when the caller's
+                // environment does not say.
+                None if name.starts_with("AWS_") => {
+                    command.env_remove(name);
+                }
+                None => {}
             }
         }
-        Err(ModelError::Credentials(
-            "no AWS credentials found; set AWS_PROFILE or AWS_ACCESS_KEY_ID, run `aws sso login`, or configure the default profile".into(),
-        ))
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(EXPORT_TIMEOUT, command.output())
+            .await
+            .map_err(|_| {
+                credential_error(
+                    "`aws configure export-credentials` did not finish within 60 seconds",
+                )
+            })?
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => credential_error(
+                    "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests",
+                ),
+                _ => credential_error(format!("could not run the AWS CLI: {error}")),
+            })?;
+        if !output.status.success() {
+            return Err(export_failure(self.profile.as_deref(), &output.stderr));
+        }
+        parse_process_output(&output.stdout)
     }
 }
 

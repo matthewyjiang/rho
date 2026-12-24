@@ -127,18 +127,16 @@ fn denied(error_type: &'static str) -> Reply {
     }
 }
 
+/// A transport whose AWS CLI exports `AKIDTEST`, then `AKIDNEXT`.
 fn transport(base: Url) -> BedrockTransport {
     let client = crate::reqwest_client_builder().build().unwrap();
-    let env = AwsEnvironment::read(|name| match name {
-        "AWS_ACCESS_KEY_ID" => Some("AKIDTEST".into()),
-        "AWS_SECRET_ACCESS_KEY" => Some("secret".into()),
-        _ => None,
-    });
+    let credentials = ["AKIDTEST", "AKIDNEXT"]
+        .map(|id| AwsCredentials::new(id, "secret", Some("token".into()), None));
     BedrockTransport::at(
-        client.clone(),
+        client,
         base,
         "us-west-2",
-        BedrockAuth::from_environment(env, client),
+        BedrockAuth::SigV4(AwsCliCredentials::canned(credentials.into())),
     )
 }
 
@@ -314,6 +312,54 @@ fn reads_the_region_from_a_configured_endpoint() {
             region_from_endpoint(&Url::parse(endpoint).unwrap()).as_deref(),
             region,
             "{endpoint}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn exports_credentials_again_once_when_they_are_refused() {
+    let cases = [
+        (
+            "an expired token is replaced and the request sent again",
+            vec![
+                denied("ExpiredTokenException"),
+                stream_reply(&text_events("hi")),
+            ],
+            Ok("hi"),
+            ["AKIDTEST", "AKIDNEXT"],
+        ),
+        (
+            "a signature refused twice is an error, not a loop",
+            vec![
+                denied("InvalidSignatureException"),
+                denied("InvalidSignatureException"),
+            ],
+            Err("http 403"),
+            ["AKIDTEST", "AKIDNEXT"],
+        ),
+    ];
+    for (name, replies, expected, signers) in cases {
+        let (base, server) = serve(replies).await;
+        let result = outcome(turn(&transport(base)).await);
+        let seen = server.await.unwrap();
+        let key_ids: Vec<&str> = seen
+            .iter()
+            .map(|(line, authorization)| {
+                assert_eq!(line, STREAM, "{name}");
+                authorization
+                    .as_deref()
+                    .and_then(|value| value.strip_prefix("AWS4-HMAC-SHA256 Credential="))
+                    .and_then(|value| value.split('/').next())
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(
+            (result, key_ids),
+            (
+                expected.map(String::from).map_err(String::from),
+                signers.to_vec()
+            ),
+            "{name}"
         );
     }
 }

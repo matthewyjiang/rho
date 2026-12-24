@@ -6,8 +6,10 @@
 //! streaming (`AccessDeniedException`), the transport falls back to
 //! `InvokeModel` and stays there for the provider's lifetime.
 //!
-//! Requests are signed with SigV4 from the standard AWS credential chain, or
-//! carry a Bedrock API key from `AWS_BEARER_TOKEN_BEDROCK` when that is set.
+//! Requests are signed with SigV4 from the credentials
+//! `aws configure export-credentials` prints, or carry a Bedrock API key
+//! from `AWS_BEARER_TOKEN_BEDROCK` when that is set. A request refused for
+//! expired or invalid credentials is signed again once with a fresh export.
 
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -20,7 +22,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::{
-    aws::{self, sigv4, AwsEnvironment, CredentialChain, ProfileFiles},
+    aws::{self, sigv4, AwsCliCredentials, AwsCredentials, AwsEnvironment},
     model::{ModelError, ProviderReportedErrorKind},
     protocol::anthropic_messages::{handle_anthropic_stream_event, AnthropicSseState},
     provider_backend::{
@@ -40,48 +42,109 @@ const SIGNING_SERVICE: &str = "bedrock";
 
 /// How requests prove the caller's identity.
 pub(crate) enum BedrockAuth {
-    SigV4(CredentialChain),
+    SigV4(AwsCliCredentials),
     /// A Bedrock API key, sent as a bearer token.
     ApiKey(String),
 }
 
+/// A request for [`BedrockAuth::send`]. The body is signed as sent.
+pub(crate) struct SignedRequest<'a> {
+    pub(crate) method: reqwest::Method,
+    pub(crate) url: &'a Url,
+    /// Headers sent and signed; names are lowercase.
+    pub(crate) headers: &'a [(&'a str, &'a str)],
+    pub(crate) body: Vec<u8>,
+    pub(crate) region: &'a str,
+}
+
 impl BedrockAuth {
-    /// The API key when the environment sets one, else the credential chain.
-    pub(crate) fn from_environment(env: AwsEnvironment, client: reqwest::Client) -> Self {
+    /// The API key when the environment sets one, else credentials the AWS
+    /// CLI exports for `profile` (or the profile the environment selects).
+    pub(crate) fn from_environment(env: AwsEnvironment, profile: Option<String>) -> Self {
         match env.get("AWS_BEARER_TOKEN_BEDROCK") {
             Some(key) => Self::ApiKey(key.to_owned()),
-            None => Self::SigV4(CredentialChain::new(env, client)),
+            None => Self::SigV4(AwsCliCredentials::new(env, profile)),
         }
     }
 
-    /// Headers that authenticate `method` `url` with `body`.
-    pub(crate) async fn headers(
+    /// Sends `request` with authentication. When AWS refuses SigV4
+    /// credentials as expired or badly signed, as after they were rotated
+    /// before their stated expiry, exports them again and resends once.
+    pub(crate) async fn send(
         &self,
-        method: &str,
-        url: &Url,
-        signed: &[(&str, &str)],
-        body: &[u8],
-        region: &str,
-    ) -> Result<Vec<(&'static str, String)>, ModelError> {
+        client: &reqwest::Client,
+        request: SignedRequest<'_>,
+    ) -> Result<reqwest::Response, ModelError> {
         match self {
-            Self::ApiKey(key) => Ok(vec![("authorization", format!("Bearer {key}"))]),
-            Self::SigV4(chain) => {
-                let credentials = chain.credentials().await?;
-                Ok(sigv4::sign(
-                    method,
-                    url,
-                    signed,
-                    body,
-                    &credentials,
-                    &sigv4::SigningScope {
-                        region,
-                        service: SIGNING_SERVICE,
-                        time: SystemTime::now(),
-                    },
-                ))
+            Self::ApiKey(key) => {
+                send_with(
+                    client,
+                    &request,
+                    &[("authorization", format!("Bearer {key}"))],
+                )
+                .await
+            }
+            Self::SigV4(source) => {
+                let credentials = source.credentials().await?;
+                let response = send_with(client, &request, &sign(&request, &credentials)).await?;
+                if !credentials_refused(&response) {
+                    return Ok(response);
+                }
+                let credentials = source.replace(&credentials).await?;
+                send_with(client, &request, &sign(&request, &credentials)).await
             }
         }
     }
+}
+
+fn sign(request: &SignedRequest<'_>, credentials: &AwsCredentials) -> sigv4::SignedHeaders {
+    sigv4::sign(
+        request.method.as_str(),
+        request.url,
+        request.headers,
+        &request.body,
+        credentials,
+        &sigv4::SigningScope {
+            region: request.region,
+            service: SIGNING_SERVICE,
+            time: SystemTime::now(),
+        },
+    )
+}
+
+async fn send_with(
+    client: &reqwest::Client,
+    request: &SignedRequest<'_>,
+    auth_headers: &[(&'static str, String)],
+) -> Result<reqwest::Response, ModelError> {
+    let mut builder = client.request(request.method.clone(), request.url.clone());
+    for (name, value) in request.headers {
+        builder = builder.header(*name, *value);
+    }
+    for (name, value) in auth_headers {
+        builder = builder.header(*name, value);
+    }
+    if !request.body.is_empty() {
+        builder = builder.body(request.body.clone());
+    }
+    Ok(builder.send().await?)
+}
+
+/// True for a 403 that blames the credentials rather than the policy:
+/// `ExpiredTokenException` or `InvalidSignatureException`.
+fn credentials_refused(response: &reqwest::Response) -> bool {
+    response.status() == reqwest::StatusCode::FORBIDDEN
+        && error_type(response).is_some_and(|kind| {
+            kind.starts_with("ExpiredTokenException")
+                || kind.starts_with("InvalidSignatureException")
+        })
+}
+
+fn error_type(response: &reqwest::Response) -> Option<&str> {
+    response
+        .headers()
+        .get("x-amzn-errortype")
+        .and_then(|value| value.to_str().ok())
 }
 
 /// Where Bedrock requests go and how they are signed.
@@ -96,15 +159,17 @@ pub(crate) struct BedrockTransport {
 impl BedrockTransport {
     /// `endpoint` is the configured runtime endpoint, whose host names the
     /// region (`bedrock-runtime.{region}.…`). Without one, the region comes
-    /// from `AWS_REGION`, `AWS_DEFAULT_REGION`, or the profile.
+    /// from `AWS_REGION` or `AWS_DEFAULT_REGION`. `profile` is the AWS
+    /// profile to export credentials for; `None` lets `AWS_PROFILE` choose.
     pub(crate) fn new(
         client: reqwest::Client,
         endpoint: Option<Url>,
         env: AwsEnvironment,
+        profile: Option<String>,
     ) -> Result<Self, ModelError> {
         let (runtime_base, region) = resolve_endpoint(endpoint, &env)?;
         Ok(Self {
-            auth: BedrockAuth::from_environment(env, client.clone()),
+            auth: BedrockAuth::from_environment(env, profile),
             client,
             runtime_base,
             region,
@@ -170,22 +235,20 @@ impl BedrockTransport {
             "/model/{}/{action}",
             sigv4::uri_encode(model, /*keep_slash*/ false)
         ));
-        let bytes = serde_json::to_vec(body)
+        let body = serde_json::to_vec(body)
             .map_err(|error| ModelError::InvalidResponse(error.to_string()))?;
-        let content_type = ("content-type", "application/json");
-        let headers = self
-            .auth
-            .headers("POST", &url, &[content_type], &bytes, &self.region)
-            .await?;
-        let mut request = self
-            .client
-            .post(url)
-            .header(content_type.0, content_type.1)
-            .body(bytes);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        Ok(request.send().await?)
+        self.auth
+            .send(
+                &self.client,
+                SignedRequest {
+                    method: reqwest::Method::POST,
+                    url: &url,
+                    headers: &[("content-type", "application/json")],
+                    body,
+                    region: &self.region,
+                },
+            )
+            .await
     }
 }
 
@@ -206,7 +269,7 @@ pub(crate) fn resolve_endpoint(
             Ok((endpoint, region))
         }
         None => {
-            let region = aws::resolve_region(None, env, &ProfileFiles::load(env))?;
+            let region = aws::resolve_region(None, env)?;
             Ok((runtime_url(&region)?, region))
         }
     }
@@ -251,11 +314,7 @@ pub(crate) fn invoke_body(mut body: Value, beta: Option<&str>) -> Value {
 /// bad signature, are errors.
 fn streaming_access_denied(response: &reqwest::Response) -> bool {
     response.status() == reqwest::StatusCode::FORBIDDEN
-        && response
-            .headers()
-            .get("x-amzn-errortype")
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|kind| kind.starts_with("AccessDeniedException"))
+        && error_type(response).is_some_and(|kind| kind.starts_with("AccessDeniedException"))
 }
 
 async fn collect_event_stream(

@@ -118,6 +118,9 @@ fn provider_options_with_transport(
     if let Some(endpoint) = endpoint {
         provider = provider.endpoint(endpoint)?;
     }
+    if let Some(profile) = config.providers.aws_profile(&chosen.provider) {
+        provider = provider.aws_profile(profile)?;
+    }
     if let Some(compression) = config.providers.request_compression(&chosen.provider) {
         provider = provider.request_compression(compression)?;
     }

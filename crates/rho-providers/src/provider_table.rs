@@ -187,7 +187,7 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
         default_model: Some("claude-sonnet-4-5"),
     },
     // Off until `[providers.aws-bedrock]` is configured. The keyless mode means
-    // Rho stores nothing: requests sign with the AWS credential chain.
+    // Rho stores nothing: requests sign with credentials from the AWS CLI.
     ProviderDescriptor {
         id: ProviderId::Bedrock,
         runtime: ProviderRuntime::Bedrock,

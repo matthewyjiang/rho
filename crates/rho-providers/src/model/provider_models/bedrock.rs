@@ -17,7 +17,7 @@ use crate::{
     aws::{self, AwsEnvironment},
     credentials::CredentialStore,
     model::{ModelError, ReasoningCapabilities},
-    providers::bedrock::{anthropic_model_id, resolve_endpoint, BedrockAuth},
+    providers::bedrock::{anthropic_model_id, resolve_endpoint, BedrockAuth, SignedRequest},
 };
 
 const MAX_PAGES: usize = 20;
@@ -58,16 +58,17 @@ pub(super) async fn fetch(
     store: &dyn CredentialStore,
 ) -> Result<Vec<ProviderModelRecord>, ModelError> {
     let env = AwsEnvironment::read(|name| store.environment_variable(name));
-    let configured = match endpoint {
-        ProviderModelEndpoint::OpenAiCompatible(url) => Some(url.clone()),
-        ProviderModelEndpoint::ProviderOwned => None,
+    let (configured, profile) = match endpoint {
+        ProviderModelEndpoint::Bedrock { runtime, profile } => (runtime.cloned(), profile),
+        ProviderModelEndpoint::OpenAiCompatible(url) => (Some(url.clone()), None),
+        ProviderModelEndpoint::ProviderOwned => (None, None),
     };
     let (_, region) = resolve_endpoint(configured, &env)?;
     let control = Url::parse(&aws::regional_endpoint("bedrock", &region)).map_err(|error| {
         ModelError::InvalidResponse(format!("invalid Bedrock endpoint: {error}"))
     })?;
     let client = super::provider_models_client()?;
-    let auth = BedrockAuth::from_environment(env, client.clone());
+    let auth = BedrockAuth::from_environment(env, profile.map(str::to_owned));
     crate::model::models_dev::ensure_models_dev_catalog().await;
 
     let mut summaries = Vec::new();
@@ -109,11 +110,18 @@ async fn get_with_retry(
 ) -> Result<reqwest::Response, ModelError> {
     let mut attempt = 0;
     loop {
-        let mut request = client.get(url.clone());
-        for (name, value) in auth.headers("GET", url, &[], b"", region).await? {
-            request = request.header(name, value);
-        }
-        let response = request.send().await?;
+        let response = auth
+            .send(
+                client,
+                SignedRequest {
+                    method: reqwest::Method::GET,
+                    url,
+                    headers: &[],
+                    body: Vec::new(),
+                    region,
+                },
+            )
+            .await?;
         let retry_after =
             crate::provider_backend::http_error::parse_retry_after(response.headers());
         attempt += 1;

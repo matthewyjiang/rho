@@ -102,6 +102,13 @@ pub enum ProviderModelEndpoint<'a> {
     #[default]
     ProviderOwned,
     OpenAiCompatible(&'a Url),
+    /// AWS Bedrock: the configured runtime endpoint, whose host names the
+    /// region, and the AWS profile to sign as. Either may be unset, leaving
+    /// the region and profile to the AWS environment.
+    Bedrock {
+        runtime: Option<&'a Url>,
+        profile: Option<&'a str>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -129,10 +129,7 @@ pub(super) async fn refresh_model_cache(
         return Ok(ProviderRefreshStatus::NotAttempted);
     }
     let endpoint = config.resolved_provider_endpoint(provider);
-    let model_endpoint = endpoint.as_ref().map_or(
-        ProviderModelEndpoint::ProviderOwned,
-        ProviderModelEndpoint::OpenAiCompatible,
-    );
+    let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
     let auth = match cli.auth.as_deref() {
         Some(auth) => auth.to_string(),
         // Probe with the auth the overrides will select, so a keyed host is
@@ -502,15 +499,28 @@ pub(super) async fn prepare_model_metadata(
     };
     if needs_startup_capability_refresh(config, chosen, provider_refresh) {
         let endpoint = config.resolved_provider_endpoint(&chosen.provider);
+        let aws_profile = config
+            .providers
+            .aws_profile(&chosen.provider)
+            .map(str::to_owned);
         let provider = chosen.provider.clone();
         let auth = chosen.auth.clone();
         let runtime = tokio::runtime::Handle::current();
         // Native discovery reads the credential store as it authenticates.
         let result = tokio::task::spawn_blocking(move || {
-            let endpoint = endpoint.as_ref().map_or(
-                ProviderModelEndpoint::ProviderOwned,
-                ProviderModelEndpoint::OpenAiCompatible,
-            );
+            // Only Bedrock has a profile; without one its discovery reads
+            // the plain endpoint like any other provider's.
+            let endpoint = if aws_profile.is_some() {
+                ProviderModelEndpoint::Bedrock {
+                    runtime: endpoint.as_ref(),
+                    profile: aws_profile.as_deref(),
+                }
+            } else {
+                endpoint.as_ref().map_or(
+                    ProviderModelEndpoint::ProviderOwned,
+                    ProviderModelEndpoint::OpenAiCompatible,
+                )
+            };
             runtime.block_on(refresh_provider_models_with_store(
                 &provider,
                 &auth,

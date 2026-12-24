@@ -103,7 +103,7 @@ pub enum ProviderRuntime {
     },
     Anthropic,
     /// Anthropic models on Bedrock: the Messages body over SigV4-signed
-    /// `InvokeModel` requests, with credentials from the AWS chain.
+    /// `InvokeModel` requests, with credentials from the AWS CLI.
     Bedrock,
     Google,
     GithubCopilot,
