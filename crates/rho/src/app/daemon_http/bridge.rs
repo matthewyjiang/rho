@@ -72,7 +72,7 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
-use crate::{client_variables, workspace::TRUST_PROJECT_HOOKS_ENV};
+use crate::{app::server_log::ServerLog, client_variables, workspace::TRUST_PROJECT_HOOKS_ENV};
 
 /// Frames queued toward one WebSocket client before the bridge stops reading
 /// the daemon, so a slow client slows its own daemon connection instead of
@@ -232,10 +232,10 @@ pub(super) async fn relay_frames<S, D>(
                     .await
                     .is_err()
                 {
-                    eprintln!(
-                        "rho daemon serve: closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
+                    relayed.log.warn(format_args!(
+                        "closing the cut-off WebSocket of {} though the daemon was still answering it after CUT_OFF_DRAIN ({CUT_OFF_DRAIN:?})",
                         relayed.opener
-                    );
+                    ));
                 }
                 Some(close)
             }
@@ -642,6 +642,8 @@ fn too_large(what: &str) -> CloseFrame {
 
 /// What the bridge adds to what a WebSocket's client sends the daemon.
 pub(super) struct Relayed<'a> {
+    /// Where the server that relays says what went wrong.
+    pub(super) log: ServerLog,
     /// The server's environment, the base of the client's.
     pub(super) host_env: &'a Map<String, Value>,
     /// Whose token authenticated the WebSocket, which every `rho/hello`

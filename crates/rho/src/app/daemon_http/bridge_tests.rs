@@ -17,6 +17,8 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
+use crate::app::server_log::ServerLog;
+
 use super::{
     close_frame, prepare_daemon_line, relay_websocket, Flow, Opener, Relayed as Relay, TooLarge,
     CUT_OFF_DRAIN, ENVIRONMENT_METHODS, IDLE_TIMEOUT,
@@ -54,6 +56,7 @@ fn one_line(mut line: Vec<u8>) -> Vec<u8> {
 fn prepare_daemon_line_compacts_overlays_env_and_prevents_smuggling() {
     let host_env = sample_host_env();
     let host_env = Relay {
+        log: ServerLog::Stderr("test"),
         host_env: &host_env,
         opener: &phone(),
         flow: Flow::Asks,
@@ -141,6 +144,7 @@ fn a_hello_carries_the_bridges_opener_never_the_clients() {
     let mac = Opener::Machine(DaemonIdentity::new(DaemonId::new(MAC).unwrap(), "mac"));
     let sent = |frame: Value, opener: &Opener| -> Value {
         let relayed = Relay {
+            log: ServerLog::Stderr("test"),
             host_env: &env,
             opener,
             flow: Flow::Asks,
@@ -185,6 +189,7 @@ fn a_linked_machines_environment_is_this_machines() {
     let phone = phone();
     let sent = |opener: &Opener, environment: Value| -> Value {
         let relayed = Relay {
+            log: ServerLog::Stderr("test"),
             host_env: &host_env,
             opener,
             flow: Flow::Asks,
@@ -261,6 +266,7 @@ async fn a_client_lives_while_its_bytes_arrive_and_goes_once_silent() {
         let (draining, cut_off) = (std::future::pending(), std::future::pending());
         let empty = Map::new();
         let relayed = Relay {
+            log: ServerLog::Stderr("test"),
             host_env: &empty,
             opener: &phone(),
             flow: Flow::Asks,
@@ -299,6 +305,7 @@ async fn a_client_lives_while_it_takes_a_large_message_slowly() {
         let (draining, cut_off) = (std::future::pending(), std::future::pending());
         let empty = Map::new();
         let relayed = Relay {
+            log: ServerLog::Stderr("test"),
             host_env: &empty,
             opener: &phone(),
             flow: Flow::Asks,
@@ -423,6 +430,7 @@ async fn only_a_hello_answer_naming_a_codec_relays_the_rest_as_binary_frames() {
             let (draining, cut_off) = (std::future::pending(), std::future::pending());
             let empty = Map::new();
             let relayed = Relay {
+                log: ServerLog::Stderr("test"),
                 host_env: &empty,
                 opener: &phone(),
                 flow: Flow::Asks,
@@ -499,6 +507,7 @@ async fn a_cut_off_websocket_gets_its_answers_then_the_close() {
         let relay = tokio::spawn(async move {
             let empty = Map::new();
             let relayed = Relay {
+                log: ServerLog::Stderr("test"),
                 host_env: &empty,
                 opener: &phone(),
                 flow: Flow::Asks,

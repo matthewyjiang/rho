@@ -49,8 +49,12 @@ use crate::{
             link::{LINK_ENDPOINT, LINK_FINISH_ENDPOINT},
             store::LinkSet,
         },
+        server_log::ServerLog,
     },
 };
+
+/// The log of `rho daemon serve --http`.
+const LOG: ServerLog = ServerLog::Stderr("rho daemon serve");
 
 /// WebSocket endpoint path served by `rho daemon serve --http`.
 pub(super) const ENDPOINT: &str = "/ws";
@@ -159,10 +163,10 @@ struct StoreTokenLoader {
 }
 
 impl StoreTokenLoader {
-    fn new(accounts: Accounts) -> Self {
+    fn new(log: ServerLog, accounts: Accounts) -> Self {
         Self {
-            tokens: Arc::new(SharedReads::new("rho daemon serve", accounts.clone())),
-            links: Arc::new(SharedReads::new("rho daemon serve", accounts.clone())),
+            tokens: Arc::new(SharedReads::new(log, accounts.clone())),
+            links: Arc::new(SharedReads::new(log, accounts.clone())),
             accounts,
         }
     }
@@ -206,10 +210,15 @@ impl TokenLoader for StoreTokenLoader {
 /// and again whenever the set may have changed. A set that cannot be read
 /// closes the WebSocket too: a new connection could not authenticate
 /// without it, so an open one must not outlive it.
-async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, opener: &Opener) -> CloseFrame {
+async fn until_cut_off(
+    log: ServerLog,
+    tokens: &impl TokenLoader,
+    presented: &str,
+    opener: &Opener,
+) -> CloseFrame {
     match opener {
-        Opener::Device(name, _) => until_revoked(tokens, presented, name).await,
-        Opener::Machine(peer) => until_unlinked(tokens, presented, peer).await,
+        Opener::Device(name, _) => until_revoked(log, tokens, presented, name).await,
+        Opener::Machine(peer) => until_unlinked(log, tokens, presented, peer).await,
     }
 }
 
@@ -220,7 +229,12 @@ async fn until_cut_off(tokens: &impl TokenLoader, presented: &str, opener: &Open
 /// which a `rho daemon token` command may hold, and a revocation must not
 /// wait behind it. One write runs at a time. A failed refresh is logged and
 /// tried again at the next re-check; it never closes the WebSocket.
-async fn until_revoked(tokens: &impl TokenLoader, presented: &str, token_name: &str) -> CloseFrame {
+async fn until_revoked(
+    log: ServerLog,
+    tokens: &impl TokenLoader,
+    presented: &str,
+    token_name: &str,
+) -> CloseFrame {
     let mut refreshed: Option<tokio::time::Instant> = None;
     let mut writing: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
     loop {
@@ -246,9 +260,9 @@ async fn until_revoked(tokens: &impl TokenLoader, presented: &str, token_name: &
                 return close_frame(CloseCode::Policy, "the bearer token was revoked".to_owned())
             }
             Err(error) => {
-                eprintln!(
-                    "rho daemon serve: closing the WebSocket of daemon token {token_name:?}: could not read the daemon HTTP tokens to check it: {error:#}"
-                );
+                log.warn(format_args!(
+                    "closing the WebSocket of daemon token {token_name:?}: could not read the daemon HTTP tokens to check it: {error:#}"
+                ));
                 return close_frame(
                     CloseCode::Error,
                     "the server could not read its bearer tokens".to_owned(),
@@ -263,6 +277,7 @@ async fn until_revoked(tokens: &impl TokenLoader, presented: &str, token_name: &
 /// once no finished link holds `presented`, as after an unlink. A linked
 /// machine's token keeps no `last_seen`.
 async fn until_unlinked(
+    log: ServerLog,
     tokens: &impl TokenLoader,
     presented: &str,
     peer: &DaemonIdentity,
@@ -272,10 +287,10 @@ async fn until_unlinked(
             Ok(links) if links.authenticate(presented).is_some() => {}
             Ok(_) => return close_frame(CloseCode::Policy, "the link was removed".to_owned()),
             Err(error) => {
-                eprintln!(
-                    "rho daemon serve: closing the WebSocket of linked machine {:?} ({}): could not read the machine links to check it: {error:#}",
+                log.warn(format_args!(
+                    "closing the WebSocket of linked machine {:?} ({}): could not read the machine links to check it: {error:#}",
                     peer.name, peer.id
-                );
+                ));
                 return close_frame(
                     CloseCode::Error,
                     "the server could not read its machine links".to_owned(),
@@ -328,6 +343,7 @@ impl DaemonConnector for LocalDaemonConnector {
 
 /// What every connection the server accepts shares.
 pub(super) struct ServerState<C, T> {
+    log: ServerLog,
     allowed_hosts: Vec<AllowedHost>,
     allowed_origins: Vec<AllowedOrigin>,
     /// The server's environment, the base of a remote client's.
@@ -343,7 +359,9 @@ pub(super) struct ServerState<C, T> {
 }
 
 impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
+        log: ServerLog,
         allowed_hosts: Vec<AllowedHost>,
         allowed_origins: Vec<AllowedOrigin>,
         environment: ClientEnvironment,
@@ -354,12 +372,13 @@ impl<C: DaemonConnector, T: TokenLoader> ServerState<C, T> {
     ) -> Arc<Self> {
         let drain = Drain::new();
         Arc::new(Self {
+            log,
             allowed_hosts,
             allowed_origins,
             host_env: host_environment(environment),
             connector,
             tokens,
-            redeemer: Redeemer::new(accounts, drain.calls(), state_dir),
+            redeemer: Redeemer::new(log, accounts, drain.calls(), state_dir),
             drain,
         })
     }
@@ -456,17 +475,18 @@ pub(crate) async fn serve_http(
     }
     let accounts = Accounts::rho();
     let state = ServerState::new(
+        LOG,
         allowed_hosts,
         allowed_origins,
         environment,
         LocalDaemonConnector {
             executable: options.installed,
         },
-        StoreTokenLoader::new(accounts.clone()),
+        StoreTokenLoader::new(LOG, accounts.clone()),
         accounts,
         state_dir,
     );
-    let newcomers = Newcomers::new("rho daemon serve");
+    let newcomers = Newcomers::new(LOG);
     let Some(upgrade) = options.upgrade else {
         accept_until(&listener, &newcomers, &state, shutdown).await?;
         stop(&state.drain).await;
@@ -524,7 +544,7 @@ where
     C: DaemonConnector,
     T: TokenLoader,
 {
-    let mut accepting = Accepting::new(|notice| eprintln!("rho daemon serve: {notice}"));
+    let mut accepting = Accepting::new(|notice| state.log.warn(format_args!("{notice}")));
     tokio::pin!(until);
     loop {
         let (stream, peer) = tokio::select! {
@@ -643,7 +663,12 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         }
         Route::Machine => {
             progress.arrived();
-            return serve_machine(state.redeemer.state_dir.clone(), request.method()).await;
+            return serve_machine(
+                state.log,
+                state.redeemer.state_dir.clone(),
+                request.method(),
+            )
+            .await;
         }
         Route::WebSocket => Flow::Asks,
         Route::Peer => Flow::Answers,
@@ -656,7 +681,9 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     let tokens = match state.tokens.load().await {
         Ok(tokens) => tokens,
         Err(error) => {
-            eprintln!("rho daemon serve: could not read the daemon HTTP tokens: {error:#}");
+            state.log.warn(format_args!(
+                "could not read the daemon HTTP tokens: {error:#}"
+            ));
             return refusal(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not read the server's tokens",
@@ -673,7 +700,9 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
                 None => return unauthorized("invalid bearer token"),
             },
             Err(error) => {
-                eprintln!("rho daemon serve: could not read the machine links: {error:#}");
+                state
+                    .log
+                    .warn(format_args!("could not read the machine links: {error:#}"));
                 return refusal(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "could not read the server's tokens",
@@ -722,7 +751,9 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
     let daemon_stream = match connected {
         Ok(stream) => stream,
         Err(error) => {
-            eprintln!("rho daemon serve: could not reach the rho daemon: {error:#}");
+            state
+                .log
+                .warn(format_args!("could not reach the rho daemon: {error:#}"));
             return refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
                 &format!("could not reach the rho daemon: {error:#}"),
@@ -741,8 +772,9 @@ async fn handle<C: DaemonConnector, T: TokenLoader>(
         match upgrade.await {
             Ok(upgraded) => {
                 tracing::debug!(%opener, "accepted daemon WebSocket client");
-                let cut_off = until_cut_off(&state.tokens, &presented, &opener);
+                let cut_off = until_cut_off(state.log, &state.tokens, &presented, &opener);
                 let relayed = Relayed {
+                    log: state.log,
                     host_env: &state.host_env,
                     opener: &opener,
                     flow,

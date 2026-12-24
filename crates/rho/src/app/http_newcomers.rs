@@ -35,7 +35,7 @@ use tokio::{
     time::{sleep_until, Instant},
 };
 
-use super::http_refusal_log::RefusalLog;
+use super::{http_refusal_log::RefusalLog, server_log::ServerLog};
 use crate::accept::open_file_limit;
 
 /// The most connections open at once that have not signed in, where the
@@ -112,21 +112,21 @@ struct Entry {
 }
 
 impl Newcomers {
-    /// Newcomers of the server whose log lines start with `label`, as many
+    /// Newcomers of the server that logs to `log`, as many
     /// as this process's limit on open files leaves room for now: raise that
     /// first.
-    pub(crate) fn new(label: &'static str) -> Self {
-        Self::with_limit(label, limit_within(open_file_limit()))
+    pub(crate) fn new(log: ServerLog) -> Self {
+        Self::with_limit(log, limit_within(open_file_limit()))
     }
 
     /// Newcomers of which at most `limit` are open at once.
-    pub(crate) fn with_limit(label: &'static str, limit: usize) -> Self {
+    pub(crate) fn with_limit(log: ServerLog, limit: usize) -> Self {
         Self(Arc::new(Shared {
             limit,
             places: Arc::new(Semaphore::new(limit)),
             open: Mutex::default(),
-            crowded: RefusalLog::new(label, "connections closed at the sign-in limit"),
-            late: RefusalLog::new(label, "requests that took too long to arrive"),
+            crowded: RefusalLog::new(log, "connections closed at the sign-in limit"),
+            late: RefusalLog::new(log, "requests that took too long to arrive"),
         }))
     }
 
@@ -411,7 +411,7 @@ impl Connection {
         }
     }
 
-    /// Marks the connection closed for `why`, and says so on stderr, unless
+    /// Marks the connection closed for `why`, and logs it, unless
     /// it signed in, or is not late after all. Whether it is closed now.
     /// One that only stayed quiet is not said: a proxy or a browser keeps
     /// such connections open as a matter of course.

@@ -69,6 +69,7 @@ mod retry_wait;
 mod runtime_builder;
 pub(crate) mod sdk_config;
 mod secret_input;
+mod server_log;
 mod session_assembly;
 mod session_commands;
 pub(crate) mod workspace_rewind;

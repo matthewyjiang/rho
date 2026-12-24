@@ -48,6 +48,7 @@ use crate::app::mesh::{
     link::{link_features, LinkRequest, LINK_ENDPOINT},
     store::{DialToken, LinkSet, Linked},
 };
+use crate::app::server_log::ServerLog;
 use crate::app::{
     daemon_http::{
         pairing_codes::{DeviceName, MintedCode, PairingCodeSet},
@@ -327,6 +328,7 @@ impl TestHarness {
         let loader = SharedTokenLoader::new(accounts.clone());
         let token_changes = Arc::clone(&loader.changes);
         let state = ServerState::new(
+            ServerLog::Stderr("test"),
             ["localhost", "127.0.0.1", "::1", "tunnel.example.com"]
                 .into_iter()
                 .map(|host| AllowedHost::parse(host).unwrap())
@@ -345,7 +347,7 @@ impl TestHarness {
             async move {
                 accept_until(
                     &listener,
-                    &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                    &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
                     &state,
                     async {
                         let _ = stopped.await;
@@ -817,6 +819,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let state = ServerState::new(
+            ServerLog::Stderr("test"),
             vec![AllowedHost::parse("127.0.0.1").unwrap()],
             Vec::new(),
             ClientEnvironment::default(),
@@ -835,7 +838,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
         let server = tokio::spawn(async move {
             accept_until(
                 &listener,
-                &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
                 &state,
                 async {
                     let _ = stopped.await;
@@ -945,6 +948,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         release: release_rx,
     });
     let state = ServerState::new(
+        ServerLog::Stderr("test"),
         vec![AllowedHost::parse("127.0.0.1").unwrap()],
         Vec::new(),
         ClientEnvironment::default(),
@@ -959,7 +963,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
         async move {
             let version = accept_until(
                 &listener,
-                &Newcomers::with_limit("test", MAX_NEWCOMERS),
+                &Newcomers::with_limit(ServerLog::Stderr("test"), MAX_NEWCOMERS),
                 &state,
                 async { replaced.await.unwrap() },
             )
@@ -1223,6 +1227,7 @@ async fn an_open_websocket_records_its_token_seen_at_most_once_a_minute() {
     let changes = Arc::clone(&loader.changes);
     let checking = tokio::spawn(async move {
         super::until_cut_off(
+            ServerLog::Stderr("test"),
             &loader,
             &secret,
             &Opener::Device("phone".to_owned(), "gen".to_owned()),
@@ -1403,6 +1408,7 @@ async fn a_stuck_last_seen_write_does_not_hold_up_a_revocation() {
     let changes = Arc::clone(&loader.0.changes);
     let checking = tokio::spawn(async move {
         super::until_cut_off(
+            ServerLog::Stderr("test"),
             &loader,
             &secret,
             &Opener::Device("phone".to_owned(), "gen".to_owned()),
