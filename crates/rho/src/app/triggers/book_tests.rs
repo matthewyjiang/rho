@@ -1,0 +1,481 @@
+use std::path::PathBuf;
+
+use pretty_assertions::assert_eq;
+use rho_protocol::{
+    JobState, SessionId, Trigger, TriggerHold, TriggerRun, TriggerTarget, TriggerTime,
+};
+
+use super::{
+    super::{
+        limits::{LimitReached, RUNS_A_DAY},
+        record::{By, Refused},
+        run::{Opened, LATE, TRIES},
+    },
+    Book, Checked, Destination, Step, Undelivered, START_GAP,
+};
+
+const NOW: u64 = 1_800_000_000;
+const MAX_BYTES: usize = 1_000;
+
+fn session(name: &str) -> SessionId {
+    SessionId::new(name)
+}
+
+/// A trigger named `name` that runs the check `ci` for session `home`.
+fn checked(name: &str) -> Trigger {
+    let target = TriggerTarget::Session {
+        session: session("home"),
+    };
+    let mut trigger = Trigger::new(name, "Look at it.", target);
+    trigger.when = Some(TriggerTime::Every { seconds: 60 });
+    trigger.check = Some("ci".to_owned());
+    trigger
+}
+
+/// The same, but each run gets a new session and there is no check.
+fn fresh(name: &str) -> Trigger {
+    let target = TriggerTarget::Workspace {
+        path: PathBuf::from("/work"),
+    };
+    Trigger::new(name, "Look at it.", target)
+}
+
+fn add(book: &mut Book, trigger: Trigger, by: By<'_>) -> Result<(), Refused> {
+    book.save(trigger, PathBuf::from("/work"), by, Some(""), NOW)
+}
+
+fn book_of(triggers: impl IntoIterator<Item = Trigger>) -> Book {
+    let mut book = Book::default();
+    for trigger in triggers {
+        add(&mut book, trigger, By::Person).unwrap();
+    }
+    book
+}
+
+/// Runs the check of `name`, which prints `printed`.
+fn check(book: &mut Book, name: &str, printed: &str) -> Result<Checked, Refused> {
+    let Step::Check(check) = book.run(name, None, MAX_BYTES, NOW)? else {
+        panic!("{name} has a check");
+    };
+    book.checked(&check, Ok(printed.to_owned()), MAX_BYTES, NOW)
+}
+
+/// The text of each run that waits for `home`, taken.
+fn taken(book: &mut Book) -> Vec<String> {
+    let runs = book.take(&session("home"), NOW);
+    runs.into_iter().map(|run| run.text).collect()
+}
+
+// Covers: a line lost, or sent twice, when a turn ends without reading its
+// run while the check finds more
+// Owner: pure unit
+#[test]
+fn a_run_no_turn_read_waits_on_with_what_came_since() {
+    let mut book = book_of([checked("ci")]);
+    let home = session("home");
+    assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Waits));
+    let runs = book.take(&home, NOW);
+    assert_eq!(check(&mut book, "ci", "one\ntwo\n"), Ok(Checked::Waits));
+    book.give_back(&runs);
+    let runs = book.take(&home, NOW);
+    assert_eq!(runs[0].text, "one\ntwo\n");
+    assert_eq!(
+        check(&mut book, "ci", "one\ntwo\nthree\n"),
+        Ok(Checked::Waits)
+    );
+    book.taken(&home, &runs);
+    assert_eq!(taken(&mut book), ["three\n"]);
+}
+
+// Covers: a run lost when Rho stops between a turn taking it and reading it
+// Owner: pure unit
+#[test]
+fn a_run_a_turn_had_not_read_waits_again_after_a_restart() {
+    let mut book = book_of([checked("ci")]);
+    check(&mut book, "ci", "one\n").unwrap();
+    book.take(&session("home"), NOW);
+    let saved = serde_json::to_string(&book).unwrap();
+    let mut book: Book = serde_json::from_str::<Book>(&saved)
+        .unwrap()
+        .after_restart();
+    assert_eq!(taken(&mut book), ["one\n"]);
+}
+
+// Covers: what a check brings from outside adding more triggers
+// Owner: pure unit
+#[test]
+fn an_agent_a_trigger_woke_adds_none_until_a_person_speaks() {
+    let mut book = book_of([checked("ci")]);
+    let home = session("home");
+    check(&mut book, "ci", "one\n").unwrap();
+    let runs = book.take(&home, NOW);
+    let by = By::Agent(&home);
+    assert_eq!(add(&mut book, checked("more"), by), Err(Refused::Triggered));
+    book.taken(&home, &runs);
+    assert_eq!(add(&mut book, checked("ci"), by), Err(Refused::Triggered));
+    assert_eq!(book.pause("ci", true, by, NOW), Ok(()));
+    let resumed = book.pause("ci", false, by, NOW);
+    assert_eq!(resumed, Err(Refused::Triggered));
+    assert_eq!(book.remove("ci"), Ok(()));
+    book.person_spoke(&home);
+    assert_eq!(add(&mut book, checked("more"), by), Ok(()));
+}
+
+// Covers: an agent replacing a trigger that runs elsewhere by its name
+// Owner: pure unit
+#[test]
+fn an_agent_replaces_only_a_trigger_that_runs_where_it_says() {
+    let mut book = book_of([checked("ci")]);
+    let other = session("other");
+    let refused = add(&mut book, fresh("ci"), By::Agent(&other)).unwrap_err();
+    let elsewhere = "in session home".to_owned();
+    let name = "ci".to_owned();
+    assert_eq!(refused, Refused::Elsewhere { name, elsewhere });
+    assert_eq!(add(&mut book, checked("ci"), By::Agent(&other)), Ok(()));
+    assert_eq!(add(&mut book, fresh("ci"), By::Person), Ok(()));
+}
+
+// Covers: a trigger saved that can never run, or runs too often
+// Owner: pure unit
+#[test]
+fn a_trigger_that_makes_no_sense_is_refused() {
+    type Change = fn(&mut Trigger);
+    let with = |change: Change| {
+        let mut trigger = checked("ci");
+        change(&mut trigger);
+        add(&mut Book::default(), trigger, By::Person)
+    };
+    let cases: [(Change, Refused); 5] = [
+        (|trigger| trigger.name = " ci".into(), Refused::Name),
+        (|trigger| trigger.name = "a\nb".into(), Refused::Name),
+        (|trigger| trigger.prompt = "\n".into(), Refused::NoPrompt),
+        (
+            |trigger| trigger.when = Some(TriggerTime::Every { seconds: 59 }),
+            Refused::TooOften,
+        ),
+        (
+            |trigger| trigger.when = Some(TriggerTime::Daily { at: "9 am".into() }),
+            Refused::TimeOfDay("9 am".into()),
+        ),
+    ];
+    for (change, refused) in cases {
+        assert_eq!(with(change), Err(refused));
+    }
+}
+
+// Covers: a check that fails or repeats itself waking its session, and new
+// lines forgotten because the day's runs were used up
+// Owner: pure unit
+#[test]
+fn only_new_lines_of_a_check_that_worked_make_a_run() {
+    let mut book = book_of([checked("ci")]);
+    let Ok(Step::Check(failing)) = book.run("ci", None, MAX_BYTES, NOW) else {
+        panic!("ci has a check");
+    };
+    let failed = book.checked(&failing, Err("exit status: 1".into()), MAX_BYTES, NOW);
+    assert_eq!(failed, Err(Refused::Check("exit status: 1".into())));
+    let held = book.listed(NOW, &chrono::Utc, |_| None).triggers[0]
+        .held
+        .clone();
+    let message = "exit status: 1".to_owned();
+    assert_eq!(held, Some(TriggerHold::CheckFailed { message }));
+
+    let home = session("home");
+    for run in 0..RUNS_A_DAY {
+        let line = format!("line {run}\n");
+        assert_eq!(check(&mut book, "ci", &line), Ok(Checked::Waits));
+        let runs = book.take(&home, NOW);
+        book.taken(&home, &runs);
+        // At the limit nothing runs, new or not.
+        if run + 1 < RUNS_A_DAY {
+            assert_eq!(check(&mut book, "ci", &line), Ok(Checked::Nothing));
+        }
+    }
+    let tomorrow = NOW + 24 * 60 * 60;
+    let limit = Refused::Limit(LimitReached::Runs { until: tomorrow });
+    assert_eq!(check(&mut book, "ci", "late\n"), Err(limit));
+    let printed = Ok("late\n".to_owned());
+    let checked = book.checked(&failing, printed, MAX_BYTES, tomorrow);
+    assert_eq!(
+        (checked, taken(&mut book)),
+        (Ok(Checked::Waits), vec!["late\n".into()])
+    );
+}
+
+// Covers: a session that can't take its run opened over and over, and a new
+// one opened beside it
+// Owner: pure unit
+#[test]
+fn a_run_opens_its_session_once() {
+    let mut book = book_of([fresh("daily")]);
+    let new = Undelivered {
+        name: "daily".into(),
+        to: Destination::New {
+            folder: PathBuf::from("/work"),
+            parent: None,
+            last: None,
+        },
+    };
+    book.run("daily", None, MAX_BYTES, NOW).unwrap();
+    assert_eq!(book.undelivered(), [new]);
+    book.opening("daily");
+    assert_eq!(book.undelivered(), []);
+    book.opened("daily", Opened::Session(session("first")));
+    assert_eq!(book.undelivered(), []);
+    book.run("daily", None, MAX_BYTES, NOW).unwrap();
+    let again = Destination::Session(session("first"));
+    assert_eq!(book.undelivered()[0].to, again);
+}
+
+// Covers: a client unable to tell a run that waits for a person, or one
+// that waits its turn
+// Owner: pure unit
+#[test]
+fn the_list_says_how_the_last_run_stands_now() {
+    let mut book = book_of([checked("ci")]);
+    let home = session("home");
+    check(&mut book, "ci", "one\n").unwrap();
+    let runs = book.take(&home, NOW);
+    book.taken(&home, &runs);
+    check(&mut book, "ci", "two\n").unwrap();
+    let list = book.listed(NOW, &chrono::Utc, |_| Some(JobState::WaitingForInput));
+    let ci = &list.triggers[0];
+    let last = TriggerRun::new(NOW, /*due*/ None, home, JobState::WaitingForInput);
+    assert_eq!(
+        (&ci.last_run, &ci.held),
+        (&Some(last), &Some(TriggerHold::Waiting))
+    );
+}
+
+// Covers: triggers left behind by the session that was deleted
+// Owner: pure unit
+#[test]
+fn a_deleted_session_takes_its_triggers_along() {
+    let mut book = book_of([checked("in-it"), fresh("a-persons")]);
+    let home = session("home");
+    add(&mut book, fresh("its-agents"), By::Agent(&home)).unwrap();
+    book.forget(&home);
+    let left = book.listed(NOW, &chrono::Utc, |_| None).triggers;
+    let names: Vec<_> = left.iter().map(|left| left.trigger.name.as_str()).collect();
+    assert_eq!(names, ["a-persons"]);
+    assert!(book.sessions().is_empty());
+}
+
+// Covers: a run lost, or stuck on a session that is gone, when the one opened
+// for it closed before it read anything; and one held back by a later check
+// Owner: pure unit
+#[test]
+fn a_run_outlives_the_session_opened_for_it() {
+    let mut trigger = fresh("ci");
+    trigger.check = Some("ci".to_owned());
+    let mut book = book_of([trigger]);
+    check(&mut book, "ci", "one\n").unwrap();
+    let Ok(Step::Check(failing)) = book.run("ci", None, MAX_BYTES, NOW) else {
+        panic!("ci has a check");
+    };
+    let failed = book.checked(&failing, Err("no network".into()), MAX_BYTES, NOW);
+    assert!(failed.is_err());
+    assert_eq!(book.undelivered().len(), 1);
+
+    let first = session("first");
+    book.opening("ci");
+    book.opened("ci", Opened::Session(first.clone()));
+    let runs = book.take(&first, NOW);
+    book.give_back(&runs);
+    book.forget(&first);
+    // Not at once: the next session may close the same way.
+    assert_eq!(book.undelivered(), []);
+    check(&mut book, "ci", "two\n").unwrap();
+    let waiting = book.undelivered();
+    assert!(
+        matches!(
+            waiting[..],
+            [Undelivered {
+                to: Destination::New { .. },
+                ..
+            }]
+        ),
+        "{waiting:?}"
+    );
+    let second = session("second");
+    book.opening("ci");
+    book.opened("ci", Opened::Session(second.clone()));
+    assert_eq!(book.take(&second, NOW)[0].text, "one\ntwo\n");
+}
+
+// Covers: everything there is sent as news by a check moved to another folder,
+// or by one that still ran in the old folder as it moved
+// Owner: pure unit
+#[test]
+fn a_check_that_moves_runs_first_again() {
+    let mut book = book_of([checked("ci")]);
+    let Ok(Step::Check(running)) = book.run("ci", None, MAX_BYTES, NOW) else {
+        panic!("ci has a check");
+    };
+    let mut moved = fresh("ci");
+    moved.check = Some("ci".to_owned());
+    assert_eq!(book.admit(&checked("ci"), By::Person), Ok(false));
+    assert_eq!(book.admit(&moved, By::Person), Ok(true));
+    let there = PathBuf::from("/elsewhere");
+    book.save(moved, there, By::Person, Some("here\n"), NOW)
+        .unwrap();
+    let late = book.checked(&running, Ok("there\n".into()), MAX_BYTES, NOW);
+    assert_eq!(late, Ok(Checked::Nothing));
+}
+
+// Covers: a run stuck for good on a cause since fixed, as the lines its check
+// prints again are no news
+// Owner: pure unit
+#[test]
+fn a_run_not_opened_is_tried_again_though_its_check_finds_nothing_new() {
+    let mut book = book_of([checked("ci")]);
+    check(&mut book, "ci", "one\n").unwrap();
+    book.opening("ci");
+    book.opened("ci", Opened::Failed("no config".into()));
+    assert_eq!(book.undelivered(), []);
+    assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Waits));
+    assert_eq!(book.undelivered().len(), 1);
+    assert_eq!(taken(&mut book), ["one\n"]);
+    // A turn has it: nothing to try.
+    assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Nothing));
+}
+
+/// `book` as Rho has it after a restart.
+fn restarted(book: &Book) -> Book {
+    let saved = serde_json::to_string(book).unwrap();
+    serde_json::from_str::<Book>(&saved)
+        .unwrap()
+        .after_restart()
+}
+
+/// Looks at `now` and every second after it for a while, running each check
+/// at once, and says when a trigger started.
+fn starts(book: &mut Book, now: u64) -> Vec<u64> {
+    let mut starts = Vec::new();
+    for now in now..now + 30 {
+        let before = book.started;
+        if let (Some(Step::Check(check)), _) = book.look(now, &chrono::Utc) {
+            book.check_ended(&check);
+            let printed = Ok("new\n".to_owned());
+            assert_eq!(
+                book.checked(&check, printed, MAX_BYTES, now),
+                Ok(Checked::Waits)
+            );
+        }
+        if book.started != before {
+            starts.push(now);
+        }
+    }
+    starts
+}
+
+/// When each run waiting for `home` was due, taken by a turn at `now`.
+fn dues(book: &mut Book, now: u64) -> Vec<Option<u64>> {
+    let home = session("home");
+    let runs = book.take(&home, now);
+    book.taken(&home, &runs);
+    runs.into_iter().map(|run| run.due).collect()
+}
+
+// Covers: a trigger that runs never, or once for each time it missed, after
+// Rho was off
+// Owner: pure unit
+#[test]
+fn times_missed_while_rho_was_off_make_one_run() {
+    // NOW is 08:00 UTC. Off until 10:30, three days on.
+    let back = NOW + 3 * 24 * 60 * 60 + 150 * 60;
+    let hourly = TriggerTime::Every { seconds: 60 * 60 };
+    let daily = TriggerTime::Daily { at: "09:00".into() };
+    for (when, due) in [(hourly, back - 30 * 60), (daily, back - 90 * 60)] {
+        for check in [None, Some("ci".to_owned())] {
+            let mut trigger = checked("ci");
+            (trigger.when, trigger.check) = (Some(when.clone()), check);
+            let mut paused = trigger.clone();
+            (paused.name, paused.paused) = ("paused".into(), true);
+            let mut book = restarted(&book_of([trigger.clone(), paused]));
+            assert_eq!(starts(&mut book, back), [back], "{trigger:?}");
+            // Restarted again before its session took it.
+            let mut book = restarted(&book);
+            let later = back + 60;
+            assert!(starts(&mut book, later).is_empty(), "{trigger:?}");
+            assert_eq!(dues(&mut book, later), [Some(due)], "{trigger:?}");
+            let last = book.listed(later, &chrono::Utc, |_| Some(JobState::Running));
+            let last = last.triggers[0].last_run.clone().unwrap();
+            assert_eq!((last.at, last.due), (later, Some(due)), "{trigger:?}");
+        }
+    }
+}
+
+// Covers: a run lost when Rho stops while its check runs
+// Owner: pure unit
+#[test]
+fn a_check_rho_stopped_during_runs_again() {
+    let mut book = book_of([checked("ci")]);
+    let due = NOW + 60;
+    assert!(book.look(due, &chrono::Utc).0.is_some());
+    assert!(book.look(due + 5, &chrono::Utc).0.is_none());
+    let mut book = restarted(&book);
+    assert_eq!(starts(&mut book, due + 10), [due + 10]);
+}
+
+// Covers: triggers due together opening sessions and calling models at once,
+// and the wait for each other making them late
+// Owner: pure unit
+#[test]
+fn triggers_due_together_start_one_after_another() {
+    let mut book = book_of(["a", "b", "c"].map(checked));
+    let due = NOW + 60;
+    let expected = [due, due + START_GAP, due + 2 * START_GAP];
+    assert_eq!(starts(&mut book, due), expected);
+    let mut late = book.clone();
+    assert_eq!(dues(&mut book, due + LATE), [None; 3]);
+    assert_eq!(dues(&mut late, due + LATE + 1), [Some(due); 3]);
+}
+
+// Covers: a run that brings Rho down doing so at each start, or one dropped
+// for restarts it had no part in
+// Owner: pure unit
+#[test]
+fn a_run_that_brings_rho_down_is_given_up() {
+    let home = session("home");
+    let mut book = book_of([checked("ci")]);
+    check(&mut book, "ci", "one\n").unwrap();
+    // It waits through restarts, and is handed over and given back.
+    for _ in 0..2 * TRIES {
+        let runs = book.take(&home, NOW);
+        book.give_back(&runs);
+        book.opening("ci");
+        book.opened("ci", Opened::Busy);
+        book = restarted(&book);
+    }
+    for _ in 0..TRIES {
+        assert!(book.waits("ci"));
+        book.take(&home, NOW);
+        book = restarted(&book);
+    }
+    assert!(!book.waits("ci"));
+    let list = book.listed(NOW, &chrono::Utc, |_| None);
+    let held = &list.triggers[0].held;
+    assert!(
+        matches!(held, Some(TriggerHold::NotOpened { .. })),
+        "{held:?}"
+    );
+    // The next run is a new one.
+    check(&mut book, "ci", "two\n").unwrap();
+    assert_eq!(taken(&mut book), ["two\n"]);
+}
+
+// Covers: a run sent twice when the session opened for it takes it before
+// the opening is heard of
+// Owner: pure unit
+#[test]
+fn a_run_taken_as_its_session_opens_is_sent_once() {
+    let home = session("home");
+    let mut book = book_of([checked("ci")]);
+    check(&mut book, "ci", "one\n").unwrap();
+    book.opening("ci");
+    let runs = book.take(&home, NOW);
+    book.opened("ci", Opened::Session(home.clone()));
+    book.taken(&home, &runs);
+    assert!(taken(&mut book).is_empty());
+}

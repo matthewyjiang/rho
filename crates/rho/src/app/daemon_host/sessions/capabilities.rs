@@ -80,7 +80,15 @@ pub(super) fn unavailable(engine: SessionEngine, capability: SessionCapability) 
         // Rho's loop hands a session off to an agent of another runtime
         // (`runtime_switch.rs`); no agent hands one back yet.
         (AgentRuntime::Rho, _) => return None,
-        (AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin, _) => {}
+        // Kiro's own steering, which every build rho runs has.
+        (AgentRuntime::Kiro, Can::Steer) => return None,
+        (
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro,
+            _,
+        ) => {}
     }
     let agent = runtime.display_name();
     let keeps_conversation =

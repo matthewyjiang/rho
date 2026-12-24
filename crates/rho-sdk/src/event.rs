@@ -167,7 +167,7 @@ impl ToolCompletion {
         }
     }
 
-    /// The text-only model result. Delivery attaches successful output images.
+    /// The text-only model result. Delivery attaches the output's images.
     pub(crate) fn model_result(&self, name: &str, id: &str) -> crate::model::ToolResult {
         let content = match self {
             Self::Completed(output) => output.content().to_owned(),
@@ -269,7 +269,7 @@ impl ModelCallMetrics {
     fn rate(tokens: Option<u64>, window: Duration) -> Option<f64> {
         let tokens = tokens?;
         let seconds = window.as_secs_f64();
-        (seconds > 0.0).then(|| tokens as f64 / seconds)
+        (seconds > 0.0).then_some(tokens as f64 / seconds)
     }
 }
 
@@ -350,7 +350,8 @@ pub enum RunEvent {
         retryability: crate::Retryability,
         revision: Revision,
     },
-    /// Accepted steering crossed into conversation history for the next model step.
+    /// Accepted steering crossed into conversation history, for the next model
+    /// step, or as the run ends when the provider had taken it.
     SteeringApplied {
         ids: Vec<SteeringId>,
     },
@@ -398,7 +399,8 @@ pub enum RunEvent {
     /// The backend acknowledged a steer inside the current model turn.
     ///
     /// [`RunEvent::SteeringApplied`] still fires when that input crosses into
-    /// conversation history at the turn boundary.
+    /// conversation history: at the turn boundary, or before the run's
+    /// terminal event when it ends first.
     SteeringDelivered {
         id: SteeringId,
     },

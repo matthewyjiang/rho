@@ -51,7 +51,7 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
     use ToolCapability::*;
 
     let available = every_served();
-    let always = [Questionnaire, Ui, Rho, Skill, PullRequests];
+    let always = [Questionnaire, Ui, Rho, Skill, PullRequests, Triggers];
     let commands = [Process, Agent, Agents, Sessions, Workflow, Browser];
     let shown = (QuestionSupport::Available, SurfaceSupport::Available);
     let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 11] = [
@@ -84,13 +84,13 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
             "Read, no questions",
             claude(&["Read"]),
             (QuestionSupport::Unavailable, SurfaceSupport::Available),
-            vec![Ui, Rho, Skill, PullRequests],
+            vec![Ui, Rho, Skill, PullRequests, Triggers],
         ),
         (
             "Read, no surfaces",
             claude(&["Read"]),
             (QuestionSupport::Available, SurfaceSupport::Unavailable),
-            vec![Questionnaire, Rho, Skill, PullRequests],
+            vec![Questionnaire, Rho, Skill, PullRequests, Triggers],
         ),
         (
             "agy run_command search_web",
@@ -221,7 +221,11 @@ fn every_served_tool_fits_the_description_claude_code_keeps() {
 // Owner: daemon sessions on an external runtime (served tools' results).
 #[test]
 fn the_ui_notation_fits_the_results_each_runtime_keeps() {
-    for (client, count) in [(McpClient::ClaudeCode, 1), (McpClient::Antigravity, 2)] {
+    for (client, count) in [
+        (McpClient::ClaudeCode, 1),
+        (McpClient::Antigravity, 2),
+        (McpClient::Kiro, 1),
+    ] {
         let limit = client.result_limit();
         let parts: Vec<String> = (1..)
             .map_while(|part| notation_part(Some(limit), part).ok())

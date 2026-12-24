@@ -40,7 +40,9 @@ use crate::{
             wire::session_from_wire,
         },
         mesh::addressed::Addressed,
+        session_runtime::kept_model,
     },
+    caller_context::ModeCap,
     session::{InUseBy, Session as StoredSession, SessionEngine, SessionInUse, SessionOrigin},
 };
 
@@ -65,7 +67,7 @@ impl Sessions {
         let loaded = self.loaded().get(&id).cloned();
         match loaded {
             Some(session) => Ok(session),
-            None => self.reopen(&id, with, first).await,
+            None => self.reopen(&id, with, first, /*within*/ None).await,
         }
     }
 
@@ -115,12 +117,14 @@ impl Sessions {
 
     /// Reopens saved session `id` from its file, with what `with` brings,
     /// and records its turns on the session's last job, or a new one when
-    /// no daemon has run it.
+    /// no daemon has run it. One no client opens runs on its own model, in
+    /// no more permissive a mode than `within` (see `unattended.rs`).
     pub(super) async fn reopen(
         &self,
         id: &SessionId,
         with: &OpenWith,
         first: FirstTurn,
+        within: Option<ModeCap>,
     ) -> Result<Arc<LoadedSession>, RpcError> {
         // This request brings its own opening, so one an unload kept for
         // pull request news goes (see `pull_request_wake`).
@@ -156,6 +160,10 @@ impl Sessions {
             ..record
         });
         let job = record.job().id.clone();
+        let hold = match within {
+            Some(cap) => Some((kept_model(&stored).map_err(open_failed)?, cap)),
+            None => None,
+        };
         let opened = open_session(
             Opening::Saved(stored),
             with,
@@ -172,6 +180,11 @@ impl Sessions {
             },
         )
         .await?;
+        // Before it is added, which may start a turn.
+        let opened = match hold {
+            Some((own_model, cap)) => opened.held_to(own_model.as_ref(), cap).await?,
+            None => opened,
+        };
         let session = self.add(record, opened, first).await?;
         tracing::info!(session = %id, %job, "reopened session");
         Ok(session)
@@ -207,6 +220,19 @@ pub(super) async fn saved_workspace(id: &SessionId) -> Result<PathBuf, RpcError>
     let found = {
         let id = id.clone();
         store_blocking(LOOK_UP, move || StoredSession::workspace_of(id.as_str())).await?
+    };
+    found.ok_or_else(|| not_found(id))
+}
+
+/// The file of the session saved under `id` in `rho_home`; `SessionNotFound`
+/// when nothing is.
+pub(super) async fn saved_file(rho_home: &Path, id: &SessionId) -> Result<PathBuf, RpcError> {
+    let found = {
+        let (rho_home, id) = (rho_home.to_path_buf(), id.clone());
+        store_blocking(LOOK_UP, move || {
+            StoredSession::file_of(&rho_home, id.as_str())
+        })
+        .await?
     };
     found.ok_or_else(|| not_found(id))
 }
@@ -298,10 +324,7 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
                 ));
             }
             Ok(Some(SessionEngine::Unknown)) => {
-                return Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!("session {id} ran on an engine this daemon does not know"),
-                ));
+                return Err(unknown_engine(id));
             }
             Ok(
                 None | Some(SessionEngine::AcpSession { .. } | SessionEngine::AgentSession { .. }),
@@ -350,6 +373,15 @@ fn open_saved(cwd: &Path, id: &SessionId, purpose: SavedFor) -> Result<StoredSes
         ) => {}
     }
     Ok(stored)
+}
+
+/// The refusal of session `id`, which an agent runtime ran that this rho
+/// does not know, or whose record is gone.
+pub(super) fn unknown_engine(id: &SessionId) -> RpcError {
+    RpcError::new(
+        ErrorCode::SessionOpenFailed,
+        format!("session {id} ran on an agent runtime this daemon cannot name"),
+    )
 }
 
 fn in_use_error(in_use: &SessionInUse) -> RpcError {

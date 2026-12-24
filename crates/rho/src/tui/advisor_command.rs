@@ -6,15 +6,15 @@ use rho_protocol::{ModelSelection, SettingChange, SettingKey, SettingValue};
 use super::{
     advisor_status::AdvisorStatus,
     config_row::ConfigRow,
+    daemon_requests::SettingsWords,
     daemon_settings::{DaemonSettings, SettingsNamespace},
+    setting_command::AdvisorArgument,
     settings_screen::ConfigPage,
     App, ComposerMode, Entry, UiPicker,
 };
 
 const ADVISOR_MODE_KEY: &str = "behavior.advisor_mode";
 const ADVISOR_MODEL_KEY: &str = "internal_agents.advisor";
-
-pub(super) const ADVISOR_USAGE: &str = "usage: /advisor [on|off|model]";
 
 impl App {
     /// The advisor as every surface shows it: the daemon's saved settings
@@ -45,7 +45,7 @@ impl App {
     }
 
     /// `/advisor [on|off|model]` in a daemon session.
-    pub(super) fn execute_daemon_advisor_command(&mut self, args: &str) {
+    pub(super) fn execute_daemon_advisor_command(&mut self, argument: Option<AdvisorArgument>) {
         let Some(settings) = &self.daemon_settings else {
             self.insert_entry(&Entry::Error(
                 "could not change the advisor: the rho settings are not loaded".into(),
@@ -59,17 +59,11 @@ impl App {
                 &SettingKey::new(ADVISOR_MODEL_KEY),
             )
             .is_some();
-        let requested = match args.trim().to_ascii_lowercase().as_str() {
-            "" => !advisor_on,
-            "on" => true,
-            "off" => false,
-            "model" => {
+        let requested = match argument {
+            None => !advisor_on,
+            Some(AdvisorArgument::Turn { on }) => on,
+            Some(AdvisorArgument::ChooseModel) => {
                 self.open_advisor_model_page(/*enable*/ false);
-                return;
-            }
-            _ => {
-                self.insert_entry(&Entry::Error(ADVISOR_USAGE.into()));
-                self.set_status("invalid advisor mode");
                 return;
             }
         };
@@ -98,6 +92,8 @@ impl App {
                 key: SettingKey::new(ADVISOR_MODEL_KEY),
             }
         };
+        // As a command, it changes this machine's own settings.
+        self.config_scope = None;
         let Some(picker) = self.config_page_picker(&page) else {
             return;
         };
@@ -122,16 +118,21 @@ impl App {
         Some(UiPicker::config(label, items))
     }
 
-    /// Whether `change` resets the advisor's model while the advisor is on,
-    /// which would leave it on with nothing to consult.
-    pub(super) fn resets_the_advisor_model(
+    /// The change that turns the advisor off with `change`, when that resets
+    /// the model of one that is on, which would leave it nothing to consult.
+    pub(super) fn turns_the_advisor_off(
         &self,
         namespace: SettingsNamespace,
         change: &SettingChange,
-    ) -> bool {
-        self.daemon_settings.as_ref().is_some_and(advisor_on)
-            && namespace == SettingsNamespace::Agent
-            && matches!(change, SettingChange::Reset { key } if key.as_str() == ADVISOR_MODEL_KEY)
+    ) -> Option<SettingChange> {
+        let mode = SettingKey::new(ADVISOR_MODE_KEY);
+        let resets =
+            matches!(change, SettingChange::Reset { key } if key.as_str() == ADVISOR_MODEL_KEY);
+        let on = self.config_value(namespace, &mode) == Some(SettingValue::Bool(true));
+        (resets && on).then_some(SettingChange::Set {
+            key: mode,
+            value: SettingValue::Bool(false),
+        })
     }
 
     /// Resets the advisor's model and turns the advisor off, in one write.
@@ -145,9 +146,14 @@ impl App {
                 value: SettingValue::Bool(false),
             },
         ];
-        if self.send_settings(SettingsNamespace::Agent, changes, "advisor") {
-            self.set_status("advisor: off, model reset; applies next turn");
-        }
+        self.send_settings(
+            SettingsNamespace::Agent,
+            changes,
+            SettingsWords {
+                label: "advisor".into(),
+                saved: Some("advisor: off, model reset; applies next turn".into()),
+            },
+        );
     }
 
     /// Turns the advisor on with `model`, in one write.
@@ -162,9 +168,14 @@ impl App {
                 value: SettingValue::Bool(true),
             },
         ];
-        if self.send_settings(SettingsNamespace::Agent, changes, "advisor") {
-            self.set_status("advisor: on; applies next turn");
-        }
+        self.send_settings(
+            SettingsNamespace::Agent,
+            changes,
+            SettingsWords {
+                label: "advisor".into(),
+                saved: Some("advisor: on; applies next turn".into()),
+            },
+        );
     }
 }
 

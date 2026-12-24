@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::sessions::KeyDigest;
+use super::sessions::{KeyDigest, SavedOpening};
 use crate::{
     app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
     caller_context::CallerContext,
@@ -38,6 +38,7 @@ pub(super) use registry::{
     TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
+pub(super) use registry::{KeptReport, UntoldReport};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
 
@@ -275,6 +276,11 @@ pub(super) struct JobRecord {
     /// nothing, and for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) word: Option<OwedWord>,
+    /// The reports a session job's session made to its starter that no turn
+    /// of the starter took yet, oldest first (see `registry_reports.rs`).
+    /// Empty for other sessions and jobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) reports: Vec<KeptReport>,
     /// The session a session job's session reports to (see
     /// `app::starter_report`), as it last opened, kept so a later daemon
     /// knows whom to tell that it restarted (see
@@ -315,6 +321,17 @@ pub(super) struct JobRecord {
     /// count over. Empty for other sessions and jobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) peer_hops: Vec<PeerHops>,
+    /// What a session job's session last opened with that holds no secret,
+    /// and the mode it was last in, from which the daemon reopens it with no
+    /// client (see `sessions/unattended.rs`). `None` for other jobs, in a
+    /// record an earlier daemon wrote until its session reopens, and for one
+    /// this daemon cannot read, which costs the session nothing else.
+    #[serde(
+        default,
+        deserialize_with = "SavedOpening::if_readable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) opening: Option<SavedOpening>,
     /// Whether the record has a file. Never read from one: a record a file
     /// holds is kept.
     #[serde(skip)]
@@ -379,9 +396,11 @@ pub(super) struct TurnRecord {
     /// [`JobRegistry::untold_ends`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) starter: Option<Addressed>,
-    /// What the turn reported to the session that started its session, for
-    /// a session that reports to its starter, so a starter told of the end
-    /// after a restart reads it as the report it was.
+    /// What the turn's answer reported to the session that started its
+    /// session, in a record a rho before 3.32 wrote, so a starter told of
+    /// the end since reads it as the report it was. Never set now: reports
+    /// are kept apart from the turns that made them
+    /// ([`JobRecord::reports`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<crate::app::starter_report::ReportKind>,
     /// The session whose `sessions` call started the turn, when its session
@@ -598,12 +617,14 @@ impl JobRecord {
             agent: None,
             title: None,
             word: None,
+            reports: Vec::new(),
             reports_to: None,
             questions: Vec::new(),
             next_input_request: first_input_request(),
             seen: rho_protocol::SessionSeen::default(),
             person_waits: PersonWaits::No,
             peer_hops: Vec::new(),
+            opening: None,
             keeping: Keeping::Stored,
         }
     }

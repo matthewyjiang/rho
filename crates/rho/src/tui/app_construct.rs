@@ -1,6 +1,6 @@
 //! App construction helpers for the interactive TUI.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use rho_providers::credentials::CredentialStore;
 
@@ -13,6 +13,7 @@ use super::{
     feed_image::picker_from_environment,
     palette::PaletteCaches,
     process_panel::ProcessPanel,
+    pull_requests::PullRequests,
     statusline::StatusLine,
     workflow_panel::WorkflowPanel,
     App, StatusSource, StreamUi, TuiBootstrap, UsageUi,
@@ -46,6 +47,13 @@ impl App {
         let prompt_history = super::prompt_history::PromptHistory::new(
             info.services.settings.prompt_history_limit,
             info.services.pending_prompt_history.take(),
+        );
+        // A `--no-save` launch writes nothing it would have to forget.
+        let drafts = super::drafts::Drafts::new(
+            (!info.session.no_save)
+                .then(crate::paths::rho_dir)
+                .and_then(Result::ok)
+                .map(|rho_dir| crate::paths::drafts_database_path(&rho_dir)),
         );
         let notifier = super::notifications::TerminalNotifier::new(
             super::notifications::NotificationChannel::detect(|key| std::env::var(key).ok()),
@@ -97,26 +105,36 @@ impl App {
             usage: UsageUi::default(),
             model_metadata: None,
             prompt_history,
+            drafts,
+            left_side_chats: Default::default(),
             held_turns: std::collections::VecDeque::new(),
             start_follow_ups: false,
             model_picker_scope_override: None,
             internal_agent_model_target: None,
             pending_auto_classifier_demote: false,
             agent_editor_session: None,
-            sessions_hub_state: super::sessions_hub::SessionsHubState::default(),
-            pending_sessions_task: None,
-            jobs_view_attach: None,
+            sessions_view_opens: None,
+            sessions_leftovers: Default::default(),
             daemon_options: None,
             persistent_reasoning: None,
+            session_engine: Default::default(),
             daemon_option_requests: Default::default(),
             launch_switch: None,
             daemon_title: None,
             daemon_compact_turn: None,
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
+            hooks_refusal_shown: None,
             daemon_rail: Default::default(),
+            pull_requests: PullRequests::launched(Instant::now()),
+            pull_request_acts: Default::default(),
             daemon_login: None,
             daemon_settings: None,
+            machines: Default::default(),
+            config_scope: None,
+            sync_read: Default::default(),
+            told_approvals: Vec::new(),
+            sync_set_up: Default::default(),
             todo_list: None,
             clipboard: Box::new(SystemClipboard::default()),
             media_attach_tasks: Vec::new(),
@@ -135,6 +153,8 @@ impl App {
             side_chat: None,
             herdr_sync: Default::default(),
             notifier,
+            session_calls: Default::default(),
+            window_title: super::window_title::WindowTitle::new(|key| std::env::var(key).ok()),
             program_status: super::program_status::ProgramStatusReporter::new(
                 program_status_support,
             ),

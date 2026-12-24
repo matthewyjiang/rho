@@ -73,16 +73,19 @@
 //!
 //! # Versioning
 //!
-//! [`PROTOCOL_VERSION`] is independent of this crate's version. While its
-//! major is 0 the protocol is unstable: every change to the wire raises the
-//! minor, and a client and daemon work together only when both numbers
-//! match. From major 1 on, a protocol minor only adds optional fields,
-//! methods, notifications, capabilities, error codes, and values of enums
-//! that read unknown values as `Unknown`; receivers ignore fields they do
-//! not know. [`schema::document`] is the protocol as JSON Schema, committed
-//! as `schema/protocol.json` in the layout [`schema::document_text`] prints,
-//! and CI holds the protocol to these rules: each change while the major is
-//! 0, and each release against the last one's from major 1 on.
+//! [`PROTOCOL_VERSION`] is independent of this crate's version. Within a
+//! major, 0 included, the protocol only adds to what the last rho release
+//! shipped: optional fields, methods, notifications, error codes, and values
+//! of enums that read unknown values as `Unknown`; receivers ignore fields
+//! they do not know. While the major is 0, a client and daemon work together
+//! only when both numbers match, so an addition does not raise the minor.
+//! From major 1 on it does, and they work together when their majors match.
+//! Where these docs say what a protocol minor may add, a rho release may add
+//! it at major 0 too, and a daemon of an earlier minor is there one of an
+//! earlier release. [`schema::document`] is the protocol as JSON Schema,
+//! committed as `schema/protocol.json` in the layout
+//! [`schema::document_text`] prints, and CI compares each change with the
+//! last release's.
 
 mod browser_relay;
 mod build_id;
@@ -137,6 +140,7 @@ mod server_settings;
 mod server_skills;
 mod server_streams;
 mod server_sync;
+mod server_triggers;
 mod server_upload;
 mod server_worktrees;
 mod subscription;
@@ -204,6 +208,7 @@ pub use server_mcp_status::McpStatusService;
 pub use server_mesh::MeshService;
 pub use server_session_order::{InTurnCall, SessionOrder};
 pub use server_settings::SettingsService;
+pub use server_triggers::{TriggerService, TriggerWatch};
 pub use server_upload::UploadService;
 pub use server_worktrees::WorktreeService;
 pub use subscription::{

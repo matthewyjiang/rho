@@ -171,7 +171,7 @@ Content-Type: application/json
 
 A `200` answers `{"token": "rho_daemon_…", "name": "Matthews-iPhone"}`: the device's own token, sent as `Authorization: Bearer` on every upgrade from then on, and the name `rho daemon token list` shows it under. The answer is marked `Cache-Control: no-store`.
 
-- **Once.** The code is spent on its first use, whatever the answer. A second try gets `403`, and an expired code `410`; either needs a new pairing string.
+- **Once.** The code is spent on its first use, whatever the answer. A second try gets `403`, and an expired code `410`; either needs a new pairing string. So does a `500`, when the machine couldn't save the device or its `client_id`: nothing was paired, and a device it was to replace stays paired.
 - **The device's name.** Letters, digits, `-` and `_` are kept, and other runs of characters become one `-`, up to 64 characters. A name another device holds gets `-2`, `-3`, and so on. A name chosen when the code was minted wins over the device's, and replaces the device paired under it: its open connections close within 6 seconds.
 - **`platform`** is optional, up to 32 plain characters, and kept on the device's record.
 - **`client_id`** is optional: a stable id the client makes once, at random, and sends with every code it redeems, on any machine, 1 to 64 ASCII letters, digits, `-` or `_`. The machine keeps it with the device's token, in a credential-store account of its own, `device-origins`, and lists it, so it can tell the same client on each machine. A client that sends one can be vouched for to the machines linked with this one ([Machines](/mesh#vouching-for-a-device)). A code a linked machine vouched for pairs only the client it was vouched for, and only while this machine still takes that machine's vouches: redeemed with another `client_id` or none, or once this machine stopped taking them, it gets `403` and is spent.
@@ -246,6 +246,10 @@ GET /machine HTTP/1.1
 ```
 
 A `200` answers `{"id": "67e55044-…", "version": "3.16.0"}`, this machine's daemon id and the bridge's rho. Only once that is the machine it linked with does it send its token. It then opens `/ws`, and also `/peer`, a WebSocket with the same token on which the roles flip: the bridge hands it to this machine's daemon as a connection on which the daemon sends the requests and the linked machine answers them. Only a linked machine's token opens `/peer`; a device's gets `403`. It closes on an unlink as `/ws` does. A proxy in front of the bridge routes `/machine` and `/peer` beside `/ws`; without them, the linked machine shows this one as needing an update.
+
+## Connection limits {#connection-limits}
+
+At most 256 connections without a valid token stay open at once, or fewer where the system allows few open files. Past that the bridge closes the oldest one from the address that holds the most, first those whose request hasn't fully arrived. A request without a token has 30 seconds to arrive, and a connection without one closes after 30 seconds without a request. A client cut off in a request gets `503` or `408` naming the limit, and the bridge says it on stderr. A `503` without `Retry-After` came after the whole request did: a pairing or link code in it may be spent, so get a new one. Connections that signed in don't count and are never closed by this.
 
 ## Undoing it
 

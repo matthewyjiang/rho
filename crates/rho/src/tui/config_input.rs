@@ -82,7 +82,7 @@ impl App {
             }
             SecretKeyResult::Submit(submission) => {
                 self.clear_transient_key_state();
-                self.submit_api_key_login(submission, terminal).await?;
+                self.submit_api_key_login(*submission, terminal).await?;
                 Ok(true)
             }
         }
@@ -98,7 +98,7 @@ impl App {
             MaskedKey::Submit => {
                 let submission = secret.submission();
                 self.input_ui.set_composer(ComposerMode::Input);
-                SecretKeyResult::Submit(submission)
+                SecretKeyResult::Submit(Box::new(submission))
             }
             MaskedKey::Cancel => {
                 self.restore_after_cancelled_login();
@@ -156,11 +156,17 @@ impl App {
         let target = input.target.clone();
         let value = input.editor.value.clone();
         match target {
-            TextInputTarget::Setting { namespace, key, .. } => {
-                self.commit_setting_input(namespace, key, &value);
+            TextInputTarget::Setting {
+                namespace,
+                key,
+                scope,
+                ..
+            } => {
+                self.commit_setting_input(namespace, key, scope, &value);
             }
             TextInputTarget::AgentField(field) => self.commit_agent_text_input(field, value)?,
             TextInputTarget::CustomHost(step) => self.submit_custom_host_step(step, value)?,
+            TextInputTarget::Machines { input, .. } => self.commit_machines_input(input, &value)?,
         }
         Ok(true)
     }
@@ -170,7 +176,9 @@ impl App {
             return Ok(true);
         };
         match input.target.clone() {
-            TextInputTarget::Setting { .. } => self.close_setting_input(),
+            TextInputTarget::Setting { .. } | TextInputTarget::Machines { .. } => {
+                self.close_setting_input();
+            }
             TextInputTarget::AgentField(field) => self.reopen_agent_field_picker(field.value()),
             TextInputTarget::CustomHost(_) => self.cancel_custom_host_step(),
         }
@@ -197,7 +205,7 @@ impl App {
 enum SecretKeyResult {
     NotSecret,
     Handled,
-    Submit(super::login::ApiKeySubmission),
+    Submit(Box<super::login::ApiKeySubmission>),
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use super::{
-    daemon_login::LoginModelLists, setup_screen::SetupStep, InlineChoice, InlineChoiceModal,
+    daemon_login::LoginModelLists, setup_screen::NoticeTone, InlineChoice, InlineChoiceModal,
     InlineChoiceOption, InlineChoicePending, *,
 };
 use {
@@ -10,7 +10,7 @@ use {
 };
 
 pub(super) use super::login_secret_input::{
-    secret_input_frame, ApiKeySubmission, BlankKey, SecretInput,
+    secret_input_frame, ApiKeySubmission, BlankKey, KeyLogin, SecretInput,
 };
 
 /// Blank optional key: keep a reachable key, otherwise run keyless. Never deletes.
@@ -32,7 +32,7 @@ pub(super) enum StoreChoiceNext {
     /// Continue login for a normal Rho provider after the store is chosen.
     Provider(String),
     /// Persist an already-collected API key after the store is chosen.
-    SaveApiKey { target: LoginTarget, key: String },
+    SaveApiKey { login: KeyLogin, key: String },
 }
 
 fn credential_store_inline_choice(
@@ -140,7 +140,10 @@ impl App {
         crate::credential_store::AppCredentialStore::reread_external_logins();
         if invocation.args.is_empty() {
             let claude_signed_in = Self::claude_signed_in().await;
-            let config = self.info.services.config_repository.load()?;
+            let Some(config) = self.config_or_error() else {
+                self.set_status("logout failed");
+                return Ok(());
+            };
             match provider_picker::logout_provider_picker(
                 self.credential_store.as_ref(),
                 &config.providers,
@@ -177,10 +180,22 @@ impl App {
                 self.report_devin_logout_unsupported();
                 Ok(())
             }
+            login_target::SignInTarget::Kiro => {
+                self.report_kiro_logout_unsupported();
+                Ok(())
+            }
             // Nothing is stored for a host that was never created.
             login_target::SignInTarget::NewCustomHost { .. } => Ok(()),
             login_target::SignInTarget::Provider(provider) => self.logout_provider(&provider).await,
         }
+    }
+
+    /// Reports a sign-in that failed: `reason` in the transcript and, while
+    /// first-run setup covers it, on the setup screen.
+    pub(super) fn fail_sign_in(&mut self, status: impl AsRef<str>, reason: String) {
+        self.note_in_setup(NoticeTone::Error, reason.clone());
+        self.insert_entry(&Entry::Error(reason));
+        self.set_status(status);
     }
 
     pub(super) fn open_login_picker(&mut self, purpose: provider_picker::LoginPurpose) {
@@ -194,15 +209,9 @@ impl App {
     }
 
     fn begin_store_choice_if_needed(&mut self, next: StoreChoiceNext) -> bool {
-        let config = match self.load_settings_for_login() {
-            Ok(config) => config,
-            Err(err) => {
-                self.insert_entry(&Entry::Error(format!(
-                    "could not load config before login: {err}"
-                )));
-                self.set_status("login failed");
-                return true;
-            }
+        let Some(config) = self.config_or_error() else {
+            self.set_status("login failed");
+            return true;
         };
         let Some(request) = crate::credential_store::choice_request(&config) else {
             return false;
@@ -221,16 +230,23 @@ impl App {
                     }));
                 self.set_status("choose credential store before login");
             }
-            Err(err) => {
-                self.insert_entry(&Entry::Error(err.to_string()));
-                self.set_status("login failed");
-            }
+            Err(err) => self.fail_sign_in("login failed", err.to_string()),
         }
         true
     }
 
-    fn load_settings_for_login(&self) -> anyhow::Result<crate::config::Config> {
-        self.info.services.config_repository.load()
+    /// The saved config, for a command that acts on it, or `None` once the
+    /// transcript says why there is none, as while it is being saved.
+    pub(super) fn config_or_error(&mut self) -> Option<crate::config::Config> {
+        match self.info.services.config_repository.load() {
+            Ok(config) => Some(config),
+            Err(error) => {
+                let reason = format!("could not load config: {error:#}");
+                self.note_in_setup(NoticeTone::Error, reason.clone());
+                self.insert_entry(&Entry::Error(reason));
+                None
+            }
+        }
     }
 
     pub(super) async fn submit_credential_store_choice(
@@ -243,8 +259,7 @@ impl App {
         let config_path = match self.info.services.config_repository.configured_path() {
             Ok(path) => Some(path),
             Err(err) => {
-                self.insert_entry(&Entry::Error(err.to_string()));
-                self.set_status("credential store selection failed");
+                self.fail_sign_in("credential store selection failed", err.to_string());
                 return Ok(());
             }
         };
@@ -257,8 +272,7 @@ impl App {
                 )));
             }
             Err(err) => {
-                self.insert_entry(&Entry::Error(err.to_string()));
-                self.set_status("credential store selection failed");
+                self.fail_sign_in("credential store selection failed", err.to_string());
                 return Ok(());
             }
         }
@@ -270,8 +284,9 @@ impl App {
             StoreChoiceNext::Provider(provider) => {
                 self.start_login_for_provider(&provider, terminal).await
             }
-            StoreChoiceNext::SaveApiKey { target, key } => {
-                self.persist_api_key_and_finish(target, key, terminal).await
+            StoreChoiceNext::SaveApiKey { login, key } => {
+                let typed = key.clone();
+                self.save_daemon_api_key(login, key, typed, terminal).await
             }
         }
     }
@@ -290,6 +305,7 @@ impl App {
                 self.execute_antigravity_login(terminal).await
             }
             login_target::SignInTarget::Devin => self.execute_devin_login(terminal).await,
+            login_target::SignInTarget::Kiro => self.execute_kiro_login(terminal).await,
             login_target::SignInTarget::NewCustomHost { api } => {
                 self.start_custom_provider_onboarding(api);
                 Ok(())
@@ -340,10 +356,10 @@ impl App {
                     let Some(target) = catalog::login_target_for_auth(&value)
                         .or_else(|| catalog::login_target_for_provider(&value))
                     else {
-                        self.insert_entry(&Entry::Error(format!(
-                            "unsupported login provider '{value}'"
-                        )));
-                        self.set_status("login failed");
+                        self.fail_sign_in(
+                            "login failed",
+                            format!("unsupported login provider '{value}'"),
+                        );
                         return Ok(());
                     };
                     return self.start_resolved_login(target, terminal).await;
@@ -367,10 +383,10 @@ impl App {
                 .map(|method| format!("/login {}", method.value)),
         );
         let providers = providers.join(", ");
-        self.insert_entry(&Entry::Error(format!(
-            "unsupported login provider '{provider}'. Use {providers}"
-        )));
-        self.set_status("login failed");
+        self.fail_sign_in(
+            "login failed",
+            format!("unsupported login provider '{provider}'. Use {providers}"),
+        );
         Ok(())
     }
 
@@ -471,90 +487,95 @@ impl App {
                 }
                 self.commit_proxy_login(*login, key, terminal).await
             }
-            ApiKeySubmission::Rejected => {
-                self.insert_entry(&Entry::Error("API key cannot be empty".into()));
-                self.set_status("login failed");
+            ApiKeySubmission::Rejected { login } => {
+                self.retry_key(login, String::new(), "API key cannot be empty".into());
                 Ok(())
             }
-            ApiKeySubmission::LeaveUnset { target } => {
-                match ProviderAuthentication::has_credentials(
-                    self.credential_store.as_ref(),
-                    &target.auth,
-                ) {
-                    Ok(has_key) => {
-                        // Nothing was saved in the daemon; the endpoint is
-                        // this process's config write.
-                        self.finish_daemon_login(
-                            resolve_blank_optional_key(target, has_key),
-                            LoginModelLists::Unfetched,
-                            terminal,
-                        )
-                        .await
-                    }
-                    Err(err) => {
-                        self.insert_entry(&Entry::Error(err.to_string()));
-                        self.set_status("login failed");
-                        Ok(())
-                    }
-                }
+            ApiKeySubmission::LeaveUnset { login } => {
+                self.finish_without_new_key(login, terminal).await
             }
-            ApiKeySubmission::Save { target, key } => {
+            ApiKeySubmission::Save { login, key } => {
                 if self.begin_store_choice_if_needed(StoreChoiceNext::SaveApiKey {
-                    target: target.clone(),
+                    login: login.clone(),
                     key: key.clone(),
                 }) {
                     return Ok(());
                 }
-                self.persist_api_key_and_finish(target, key, terminal).await
+                let typed = key.clone();
+                self.save_daemon_api_key(login, key, typed, terminal).await
             }
             // A reusable key means a store was already chosen, so no store choice.
-            ApiKeySubmission::Reuse { target, source } => {
+            ApiKeySubmission::Reuse { login, source } => {
                 let store = self.credential_store.as_ref();
-                let detail =
-                    match ProviderAuthentication::shared_api_key(store, source, &target.auth) {
-                        Ok(Some(key)) => {
-                            return self.persist_api_key_and_finish(target, key, terminal).await;
-                        }
-                        Ok(None) => "it is no longer stored".to_string(),
-                        Err(err) => err.to_string(),
-                    };
+                let auth = &login.target.auth;
+                let detail = match ProviderAuthentication::shared_api_key(store, source, auth) {
+                    Ok(Some(key)) => {
+                        let typed = String::new();
+                        return self.save_daemon_api_key(login, key, typed, terminal).await;
+                    }
+                    Ok(None) => "it is no longer stored".to_string(),
+                    Err(err) => err.to_string(),
+                };
                 let label = source.login_label;
-                self.insert_entry(&Entry::Error(format!("could not reuse {label}: {detail}")));
-                self.set_status("login failed");
+                self.fail_sign_in("login failed", format!("could not reuse {label}: {detail}"));
                 Ok(())
             }
         }
     }
 
-    async fn persist_api_key_and_finish(
+    /// Reports why a key was not taken and opens its field again, holding
+    /// what was `typed`.
+    pub(super) fn retry_key(&mut self, login: KeyLogin, typed: String, reason: String) {
+        self.fail_sign_in("login failed", reason);
+        self.input_ui
+            .set_composer(ComposerMode::SecretInput(SecretInput::for_login(
+                login, typed,
+            )));
+    }
+
+    /// Finishes a login whose optional key was left blank.
+    async fn finish_without_new_key(
         &mut self,
-        target: LoginTarget,
-        key: String,
+        login: KeyLogin,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        self.cancel_limits_command().await;
-        self.cancel_doctor_command().await;
-        self.save_daemon_api_key(target, key, /*proxy*/ None, terminal)
-            .await
+        if !self.save_login_host(&login) {
+            return Ok(());
+        }
+        let store = self.credential_store.as_ref();
+        match ProviderAuthentication::has_credentials(store, &login.target.auth) {
+            Ok(has_key) => {
+                self.announce_login_host(&login);
+                // Nothing was saved in the daemon; the endpoint is this
+                // process's config write.
+                let target = resolve_blank_optional_key(login.target, has_key);
+                self.finish_daemon_login(target, LoginModelLists::Unfetched, terminal)
+                    .await
+            }
+            Err(err) => {
+                let reason = self.undo_login_host(&login, err.to_string());
+                self.fail_sign_in("login failed", reason);
+                Ok(())
+            }
+        }
     }
 
     /// Finishes a login to a host that serves decision models only, and
     /// says whether `target` is one. It has no chat models to switch to,
     /// and signing in to one does not finish a first-run sign-in, so setup
-    /// offers the provider menu again.
+    /// stays on that step.
     pub(super) async fn finish_decision_host_login(&mut self, target: &LoginTarget) -> bool {
         if provider::provider_descriptor(&target.provider)
             .is_none_or(|descriptor| descriptor.serves_chat())
         {
             return false;
         }
-        if matches!(self.setup_step(), Some(SetupStep::SignIn)) {
-            self.open_login_picker(provider_picker::LoginPurpose::RhoModels);
-        }
-        self.set_status(format!(
+        let status = format!(
             "stored credentials for {}. It serves decision models, not chat; see the decision-model screen in the permissions docs.",
             target.provider
-        ));
+        );
+        self.note_in_setup(NoticeTone::Info, status.clone());
+        self.set_status(status);
         self.announce_held_prompt_after_login();
         self.report_resting_herdr_state().await;
         true
@@ -565,12 +586,10 @@ impl App {
     pub(super) async fn logout_provider(&mut self, provider: &str) -> anyhow::Result<()> {
         let provider = provider.trim();
         if provider == provider::CliProxyApi::NAME {
-            self.info
-                .services
-                .config_repository
-                .load()?
-                .providers
-                .activate()?;
+            let Some(config) = self.config_or_error() else {
+                return Ok(());
+            };
+            config.providers.activate()?;
         }
         let Some(target) = catalog::login_target_for_provider(provider) else {
             if let Some(group) = catalog::login_group(provider) {

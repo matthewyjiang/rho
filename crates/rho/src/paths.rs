@@ -15,6 +15,14 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(path).map(without_verbatim_prefix)
 }
 
+/// The last component of `path`, which names a workspace well enough.
+pub(crate) fn dir_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The longest path Windows takes without the verbatim prefix (`MAX_PATH`),
 /// in UTF-16 units, counting the terminator.
 const MAX_PLAIN_PATH: usize = 260;
@@ -480,6 +488,11 @@ pub(crate) fn usage_database_path() -> anyhow::Result<PathBuf> {
 
 pub(crate) fn prompt_history_database_path() -> anyhow::Result<PathBuf> {
     Ok(rho_dir()?.join("prompt-history.sqlite3"))
+}
+
+/// The unsent composer text of each session, in `rho_dir`.
+pub(crate) fn drafts_database_path(rho_dir: &Path) -> PathBuf {
+    rho_dir.join("tui-drafts.sqlite3")
 }
 
 /// Process-wide lock for tests that read or mutate `RHO_HOME` / related env.

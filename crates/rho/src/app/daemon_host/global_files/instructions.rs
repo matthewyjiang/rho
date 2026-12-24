@@ -42,11 +42,9 @@ pub(super) fn set(
     }
     let text = params.text.as_deref().map(str::as_bytes);
     match (&current, text) {
-        (Some(_), Some(text)) => text_file::replace(&path, text),
-        (None, Some(text)) => text_file::create(&path, text),
-        (Some(_), None) => text_file::remove(&path),
-        (None, None) => Ok(()),
+        (_, Some(text)) => text_file::save(&path, current.as_deref(), text)?,
+        (Some(current), None) => text_file::remove(&path, Some(current))?,
+        (None, None) => {}
     }
-    .map_err(|error| text_file::not_written(&path, &error))?;
     Ok(InstructionsFileSetResponse::new(text_file::revision(text)))
 }

@@ -10,10 +10,9 @@ use rho_sdk::{
 };
 
 use super::{
-    credentials::SessionCredentials, started_sessions::STARTED_SESSION_DEFAULTS_METADATA,
-    ApprovalPolicy, ChildAgents, HostCapabilities, LeftOut, OpenedSession, QuestionSupport,
-    RunShape, SessionBuild, SessionLaunch, SessionPermission, SessionRole, SessionRuntime,
-    SessionStorage, StartedSessions, UnattendedApprovals,
+    credentials::SessionCredentials, ApprovalPolicy, ChildAgents, HostCapabilities, LeftOut,
+    OpenedSession, QuestionSupport, RunShape, SessionBuild, SessionLaunch, SessionPermission,
+    SessionRole, SessionRuntime, SessionStorage, StartedSessions, UnattendedApprovals,
 };
 use crate::{
     agent::{
@@ -125,6 +124,7 @@ pub(super) async fn built_with(
         approval_receiver: None,
         prompt_template: None,
         prompt: Default::default(),
+        next_prompt: Default::default(),
         diagnostics: RuntimeDiagnostics::new(config),
         tool_sources: None,
         provider_credentials: crate::app::session_assembly::ProviderCredentials::Found,
@@ -163,6 +163,7 @@ pub(in crate::app) async fn unattended_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         questions,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -182,6 +183,7 @@ pub(in crate::app) async fn host_woken_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         children: ChildAgents::HostThreads,
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
@@ -204,10 +206,12 @@ pub(in crate::app) async fn idle_woken_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: None,
         idle_turns: super::IdleTurns::Host,
+        cache_warming: super::CacheWarming::Followed(Default::default()),
         ..HostCapabilities::unattended(UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, pull_requests).await
@@ -226,6 +230,7 @@ pub(in crate::app) async fn reporting_runtime_on(
     let host = HostCapabilities {
         surfaces: None,
         pull_requests: None,
+        triggers: None,
         browser: None,
         peer_sessions: Some(crate::app::peer_sessions::PeerInbox::default()),
         starter_report: Some(crate::app::starter_report::StarterReport::to(
@@ -298,6 +303,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
         host: HostCapabilities {
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,
@@ -409,13 +415,14 @@ impl SessionRuntime {
     /// as a reopen does.
     pub(in crate::app) fn reopen_with_started_sessions_record_for_tests(&mut self, record: &str) {
         self.built.session.advance_revision().unwrap();
-        let snapshot = self
-            .durable_snapshot()
-            .with_metadata(STARTED_SESSION_DEFAULTS_METADATA, record);
+        let snapshot = self.durable_snapshot().with_metadata(
+            crate::session::child_choice::STARTED_SESSION_DEFAULTS_METADATA,
+            record,
+        );
         let stored = self.storage.file().expect("a saved session");
         stored.save_snapshot(&snapshot, &[]).unwrap();
         let saved = StartedSessions::saved_in(stored);
-        self.restore_started_session_defaults(saved);
+        self.restore_child_choice(super::ChildChoice::Own(saved));
     }
 
     /// The session's choice for the sessions it starts as its file keeps
@@ -424,7 +431,7 @@ impl SessionRuntime {
         self.storage
             .file()
             .expect("a saved session")
-            .session_metadata(STARTED_SESSION_DEFAULTS_METADATA)
+            .session_metadata(crate::session::child_choice::STARTED_SESSION_DEFAULTS_METADATA)
             .unwrap()
     }
 }

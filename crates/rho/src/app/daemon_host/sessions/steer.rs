@@ -112,6 +112,9 @@ impl Sessions {
             by_person,
         };
         let response = stage(&session, input, written_by, staging).await?;
+        if by_person {
+            self.triggers.person_spoke(&query.params.session);
+        }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
             let steer = response.id.clone();
@@ -160,7 +163,10 @@ impl Sessions {
         session.require(SessionCapability::Steer)?;
         match session.runtime {
             AgentRuntime::Rho => {}
-            AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {
                 let outcome = session
                     .acp_steers
                     .unsteer(&params.id)
@@ -204,7 +210,10 @@ async fn stage(
         AgentRuntime::Rho => {}
         // Its agent reads who wrote the steer; its clients see it as sent,
         // and are not told who wrote it.
-        AgentRuntime::ClaudeCli | AgentRuntime::Antigravity | AgentRuntime::Devin => {
+        AgentRuntime::ClaudeCli
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => {
             let prompt = |input: &UserInput| {
                 CliPrompt::from_user_input(input)
                     .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))

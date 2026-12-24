@@ -387,6 +387,25 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
     let id = |id| Some(RequestId::Number(id));
     let incompatible = ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0);
     let cases: Vec<(&str, Vec<String>, Vec<Outcome>)> = vec![
+        numbered(
+            "an agent cannot change or inherit child defaults but may still configure",
+            "agent",
+            &[],
+            {
+                use serde_json::json;
+                let configure = |change, outcome| {
+                    (SESSION_CONFIGURE, Some(json!({"session": "s", "change": change})), outcome)
+                };
+                vec![
+                    configure(json!({"kind":"started_session_permission_mode"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_model"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_runtime", "runtime":"rho"}), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"started_session_reasoning"}), CAPABILITY_REQUIRED),
+                    (SESSION_STARTED_INHERIT, Some(json!({"session":"s"})), CAPABILITY_REQUIRED),
+                    configure(json!({"kind":"permission_mode", "mode":"plan"}), Err(Some(ErrorCode::MethodNotFound))),
+                ]
+            },
+        ),
         (
             "request before hello",
             vec![request_line(1, DAEMON_STATUS)],
@@ -606,6 +625,12 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (SESSION_EXPORT_CLOSE, None, CAPABILITY_REQUIRED),
                 (SESSION_EXPORT_READ, None, CAPABILITY_REQUIRED),
                 (SESSION_HOLD, None, CAPABILITY_REQUIRED),
+                (SHARED_FOLLOW, None, CAPABILITY_REQUIRED),
+                (SHARED_GET, None, CAPABILITY_REQUIRED),
+                (SHARED_ONLY_HERE, None, CAPABILITY_REQUIRED),
+                (SHARED_SET, None, CAPABILITY_REQUIRED),
+                (SHARED_START, None, CAPABILITY_REQUIRED),
+                (SHARED_STOP, None, CAPABILITY_REQUIRED),
                 (SYNC_COMPARE, None, CAPABILITY_REQUIRED),
                 (SYNC_EXPORT, None, CAPABILITY_REQUIRED),
                 (WORKTREE_DELETE, None, CAPABILITY_REQUIRED),
@@ -644,6 +669,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (HOST_UPLOAD_ABORT, None, CAPABILITY_REQUIRED),
                 (HOST_STREAM_READ, None, CAPABILITY_REQUIRED),
                 (FS_READ, None, CAPABILITY_REQUIRED),
+                (FS_WRITE, None, CAPABILITY_REQUIRED),
                 (GIT_DIFF, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE, None, CAPABILITY_REQUIRED),
                 (DAEMON_UPDATE_RESULT, None, CAPABILITY_REQUIRED),
@@ -827,6 +853,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 request_line(20, SKILLS_FILE_GET),
                 request_line(21, SKILLS_FILE_SET),
                 request_line(22, SKILLS_DELETE),
+                request_line(23, SHARED_FOLLOW),
                 request_with_params(
                     7,
                     SESSION_NEW,
@@ -857,6 +884,7 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (id(20), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(21), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(22), Err(Some(ErrorCode::NotForLinkedMachines))),
+                (id(23), Err(Some(ErrorCode::NotForLinkedMachines))),
                 (id(7), Err(Some(ErrorCode::NotForLinkedMachines))),
             ],
         ),

@@ -10,16 +10,19 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 use crate::tui::DefaultTerminal;
 
 use super::{
+    app_state::PointerAction,
     overlay_panel::{
         classify_panel_key, is_copy_key, panel_frame, reveal_panel_cursor, scroll_panel,
-        terminal_area, OverlayPanelFrame, PanelBody, PanelKey, PanelKeyOutcome, PanelScrollTarget,
+        terminal_area, OverlayPanelFrame, PanelBody, PanelKey, PanelKeyOutcome, PanelMouseOutcome,
+        PanelScrollTarget,
     },
     panel_pointer::{PanelPointer, PanelPointerEffect, PanelPointerEvent},
+    sessions_view::Leftovers,
     App, ComposerMode, PanelOverlay,
 };
 
@@ -34,7 +37,10 @@ impl PanelOverlay {
             Self::Context(overlay) => overlay.as_ref(),
             Self::Spend(overlay) => overlay.as_ref(),
             Self::Todo(overlay) => overlay,
-            Self::Jobs(overlay) => overlay.as_ref(),
+            Self::Background(overlay) => overlay.as_ref(),
+            Self::Sessions(overlay) => overlay.as_ref(),
+            Self::Triggers(overlay) => overlay.as_ref(),
+            Self::PullRequest(overlay) => overlay.as_ref(),
         }
     }
 
@@ -48,7 +54,10 @@ impl PanelOverlay {
             Self::Context(overlay) => overlay.as_mut(),
             Self::Spend(overlay) => overlay.as_mut(),
             Self::Todo(overlay) => overlay,
-            Self::Jobs(overlay) => overlay.as_mut(),
+            Self::Background(overlay) => overlay.as_mut(),
+            Self::Sessions(overlay) => overlay.as_mut(),
+            Self::Triggers(overlay) => overlay.as_mut(),
+            Self::PullRequest(overlay) => overlay.as_mut(),
         }
     }
 
@@ -63,13 +72,32 @@ impl PanelOverlay {
             Self::Context(overlay) => overlay,
             Self::Spend(overlay) => overlay,
             Self::Todo(overlay) => Box::new(overlay),
-            Self::Jobs(overlay) => overlay,
+            Self::Background(overlay) => overlay,
+            Self::Sessions(overlay) => overlay,
+            Self::Triggers(overlay) => overlay,
+            Self::PullRequest(overlay) => overlay,
         }
     }
 
     /// Pointer state of the open panel, for painting hover and selection.
     pub(super) fn pointer(&self) -> PanelPointer {
         self.body().state().pointer
+    }
+}
+
+/// Lets the open view take what its own background work has to say. Both
+/// event loops wait on it beside the terminal, and closing the view drops
+/// what it still waits for, but `leftovers`.
+pub(super) async fn advance(composer: &mut ComposerMode, leftovers: &mut Leftovers) {
+    let view = async {
+        match composer {
+            ComposerMode::Panel(PanelOverlay::Sessions(view)) => view.update().await,
+            composer => super::proxy_monitor::advance(composer).await,
+        }
+    };
+    tokio::select! {
+        () = view => {}
+        () = leftovers.arrive() => {}
     }
 }
 
@@ -104,6 +132,14 @@ impl App {
                 if let Some(area) = terminal_area(terminal) {
                     reveal_panel_cursor(panel.body_mut(), area);
                 }
+                self.act_on_background_view(terminal);
+                // Before anything may take the panel's place, with what the
+                // key confirmed.
+                self.refresh_pull_request_view();
+                return true;
+            }
+            PanelKeyOutcome::Close => {
+                self.close_panel_overlay();
                 return true;
             }
             PanelKeyOutcome::Unhandled => {}
@@ -179,6 +215,25 @@ impl App {
         self.clear_hovered_copy_buttons();
         self.clear_rail_pointer_state();
         self.history.set_scrollbar_drag(None);
+        let outcome = self.panel_overlay_mut().map(|panel| {
+            panel
+                .body_mut()
+                .handle_mouse(kind, Position::new(column, row), screen, now)
+        });
+        match outcome {
+            Some(PanelMouseOutcome::Handled) => return,
+            Some(PanelMouseOutcome::Close) => {
+                self.close_panel_overlay();
+                // Opening a session switches sessions, which only the event
+                // loop can do.
+                if let Some(child) = self.sessions_view_opens.take() {
+                    self.input_ui
+                        .request_pointer_action(PointerAction::AttachChild(child));
+                }
+                return;
+            }
+            Some(PanelMouseOutcome::Unhandled) | None => {}
+        }
         // Building the frame renders the whole body; skip it for motion.
         let Some(event) = PanelPointerEvent::from_kind(kind) else {
             return;

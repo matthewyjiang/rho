@@ -11,9 +11,9 @@ fn item(label: &str) -> PickerItem {
 #[test]
 fn empty_match_message_distinguishes_invalid_regex() {
     let mut picker = UiPicker::new(
-        "Resume session",
+        "list",
         vec![item("alpha"), item("beta")],
-        PickerAction::ResumeSession,
+        PickerAction::Workflow,
     );
 
     picker.filter = "nope".into();
@@ -73,6 +73,35 @@ fn fuzzy_filter_matches_label_section_and_badge() {
     assert_eq!(matches_for("ollama"), vec![1], "section word must match");
     assert_eq!(matches_for("pinned"), vec![2], "badge word must match");
     assert_eq!(matches_for("zzzz"), Vec::<usize>::new());
+}
+
+// Covers: no filter mode matches a row's value, which nobody sees, while each
+// matches the search terms a row declares and completes to text that matches.
+// Owner: tui picker filter policy
+#[test]
+fn filters_match_declared_terms_and_never_the_value() {
+    let row = PickerItem {
+        search_terms: vec!["nested".into()],
+        ..PickerItem::new("Models".into(), "config:agent".into())
+    };
+    for action in [
+        PickerAction::Config,
+        PickerAction::SelectModel,
+        PickerAction::RecallPrompt,
+    ] {
+        let mut picker = UiPicker::new("list", vec![row.clone()], action.clone());
+        let mut finds = |filter: &str| {
+            picker.filter = filter.into();
+            !picker.matching_indices().is_empty()
+        };
+        let found = ["agent", "nested", "models"].map(&mut finds);
+        picker.complete_filter();
+        assert_eq!(
+            (found, picker.matching_indices().len()),
+            ([false, true, true], 1),
+            "{action:?}"
+        );
+    }
 }
 
 // Covers: typing a row's own text must match that row. The bonus-seeking walk
@@ -191,23 +220,23 @@ fn click_selects_nav_row_and_keeps_window() {
 #[test]
 fn restore_cursor_keeps_nearby_match_after_removal() {
     let items = (0..10)
-        .map(|i| item(&format!("session-{i:02}")))
+        .map(|i| item(&format!("row-{i:02}")))
         .collect::<Vec<_>>();
-    let mut picker = UiPicker::new("Sessions", items, PickerAction::ManageSessions);
+    let mut picker = UiPicker::new("list", items, PickerAction::Workflow);
     picker.select_by_offset(6);
-    assert_eq!(picker.selected_item().unwrap().value, "session-06");
+    assert_eq!(picker.selected_item().unwrap().value, "row-06");
     let cursor = picker.cursor();
     assert_eq!(cursor.match_index, 6);
 
     let remaining = (0..10)
         .filter(|i| *i != 6)
-        .map(|i| item(&format!("session-{i:02}")))
+        .map(|i| item(&format!("row-{i:02}")))
         .collect::<Vec<_>>();
-    let mut reopened = UiPicker::new("Sessions", remaining, PickerAction::ManageSessions);
+    let mut reopened = UiPicker::new("list", remaining, PickerAction::Workflow);
     reopened.restore_cursor(&cursor);
     assert_eq!(
         reopened.selected_item().unwrap().value,
-        "session-07",
+        "row-07",
         "cursor should advance to the next surviving neighbor"
     );
 }

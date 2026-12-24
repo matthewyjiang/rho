@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{
-    CommitId, CustomAction, CustomGroup, LinkHost, OrLater, Repo, Timestamp, WebUrl, PROTOCOL,
+    CommitId, CustomAction, CustomGroup, LinkHost, Mergeable, OrLater, Repo, RepoHead, Review,
+    Timestamp, WebUrl, PROTOCOL,
 };
 
 /// What `describe` answers: who the adapter is and what it can do.
@@ -53,6 +54,27 @@ pub struct Description {
     /// `resolve`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_pattern: Option<String>,
+    /// What `branch` finds a pull request by. Absent: `branch`.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Lookup>")]
+    pub lookup: Lookup,
+}
+
+/// What an adapter's `branch` finds a pull request by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Lookup {
+    /// The branch's name. rho asks `branch` only for a branch other than
+    /// `origin`'s default.
+    #[default]
+    Branch,
+    /// The branch's name or the commit, `head_oid`, for a forge whose
+    /// reviews come from commits rather than branches. rho sends `head_oid`
+    /// each time, and also asks for a detached head, without `branch`, and
+    /// for the default branch, when the head has a commit `origin`'s
+    /// default branch doesn't.
+    Commit,
 }
 
 /// A verb an adapter may leave out.
@@ -103,7 +125,9 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_oid: Option<CommitId>,
     /// When it last changed, which a new comment does too. rho reads the
-    /// detail again when this, `head_oid` or `rollup` changes.
+    /// detail again when this, `head_oid` or `rollup` changes, or when
+    /// `mergeable` says something else than the detail did, other than
+    /// `undetermined`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +135,21 @@ pub struct Summary {
     /// When it merged. Absent while it has not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_at: Option<Timestamp>,
+    /// Whether it merges into its base, which a list of pull requests
+    /// shows. Absent when the adapter does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<Mergeable>,
+    /// Where its review is, which a list of pull requests shows. Absent when
+    /// the adapter does not say, which is not the same as `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+    /// Each repository the pull request changes, each once, with its head
+    /// there, when it changes more than one. Each `head_oid` is required
+    /// when `head_oid` is. rho reads the detail again when any of them
+    /// changes, and a pinned action is refused when any has moved.
+    #[serde(default, deserialize_with = "null_as_default")]
+    #[schemars(with = "Option<Vec<RepoHead>>")]
+    pub repos: Vec<RepoHead>,
 }
 
 /// Where a pull request is.

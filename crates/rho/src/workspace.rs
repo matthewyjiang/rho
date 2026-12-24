@@ -1,5 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
+use crate::client_variables::ClientVariables;
+
 /// Environment variable that grants a workspace's project hooks.
 pub const TRUST_PROJECT_HOOKS_ENV: &str = "RHO_TRUST_PROJECT_HOOKS";
 /// Environment variable that grants a workspace's project agent definitions.
@@ -13,7 +17,8 @@ pub const TRUST_PROJECT_OPENAPI_ENV: &str = "RHO_TRUST_PROJECT_OPENAPI";
 ///
 /// Shared by project hooks, agents, Agent Plugins, and OpenAPI sources.
 /// Each feature has its own env var; only the exact value `1` grants trust.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProjectTrust {
     Trusted,
     Untrusted,
@@ -41,7 +46,11 @@ impl ProjectTrust {
 /// environment, or, in the daemon, the client's (#1779). Nothing reads the
 /// variables later, so what a session loaded when it opened and what it
 /// loads afterwards agree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Saved with a daemon session's job (see `sessions/unattended.rs`). A
+/// feature it does not know is refused there, never dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectTrusts {
     pub hooks: ProjectTrust,
     pub agents: ProjectTrust,
@@ -72,8 +81,28 @@ impl ProjectTrusts {
     /// The variables that grant what `self` trusts and `other` does not, in
     /// the order the struct lists the features.
     pub fn variables_beyond(self, other: Self) -> Vec<&'static str> {
-        // Destructured so that a new feature cannot be left out: two trusts
-        // that differ always differ in a variable named here.
+        self.by_variable()
+            .into_iter()
+            .zip(other.by_variable())
+            .filter(|((_, own), (_, others))| own.is_trusted() && !others.is_trusted())
+            .map(|((variable, _), _)| variable)
+            .collect()
+    }
+
+    /// Makes `variables` grant exactly this trust, whatever they granted.
+    pub(crate) fn set_in(self, variables: &mut ClientVariables) {
+        for (variable, trust) in self.by_variable() {
+            match trust {
+                ProjectTrust::Trusted => variables.insert(variable.to_owned(), "1".to_owned()),
+                ProjectTrust::Untrusted => variables.remove(variable),
+            }
+        }
+    }
+
+    /// Each feature's trust beside the variable that grants it, in the
+    /// order the struct lists them.
+    fn by_variable(self) -> [(&'static str, ProjectTrust); 4] {
+        // Destructured so that a new feature cannot be left out.
         let Self {
             hooks,
             agents,
@@ -81,17 +110,11 @@ impl ProjectTrusts {
             openapi,
         } = self;
         [
-            (TRUST_PROJECT_HOOKS_ENV, hooks, other.hooks),
-            (TRUST_PROJECT_AGENTS_ENV, agents, other.agents),
-            (TRUST_PROJECT_PLUGINS_ENV, plugins, other.plugins),
-            (TRUST_PROJECT_OPENAPI_ENV, openapi, other.openapi),
+            (TRUST_PROJECT_HOOKS_ENV, hooks),
+            (TRUST_PROJECT_AGENTS_ENV, agents),
+            (TRUST_PROJECT_PLUGINS_ENV, plugins),
+            (TRUST_PROJECT_OPENAPI_ENV, openapi),
         ]
-        .into_iter()
-        .filter(|(_, own, others)| {
-            *own == ProjectTrust::Trusted && *others != ProjectTrust::Trusted
-        })
-        .map(|(variable, _, _)| variable)
-        .collect()
     }
 
     /// The trust this process's environment grants, for a command that acts

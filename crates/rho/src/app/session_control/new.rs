@@ -18,19 +18,19 @@ use std::collections::BTreeSet;
 
 use rho_protocol::{
     methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
-    DaemonFeature, DaemonId, DaemonIdentity, MachineStarter, ModelListParams, ModelRef,
-    SessionAddress, SessionChange, SessionConfigureParams, SessionNewParams, SessionNewQuery,
-    SessionSetup, SetupModel,
+    ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
+    ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
+    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
 };
 
 use super::{
     lead_folder::NewWorkspace,
-    params::{self, NewParams, NewResult},
+    params::{NewParams, NewResult},
     place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
-    Caller, ControlError, SessionControl,
+    Caller, ControlError, DaemonError, SessionControl,
 };
-use crate::agent::session_agent_runtime;
+use crate::agent::{session_agent_runtime, AgentRuntime};
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},
@@ -38,6 +38,10 @@ use crate::app::{
     },
     pull_requests::unix_ms,
     session_options::OfferedModels,
+};
+use crate::{
+    caller_context::{ModeCap, Scope},
+    permission::PermissionMode,
 };
 
 /// What a session started on another machine names as its starter there.
@@ -68,7 +72,7 @@ impl SessionControl {
         if params.model.is_some()
             && params
                 .runtime
-                .is_some_and(|runtime| runtime != params::Runtime::Rho)
+                .is_some_and(|runtime| runtime != AgentRuntime::Rho)
         {
             return Err(ControlError::Invalid(
                 "model is rho's only: a session on another runtime runs its agent's own model"
@@ -78,7 +82,7 @@ impl SessionControl {
         if !params.options.is_empty()
             && params
                 .runtime
-                .is_none_or(|runtime| runtime == params::Runtime::Rho)
+                .is_none_or(|runtime| runtime == AgentRuntime::Rho)
         {
             return Err(ControlError::Invalid(
                 "options are for a session on another runtime than rho's: name its runtime"
@@ -132,6 +136,27 @@ impl SessionControl {
         };
         let folder = workspace.ready().await?;
         let workspace = folder.path().to_path_buf();
+        let own = caller.child_context();
+        let chosen = match (&reached, &started_by) {
+            (Reached::Peer { reach, .. }, Some(PeerStarter::Session(starter))) => reach
+                .child_modes
+                .chosen(&starter.session)
+                .await
+                .map_err(ControlError::Invalid)?,
+            (Reached::Peer { .. }, Some(PeerStarter::Machine { .. }) | None)
+            | (Reached::Local(_), _) => None,
+        };
+        let grant = own.narrowed_to(&Scope {
+            max_mode: chosen.map(ModeCap),
+            ..Scope::FULL
+        });
+        // Only a choice stricter than the caller's own cap may be why the
+        // open fails.
+        let own_cap = own
+            .scope
+            .max_mode
+            .map_or(PermissionMode::Bypass, |cap| cap.0);
+        let limited_to = chosen.filter(|mode| !ModeCap(*mode).allows(own_cap));
         let mut query = SessionNewQuery::new(
             SessionNewParams {
                 cwd: workspace.clone(),
@@ -147,7 +172,7 @@ impl SessionControl {
                     Reached::Local(_) => caller.session.clone(),
                     Reached::Peer { .. } => None,
                 },
-                grant: Some(caller.child_context().into()),
+                grant: Some(grant.into()),
                 worktree: params.worktree,
             },
             params.runtime.map(Into::into),
@@ -166,8 +191,11 @@ impl SessionControl {
             .await
         {
             Ok(opened) => opened,
-            Err(error) => {
+            Err(mut error) => {
                 folder.discard_unopened(&error).await;
+                if let Some(mode) = limited_to {
+                    name_choice(&mut error, mode);
+                }
                 return Err(error);
             }
         };
@@ -288,17 +316,36 @@ impl SessionControl {
     }
 }
 
+/// Adds the mode chosen for child sessions to a failed open. The other
+/// machine only knows its own limits, and its reason stays as it gave it: the
+/// choice may not be the cause.
+fn name_choice(error: &mut ControlError, mode: PermissionMode) {
+    let ControlError::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })) = error else {
+        return;
+    };
+    if error.error_code() == Some(ErrorCode::SessionOpenFailed) {
+        error.message = format!(
+            "{} (the mode chosen for this session's child sessions is {})",
+            error.message,
+            mode.as_str()
+        );
+    }
+}
+
 /// The agent `params` name to run on Claude Code, when it is no runtime's
 /// own: one of rho's, or one the daemon refuses by its definition.
 /// The other runtimes run only their own agent, however new the daemon,
 /// which refuses any other itself.
 fn rhos_agent_on_claude_code(params: &NewParams) -> Option<&str> {
     match params.runtime? {
-        params::Runtime::ClaudeCli => params
+        AgentRuntime::ClaudeCli => params
             .agent
             .as_deref()
             .filter(|agent| session_agent_runtime(agent).is_none()),
-        params::Runtime::Rho | params::Runtime::Antigravity | params::Runtime::Devin => None,
+        AgentRuntime::Rho
+        | AgentRuntime::Antigravity
+        | AgentRuntime::Devin
+        | AgentRuntime::Kiro => None,
     }
 }
 

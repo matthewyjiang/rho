@@ -93,6 +93,9 @@ pub enum DaemonNotification {
     /// follows the job list ([`crate::JobListQuery::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
+    /// `rho/triggers/changed`: every trigger, for a connection that listed
+    /// them.
+    TriggersChanged(TriggerList),
     /// `rho/daemon/stopping`: the daemon closes the connection next, and
     /// what it does then. Only responses may follow it.
     DaemonStopping(DaemonStoppingParams),
@@ -102,6 +105,10 @@ pub enum DaemonNotification {
     /// `rho/browser/cursor`: the cursor over a browser watch this
     /// connection started changed, while a person drives.
     BrowserCursor(BrowserCursorParams),
+    /// `rho/shared/changed`: this machine's shared setup changed, for a
+    /// connection that read it ([`crate::methods::SHARED_GET`]); read it
+    /// again.
+    SharedChanged(SharedChangedParams),
     /// A notification a newer daemon sends that this crate does not know.
     Unknown {
         method: String,
@@ -486,7 +493,7 @@ impl Client {
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of
-    /// an earlier protocol minor may not: none from a daemon that predates
+    /// an earlier release may not: none from a daemon that predates
     /// [`HelloAnswer::features`].
     ///
     /// # Next major
@@ -844,12 +851,17 @@ fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, Par
         decode_params::<ModelChangedNotification>(params).map(DaemonNotification::ModelsChanged)
     } else if method == JOB_CHANGED {
         decode_params::<JobChangedNotification>(params).map(DaemonNotification::JobChanged)
+    } else if method == TRIGGERS_CHANGED {
+        decode_params::<TriggersChangedNotification>(params)
+            .map(DaemonNotification::TriggersChanged)
     } else if method == DAEMON_STOPPING {
         decode_params::<DaemonStoppingNotification>(params).map(DaemonNotification::DaemonStopping)
     } else if method == BROWSER_FRAME {
         decode_params::<BrowserFrameNotification>(params).map(DaemonNotification::BrowserFrame)
     } else if method == BROWSER_CURSOR {
         decode_params::<BrowserCursorNotification>(params).map(DaemonNotification::BrowserCursor)
+    } else if method == SHARED_CHANGED {
+        decode_params::<SharedChangedNotification>(params).map(DaemonNotification::SharedChanged)
     } else {
         Ok(DaemonNotification::Unknown { method })
     }

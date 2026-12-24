@@ -38,7 +38,7 @@ impl ToolSources {
     /// Reads the inventory of `session`, attached on `link`. One that
     /// cannot be read counts as loaded, so no prompt waits on it forever.
     pub(super) async fn read(link: &Link, session: &SessionId) -> Self {
-        link.request::<SessionMcp>(&SessionMcpParams {
+        link.ask::<SessionMcp>(&SessionMcpParams {
             session: session.clone(),
         })
         .await

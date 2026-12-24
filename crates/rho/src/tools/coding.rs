@@ -9,13 +9,15 @@ pub(super) fn sdk_bundle(
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
     edit_format: rho_tools::EditFormat,
     rtk_enabled: bool,
+    seen_files: rho_tools::SeenFiles,
 ) -> super::sdk_registry::StaticToolBundle {
     use rho_tools::CodingToolKind;
 
     let options = rho_tools::CodingToolOptions::new()
         .max_output_bytes(max_output_bytes)
         .edit_tool(edit_format)
-        .mutation_observer(Arc::clone(&mutation_observer));
+        .mutation_observer(Arc::clone(&mutation_observer))
+        .seen_files(seen_files);
     let mut tools = Vec::new();
     for (capability, kind) in [
         (ToolCapability::ListDir, CodingToolKind::ListDir),

@@ -252,6 +252,8 @@ pub(super) enum ComposerMode {
     Panel(PanelOverlay),
     /// Incremental find over the rendered transcript.
     TranscriptSearch(super::transcript_search::TranscriptSearch),
+    /// The keyboard is on the transcript's cards.
+    Cards(super::card_selection::CardSelection),
     Side,
 }
 
@@ -268,17 +270,20 @@ pub(super) enum PanelOverlay {
     Context(Box<super::context_overlay::ContextOverlay>),
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Todo(super::todo_overlay::TodoOverlay),
-    Jobs(Box<super::jobs_view::JobsView>),
+    Background(Box<super::background_view::BackgroundView>),
+    Sessions(Box<super::sessions_view::SessionsView>),
+    Triggers(Box<super::triggers_view::TriggersView>),
+    PullRequest(Box<super::pull_request_view::PullRequestView>),
 }
 
 impl ComposerMode {
     /// Whether a turn held while external tools load must keep waiting. Every mode
-    /// except plain input owns the keyboard, and during-turn key routing has no
-    /// arm for them, so releasing underneath one would leave it painted but
-    /// deaf to its own keys.
+    /// except plain input and the cards owns the keyboard, and during-turn key
+    /// routing has no arm for them, so releasing underneath one would leave it
+    /// painted but deaf to its own keys.
     pub(super) fn blocks_held_turn_start(&self) -> bool {
         match self {
-            Self::Input => false,
+            Self::Input | Self::Cards(_) => false,
             Self::Picker(_)
             | Self::SecretInput(_)
             | Self::ProxyMonitor(_)
@@ -294,19 +299,39 @@ impl ComposerMode {
         }
     }
 
-    /// Esc on the setup picker (or the empty setup composer) leaves setup.
-    /// Esc on a login overlay restores that step's picker instead.
-    pub(super) fn setup_escape_leaves_setup(&self) -> bool {
+    /// Whether this asks the person something for a session: see
+    /// [`super::request_focus`].
+    pub(super) fn is_request(&self) -> bool {
         match self {
-            Self::Input | Self::Picker(_) => true,
-            Self::SecretInput(_)
+            Self::Approval(_) | Self::Questionnaire(_) | Self::SecretAsk(_) => true,
+            Self::Input
+            | Self::Picker(_)
+            | Self::SecretInput(_)
             | Self::ProxyMonitor(_)
-            | Self::SecretAsk(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
             | Self::InlineChoice(_)
+            | Self::Panel(_)
+            | Self::TranscriptSearch(_)
+            | Self::Cards(_)
+            | Self::Side => false,
+        }
+    }
+
+    /// Whether a request can wait above this, which keeps the keyboard and
+    /// its rows: see [`super::request_focus`].
+    pub(super) fn lets_request_wait(&self) -> bool {
+        match self {
+            Self::Input | Self::Cards(_) => true,
+            Self::Approval(_)
             | Self::Questionnaire(_)
-            | Self::Approval(_)
+            | Self::SecretAsk(_)
+            | Self::Picker(_)
+            | Self::SecretInput(_)
+            | Self::ProxyMonitor(_)
+            | Self::TextInput(_)
+            | Self::InteractivePending(_)
+            | Self::InlineChoice(_)
             | Self::Panel(_)
             | Self::TranscriptSearch(_)
             | Self::Side => false,
@@ -464,6 +489,8 @@ pub(super) struct ToolEntry {
     pub(in crate::tui) started_at: Option<Instant>,
     /// Live-layout paint cache. Boxed so [`Entry::Tool`] stays small; not cloned.
     pub(in crate::tui) render_cache: Option<Box<LiveCardRenderCache>>,
+    /// What find sees of the card while it is folded. Not cloned.
+    pub(in crate::tui) folded_rows: Option<Box<super::folded_search::FoldedRows>>,
 }
 
 impl Clone for ToolEntry {
@@ -475,6 +502,7 @@ impl Clone for ToolEntry {
             image: self.image.clone(),
             started_at: self.started_at,
             render_cache: None,
+            folded_rows: None,
         }
     }
 }
@@ -501,6 +529,7 @@ impl ToolEntry {
             image,
             started_at,
             render_cache: None,
+            folded_rows: None,
         }
     }
 
@@ -531,29 +560,31 @@ pub(super) enum Entry {
     /// An A2UI surface, under the card of the `ui` call that showed it.
     Surface(super::surface::SurfaceEntry),
     Notice(String),
+    /// Like a notice, about something that waits for the person.
+    Alert(String),
     Changelog(Box<crate::changelog::ChangelogDisplay>),
     Error(String),
 }
 
-/// Streamed assistant text plus optional post-turn duration receipt.
+/// Streamed assistant text plus the receipt that closes its turn, if it did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AssistantEntry {
     pub(in crate::tui) text: String,
-    pub(in crate::tui) worked_for: Option<Duration>,
+    pub(in crate::tui) receipt: Option<super::turn_end::TurnReceipt>,
 }
 
 impl AssistantEntry {
     pub(super) fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            worked_for: None,
+            receipt: None,
         }
     }
 
-    pub(super) fn summary_only(worked_for: Duration) -> Self {
+    pub(super) fn receipt_only(receipt: super::turn_end::TurnReceipt) -> Self {
         Self {
             text: String::new(),
-            worked_for: Some(worked_for),
+            receipt: Some(receipt),
         }
     }
 

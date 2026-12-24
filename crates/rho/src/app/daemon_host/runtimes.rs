@@ -7,9 +7,9 @@
 //! offers them for a model setting. Antigravity lists its models only in a
 //! session's config options, so they are the ones its last new session
 //! offered, by a run or a `rho/model/refresh` probe, and unlisted before
-//! one ([`crate::antigravity_runtime::models`]). Devin's are likewise the
-//! ones its last new session offered, by a run alone
-//! ([`crate::devin_runtime::models`]).
+//! one ([`crate::antigravity_runtime::models`]). Devin's and Kiro's are
+//! likewise the ones their last new session offered, by a run alone
+//! ([`crate::devin_runtime::models`], [`crate::kiro_runtime::models`]).
 //!
 //! The options it lists for each ([`crate::runtime_options`]) are the ones
 //! a person chooses among those its agent offered its last new session, by
@@ -17,7 +17,8 @@
 //! The permission modes it lists for each are a person's new session's
 //! ([`super::sessions::new_session_modes`]). Devin's sign-in is the one
 //! the last background `devin auth status` saw
-//! ([`crate::devin_runtime::auth::signed_out`]).
+//! ([`crate::devin_runtime::auth::signed_out`]), and Kiro's the last
+//! `kiro-cli whoami`'s ([`crate::kiro_runtime::auth::signed_out`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -55,9 +56,13 @@ pub(super) async fn list(
                 .map(|modes| modes.into_iter().map(Into::into).collect());
             let program = executable(runtime, &ambient);
             let signed_out = match &program {
-                Some(Ok(devin)) if runtime == AgentRuntime::Devin && params.probe_sign_in => {
-                    crate::devin_runtime::auth::signed_out(devin, &ambient)
-                }
+                Some(Ok(program)) if params.probe_sign_in => match runtime {
+                    AgentRuntime::Devin => {
+                        crate::devin_runtime::auth::signed_out(program, &ambient)
+                    }
+                    AgentRuntime::Kiro => crate::kiro_runtime::auth::signed_out(program, &ambient),
+                    AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => None,
+                },
                 _ => None,
             };
             let (unavailable, install) = match program.and_then(Result::err) {
@@ -141,6 +146,9 @@ fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExec
         AgentRuntime::Devin => {
             crate::devin_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
         }
+        AgentRuntime::Kiro => {
+            crate::kiro_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+        }
     };
     Some(found)
 }
@@ -177,6 +185,11 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
             runtime,
             &crate::devin_runtime::models::CACHE,
             crate::devin_runtime::models::MODEL_CONFIG_ID,
+        ),
+        AgentRuntime::Kiro => last_seen_models(
+            runtime,
+            &crate::kiro_runtime::models::CACHE,
+            crate::kiro_runtime::models::MODEL_CONFIG_ID,
         ),
     }
 }
@@ -265,9 +278,13 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
     let refreshes = AgentRuntime::ALL.into_iter().map(|runtime| async move {
         match runtime {
             // Rho's are the provider lists the refresh fetches; Claude
-            // Code's ship with rho. Devin's come from its runs alone: each
-            // session it opens is a cloud session of its own.
-            AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Devin => {}
+            // Code's ship with rho. Devin's and Kiro's come from their runs
+            // alone: a session opened just to list them would be a cloud
+            // session of its own, or stay in the person's Kiro sessions.
+            AgentRuntime::Rho
+            | AgentRuntime::ClaudeCli
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {}
             AgentRuntime::Antigravity => {
                 if unavailable(runtime, ambient).is_some() {
                     return;

@@ -6,8 +6,9 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Far longer than any test, so the background idle check never fires and
-/// tests check idleness themselves at chosen instants.
+/// Far longer than any test, so its deadline never comes and tests check
+/// idleness themselves at chosen instants. The background check still runs
+/// when a context is let go of, and closes a browser that has none left.
 const IDLE: Duration = Duration::from_secs(3600);
 
 /// Starts fake browsers that answer every command, and records what each
@@ -327,6 +328,119 @@ async fn a_context_denies_downloads() {
     );
 }
 
+// Covers: a user who brings a place for downloads gets them saved there by
+// guid, in a directory of the context's that goes when the user lets the
+// context go.
+// Owner: browser manager
+#[tokio::test]
+async fn a_context_saves_downloads_only_for_a_user_who_takes_them() {
+    let (core, fakes) = manager();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_path_buf();
+    let prepare: crate::downloads::PrepareDir = Arc::new(move || Ok(dir.clone()));
+    let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
+        Arc::clone(&prepare),
+        prepare,
+        crate::downloads::Space::unlimited(),
+    ));
+    let context = within(core.context_saving(&"a", Some(&downloads)))
+        .await
+        .unwrap();
+
+    let sent = fakes.browser(0).sent.lock().unwrap().clone();
+    let set = sent
+        .iter()
+        .find(|request| request["method"] == "Browser.setDownloadBehavior")
+        .map(|request| request["params"].clone())
+        .unwrap();
+    let incoming = PathBuf::from(set["downloadPath"].as_str().unwrap());
+    assert_eq!(
+        (set, incoming.is_dir(), incoming.parent()),
+        (
+            json!({
+                "behavior": "allowAndName",
+                "browserContextId": id(&context),
+                "downloadPath": incoming,
+                "eventsEnabled": true,
+            }),
+            true,
+            Some(root.path())
+        )
+    );
+    drop(context);
+    within(core.release(&"a")).await;
+    within(async {
+        while incoming.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+}
+
+// Covers: a running download keeps the browser open after the call that
+// started it let its context go, and no longer once it is done. Otherwise
+// one longer than the idle limit is cut off whenever no other call comes.
+// Owner: browser manager
+#[tokio::test]
+async fn a_running_download_holds_the_browser_open() {
+    let (core, fakes) = manager();
+    let root = tempfile::tempdir().unwrap();
+    let dir = |name: &str| -> crate::downloads::PrepareDir {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        Arc::new(move || Ok(dir.clone()))
+    };
+    let downloads = Downloads::new(crate::downloads::DownloadOptions::new(
+        dir("incoming"),
+        dir("saved"),
+        crate::downloads::Space::unlimited(),
+    ));
+    let context = within(core.context_saving(&"a", Some(&downloads)))
+        .await
+        .unwrap();
+    let generation = core.generation().await.unwrap();
+    let incoming = std::fs::read_dir(root.path().join("incoming"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let send = |message: Value| {
+        let browser = fakes.browser(0);
+        let mut replies = browser.replies.lock().unwrap();
+        let pipe = replies.as_mut().unwrap();
+        pipe.write_all(format!("{message}\0").as_bytes()).unwrap();
+    };
+
+    std::fs::write(incoming.join("g.crdownload"), "x").unwrap();
+    send(json!({ "method": "Browser.downloadWillBegin", "params": {
+        "frameId": "F", "guid": "g", "url": "https://site.test/a", "suggestedFilename": "a",
+    } }));
+    within(async {
+        while downloads.begun() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    drop(context);
+    let past_idle = Instant::now() + 2 * IDLE;
+    let while_running = core.unload_if_idle(generation, past_idle).await;
+
+    std::fs::rename(incoming.join("g.crdownload"), incoming.join("g")).unwrap();
+    send(json!({ "method": "Browser.downloadProgress", "params": {
+        "guid": "g", "totalBytes": 1, "receivedBytes": 1, "state": "completed",
+    } }));
+    within(downloads.settled(1, IDLE)).await;
+    let past_idle = Instant::now() + 2 * IDLE;
+    let once_done = core.unload_if_idle(generation, past_idle).await;
+
+    assert!(
+        matches!(while_running, IdleCheck::Wait(_)),
+        "{while_running:?}"
+    );
+    assert_eq!(once_done, IdleCheck::Unloaded);
+}
+
 // Covers: a context whose downloads could not be denied is disposed of,
 // not handed out or left behind in the browser.
 // Owner: browser manager
@@ -371,6 +485,60 @@ async fn releasing_a_user_disposes_of_its_context() {
         .collect();
     assert_eq!(disposed, [&json!({ "browserContextId": released_id })]);
     assert_eq!(next.opened(), Opened::New);
+}
+
+// Covers: the browser closes by itself, long before the idle limit, once its
+// last context is released and nothing holds one, whichever comes last; not
+// while another user has a context, used or not. One remembered from an
+// earlier launch doesn't count. A call that comes while the browser is still
+// exiting gets a new one.
+// Owner: browser manager
+#[tokio::test]
+async fn closes_as_soon_as_its_last_context_is_let_go() {
+    for released_while_held in [true, false] {
+        let (core, fakes) = manager();
+        drop(within(core.context(&"earlier")).await.unwrap());
+        let generation = core.generation().await.unwrap();
+        let earlier = core.unload_if_idle(generation, Instant::now() + IDLE).await;
+        assert_eq!(earlier, IdleCheck::Unloaded);
+        within(fakes.close_seen.notified()).await;
+
+        let (finish, gate) = tokio::sync::oneshot::channel();
+        *fakes.close_gate.lock().unwrap() = Some(gate);
+        drop(within(core.context(&"a")).await.unwrap());
+        let held = within(core.context(&"b")).await.unwrap();
+        let generation = core.generation().await.unwrap();
+        let check = || core.unload_if_idle(generation, Instant::now());
+
+        if released_while_held {
+            within(core.release(&"a")).await;
+            within(core.release(&"b")).await;
+            let still_held = check().await;
+            assert!(matches!(still_held, IdleCheck::Wait(_)), "{still_held:?}");
+            drop(held);
+        } else {
+            drop(held);
+            within(core.release(&"a")).await;
+            let still_kept = check().await;
+            assert!(matches!(still_kept, IdleCheck::Wait(_)), "{still_kept:?}");
+            within(core.release(&"b")).await;
+        }
+        within(fakes.close_seen.notified()).await;
+        let next = within(core.context(&"b")).await.unwrap();
+        let next_works = next.connection().closed().is_none();
+        finish.send(()).unwrap();
+        within(core.close()).await;
+
+        assert_eq!(
+            (next.opened(), next_works, fakes.launches()),
+            (Opened::New, true, 3),
+            "released while held: {released_while_held}"
+        );
+        for launch in 0..3 {
+            let closed = fakes.browser(launch).closed.load(Ordering::Relaxed);
+            assert!(closed, "launch {launch} was left running");
+        }
+    }
 }
 
 // Covers: a browser that stops answering is closed after the visible limit

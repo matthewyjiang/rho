@@ -11,7 +11,10 @@ use rho_providers::model::{ReasoningCapabilities, ReasoningRequestSource, Reason
 use rho_providers::reasoning::ReasoningLevel;
 use rho_sdk::{model::Message, provider::ModelProvider, Error, Session};
 
-use super::runtime_builder::{build_compaction, CompactionSetup};
+use super::{
+    next_system_prompt::NextSystemPrompt,
+    runtime_builder::{build_compaction, CompactionSetup},
+};
 use crate::{
     compaction::CompactionConfig,
     model_identity::PromptModel,
@@ -61,6 +64,7 @@ pub(crate) struct ConversationSwitch<'a> {
     pub(crate) previous_context_window: Option<u64>,
     pub(crate) usage_recording: rho_sdk::ProviderRequestUsageRecording,
     pub(crate) diagnostics: crate::diagnostics::RuntimeDiagnostics,
+    pub(crate) next_prompt: NextSystemPrompt,
 }
 
 pub(crate) fn apply_conversation_switch(switch: ConversationSwitch<'_>) -> Result<(), Error> {
@@ -169,6 +173,7 @@ fn refresh_session_compaction(switch: &ConversationSwitch<'_>) -> Result<(), Err
         usage_recording: switch.usage_recording.clone(),
         diagnostics: switch.diagnostics.clone(),
         recall: switch.tools.recall_store(),
+        next_prompt: switch.next_prompt.clone(),
         todo: Some(switch.tools.todo_state()),
         credentials: switch.tools.credentials(),
     });
@@ -212,6 +217,7 @@ fn restore_after_failed_step(
             usage_recording: switch.usage_recording.clone(),
             diagnostics: switch.diagnostics.clone(),
             recall: switch.tools.recall_store(),
+            next_prompt: switch.next_prompt.clone(),
             todo: Some(switch.tools.todo_state()),
             credentials: switch.tools.credentials(),
         });

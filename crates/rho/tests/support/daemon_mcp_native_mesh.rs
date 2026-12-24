@@ -7,11 +7,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         MeshGrantSet, MeshLink, MeshLinkCode, MeshList, MeshRename, SessionAnswer,
-        SessionListDetailed, SessionObserve,
+        SessionConfigure, SessionListDetailed, SessionObserve,
     },
     Client, DaemonIdentity, InputAnswer, InputRequestId, LinkGrant, MeshGrantSetParams,
     MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshRenameParams, PermissionMode,
-    SessionAddress, SessionAnswerParams, SessionId, SessionListParams, SessionObserveParams,
+    SessionAddress, SessionAnswerParams, SessionChange, SessionConfigureParams, SessionId,
+    SessionListParams, SessionObserveParams,
 };
 use serde_json::{json, Value};
 
@@ -497,7 +498,8 @@ async fn a_list_of_every_machine_names_one_it_cannot_reach() {
 // grant allows, and so does a session it starts on its own machine, though
 // that machine's sessions open in Bypass, its start asking a person there
 // first as that mode does; it may not reach another machine, as the one
-// that started it.
+// that started it. A stricter mode chosen on the starter's machine for its
+// child sessions lowers that cap for the next one.
 // Owner: session-control origin stamp and mode cap, through two linked
 // daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -530,16 +532,35 @@ async fn a_session_a_linked_machine_started_stays_home_within_its_cap() {
         .await
         .unwrap();
     let refused = outcome(&linked.done(&worker).await);
+    linked
+        .a_client
+        .request::<SessionConfigure>(&SessionConfigureParams {
+            session: linked.agent.clone(),
+            change: SessionChange::StartedSessionPermissionMode {
+                mode: Some(PermissionMode::Supervised),
+            },
+        })
+        .await
+        .unwrap();
+    let limited = started(
+        &linked
+            .ask(
+                json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": "hello"}),
+            )
+            .await,
+    );
 
     assert_eq!(
         (
             linked.mode_on_b(&on_b(&worker)).await,
             linked.mode_on_b(&child).await,
+            linked.mode_on_b(&on_b(&limited)).await,
             refused,
         ),
         (
             PermissionMode::AllowEdits,
             PermissionMode::AllowEdits,
+            PermissionMode::Supervised,
             json!("this session's work was started from a, so it uses sessions on this machine only, never on a"),
         ),
         "b's log:\n{}",

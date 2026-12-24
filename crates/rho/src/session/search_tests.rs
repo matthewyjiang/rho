@@ -668,6 +668,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         .enumerate()
         .map(|(row, message)| tree::ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(tree::DisplayRowOrigin {
                 node: node.clone(),
                 row,
@@ -676,16 +677,19 @@ fn display_rows_preserve_roles_and_visible_omissions() {
             saved_at: Some(7_000),
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
         .collect::<Vec<_>>();
     rows.push(tree::ProjectedMessage {
         message_origin: None,
+        output: None,
         origin: None,
         message: Message::user_text("added by the load"),
         saved_at: None,
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     });
     let locations = vec![None; rows.len()];

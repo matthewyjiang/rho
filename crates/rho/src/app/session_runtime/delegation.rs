@@ -14,6 +14,11 @@
 //! Notices of turns the session started in other sessions through session
 //! control (see `app::peer_sessions`) deliver like finished work and never
 //! hold completion; only a session whose host starts its turns has them.
+//! A turn that marked its session's report to its starter (see
+//! `app::starter_report`) is given nothing until it wrote it, so that what
+//! it writes next is the report, and it ends there: whatever arrived waits
+//! for the session's next turn, which the host starts for it, so the
+//! starter hears the report without waiting for the work the news sets off.
 //! Hosts that show a transcript take [`Delegation::offered_displays`] to
 //! render what the model was given. Children the host runs as its own threads
 //! ([`super::ChildAgents::HostThreads`]) are not registered here: they
@@ -43,6 +48,7 @@ use crate::{
     app::{
         background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
         boundary_sources::BoundarySource,
+        starter_report::StarterReport,
     },
     display_transcript::DisplayTranscript,
     session::SessionPersistence,
@@ -57,6 +63,9 @@ pub(super) struct Delegation {
     /// completion; older ones, and services, only deliver.
     prompt_started: Instant,
     background_wait: BackgroundWait,
+    /// Where the prompt makes its reports, for a session that reports to
+    /// its starter.
+    report: Option<StarterReport>,
     /// Display rows for each delivery offered to the runtime, when a host asked.
     displays: Option<mpsc::UnboundedSender<(UserInput, DisplayTranscript)>>,
 }
@@ -117,8 +126,16 @@ impl Delegation {
             delivery: BackgroundDelivery::bind(session_id, sources, held.take()),
             prompt_started: Instant::now(),
             background_wait: wait,
+            report: None,
             displays: None,
         })
+    }
+
+    /// Ends the prompt on the report it writes to `report`, if the session
+    /// reports to its starter.
+    pub(super) fn ends_on(mut self, report: Option<StarterReport>) -> Self {
+        self.report = report;
+        self
     }
 
     /// Display rows for every delivery offered from now on. The host claims
@@ -159,6 +176,14 @@ impl Delegation {
 
     async fn respond(&mut self, request: BoundaryInputRequest) {
         let boundary = request.boundary();
+        let held = self.report.as_ref().is_some_and(|report| {
+            report.is_writing()
+                || (boundary == InputBoundary::BeforeCompletion && report.has_written())
+        });
+        if held {
+            let _ = request.respond(None).await;
+            return;
+        }
         let (receipt, reservation, notices) = loop {
             // Subscribe before collecting so a finish between the snapshot
             // and the wait below still wakes it.
@@ -249,6 +274,7 @@ impl Delegation {
             }
             BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
             BoundarySource::PullRequests(inbox) => inbox.has_news(),
+            BoundarySource::Triggers(inbox) => inbox.has_runs(),
             BoundarySource::Peers(inbox) => inbox.has_notices(),
             BoundarySource::Answers(inbox) => inbox.has_answers(),
         })

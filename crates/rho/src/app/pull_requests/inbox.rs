@@ -320,15 +320,16 @@ impl PullRequestInbox {
     /// lookup would (see `poller::link_branch_pull_requests`). Nothing for
     /// a shared checkout, or one on no branch to look up.
     pub(crate) async fn look_up_own_branch(&self, worktree: Worktree, now: u64) {
+        let checkout = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await;
         let Checkout::Branch {
-            branch,
             worktree: Worktree::Own { added_at },
-        } = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await
+            ..
+        } = checkout
         else {
             return;
         };
         self.shared
-            .look_up_own_branch(&self.session, &branch, added_at, now)
+            .look_up_own_branch(&self.session, checkout, added_at, now)
             .await;
     }
 
@@ -398,6 +399,7 @@ impl PullRequestInbox {
                     let baseline = watch::evaluate(&WatchState::new(now), &detail, now);
                     link.watch = Some(baseline.next);
                     link.told_head = link.watch.as_ref().and_then(|watch| watch.head_oid.clone());
+                    link.told_seen = link.watch.as_ref().and_then(|watch| watch.seen.clone());
                     // Read open just now. Only the tick keeps an end, so
                     // it finds each merge.
                     link.stood = Some(Stood::Open);
@@ -624,7 +626,7 @@ impl Watched {
             rollup: detail.summary.change.rollup,
             gate,
             gate_checks,
-            mergeable: detail.mergeable,
+            mergeable: detail.mergeable(),
             comments,
             unresolved_threads: u32::try_from(
                 detail

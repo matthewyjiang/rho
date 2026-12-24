@@ -21,6 +21,7 @@ mod overlay_layout;
 mod overlay_state;
 mod rows;
 mod runner;
+mod scope;
 pub(in crate::tui) mod standalone;
 
 use action::PickerFilterMode;
@@ -41,8 +42,9 @@ pub(in crate::tui) use overlay_layout::{
 };
 pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
-    label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
+    align_badges, label_column_width, picker_item_rows, LabelOverflow, RowLayout, RowWidthMode,
 };
+pub(in crate::tui) use scope::PickerScope;
 
 #[derive(Debug)]
 pub(super) struct PickerMatches<'a>(Ref<'a, Vec<usize>>);
@@ -88,6 +90,8 @@ pub(in crate::tui) enum TabKey {
     CompleteFilter,
     /// Tab / Shift+Tab step to the next / previous item from either pane.
     CycleItems,
+    /// Switch what the page applies to, as its [`PickerScope`] says.
+    SwitchScope,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -121,6 +125,9 @@ pub(super) struct UiPicker {
     pub(super) title: String,
     pub(super) key_hints: PickerKeyHints,
     pub(super) items: Vec<PickerItem>,
+    /// What the page applies to, when it says so. Boxed, like
+    /// `overlay_chrome`.
+    scope: Option<Box<PickerScope>>,
     pub(super) selected: usize,
     pub(super) filter: String,
     pub(in crate::tui::picker) action: PickerAction,
@@ -146,8 +153,8 @@ pub(super) struct UiPicker {
     empty_message: Option<String>,
     /// Status set when this picker is restored as a parent.
     restore_status: &'static str,
-    /// When set, overrides [`PickerAction::filter_mode`] with fuzzy matching.
-    pub(super) force_fuzzy_filter: bool,
+    /// When set, overrides [`PickerAction::filter_mode`].
+    own_filter_mode: Option<PickerFilterMode>,
     /// When set, Space confirms the row like Enter (toggle-style pickers).
     space_confirms: bool,
     /// Boxed: few pickers set it, and `ComposerMode::Picker` holds this
@@ -158,6 +165,10 @@ pub(super) struct UiPicker {
     /// Config page this picker shows. Returning to it from a child rebuilds
     /// its rows from saved config; see [`crate::tui::App::pop_picker_level`].
     config_page: Option<crate::tui::settings_screen::ConfigPage>,
+    /// What went wrong with the last action here, shown in place of the
+    /// selected row's detail until the selection moves. Boxed, like
+    /// `overlay_chrome`.
+    error: Option<Box<PickerDetail>>,
     parent: Option<Box<UiPicker>>,
     /// Boxed, like `overlay_chrome`, to keep the struct within the same
     /// variant budget.
@@ -172,6 +183,8 @@ pub(super) struct PickerItem {
     pub(super) detail: Option<PickerDetail>,
     pub(super) preview: Option<String>,
     pub(super) badge: Option<PickerBadge>,
+    /// What confirming the row acts on. Never rendered, so the filter does
+    /// not match it: a value worth typing goes in `search_terms`.
     pub(super) value: String,
     /// Optional Enter verb for this row. Overrides action defaults and badge heuristics.
     pub(super) selection_verb: Option<&'static str>,
@@ -184,6 +197,12 @@ pub(super) struct PickerItem {
     /// Hidden terms the filter also matches, such as the labels and values of
     /// choices nested under this row. Never rendered.
     pub(super) search_terms: Vec<String>,
+    /// Whether the inline list wraps this row's detail instead of cutting it
+    /// to one line, as for values the row itself may cut.
+    pub(super) detail_wraps: bool,
+    /// Whether the detail only says the row again. The inline list then shows
+    /// it only where the row is cut off.
+    pub(super) detail_repeats_row: bool,
 }
 
 impl PickerItem {
@@ -210,6 +229,8 @@ impl PickerItem {
             allow_filter_completion: true,
             space_confirms: false,
             search_terms: Vec::new(),
+            detail_wraps: false,
+            detail_repeats_row: false,
         }
     }
 }
@@ -304,6 +325,7 @@ impl UiPicker {
             title: title.into(),
             key_hints: PickerKeyHints::default(),
             items,
+            scope: None,
             selected: 0,
             filter: String::new(),
             action,
@@ -318,12 +340,13 @@ impl UiPicker {
             confirm_verb: None,
             empty_message: None,
             restore_status: "ready",
-            force_fuzzy_filter: false,
+            own_filter_mode: None,
             space_confirms: false,
             overlay_chrome: None,
             overlay_shape: OverlayShape::Compact,
             label_overflow: LabelOverflow::KeepStart,
             config_page: None,
+            error: None,
             parent: None,
             matches: Box::default(),
             detail_wrap_cache: Box::default(),
@@ -340,8 +363,6 @@ impl UiPicker {
         prompt_history => RecallPrompt,
         view_agent => ViewAgent,
         view_mcp => ViewMcpServers,
-        resume_session => ResumeSession,
-        manage_sessions => ManageSessions,
         tree => SelectTreeNode,
         copy_output => CopyOutput,
         rewind_checkpoint => SelectRewindCheckpoint,
@@ -363,8 +384,6 @@ impl UiPicker {
         is_attach_agent => AttachAgent,
         is_conversation_model => SelectModel,
         is_internal_agent_model => SelectInternalAgentModel,
-        is_manage_sessions => ManageSessions,
-        is_resume_session => ResumeSession,
         is_workflow => Workflow,
         is_view_diff => ViewDiff,
         is_confirm_rewind => ConfirmRewindCheckpoint,
@@ -407,7 +426,13 @@ impl UiPicker {
     }
 
     pub(super) fn with_fuzzy_filter(mut self) -> Self {
-        self.force_fuzzy_filter = true;
+        self.own_filter_mode = Some(PickerFilterMode::Fuzzy);
+        self
+    }
+
+    /// Finds rows by their label alone, and by their search terms.
+    pub(super) fn with_literal_filter(mut self) -> Self {
+        self.own_filter_mode = Some(PickerFilterMode::Literal);
         self
     }
 
@@ -417,11 +442,8 @@ impl UiPicker {
     }
 
     pub(super) fn filter_mode(&self) -> PickerFilterMode {
-        if self.force_fuzzy_filter {
-            PickerFilterMode::Fuzzy
-        } else {
-            self.action.filter_mode()
-        }
+        self.own_filter_mode
+            .unwrap_or_else(|| self.action.filter_mode())
     }
 
     pub(super) fn with_badge_placement(mut self, placement: PickerBadgePlacement) -> Self {
@@ -448,13 +470,40 @@ impl UiPicker {
         self.layout.is_overlay()
     }
 
-    /// Whether any item carries detail text. Shared by inline and overlay pickers.
+    /// Whether any item carries detail text, or an error shows in its place.
+    /// Shared by inline and overlay pickers.
     pub(super) fn has_item_details(&self) -> bool {
-        self.items.iter().any(|item| item.detail.is_some())
+        self.error.is_some() || self.items.iter().any(|item| item.detail.is_some())
+    }
+
+    /// Shows `message` in place of the selected row's detail until the
+    /// selection moves.
+    pub(super) fn show_error(&mut self, message: String) {
+        self.reset_detail_scroll();
+        self.error = Some(Box::new(
+            DetailSheet {
+                blocks: vec![DetailBlock::Error(message)],
+            }
+            .into(),
+        ));
+    }
+
+    pub(super) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    pub(super) fn shows_error(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// Takes over the error `stale`, this picker before a refresh, shows.
+    pub(super) fn keep_error_of(&mut self, stale: &mut UiPicker) {
+        self.error = stale.error.take();
     }
 
     /// Selection changed: show it, and return the nav viewport to it.
     fn on_selection_changed(&mut self) {
+        self.clear_error();
         self.reset_detail_scroll();
         self.nav_follows_selection = true;
     }
@@ -610,7 +659,9 @@ impl UiPicker {
     }
 
     pub(super) fn selected_detail(&self) -> Option<&PickerDetail> {
-        self.selected_item().and_then(|item| item.detail.as_ref())
+        self.error
+            .as_deref()
+            .or_else(|| self.selected_item()?.detail.as_ref())
     }
 
     pub(super) fn confirm_action_label(&self) -> &str {
@@ -633,8 +684,11 @@ impl UiPicker {
 
     /// Key-hint segments for overlay and inline footers (no title prefix).
     pub(super) fn action_footer_parts(&self) -> Vec<String> {
+        self.footer_parts_with_escape(self.escape_verb())
+    }
+
+    fn footer_parts_with_escape(&self, escape: &str) -> Vec<String> {
         let confirm = self.confirm_action_label();
-        let escape = self.escape_verb();
         let mut parts = Vec::new();
         // Dismiss overlays use Enter and Esc for the same exit.
         if confirm == escape {
@@ -655,6 +709,11 @@ impl UiPicker {
             TabKey::None => {}
             TabKey::CompleteFilter => parts.push("Tab complete".into()),
             TabKey::CycleItems => parts.push("Tab next".into()),
+            TabKey::SwitchScope => {
+                if let Some(PickerScope::Either { other, .. }) = self.scope() {
+                    parts.push(format!("Tab {other}"));
+                }
+            }
         }
         if self.key_hints.row_delete {
             parts.push("Del delete".into());
@@ -666,9 +725,13 @@ impl UiPicker {
     }
 
     /// Inline list footer: title plus shared action hints and search cue.
-    pub(super) fn list_footer_parts(&self) -> Vec<String> {
+    /// `root_escape` names what Esc does on a picker with no parent.
+    pub(super) fn list_footer_parts(&self, root_escape: Option<&str>) -> Vec<String> {
         let mut parts = vec![self.title.clone(), "Type to search".into()];
-        parts.extend(self.action_footer_parts());
+        let escape = root_escape
+            .filter(|_| !self.has_parent())
+            .unwrap_or_else(|| self.escape_verb());
+        parts.extend(self.footer_parts_with_escape(escape));
         parts
     }
 
@@ -735,6 +798,11 @@ impl UiPicker {
         self.parent.is_some()
     }
 
+    /// This page, and those `Esc` goes back to from it.
+    pub(super) fn with_parents(&self) -> impl Iterator<Item = &UiPicker> {
+        std::iter::successors(Some(self), |picker| picker.parent.as_deref())
+    }
+
     pub(super) fn take_parent(&mut self) -> Option<UiPicker> {
         self.parent.take().map(|parent| *parent)
     }
@@ -793,8 +861,8 @@ impl UiPicker {
             return;
         }
         self.filter = match self.filter_mode() {
-            PickerFilterMode::Regex => regex::escape(&item.value),
-            PickerFilterMode::Fuzzy | PickerFilterMode::Literal => item.value.clone(),
+            PickerFilterMode::Regex => regex::escape(&item.label),
+            PickerFilterMode::Fuzzy | PickerFilterMode::Literal => item.label.clone(),
         };
     }
 

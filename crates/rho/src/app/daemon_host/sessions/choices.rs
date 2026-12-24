@@ -1,0 +1,426 @@
+//! A start snapshots the nearest local choice, not the feed. An edit
+//! resolves, persists and publishes under the same lock. No transaction
+//! waits for an engine or holds the loaded map across file I/O.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, Weak},
+};
+
+use anyhow::Context;
+use rho_protocol::{self as wire, ErrorCode, RpcError};
+use rho_sdk::SessionId;
+use tokio::sync::{Mutex, RwLock};
+
+use super::{
+    acp_turns::started, engine::Engine, mode_cap, open::Opening, options, store::store_blocking,
+    LoadedSession, Sessions,
+};
+use crate::{
+    app::{
+        daemon_host::wire::session_to_wire,
+        session_runtime::{ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions},
+    },
+    caller_context::ModeCap,
+    permission::PermissionMode,
+    session::{child_choice::SavedChoice, Session as StoredSession},
+};
+
+#[path = "choices_edit.rs"]
+mod edit;
+
+#[derive(Default)]
+pub(super) struct Transactions {
+    // A delete must see even the children between binding and registration.
+    pub(super) opening: RwLock<()>,
+    pub(super) changes: Mutex<()>,
+}
+
+pub(super) enum LocalStarter {
+    /// Admission must still find this starter to seed the first copy.
+    New(SessionId),
+    /// The client chose the mode for this start, not for its children.
+    Explicit(SessionId),
+    /// A saved follower can outlive its starter.
+    Saved(SessionId),
+}
+
+impl Opening {
+    /// A job can be new even when its session isn't. Keep the session's
+    /// origin for refusal cleanup and for seeding its first follower copy.
+    pub(super) fn admission(
+        &self,
+        starter: Option<SessionId>,
+    ) -> (super::Freshness, Option<LocalStarter>) {
+        use super::Freshness::{New, Reopened};
+        match self {
+            Self::New {
+                asked_mode: Some(_),
+                ..
+            } => (New, starter.map(LocalStarter::Explicit)),
+            Self::New {
+                asked_mode: None, ..
+            } => (New, starter.map(LocalStarter::New)),
+            Self::Saved(_) => (Reopened, starter.map(LocalStarter::Saved)),
+            Self::Fork(_) => (New, starter.map(LocalStarter::Saved)),
+        }
+    }
+}
+
+pub(super) struct Local {
+    starter: Option<LocalStarter>,
+    record: Record,
+}
+
+enum Record {
+    Rho(ChoiceEditor),
+    Agent {
+        folder: PathBuf,
+        fallback: ChildChoice,
+        file: Weak<StoredSession>,
+    },
+}
+
+impl Local {
+    pub(super) fn new(starter: Option<LocalStarter>, engine: &Engine) -> Self {
+        let record = match engine {
+            Engine::Rho(runtime) => Record::Rho(runtime.choice_editor()),
+            Engine::Acp(turns) => Record::Agent {
+                folder: turns.choice_folder().to_owned(),
+                fallback: ChildChoice::saved_in(turns.file())
+                    .unwrap_or(ChildChoice::Own(StartedSessions::Unreadable(None))),
+                file: Arc::downgrade(turns.file()),
+            },
+        };
+        Self { starter, record }
+    }
+
+    fn starter(&self) -> Option<&SessionId> {
+        self.starter.as_ref().map(|starter| match starter {
+            LocalStarter::New(id) | LocalStarter::Explicit(id) | LocalStarter::Saved(id) => id,
+        })
+    }
+
+    fn read(&self) -> ChildChoice {
+        match &self.record {
+            Record::Rho(editor) => editor.read(),
+            Record::Agent {
+                folder, fallback, ..
+            } => match SavedChoice::in_folder(folder) {
+                Ok(Some(saved)) => ChildChoice::from_saved(saved),
+                Ok(None) => fallback.clone(),
+                Err(_) => ChildChoice::Own(StartedSessions::Unreadable(None)),
+            },
+        }
+    }
+
+    fn save(&self, next: ChildChoice, write: ChoiceWrite) -> anyhow::Result<()> {
+        match &self.record {
+            Record::Rho(editor) => editor.save(next, write),
+            Record::Agent { folder, file, .. } => {
+                // Pin only the writer lease during a refresh. A background
+                // copy is neither a client visit nor a queued mode change.
+                let _lease = file.upgrade().context("session unloaded")?;
+                started::save(folder, &next)
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Resolved {
+    source: SessionId,
+    value: StartedSessions,
+}
+
+impl Resolved {
+    fn admit_mode(
+        &self,
+        opened: &wire::PermissionModeOptions,
+        configured: anyhow::Result<PermissionMode>,
+        cap: Option<ModeCap>,
+    ) -> anyhow::Result<()> {
+        let current = match &self.readable()?.permission_mode {
+            Some(StartedMode::Known(mode)) => *mode,
+            Some(StartedMode::Unknown(_)) => unreachable!("checked by readable"),
+            None => configured?,
+        };
+        // Predict exactly the mode hold_to_cap will allow, including a
+        // runtime that offers only a stricter mode below the grant's cap.
+        let admitted = match cap {
+            Some(cap) => mode_cap::within_cap(opened.current, &opened.available, cap)
+                .map_err(|_| anyhow::anyhow!("no permission mode within the grant"))?
+                .unwrap_or(opened.current),
+            None => opened.current,
+        };
+        anyhow::ensure!(
+            PermissionMode::try_from(admitted).is_ok_and(|mode| ModeCap(current).allows(mode)),
+            "the starter's permission mode changed while the session opened; start it again"
+        );
+        Ok(())
+    }
+
+    fn readable(&self) -> anyhow::Result<&crate::app::session_runtime::StartedSessionDefaults> {
+        match &self.value {
+            StartedSessions::Chosen(value) => {
+                if let Some(StartedMode::Unknown(name)) = &value.permission_mode {
+                    anyhow::bail!(
+                        "session {} chose an unknown permission mode: {name}",
+                        self.source
+                    );
+                }
+                Ok(value)
+            }
+            StartedSessions::Unreadable(_) => {
+                anyhow::bail!("session {}: {}", self.source, super::new::UNREADABLE_CHOICE)
+            }
+        }
+    }
+}
+
+impl Sessions {
+    fn choice_record(
+        &self,
+        id: &SessionId,
+        saved_in: Option<PathBuf>,
+    ) -> anyhow::Result<Option<(ChildChoice, Option<SessionId>)>> {
+        let loaded = self.loaded().get(id).cloned();
+        if let Some(session) = loaded {
+            return Ok(Some((
+                session.choice.read(),
+                session.choice.starter().cloned(),
+            )));
+        }
+        let cwd = match saved_in {
+            Some(cwd) => cwd,
+            None => match StoredSession::workspace_of(id.as_str())? {
+                Some(cwd) => cwd,
+                None => return Ok(None),
+            },
+        };
+        let choice = ChildChoice::from_saved(SavedChoice::by_id(&cwd, id.as_str())?);
+        let starter = StoredSession::started_by_id(&cwd, id.as_str())?
+            .as_deref()
+            .map(SessionId::from_string)
+            .transpose()?;
+        Ok(Some((choice, starter)))
+    }
+
+    fn resolve(
+        &self,
+        mut id: SessionId,
+        mut cwd: Option<PathBuf>,
+    ) -> anyhow::Result<Option<Resolved>> {
+        let mut seen = HashSet::new();
+        let mut fallback = None;
+        loop {
+            anyhow::ensure!(seen.insert(id.clone()), "loop in session starters at {id}");
+            let Some((record, starter)) = self
+                .choice_record(&id, cwd.take())
+                .with_context(|| format!("could not read child settings of session {id}"))?
+            else {
+                return Ok(fallback);
+            };
+            let next = Resolved {
+                source: id,
+                value: record.local(),
+            };
+            match starter {
+                Some(parent) if !matches!(record, ChildChoice::Own(_)) => {
+                    fallback = Some(next);
+                    id = parent;
+                }
+                _ => return Ok(Some(next)),
+            }
+        }
+    }
+
+    pub(super) async fn resolve_start(
+        &self,
+        id: &SessionId,
+        cwd: Option<PathBuf>,
+    ) -> Result<Option<wire::StartedSessionDefaults>, RpcError> {
+        let _change = self.choices.changes.lock().await;
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        let id = id.clone();
+        store_blocking("read the starter's choice", move || {
+            let Some(choice) = sessions.resolve(id, cwd)? else {
+                return Ok(None);
+            };
+            choice.readable()?;
+            Ok(Some(options::started_session_defaults(&choice.value)))
+        })
+        .await
+        .map_err(|e| RpcError::new(ErrorCode::SessionOpenFailed, e.message))
+    }
+
+    pub(super) async fn fork_choice(&self, id: SessionId) -> Result<ChildChoice, RpcError> {
+        let _change = self.choices.changes.lock().await;
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        store_blocking("read child settings for the fork", move || {
+            let choice = sessions
+                .resolve(id, /*cwd*/ None)?
+                .context("session disappeared")?;
+            Ok(ChildChoice::Own(choice.value))
+        })
+        .await
+    }
+
+    pub(super) async fn seed_choice(
+        &self,
+        session: &LoadedSession,
+        cap: Option<ModeCap>,
+    ) -> Result<(), RpcError> {
+        let local = Arc::clone(&session.choice);
+        let inherited = if matches!(local.starter, Some(LocalStarter::New(_))) {
+            // Clearing a choice can expose a config edited during checkout.
+            let configured = self
+                .settings
+                .config_to_open()
+                .await
+                .map(|config| config.permission_mode)
+                .map_err(anyhow::Error::from);
+            Some((session.feed.options().permission_mode, configured))
+        } else {
+            None
+        };
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        let projection = store_blocking("read child settings", move || {
+            let mut projection = Projection::new(&sessions);
+            // Even a CLI delete can race admission. Only a reopened session
+            // can have a settled fallback. Check the same cached parent
+            // that seeds the follower, not a separate existence lookup.
+            if let Some(LocalStarter::New(id) | LocalStarter::Explicit(id)) = &local.starter {
+                let parent = projection.parent(id)?.with_context(|| {
+                    format!("starter {id} disappeared while opening the session")
+                })?;
+                if let Some((mode, configured)) = inherited {
+                    parent.admit_mode(&mode, configured, cap)?;
+                } else {
+                    parent.readable()?;
+                }
+            }
+            let (view, refresh) = projection.view(local.read(), local.starter());
+            if let Some(next) = refresh {
+                local
+                    .save(next, ChoiceWrite::Refresh)
+                    .context("could not keep the starter's choice")?;
+            }
+            Ok(view)
+        })
+        .await
+        .map_err(|e| RpcError::new(ErrorCode::SessionOpenFailed, e.message))?;
+        session.feed.seed_choices(projection);
+        Ok(())
+    }
+
+    pub(super) async fn seed_unloaded(
+        &self,
+        id: &SessionId,
+        feed: &super::feed::Feed,
+    ) -> Result<(), RpcError> {
+        let _change = self.choices.changes.lock().await;
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        let id = id.clone();
+        let projection = store_blocking("read child settings", move || {
+            let (local, starter) = match sessions.choice_record(&id, /*saved_in*/ None) {
+                Ok(found) => found.context("session disappeared")?,
+                Err(error) => {
+                    // A damaged choice must not hide the conversation.
+                    tracing::warn!(%id, %error, "could not replay child settings");
+                    (ChildChoice::Own(StartedSessions::Unreadable(None)), None)
+                }
+            };
+            Ok(Projection::new(&sessions).view(local, starter.as_ref()).0)
+        })
+        .await?;
+        feed.seed_choices(projection);
+        Ok(())
+    }
+
+    fn publish_choices(&self) {
+        let loaded: Vec<_> = self.loaded().values().cloned().collect();
+        let mut projection = Projection::new(self);
+        for session in loaded {
+            let local = &session.choice;
+            let ((value, source), refresh) = projection.view(local.read(), local.starter());
+            if let Some(next) = refresh {
+                if let Err(error) = local.save(next, ChoiceWrite::Refresh) {
+                    tracing::warn!(session = %session.id, %error, "could not refresh the child settings copy");
+                }
+            }
+            session.feed.update_started_session_defaults(value, source);
+        }
+    }
+
+    pub(super) async fn republish_choices(&self) -> Result<(), RpcError> {
+        let sessions = self.myself.upgrade().expect("daemon sessions");
+        store_blocking("refresh child settings", move || {
+            sessions.publish_choices();
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// One view per publication pass. Siblings share the same resolved source,
+/// even when their starter is closed and has to be read from disk.
+struct Projection<'a> {
+    sessions: &'a Sessions,
+    parents: HashMap<SessionId, Option<Resolved>>,
+}
+
+type View = (wire::StartedSessionDefaults, wire::StartedSessionsSource);
+
+impl<'a> Projection<'a> {
+    fn new(sessions: &'a Sessions) -> Self {
+        Self {
+            sessions,
+            parents: HashMap::new(),
+        }
+    }
+
+    fn parent(&mut self, id: &SessionId) -> anyhow::Result<Option<Resolved>> {
+        if let Some(parent) = self.parents.get(id) {
+            return Ok(parent.clone());
+        }
+        let found = self.sessions.resolve(id.clone(), /*cwd*/ None)?;
+        self.parents.insert(id.clone(), found.clone());
+        Ok(found)
+    }
+
+    fn view(
+        &mut self,
+        local: ChildChoice,
+        starter: Option<&SessionId>,
+    ) -> (View, Option<ChildChoice>) {
+        let own = matches!(local, ChildChoice::Own(_));
+        let (value, source, refresh) = match starter.map(|id| self.parent(id)) {
+            Some(Ok(Some(parent))) => {
+                let next = if own {
+                    None
+                } else {
+                    parent.readable().ok().cloned().map(ChildChoice::Following)
+                };
+                (
+                    if own { local.local() } else { parent.value },
+                    Some(session_to_wire(parent.source)),
+                    next,
+                )
+            }
+            Some(Ok(None)) if !own => (local.local(), None, Some(ChildChoice::Own(local.local()))),
+            Some(Err(error)) if !own => {
+                tracing::warn!(%error,"could not resolve child settings");
+                (StartedSessions::Unreadable(None), None, None)
+            }
+            _ => (local.local(), None, None),
+        };
+        let overridden = own && source.is_some();
+        let view = (
+            options::started_session_defaults(&value),
+            wire::StartedSessionsSource::new(source, overridden),
+        );
+        (view, refresh.filter(|next| *next != local))
+    }
+}

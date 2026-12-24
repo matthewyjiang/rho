@@ -12,6 +12,7 @@ use std::io::{self, Stdout};
 use crossterm::{
     cursor::Show,
     execute, queue,
+    style::Colored,
     terminal::{
         self, disable_raw_mode, enable_raw_mode, BeginSynchronizedUpdate, EndSynchronizedUpdate,
         EnterAlternateScreen,
@@ -21,6 +22,7 @@ use ratatui::{
     backend::{Backend, ClearType, CrosstermBackend, WindowSize},
     buffer::{Cell, CellWidth},
     layout::{Position, Rect, Size},
+    style::Color,
     Terminal,
 };
 
@@ -58,6 +60,7 @@ pub(crate) fn try_init(screen: TerminalScreen) -> io::Result<DefaultTerminal> {
         std::panic::take_hook(),
     ));
     enable_raw_mode()?;
+    crate::stdio::set_tui_draws(true);
     match screen {
         TerminalScreen::Alternate => execute!(io::stdout(), EnterAlternateScreen)?,
         TerminalScreen::Main => {}
@@ -80,6 +83,7 @@ pub(crate) fn init(screen: TerminalScreen) -> DefaultTerminal {
 /// The main screen is never left: leaving an alternate screen that was never
 /// entered restores a cursor xterm saved at some earlier entry.
 pub(crate) fn restore(screen: TerminalScreen) {
+    crate::stdio::set_tui_draws(false);
     match screen {
         TerminalScreen::Alternate => ratatui::restore(),
         TerminalScreen::Main => {
@@ -121,6 +125,30 @@ impl SyncedBackend {
     /// Where a frame's painter puts the links the next draw writes.
     pub(crate) fn frame_hyperlinks(&self) -> FrameHyperlinks {
         self.hyperlinks.clone()
+    }
+
+    /// Writes `cells` with `links`, and without colors where `NO_COLOR` is
+    /// set. crossterm leaves the colors out there too, but writes the rest of
+    /// each sequence, and an empty one resets bold, underline and reverse.
+    fn draw_cells(
+        &mut self,
+        cells: Vec<(u16, u16, &Cell)>,
+        links: &[ScreenLink],
+    ) -> io::Result<()> {
+        if !Colored::ansi_color_disabled_memoized() {
+            return hyperlinks::draw_linked(&mut self.inner, cells, links);
+        }
+        let plain: Vec<(u16, u16, Cell)> = cells
+            .into_iter()
+            .map(|(x, y, cell)| {
+                let mut cell = cell.clone();
+                cell.fg = Color::Reset;
+                cell.bg = Color::Reset;
+                (x, y, cell)
+            })
+            .collect();
+        let cells = plain.iter().map(|(x, y, cell)| (*x, *y, cell)).collect();
+        hyperlinks::draw_linked(&mut self.inner, cells, links)
     }
 }
 
@@ -188,7 +216,8 @@ impl Backend for SyncedBackend {
         queue!(self.inner, BeginSynchronizedUpdate)?;
         let mut cells: Vec<_> = content.collect();
         write_covered_cells_first(&mut cells);
-        hyperlinks::draw_linked(&mut self.inner, cells, &self.hyperlinks.take())
+        let links = self.hyperlinks.take();
+        self.draw_cells(cells, &links)
     }
 
     fn flush(&mut self) -> io::Result<()> {

@@ -14,7 +14,7 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use super::super::turn::UNSAVED_COMPACTION;
 use super::{model_selection, setting_error, Applied};
 use crate::app::{
-    daemon_host::sessions::LoadedSession,
+    daemon_host::sessions::{cost, LoadedSession},
     session_runtime::{ModelSwitch, SessionRuntime, UnplannedHandoff, UnsavedCompaction},
 };
 use crate::{config::Config, display_transcript::side_label};
@@ -49,6 +49,21 @@ pub(super) async fn switch_model(
 
 /// [`switch_model`] once the switch is prepared.
 async fn switch_to(
+    session: &LoadedSession,
+    runtime: &mut SessionRuntime,
+    switch: ModelSwitch,
+    setup: bool,
+    config: &Config,
+) -> Result<Applied, RpcError> {
+    let applied = hand_off_and_install(session, runtime, switch, setup, config).await;
+    // Even after a failure: a switch whose settings could not be saved
+    // still moved the session to the model.
+    report_context(session, runtime).await;
+    applied
+}
+
+/// Hands the conversation off if `switch` needs it, then installs it.
+async fn hand_off_and_install(
     session: &LoadedSession,
     runtime: &mut SessionRuntime,
     switch: ModelSwitch,
@@ -101,6 +116,22 @@ async fn switch_to(
         }
         error
     })
+}
+
+/// Tells `session`'s clients how full the context is for the model it runs
+/// on now, which has its own window and may have its own system prompt. A
+/// session that has reported no usage yet still reports none.
+async fn report_context(session: &LoadedSession, runtime: &SessionRuntime) {
+    // First, so that session's turns report against this model's window.
+    let usage = session.live().context_usage(
+        runtime.configured_context_window(),
+        runtime.context_estimate(),
+    );
+    if session.feed.live().usage.is_none() {
+        return;
+    }
+    let usage = cost::priced(vec![usage], &session.id).await;
+    session.feed.publish(usage);
 }
 
 /// Installs `switch` on `runtime`. Outside setup, report a switch to,

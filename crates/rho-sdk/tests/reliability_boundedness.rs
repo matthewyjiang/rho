@@ -10,13 +10,17 @@ use std::{
 };
 
 use rho_sdk::{
-    model::{Message, ModelEvent, ModelResponse, ModelStopReason, ToolSpec},
+    boundary_input_channel,
+    model::{
+        ContentBlock, Message, ModelEvent, ModelResponse, ModelStopReason, ReplayScope, ToolSpec,
+    },
     provider::{ScriptedProvider, ScriptedTurn},
     tool::{
         OperationKind, Tool, ToolContext, ToolFuture, ToolInvocation, ToolMetadata, ToolOutput,
     },
-    CompactionFuture, CompactionOutput, CompactionPolicy, CompactionRequest, Compactor, Error, Rho,
-    RunEvent, SessionOptions, SessionState, StopReason, UserInput,
+    CompactionFuture, CompactionOutput, CompactionPolicy, CompactionRequest, Compactor, Error,
+    InputBoundary, ProviderError, ProviderErrorKind, Retryability, Rho, RunEvent, SessionOptions,
+    SessionState, StopReason, UserInput,
 };
 use tokio::sync::Notify;
 
@@ -222,6 +226,104 @@ async fn final_model_turn_stop_reason_completes_the_run_outside_history() {
             matches!(message, Message::EnrichedAssistant(assistant) if !assistant.provider_context.is_empty())
         });
         assert!(!persisted_context, "{name}: stop reason entered history");
+    }
+}
+
+// Covers: a turn the provider refused ends the run after one request: its tool
+// calls don't run or leave provider data behind that points at them, waiting
+// background input doesn't continue it, and neither an empty answer nor a
+// broken stream is retried
+// Owner: sdk orchestration
+#[tokio::test]
+async fn a_refused_turn_sends_no_further_request() {
+    const FILTERED: &str = "the provider's content filter stopped the answer";
+    let refusal = || vec![ModelEvent::Stopped(ModelStopReason::Refusal)];
+    let mut text_and_call = tool_call_response("call", "large");
+    let ModelResponse::Assistant(content) = &mut text_and_call;
+    content.insert(0, ContentBlock::Text("partial".into()));
+    let cases = [
+        (
+            "text and a tool call",
+            ScriptedTurn::streaming(
+                vec![
+                    ModelEvent::ProviderContext {
+                        kind: "signature".into(),
+                        position: Some(1),
+                        data: "signed".into(),
+                        replay: ReplayScope::ExactModel,
+                    },
+                    ModelEvent::Stopped(ModelStopReason::Refusal),
+                ],
+                text_and_call,
+            ),
+            Ok(("partial".to_owned(), StopReason::Refusal)),
+        ),
+        (
+            "only a tool call",
+            ScriptedTurn::streaming(refusal(), tool_call_response("call", "large")),
+            Err(FILTERED),
+        ),
+        (
+            "nothing",
+            ScriptedTurn::streaming(refusal(), ModelResponse::Assistant(Vec::new())),
+            Err(FILTERED),
+        ),
+        (
+            "a retryable failure",
+            ScriptedTurn::streaming_failed(
+                refusal(),
+                ProviderError::new(
+                    ProviderErrorKind::InvalidResponse,
+                    "empty",
+                    Retryability::Retryable,
+                ),
+            ),
+            Err(FILTERED),
+        ),
+    ];
+    for (name, turn, expected) in cases {
+        let provider = ScriptedProvider::new(
+            identity(),
+            [turn, ScriptedTurn::completed(text_response("sent again"))],
+        );
+        let runtime = Rho::builder()
+            .provider(provider.clone())
+            .tool(LargeOutputTool { bytes: 8 })
+            .build()
+            .unwrap();
+        let session = runtime.session(SessionOptions::default()).await.unwrap();
+        let (source, mut checkpoints) = boundary_input_channel();
+        session.set_boundary_inputs(Some(source)).unwrap();
+        let mut run = session.start(UserInput::text("go")).await.unwrap();
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            loop {
+                tokio::select! {
+                    Some(checkpoint) = checkpoints.recv() => {
+                        let input = (checkpoint.boundary() == InputBoundary::BeforeCompletion)
+                            .then(|| UserInput::text("background result"));
+                        checkpoint.respond(input).await;
+                    }
+                    event = run.next_event() => if event.is_none() { break; },
+                }
+            }
+        })
+        .await
+        .expect("run stalled");
+
+        let ended = match run.outcome().await {
+            Ok(outcome) => Ok((outcome.text().to_owned(), outcome.stop_reason())),
+            Err(Error::Provider(error)) => Err(error.message().to_owned()),
+            Err(error) => panic!("{name}: {error:?}"),
+        };
+        assert_eq!(ended, expected.map_err(str::to_owned), "{name}");
+        assert_eq!(provider.recorded_requests().len(), 1, "{name}");
+        let kept_context = session.history().iter().any(|message| {
+            matches!(message, Message::EnrichedAssistant(assistant) if !assistant.provider_context.is_empty())
+        });
+        assert!(
+            !kept_context,
+            "{name}: kept data that points at a dropped call"
+        );
     }
 }
 

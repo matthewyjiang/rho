@@ -7,7 +7,7 @@ use rho_providers::credentials::{CredentialResult, CredentialStoreBackend};
 pub(crate) enum SelectedBy {
     /// `RHO_CREDENTIAL_STORE` in the process's environment.
     Environment,
-    /// `behavior.credential_store` in config.toml.
+    /// `behavior.credential_store` in config.toml, or the legacy policy file.
     Config,
     /// Neither, so the OS store. A login asks to choose one explicitly.
     Default,

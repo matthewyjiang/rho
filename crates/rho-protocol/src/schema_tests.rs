@@ -194,6 +194,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), FsReadContent::Unknown),
         ),
         ("FsResolved", reads_as(unseen_kind(), FsResolved::Unknown)),
+        ("FsWrite", reads_as(unseen_kind(), FsWrite::Unknown)),
         ("GhAuth", reads_as(unseen_kind(), GhAuth::Unknown)),
         ("GhFoundBy", reads_as(unseen(), GhFoundBy::Unknown)),
         ("GhState", reads_as(unseen_kind(), GhState::Unknown)),
@@ -352,6 +353,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("Operation", reads_as(unseen_kind(), Operation::Unknown)),
         ("OwnedAs", reads_as(unseen(), OwnedAs::Unknown)),
+        ("PastEnd", reads_as(unseen(), PastEnd::Unknown)),
         ("PathScope", reads_as(unseen_kind(), PathScope::Unknown)),
         ("PathStyle", reads_as(unseen(), PathStyle::Unknown)),
         (
@@ -526,6 +528,22 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_tag(), SessionReportData::Unknown),
         ),
         ("SettingKind", reads_as(unseen_kind(), SettingKind::Unknown)),
+        (
+            "SharedEffect",
+            reads_as(unseen_kind(), SharedEffect::Unknown),
+        ),
+        (
+            "SharedSettings",
+            reads_as(unseen_kind(), SharedSettings::Unknown),
+        ),
+        (
+            "SharedStatus",
+            reads_as(unseen_kind(), SharedStatus::Unknown),
+        ),
+        (
+            "SharedUnavailable",
+            reads_as(unseen_kind(), SharedUnavailable::Unknown),
+        ),
         ("SkillAccess", reads_as(unseen(), SkillAccess::Unknown)),
         ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
         ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
@@ -567,6 +585,16 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), TreeRowContent::Unknown),
         ),
         ("TreeTurnEnd", reads_as(unseen(), TreeTurnEnd::Unknown)),
+        ("TriggerHold", reads_as(unseen_kind(), TriggerHold::Unknown)),
+        (
+            "TriggerRunAnswer",
+            reads_as(unseen_kind(), TriggerRunAnswer::Unknown),
+        ),
+        (
+            "TriggerTarget",
+            reads_as(unseen_kind(), TriggerTarget::Unknown),
+        ),
+        ("TriggerTime", reads_as(unseen_kind(), TriggerTime::Unknown)),
         ("TurnErrorKind", reads_as(unseen(), TurnErrorKind::Unknown)),
         ("TurnOutcome", reads_as(unseen_tag(), TurnOutcome::Unknown)),
         (

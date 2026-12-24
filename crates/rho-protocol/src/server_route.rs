@@ -173,6 +173,9 @@ impl Connection {
                     RUNTIME_LOGIN => decode_params::<RuntimeLogin>(params).map(|params| {
                         Route::Stream(StreamRequest::RuntimeLogin(params, caller.for_call()))
                     }),
+                    SHARED_GET => decode_params::<SharedGet>(params).map(|params| {
+                        Route::Stream(StreamRequest::Watch(WatchRequest::Shared(params)))
+                    }),
                     CONFIG_GET => decode_params::<ConfigGet>(params).map(|params| {
                         Route::Stream(StreamRequest::Watch(WatchRequest::Config(params)))
                     }),
@@ -184,6 +187,8 @@ impl Connection {
                         }
                         Route::Stream(StreamRequest::Watch(WatchRequest::Models(params)))
                     }),
+                    TRIGGERS_LIST => decode_params::<TriggersList>(params)
+                        .map(|params| Route::Stream(StreamRequest::Triggers(params))),
                     USAGE_HISTORY_READ => {
                         declared.permit(SESSION_NEW)?;
                         declared.permit(SESSION_PROMPT)?;
@@ -221,6 +226,9 @@ impl Connection {
                     method => {
                         let call = ServiceCall::decode(method, params)?;
                         match &call {
+                            ServiceCall::ConfigureSession(params) => {
+                                declared.permit_change(&params.change)?
+                            }
                             ServiceCall::NewSession(query) => {
                                 declared.permit_setup(&query.params.setup)?
                             }

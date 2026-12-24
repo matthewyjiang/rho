@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.32.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.31.0...rho-protocol-v1.32.0) (2026-12-24)
+
+
+### Features
+
+* **agents:** run Kiro as a preview runtime ([#2641](https://github.com/matthewyjiang/rho/issues/2641)) ([d6285f7](https://github.com/matthewyjiang/rho/commit/d6285f704ec7ceb2c30b1cec997b932ce33b7a4e))
+* **daemon:** list a session's turns while it works ([#2706](https://github.com/matthewyjiang/rho/issues/2706)) ([88c68db](https://github.com/matthewyjiang/rho/commit/88c68dba57e9eacef052f9d4d0db7730fb534132))
+* **daemon:** list the turns of a session that is not loaded ([#2800](https://github.com/matthewyjiang/rho/issues/2800)) ([71c2f22](https://github.com/matthewyjiang/rho/commit/71c2f221efb0f47b0fa527a21fcc23e5a4f4f437))
+* **daemon:** say in the pull request list what conflicts and what is ready to merge ([#2807](https://github.com/matthewyjiang/rho/issues/2807)) ([5d56f55](https://github.com/matthewyjiang/rho/commit/5d56f5518ed162f3ed829ee07df3dd20f9b834c7))
+* **mesh:** let a machine vouch for an app on its own socket ([#2708](https://github.com/matthewyjiang/rho/issues/2708)) ([d1a1811](https://github.com/matthewyjiang/rho/commit/d1a1811492a41677d116cf264185b29f2cb60269))
+* **protocol:** write a file's text on the daemon's machine ([#2705](https://github.com/matthewyjiang/rho/issues/2705)) ([b21fe29](https://github.com/matthewyjiang/rho/commit/b21fe2929690747cfe0878694449757acd3d1ce7))
+
+
+### Bug Fixes
+
+* **codemode:** keep scripts running past a failed call and keep their images ([#2736](https://github.com/matthewyjiang/rho/issues/2736)) ([6d7a587](https://github.com/matthewyjiang/rho/commit/6d7a5874296176a89da74f612f70b802d3374fbd))
+* **daemon:** leave auto out of rho's listed modes without a classifier ([#2747](https://github.com/matthewyjiang/rho/issues/2747)) ([1e0bbc0](https://github.com/matthewyjiang/rho/commit/1e0bbc00ed7c6c50b7704e1d5983a09f22f2305d))
+
+
+### Performance Improvements
+
+* **browser:** merge wheel events so fast scrolling keeps up ([#2768](https://github.com/matthewyjiang/rho/issues/2768)) ([a96ef4b](https://github.com/matthewyjiang/rho/commit/a96ef4bdcbd06cb15213698976eaa15a594493b5))
+
+## [1.31.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.30.0...rho-protocol-v1.31.0) (2026-12-23)
+
+
+### Features
+
+* **daemon:** list skills and manage the user's own from a frontend ([#2686](https://github.com/matthewyjiang/rho/issues/2686)) ([bda41e4](https://github.com/matthewyjiang/rho/commit/bda41e417b78c6de10ec5b90b2c345ae51d42201))
+* **daemon:** list, edit and delete per-model prompts from a frontend ([#2685](https://github.com/matthewyjiang/rho/issues/2685)) ([e2352fd](https://github.com/matthewyjiang/rho/commit/e2352fdfc55349189bb095344d45a7bed77c6dcd))
+* **forge:** let adapters offer custom actions and resolve their own links ([#2691](https://github.com/matthewyjiang/rho/issues/2691)) ([86e868c](https://github.com/matthewyjiang/rho/commit/86e868c32d930f7e3f16bb682608a5cbd305df75))
+* **worktrees:** delete kept worktrees after showing what each loses ([#2676](https://github.com/matthewyjiang/rho/issues/2676)) ([f47b0e5](https://github.com/matthewyjiang/rho/commit/f47b0e5b05e04d2abee4d6fe8d9142c6f1b6dbaf))
+
+
+### Bug Fixes
+
+* **daemon:** open sessions on other runtimes on the model their client names ([#2678](https://github.com/matthewyjiang/rho/issues/2678)) ([fc8454e](https://github.com/matthewyjiang/rho/commit/fc8454e20f12b5e467a50b43c93457a3ad394753))
+* **forge:** link only pull requests, and let no hanging adapter block a session ([#2704](https://github.com/matthewyjiang/rho/issues/2704)) ([86d025a](https://github.com/matthewyjiang/rho/commit/86d025a0581b5686a3f0ee6ef7f31aa813785e46))
+* **worktrees:** keep a worktree from a prune unless nothing in it is lost ([#2703](https://github.com/matthewyjiang/rho/issues/2703)) ([789330a](https://github.com/matthewyjiang/rho/commit/789330a88d564fcbbf300c1658a004c03cdc2fe1))
+
 ## [1.30.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.29.0...rho-protocol-v1.30.0) (2026-12-23)
 
 

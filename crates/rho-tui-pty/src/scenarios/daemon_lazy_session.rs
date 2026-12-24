@@ -40,7 +40,7 @@ credential_store = "file"
 }
 
 // Covers: opening the TUI, or `/new`, and quitting without a prompt leaves
-// no session in the daemon's jobs; a model and permission mode chosen
+// no session in the list; a model and permission mode chosen
 // before the first prompt are the ones the session it opens runs on, and
 // that session is listed and resumable afterwards.
 // Owner: interactive TUI as a daemon client
@@ -70,12 +70,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         // The daemon outlives the TUI; neither run, nor this one, has
         // opened a session in it.
         harness = spawn(&plan)?;
-        harness.set_phase("no_jobs_left_behind");
+        harness.set_phase("no_session_left_behind");
         harness.wait_for_text("gpt-5.5", STARTUP)?;
         harness.submit_text("/jobs")?;
-        harness.wait_for_text("No jobs are running", SETTLE)?;
+        harness.wait_for_text("no sessions", SETTLE)?;
         harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text_gone("No jobs are running", SETTLE)?;
+        harness.wait_for_text_gone("no sessions", SETTLE)?;
 
         harness.set_phase("settings_before_the_first_prompt");
         harness.inject_key(&Key::Ctrl('p'))?;
@@ -96,12 +96,16 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
             "the session ran on the launch model:\n{}",
             harness.screen().contents()
         );
-        // The one job is the session the prompt opened, on the chosen model.
+        // The one listed is the session the prompt opened, on the chosen model.
         harness.submit_text("/jobs")?;
-        harness.wait_for_text("▸ ended", SETTLE)?;
-        harness.assert_screen_contains("· grok-4.6")?;
-        harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text_gone("▸ ended", SETTLE)?;
+        harness.wait_for_text("→ here", STREAM)?;
+        harness.type_into_field("grok-4.6")?;
+        harness.wait_for_screen("the session, found by its model", SETTLE, |screen| {
+            let text = screen.contents();
+            text.contains("Search  > grok-4.6") && text.contains("→ here")
+        })?;
+        harness.inject_key(&Key::Ctrl('t'))?;
+        harness.wait_for_text_gone("→ here", SETTLE)?;
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the prompted session exited with code {code}");
         harness.assert_raw_contains(b"rho --resume ")?;

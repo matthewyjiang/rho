@@ -1,10 +1,10 @@
 //! The instructions rho gives an agent that runs a daemon session on
-//! another runtime (Claude Code, Antigravity): its session definition's
-//! own text, then, for an agent of rho's, which tools stand in for those it
-//! names, then how to write for rho's clients, then how to use the
-//! tools rho serves it, if any, then the directories the session added, then
-//! the AGENTS.md files the agent does not read itself, then the skills it
-//! does not find itself.
+//! another runtime (Claude Code, Antigravity, Devin, Kiro): its session
+//! definition's own text, then, for an agent of rho's, which tools stand in
+//! for those it names, then how to write for rho's clients, then how to use
+//! the tools rho serves it, if any, then the directories the session added,
+//! then the AGENTS.md files the agent does not read itself, then the skills
+//! it does not find itself.
 //!
 //! The agent keeps its own system prompt and tools, so rho's base prompt,
 //! per-model prompt files and the guidance for tools rho does not serve it

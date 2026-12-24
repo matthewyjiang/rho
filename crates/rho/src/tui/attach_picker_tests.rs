@@ -9,6 +9,7 @@ use crate::{
     subagent::{RunState, RunStatus},
     tui::{
         agent_rail::{RailState, StartedSession, SubagentAttachTarget},
+        daemon_started::StartedSessions,
         picker::{DetailBlock, DetailField, DetailTone, ExcerptAnchor},
         PickerBadge, PickerBadgeTone,
     },
@@ -260,7 +261,8 @@ fn running_only_hides_terminal_runs() {
 // Covers: the sessions the followed session started list after its runs,
 // under the agent each runs as (`session` for the default agent), by title
 // and with what the rail says it is doing, valued by session id; running
-// only keeps those whose turn is under way or that wait on a person.
+// only keeps those whose turn is under way or that wait on a person. The
+// session that started the followed one is first, whatever it is doing.
 // Owner: attach picker
 #[test]
 fn started_sessions_list_under_their_agent_by_state() {
@@ -271,11 +273,14 @@ fn started_sessions_list_under_their_agent_by_state() {
         state,
         elapsed: None,
     };
-    let sessions = [
-        started("s-working", None, RailState::Working),
-        started("s-asking", Some("worker"), RailState::NeedsInput),
-        started("s-idle", Some("worker"), RailState::Idle),
-    ];
+    let sessions = StartedSessions::of(
+        started("s-starter", Some("lead"), RailState::Idle),
+        vec![
+            started("s-working", None, RailState::Working),
+            started("s-asking", Some("worker"), RailState::NeedsInput),
+            started("s-idle", Some("worker"), RailState::Idle),
+        ],
+    );
     let runs = [candidate("aaaaaa", RunState::Running)];
     #[derive(Debug, PartialEq)]
     struct Row {
@@ -304,6 +309,12 @@ fn started_sessions_list_under_their_agent_by_state() {
     };
     let all = || {
         vec![
+            row(
+                "started by",
+                "s-starter",
+                "s-starter title",
+                PickerBadgeTone::Healthy,
+            ),
             row("worker", "aaaaaa", "aaaaaa", PickerBadgeTone::Internal),
             row(
                 "session",
@@ -330,7 +341,11 @@ fn started_sessions_list_under_their_agent_by_state() {
 // Owner: attach picker
 #[test]
 fn empty_inventory_still_builds_a_picker() {
-    let empty = picker(&[], &[], WorkspaceRunFilter::RunningOnly);
+    let empty = picker(
+        &[],
+        &StartedSessions::default(),
+        WorkspaceRunFilter::RunningOnly,
+    );
     assert!(empty.items.is_empty());
     assert_eq!(empty.selected_item().map(|item| item.value.as_str()), None);
 }

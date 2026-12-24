@@ -1,6 +1,6 @@
 //! Multi-span Call + Children rendering for structured tool cards.
 
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use ratatui::{
     style::Style,
@@ -17,14 +17,19 @@ mod code;
 #[path = "tool_card_header.rs"]
 mod header;
 
+#[path = "tool_card_lines.rs"]
+mod lines;
+
 #[path = "tool_card_wrap.rs"]
 mod wrap;
 use header::push_header_line;
+use lines::{render_lines_body, Keep};
 use wrap::{push_wrapped_prefixed, push_wrapped_prefixed_linked};
 
 use super::{
     feed_image::reserve_optional_image_rows,
     path_links::PathLinker,
+    plural_suffix,
     render::{
         display_width, pad_display_line, pad_spaces, padded_content_width, push_wrapped_text,
         slice_spans_by_bytes, soft_wrap_visible_ranges, spans_display_width, styled_blank_line,
@@ -151,9 +156,11 @@ fn timeout_text(seconds: Option<u64>) -> String {
     }
 }
 
-/// Paint the selected presentation, shared by live cache, history, and attach.
+/// Paint the selected presentation, shared by live cache, history, attach and
+/// find, which looks into a folded card without opening it.
 pub(super) fn paint_entry_sections(
     tool: &ToolEntry,
+    expanded: bool,
     width: usize,
     max_tool_output_lines: usize,
     linker: &mut PathLinker<'_>,
@@ -164,7 +171,7 @@ pub(super) fn paint_entry_sections(
                 message,
                 width,
                 max_tool_output_lines,
-                tool.expanded,
+                expanded,
                 tool.fold,
             ),
             toggleable: true,
@@ -173,7 +180,7 @@ pub(super) fn paint_entry_sections(
             card,
             width,
             max_tool_output_lines.max(1),
-            tool.expanded,
+            expanded,
             live_shell_elapsed(tool),
             linker,
         ),
@@ -182,7 +189,7 @@ pub(super) fn paint_entry_sections(
                 card,
                 width,
                 summary_card_budget(card, width),
-                tool.expanded,
+                expanded,
                 None,
                 linker,
             );
@@ -201,7 +208,8 @@ pub(super) fn push_tool_entry(
     max_tool_output_lines: usize,
     linker: &mut PathLinker<'_>,
 ) {
-    let sections = paint_entry_sections(tool, width, max_tool_output_lines, linker).sections;
+    let sections =
+        paint_entry_sections(tool, tool.expanded, width, max_tool_output_lines, linker).sections;
     let top = lines.len();
     links.extend(
         sections
@@ -248,6 +256,9 @@ pub(super) struct CardSections {
     pub(super) facts: Vec<Line<'static>>,
     pub(super) body: Vec<Line<'static>>,
     pub(super) last_fact_is_end: bool,
+    /// The `body` rows that say how many rows a folded card hides there;
+    /// empty when none say so.
+    pub(super) hidden_at: Range<usize>,
 }
 
 /// Toggle metadata comes from the same row count used to clip the painted card.
@@ -353,36 +364,31 @@ pub(super) fn paint_card_sections(
 
     let last_fact_is_end = prefix_groups > 0 && !later_has_tree[prefix_groups - 1] && !has_prompt;
 
-    if has_prompt {
-        // Tail windows show the newest rows, so the notice goes above them and
-        // the card ends on generated source. Head windows append it below.
-        let (hidden, above) = match &card.body {
-            ToolBody::Code {
-                window: CodeWindow::Tail,
-                ..
-            } => (format!("... {hidden_rows} earlier lines"), true),
-            ToolBody::None
-            | ToolBody::Lines(_)
-            | ToolBody::Search { .. }
-            | ToolBody::Diff(_)
-            // Head windows, and window kinds this build does not know.
-            | ToolBody::Code { .. } => (format!("... {hidden_rows} more lines"), false),
+    let hidden_at = if has_prompt {
+        let at = rendered
+            .rows_before_hidden
+            .map_or(body.len(), |rows| rows.min(body.len()));
+        // A card that keeps only the end shows its newest rows.
+        let which = if at == 0 && !body.is_empty() {
+            "earlier"
+        } else {
+            "more"
         };
+        let plural = plural_suffix(hidden_rows);
         let mut notice = Vec::new();
         push_wrapped_text(
             &mut notice,
-            &hidden,
+            &format!("... {hidden_rows} {which} line{plural}"),
             width,
             Theme::dim(),
             LineFill::PadToWidth,
         );
-        if above {
-            notice.append(&mut body);
-            body = notice;
-        } else {
-            body.append(&mut notice);
-        }
-    }
+        let rows = at..at + notice.len();
+        body.splice(at..at, notice);
+        rows
+    } else {
+        body.len()..body.len()
+    };
     CardRender {
         sections: CardSections {
             header,
@@ -390,6 +396,7 @@ pub(super) fn paint_card_sections(
             facts,
             body,
             last_fact_is_end,
+            hidden_at,
         },
         toggleable: total_rows > budget,
     }
@@ -436,6 +443,8 @@ pub(super) fn card_is_toggleable(
 struct ChildRender {
     fact_groups: Vec<ChildGroup>,
     body_groups: Vec<ChildGroup>,
+    /// Painted body rows before the hidden ones, when they aren't all of them.
+    rows_before_hidden: Option<usize>,
     /// Full terminal-row height of all children (painted + estimated tail).
     total_terminal_rows: usize,
 }
@@ -451,6 +460,7 @@ fn render_child_groups(
 ) -> ChildRender {
     let mut fact_groups = Vec::new();
     let mut body_groups = Vec::new();
+    let mut rows_before_hidden = None;
     let mut total_rows = 0usize;
     let mut paint_remaining = paint_budget.unwrap_or(usize::MAX);
 
@@ -468,21 +478,14 @@ fn render_child_groups(
     match &card.body {
         ToolBody::None => {}
         ToolBody::Lines(body) => {
-            for line in tool_diff::logical_lines(body) {
-                if paint_remaining == 0 {
-                    // Still count wrap height for "... N more" without paint.
-                    total_rows = total_rows.saturating_add(estimate_plain_body_rows(line, width));
-                    continue;
-                }
-                let mut lines = Vec::new();
-                push_body_line(&mut lines, line, width, Theme::text());
-                take_group(
-                    &mut body_groups,
-                    &mut total_rows,
-                    &mut paint_remaining,
-                    ChildGroup::Plain(lines),
-                );
-            }
+            let keep = match card.header {
+                ToolHeader::Shell { .. } => Keep::StartAndEnd,
+                _ => Keep::Start,
+            };
+            let rendered = render_lines_body(body, keep, width, &mut paint_remaining);
+            total_rows = total_rows.saturating_add(rendered.total_rows);
+            body_groups.extend(rendered.groups);
+            rows_before_hidden = Some(rendered.start_rows);
         }
         ToolBody::Search {
             pattern,
@@ -520,6 +523,9 @@ fn render_child_groups(
                 code::render_code_body(lines, language, *window, width, &mut paint_remaining);
             total_rows = total_rows.saturating_add(rendered.total_rows);
             body_groups.extend(rendered.groups);
+            if *window == CodeWindow::Tail {
+                rows_before_hidden = Some(0);
+            }
         }
         ToolBody::Diff(rows) => {
             let gutter = tool_diff::gutter_width(rows);
@@ -534,11 +540,6 @@ fn render_child_groups(
                 // stats). Still feed DiffSyntax so language paint tracks path.
                 if row.kind == DiffRowKind::File {
                     let _ = syntax.paint_row(row);
-                    if paint_remaining == 0 {
-                        total_rows =
-                            total_rows.saturating_add(estimate_diff_row_rows(row, gutter, width));
-                        continue;
-                    }
                     let spans = file_section_spans(row);
                     take_group(
                         &mut body_groups,
@@ -568,6 +569,7 @@ fn render_child_groups(
     ChildRender {
         fact_groups,
         body_groups,
+        rows_before_hidden,
         total_terminal_rows: total_rows,
     }
 }
@@ -654,10 +656,14 @@ fn estimate_diff_rows(rows: &[DiffRow], gutter: usize, width: usize) -> usize {
 }
 
 fn estimate_diff_row_rows(row: &DiffRow, gutter: usize, width: usize) -> usize {
-    if row.kind == DiffRowKind::File || row.kind == DiffRowKind::Meta {
-        let prefix_width = display_width(CHILD_CONTENT_INDENT);
-        let content_width = width.saturating_sub(prefix_width).max(1);
-        return wrap_line_hard(&row.text, content_width).len().max(1);
+    match row.kind {
+        DiffRowKind::File => {
+            return push_wrapped_tree_fact(file_section_spans(row), width).len();
+        }
+        DiffRowKind::Context | DiffRowKind::Added | DiffRowKind::Removed | DiffRowKind::Skip => {}
+        // `Meta`, `Unknown`, or a kind a newer protocol adds, as
+        // `push_diff_row` draws them.
+        _ => return estimate_plain_body_rows(&row.text, width),
     }
     let number = match (gutter, row.line) {
         (0, _) => 0,

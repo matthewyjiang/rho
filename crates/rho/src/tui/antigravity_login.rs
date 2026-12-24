@@ -28,8 +28,10 @@ impl App {
         // must not get the terminal.
         if let Err(error) = auth::login_preflight().await {
             // The error already names antigravity (`antigravity: ...`).
-            self.insert_entry(&Entry::Error(format!("could not log in to {error}")));
-            self.set_status("antigravity login failed");
+            self.fail_sign_in(
+                "antigravity login failed",
+                format!("could not log in to {error}"),
+            );
             return Ok(());
         }
         self.start_external_login(terminal, antigravity_login_spec())

@@ -561,3 +561,24 @@ fn an_edit_that_conflicts_resets_what_only_rho_takes() {
         [kept, off_rho, off_rho, kept, no_model, kept, no_model,]
     );
 }
+
+// Covers: what a text editor saves between rho's read of an agent file and its
+// save or delete stays, and is a conflict.
+// Owner: agent edit
+#[test]
+fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
+    let original = "---\ndescription: old\n---\nold body\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("draft.md");
+    let save = |path: &Path| save_definition(&rho_draft(), path, original).map(drop);
+    let delete = |path: &Path| remove_agent_file(path, |current| current == original);
+    for change in [&save as &dyn Fn(&Path) -> _, &delete] {
+        std::fs::write(&path, original).unwrap();
+        let theirs = path.clone();
+        crate::config_writer::meanwhile::before_next(move || {
+            std::fs::write(theirs, "theirs").unwrap();
+        });
+        assert_eq!(change(&path), Err(SaveDefinitionError::Conflict));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs");
+    }
+}

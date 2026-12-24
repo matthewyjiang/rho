@@ -1,6 +1,6 @@
 //! The tools of rho's that a daemon session serves the agent that runs it
-//! on another runtime, over the ACP connection or, for agy, which takes no
-//! MCP server there, a stdio bridge
+//! on another runtime, over the ACP connection or, for agy and
+//! Kiro, which take no such server there, a stdio bridge
 //! ([`crate::acp_runtime::agent_tools`]). Each call runs in the session as
 //! the session's own tool call would: under its permission mode and its
 //! hooks, with what needs approval and what a tool asks put to the person
@@ -66,7 +66,7 @@ use tokio::sync::{mpsc, watch};
 use super::{
     acp_background::{self, TurnDelivery, TurnMailbox},
     budget::ModelSlot,
-    open::RunServices,
+    run_services::RunServices,
 };
 use crate::{
     acp_runtime::agent_tools::{AgentTools, McpToolNaming},
@@ -195,6 +195,15 @@ impl ToolsSetup<'_> {
                 McpClient::Antigravity,
                 &RhoTools::Every,
             ),
+            // Over the stdio bridge too: Kiro takes only HTTP and SSE
+            // servers over its connection. Its definitions list no tools:
+            // it has them all, as far as the permission mode lets it, and
+            // the mode bounds rho's the same way.
+            BoundRuntime::Kiro { .. } => (
+                vec![Reach::Commands, Reach::WebReads],
+                McpClient::Kiro,
+                &RhoTools::Every,
+            ),
             // Rho's loop serves its own tools, and Devin's agent works on
             // its own cloud VM, which has no way back to them.
             BoundRuntime::Rho { .. } | BoundRuntime::Devin { .. } => return None,
@@ -241,6 +250,11 @@ impl ToolsSetup<'_> {
             .surfaces(surfaces)
             .result_limit(client.result_limit())
             .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .triggers(match idle {
+                IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
+                // Nothing would start a turn for a trigger's run.
+                IdleDelivery::NextPrompt => None,
+            })
             .browser(crate::browser::Browsers::session(services.browsers, id))
             .workflow_tracker(tracker.clone())
             .delegation(DelegationConfig::new(
@@ -298,7 +312,7 @@ impl ToolsSetup<'_> {
                 .description
                 .as_deref()
                 .map_or(0, |text| text.chars().count());
-            if chars > limit {
+            if let Some(limit) = limit.filter(|limit| chars > *limit) {
                 tracing::warn!(
                     session = %id,
                     tool = %tool.name,
@@ -378,12 +392,23 @@ const CLAUDE_MCP_RESULT_LIMIT: usize = 50_000;
 /// agy's default config. Its 1.4.7 changelog names the same 10 KB.
 const ANTIGRAVITY_MCP_RESULT_LIMIT: usize = 10_240;
 
+/// The longest tool result Kiro keeps in the conversation: of a longer one
+/// its model reads the first and last 500 characters, and the path of a file
+/// with all of it. Receipt: github.com/dwalleck/cyril's wire audits of
+/// `kiro-cli` 2.22.0, engine 0.66.0 (`docs/kiro-2.22.0-wire-audit.md`,
+/// section 8), recorded with a shell command; the same handler covers
+/// `mcp_*` tools (`docs/kiro-2.19.2-wire-audit.md`). Nobody recorded it for
+/// an MCP tool, or on 3.13.0. It counts characters; used as bytes, as
+/// [`CLAUDE_MCP_RESULT_LIMIT`] is.
+const KIRO_MCP_RESULT_LIMIT: usize = 30_000;
+
 /// The MCP client of the agent's runtime, which names the served tools
 /// and keeps as much of their descriptions and results as it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum McpClient {
     ClaudeCode,
     Antigravity,
+    Kiro,
 }
 
 impl McpClient {
@@ -392,14 +417,17 @@ impl McpClient {
         match self {
             Self::ClaudeCode => crate::claude_runtime::MCP_TOOL_NAMING,
             Self::Antigravity => crate::antigravity_runtime::policy::MCP_TOOL_NAMING,
+            Self::Kiro => crate::kiro_runtime::policy::MCP_TOOL_NAMING,
         }
     }
 
-    /// The longest description the agent is known to keep whole.
-    fn description_limit(self) -> usize {
+    /// The longest description the agent is known to keep whole; `None`
+    /// where nobody measured one.
+    fn description_limit(self) -> Option<usize> {
         match self {
-            Self::ClaudeCode => CLAUDE_MCP_DESCRIPTION_LIMIT,
-            Self::Antigravity => ANTIGRAVITY_MCP_DESCRIPTION_KEPT,
+            Self::ClaudeCode => Some(CLAUDE_MCP_DESCRIPTION_LIMIT),
+            Self::Antigravity => Some(ANTIGRAVITY_MCP_DESCRIPTION_KEPT),
+            Self::Kiro => None,
         }
     }
 
@@ -408,6 +436,7 @@ impl McpClient {
         match self {
             Self::ClaudeCode => CLAUDE_MCP_RESULT_LIMIT,
             Self::Antigravity => ANTIGRAVITY_MCP_RESULT_LIMIT,
+            Self::Kiro => KIRO_MCP_RESULT_LIMIT,
         }
     }
 }
@@ -694,7 +723,8 @@ impl ServedTools {
     pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
         let held = self.held.take();
         let delivery = acp_background::bind(self.session.to_string(), self, held);
-        TurnDelivery::start(delivery, self.model_slot.activity().clone())
+        let activity = self.model_slot.activity().clone();
+        TurnDelivery::start(delivery, activity, self.report.clone())
     }
 
     /// Keeps the children's notice binding a turn left, for the next.

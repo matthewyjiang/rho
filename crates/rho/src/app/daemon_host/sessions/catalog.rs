@@ -41,8 +41,12 @@ use super::{
 use crate::{
     app::{
         background_delivery::CountedWork,
-        daemon_host::jobs::{JobListing, SessionJob},
+        daemon_host::{
+            jobs::{JobListing, SessionJob},
+            wire::session_to_wire,
+        },
         mesh::children::RemoteChildren,
+        session_runtime::CancelCause,
     },
     session::{
         catalog::{self, CatalogError},
@@ -308,9 +312,11 @@ impl Sessions {
             }
             taken.push(held);
         }
+        let _opening = self.choices.opening.write().await;
         let unloaded = self
             .unload_to_delete(&id, taken, discards, params.unless_attached)
             .await?;
+        let _choices = self.choices.changes.lock().await;
         let deleted = {
             let id = id.clone();
             store_blocking("delete the session", move || {
@@ -338,6 +344,8 @@ impl Sessions {
         // A T3 wake watcher's recorded wait, the pull requests a session
         // linked, and its ended background work go with it and the sessions
         // it owns.
+        self.republish_choices().await?;
+        drop((_choices, _opening));
         let mut gone = self.complete_discards(&id);
         gone.extend(unloaded.iter().map(|session| session.id.clone()));
         gone.push(id.clone());
@@ -346,6 +354,7 @@ impl Sessions {
         for gone in &gone {
             WakeSignal::forget(&self.wakes, gone.as_str());
             self.pull_requests.forget(gone);
+            self.triggers.forget(&session_to_wire(gone.clone()));
             self.background_history.forget(gone);
         }
         tracing::info!(session = %id, child_sessions, "deleted session");
@@ -420,7 +429,7 @@ impl Sessions {
             {
                 let turn = session.turn();
                 session.hold_wake_under(&turn);
-                session.cancel_turn_under(&turn);
+                session.cancel_turn_for(&turn, CancelCause::Stopped);
             }
             session.give_up_waking();
             // No timeout, as an ACP v2 close waits for the turn it cancelled:

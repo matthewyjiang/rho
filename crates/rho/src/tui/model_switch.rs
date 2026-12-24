@@ -9,18 +9,14 @@
 //! runs, once something was said since the session opened or its last
 //! handoff ([`super::handoff_need`]). A reasoning level, fast mode, an auth
 //! on the same model, a session on an agent runtime (Claude Code,
-//! Antigravity, Devin), whose agent keeps its own conversation, and
+//! Antigravity, Devin, Kiro), whose agent keeps its own conversation, and
 //! `/handoff`, which is the ask, never do.
 
 use crossterm::event::KeyEvent;
 use rho_protocol::{ModelRef, SessionChange};
 use rho_providers::provider::model_reference;
 
-use super::{
-    App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoiceModal, InlineChoicePending,
-    UiPicker,
-};
-use crate::agent::AgentRuntime;
+use super::{App, ComposerMode, InlineChoice, InlineChoiceModal, InlineChoicePending, UiPicker};
 
 /// A model to switch a session to, on `auth` when it names one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,9 +160,10 @@ impl App {
     /// keeps the conversation.
     fn handoff_from(&self, model: &ModelRef) -> Option<&ModelRef> {
         let current = &self.daemon_options.as_ref()?.model.current;
-        let on_rho = AgentRuntime::of_model_provider(&current.provider) == AgentRuntime::Rho;
-        (on_rho && current != model && self.info.session.daemon.has_conversation())
-            .then_some(current)
+        (self.session_engine.is_rho()
+            && current != model
+            && self.info.session.daemon.has_conversation())
+        .then_some(current)
     }
 
     /// The status line for a switch to `model` waiting for the running
@@ -361,26 +358,5 @@ impl App {
             }) => Some(&request.model),
             _ => None,
         }
-    }
-
-    /// Takes `key` for the switch question while a turn runs: a switch
-    /// picked then waits for the turn's end, asked first as any other.
-    /// Returns whether a switch question was open.
-    pub(super) async fn handle_running_model_switch_key(
-        &mut self,
-        key: KeyEvent,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        if !matches!(
-            self.input_ui.composer(),
-            ComposerMode::InlineChoice(InlineChoiceModal {
-                pending: InlineChoicePending::SwitchModel(_),
-                ..
-            })
-        ) {
-            return Ok(false);
-        }
-        self.handle_inline_choice_key(key, terminal).await?;
-        Ok(true)
     }
 }

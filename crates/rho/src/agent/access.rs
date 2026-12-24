@@ -28,7 +28,8 @@ impl AgentAccess {
                     AgentRuntimeSpec::Rho { .. } => Self::ModelOnly,
                     AgentRuntimeSpec::ClaudeCli(_)
                     | AgentRuntimeSpec::Antigravity(_)
-                    | AgentRuntimeSpec::Devin(_) => Self::ReadOnly,
+                    | AgentRuntimeSpec::Devin(_)
+                    | AgentRuntimeSpec::Kiro(_) => Self::ReadOnly,
                 }
             }
             AgentOrigin::BuiltIn | AgentOrigin::AgentsHome | AgentOrigin::Workflow => {

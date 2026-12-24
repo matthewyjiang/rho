@@ -72,7 +72,7 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
         session: SessionBootstrap {
             no_save: false,
             session_id: None,
-            open_resume_picker: false,
+            open_sessions_at_start: false,
             resume_launch: Default::default(),
             startup_prompt: None,
             daemon: crate::tui::DaemonSession::ended_for_tests(PathBuf::from("/tmp/project")),

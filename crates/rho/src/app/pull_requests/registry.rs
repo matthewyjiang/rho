@@ -95,6 +95,11 @@ impl ForgeRegistry {
         }
     }
 
+    /// The user's login, whose environment its adapters run with.
+    pub(crate) fn login(&self) -> &Arc<UserLogin> {
+        &self.login
+    }
+
     /// This registry, with the entries `config` reads.
     pub(crate) fn following(self, config: ReadForges) -> Self {
         Self {
@@ -254,7 +259,12 @@ impl Entries {
                     },
                     ForgeConfig::Adapter(adapter) => {
                         let login = Arc::clone(login);
-                        let forge = ExternalForge::new(host.to_owned(), adapter, login);
+                        let mut forge = ExternalForge::new(host.to_owned(), adapter, login);
+                        if let Some(Runs::Adapter(before)) =
+                            self.by_host.get(host).map(|entry| &entry.runs)
+                        {
+                            forge = forge.replacing(before);
+                        }
                         let forge = Arc::new(forge);
                         Entry {
                             runs: Runs::Adapter(Arc::clone(&forge)),

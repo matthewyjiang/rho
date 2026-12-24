@@ -125,6 +125,13 @@
             },
             "method": {
               "$ref": "#/$defs/MergeMethod"
+            },
+            "repos": {
+              "description": "For a pull request whose summary lists `repos`, each of them with\nthe head the person saw there. Pass each to the forge as\n`head_oid`.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -154,6 +161,13 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "repos": {
+              "description": "For a pinned action, as for a merge.",
+              "items": {
+                "$ref": "#/$defs/RepoHead"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -204,8 +218,22 @@
       "description": "What `branch` reads.",
       "properties": {
         "branch": {
-          "description": "The branch, such as `fix/login`.",
-          "type": "string"
+          "description": "The branch, such as `fix/login`. Absent only for an adapter whose\n`describe` gives `lookup` `commit`, when the head is detached.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the checkout's head is at, whole. Sent only to an adapter\nwhose `describe` gives `lookup` `commit`."
         },
         "host": {
           "description": "The forge's host.",
@@ -218,8 +246,7 @@
       },
       "required": [
         "host",
-        "repo",
-        "branch"
+        "repo"
       ],
       "type": "object"
     },
@@ -484,6 +511,18 @@
             "null"
           ]
         },
+        "lookup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lookup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "branch",
+          "description": "What `branch` finds a pull request by. Absent: `branch`."
+        },
         "name": {
           "description": "The forge's name, as rho shows it, such as `Gitea`.",
           "type": "string"
@@ -670,7 +709,7 @@
             }
           ],
           "default": "undetermined",
-          "description": "Absent: `undetermined`."
+          "description": "Absent when the adapter does not say, which is not the same as\n`undetermined`: after that, rho reads the detail again once the\nsummary says."
         },
         "merged_at": {
           "anyOf": [
@@ -741,6 +780,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "review": {
           "anyOf": [
             {
@@ -750,7 +800,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent when the adapter does not say, which is not the same as `none`."
+          "description": "Absent when the adapter does not say, which is not the same as `none`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove forge_adapter::Detail::{review, mergeable}, which its summary has."
         },
         "rollup": {
           "anyOf": [
@@ -800,7 +850,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` says something else than the detail did, other than\n`undetermined`."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",
@@ -878,6 +928,21 @@
       "pattern": "^(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
       "type": "string"
     },
+    "Lookup": {
+      "description": "What an adapter's `branch` finds a pull request by.",
+      "oneOf": [
+        {
+          "const": "branch",
+          "description": "The branch's name. rho asks `branch` only for a branch other than\n`origin`'s default.",
+          "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "The branch's name or the commit, `head_oid`, for a forge whose\nreviews come from commits rather than branches. rho sends `head_oid`\neach time, and also asks for a detached head, without `branch`, and\nfor the default branch, when the head has a commit `origin`'s\ndefault branch doesn't.",
+          "type": "string"
+        }
+      ]
+    },
     "MergeMethod": {
       "description": "A way to merge a pull request.",
       "oneOf": [
@@ -910,7 +975,7 @@
         },
         {
           "const": "undetermined",
-          "description": "The forge does not say, has not worked it out yet, or the pull\nrequest is closed.",
+          "description": "The forge has not worked it out yet, or the pull request is closed.",
           "type": "string"
         }
       ]
@@ -1075,6 +1140,29 @@
       ],
       "type": "object"
     },
+    "RepoHead": {
+      "description": "One of the repositories a pull request changes, and its head there.",
+      "properties": {
+        "head_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the pull request's branch is at in `repo`."
+        },
+        "repo": {
+          "$ref": "#/$defs/Repo"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "type": "object"
+    },
     "ResolveRequest": {
       "description": "What `resolve` reads: a reference the adapter claims, as the person or\nthe agent gave it, trimmed. A URL keeps its query and fragment.",
       "properties": {
@@ -1236,6 +1324,17 @@
           ],
           "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
+        "mergeable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mergeable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether it merges into its base, which a list of pull requests\nshows. Absent when the adapter does not say."
+        },
         "merged_at": {
           "anyOf": [
             {
@@ -1267,6 +1366,28 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "repos": {
+          "default": [],
+          "description": "Each repository the pull request changes, each once, with its head\nthere, when it changes more than one. Each `head_oid` is required\nwhen `head_oid` is. rho reads the detail again when any of them\nchanges, and a pinned action is refused when any has moved.",
+          "items": {
+            "$ref": "#/$defs/RepoHead"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its review is, which a list of pull requests shows. Absent when\nthe adapter does not say, which is not the same as `none`."
+        },
         "rollup": {
           "anyOf": [
             {
@@ -1293,7 +1414,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` says something else than the detail did, other than\n`undetermined`."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",

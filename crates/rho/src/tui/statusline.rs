@@ -37,7 +37,7 @@ pub(super) use field_row::StatusClick;
 use field_row::{click_action, status_fields_line, StatusFieldHit};
 
 /// Optional cwd-row suffix. Tone is resolved at paint so a theme switch
-/// recolors without waiting for another probe.
+/// recolors without waiting for another answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CwdExtra {
     text: String,
@@ -48,6 +48,9 @@ pub(super) struct CwdExtra {
 pub(super) enum CwdExtraTone {
     Success,
     Error,
+    Accent,
+    /// Body text.
+    Plain,
     Dim,
 }
 
@@ -60,10 +63,18 @@ impl CwdExtra {
     }
 
     fn style(&self) -> Style {
-        match self.tone {
-            CwdExtraTone::Success => Theme::success(),
-            CwdExtraTone::Error => Theme::error(),
-            CwdExtraTone::Dim => Theme::dim(),
+        self.tone.style()
+    }
+}
+
+impl CwdExtraTone {
+    pub(super) fn style(self) -> Style {
+        match self {
+            Self::Success => Theme::success(),
+            Self::Error => Theme::error(),
+            Self::Accent => Theme::accent(),
+            Self::Plain => Theme::text(),
+            Self::Dim => Theme::dim(),
         }
     }
 }

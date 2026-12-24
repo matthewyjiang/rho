@@ -10,7 +10,10 @@ use crate::{
         session_events::{LiveEvents, SavedTurn},
         session_runtime::SessionTools,
     },
-    session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
+    session::{
+        settled_turn::TurnEnd,
+        tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
+    },
     tools::sdk_registry::AppToolSet,
 };
 
@@ -28,10 +31,22 @@ const SAVED_AT: u64 = 1_700_000_000_000;
 /// `texts` saved as one save's display rows, a user message each, saved in
 /// a node named after its text at [`SAVED_AT`].
 pub(super) fn saved(texts: &[&str]) -> SavedTurn {
-    let rows: Vec<_> = texts
+    capture(saved_texts(texts))
+}
+
+/// [`saved`], the rows of a turn that ended as `end`.
+pub(super) fn saved_ended(texts: &[&str], end: TurnEnd) -> SavedTurn {
+    let mut rows = saved_texts(texts);
+    rows.last_mut().unwrap().settled = Some(end.into());
+    capture(rows)
+}
+
+fn saved_texts(texts: &[&str]) -> Vec<ProjectedMessage> {
+    texts
         .iter()
         .map(|text| ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string(*text).unwrap(),
                 row: 0,
@@ -40,9 +55,13 @@ pub(super) fn saved(texts: &[&str]) -> SavedTurn {
             saved_at: Some(SAVED_AT),
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         })
-        .collect();
+        .collect()
+}
+
+fn capture(rows: Vec<ProjectedMessage>) -> SavedTurn {
     let tool_set = AppToolSet::disabled();
     let tools = SessionTools::of_tool_set_for_tests(&tool_set);
     LiveEvents::new(Path::new("/work"), tools, /*configured_window*/ None)
@@ -72,7 +91,7 @@ fn agent(id: &str) -> wire::SessionEvent {
 /// before the lazily rendered events, and that a reset starts with those
 /// two, the defaults as [`idle_feed`]'s session has none.
 fn replay(feed: &Feed, after: Option<Cursor>) -> (Replay, Vec<(u64, wire::SessionEvent)>) {
-    let super::Replayed { from, events } =
+    let super::Replayed { from, events, .. } =
         feed.state().replay_from(ResumeFrom::cursor(after.as_ref()));
     let replay = from.replay();
     let len = events.len;
@@ -870,16 +889,19 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     };
     let unsaved = |message| ProjectedMessage {
         message_origin: None,
+        output: None,
         origin: None,
         message,
         saved_at: None,
         key: None,
         turn_end: None,
+        settled: None,
         subagent: None,
     };
     let rows = [
         ProjectedMessage {
             message_origin: None,
+            output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string("saved").unwrap(),
                 row: 0,
@@ -888,6 +910,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
             saved_at: None,
             key: None,
             turn_end: None,
+            settled: None,
             subagent: None,
         },
         unsaved(Message::Assistant(

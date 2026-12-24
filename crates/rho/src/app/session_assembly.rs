@@ -24,6 +24,7 @@ use rho_sdk::{
 
 use super::{
     agent_binding::BoundAgent,
+    next_system_prompt::NextSystemPrompt,
     policy::AppPolicy,
     runtime_builder::{
         build_runtime_with_max_steps, configured_context_window, RuntimeBuildOptions,
@@ -53,6 +54,8 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    /// The session's side of the daemon's triggers.
+    pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The session's way to the daemon's browser.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
     pub mcp_elicitation: crate::tools::mcp::McpElicitationSupport,
@@ -163,6 +166,8 @@ pub(super) struct BuiltSession {
     pub approval_receiver: Option<ApprovalRequestReceiver>,
     pub prompt_template: Option<crate::prompt::ModelPromptTemplate>,
     pub prompt: super::active_prompt::ActivePrompt,
+    /// Shared with every compactor the session builds.
+    pub next_prompt: NextSystemPrompt,
     pub diagnostics: RuntimeDiagnostics,
     /// The tool sources still loading, when the session defers them.
     pub tool_sources: Option<super::tools_prompt::PendingToolSources>,
@@ -231,6 +236,7 @@ where
         questionnaire_enabled,
         surfaces,
         pull_requests,
+        triggers,
         browser,
         mcp_elicitation,
         session_secret_asks,
@@ -333,6 +339,7 @@ where
         questionnaire_enabled,
         surfaces,
         pull_requests,
+        triggers,
         browser,
         mcp_elicitation,
         session_secret_asks,
@@ -402,6 +409,7 @@ where
             return Err(error);
         }
     };
+    let next_prompt = NextSystemPrompt::default();
     let startup_result: anyhow::Result<_> = async {
         let runtime = build_runtime_with_max_steps(
             RuntimeBuildOptions {
@@ -427,6 +435,7 @@ where
                 hooks: hooks.as_ref(),
                 diagnostics: diagnostics.clone(),
                 recall: tool_set.recall_store(),
+                next_prompt: next_prompt.clone(),
                 model_requests,
             },
             max_steps,
@@ -473,6 +482,7 @@ where
             approval_receiver,
             prompt_template,
             prompt,
+            next_prompt,
             diagnostics: diagnostics.clone(),
             tool_sources,
             provider_credentials,

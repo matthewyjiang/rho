@@ -230,7 +230,7 @@ pub(super) fn quoted(text: &str) -> String {
 
 /// `text` without control characters or line separators, cut at `limit`
 /// characters.
-fn one_line(text: &str, limit: usize) -> String {
+pub(super) fn one_line(text: &str, limit: usize) -> String {
     text.chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
         .take(limit)

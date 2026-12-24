@@ -10,13 +10,16 @@ use crossterm::event::Event;
 use ratatui::Frame;
 
 use super::{
-    attachment::AttachmentApp, process_peek::ProcessPeekView, setup_screen::SetupStep, App,
+    attachment::AttachmentApp,
+    process_peek::ProcessPeekView,
+    setup_screen::{SetupScreen, SetupStep},
+    App, ComposerMode,
 };
 
 /// Foreground occupant of the interactive TUI.
 pub(super) enum ExclusiveOccupant {
     Session,
-    Setup(SetupStep),
+    Setup(SetupScreen),
     Attach {
         view: Box<AttachmentApp>,
         parent_turn_armed: bool,
@@ -38,7 +41,7 @@ impl ExclusiveOccupant {
 
     pub(super) fn setup_step(&self) -> Option<SetupStep> {
         match self {
-            Self::Setup(step) => Some(*step),
+            Self::Setup(screen) => Some(screen.step()),
             Self::Session | Self::Attach { .. } | Self::Peek { .. } => None,
         }
     }
@@ -90,9 +93,9 @@ impl ExclusiveOccupant {
 impl App {
     pub(super) fn draw_exclusive_screen(&mut self, frame: &mut Frame<'_>) -> bool {
         match self.exclusive {
-            ExclusiveOccupant::Setup(step) => {
+            ExclusiveOccupant::Setup(_) => {
                 let area = frame.area();
-                self.draw_setup_screen(frame, area, step);
+                self.draw_setup_screen(frame, area);
                 true
             }
             ExclusiveOccupant::Attach { .. } => self.draw_attach_screen(frame),
@@ -107,10 +110,27 @@ impl App {
     /// composer. Attach and peek consume every event and report whether it was
     /// a resize.
     pub(super) fn take_exclusive_event(&mut self, event: Event) -> Result<bool, Event> {
-        match self.exclusive {
+        match &mut self.exclusive {
             ExclusiveOccupant::Attach { .. } => Ok(self.route_attach_event(event)),
             ExclusiveOccupant::Peek { .. } => Ok(self.route_peek_event(event)),
-            ExclusiveOccupant::Setup(_) | ExclusiveOccupant::Session => Err(event),
+            ExclusiveOccupant::Setup(screen) => {
+                screen.observe(&event);
+                Err(event)
+            }
+            ExclusiveOccupant::Session => Err(event),
+        }
+    }
+
+    /// Ctrl+C closed `view`. That is the first of the two presses that quit
+    /// only when the message box has the keyboard now: an open prompt has
+    /// its own use for Ctrl+C, as a form that the second one dismisses.
+    pub(super) fn left_view_by_ctrl_c(&mut self, view: &str) {
+        if matches!(self.input_ui.composer(), ComposerMode::Input) {
+            self.notify_status(format!("left {view}; press Ctrl+C again to quit"));
+            self.ctrl_c_streak = 1;
+        } else {
+            self.notify_status(format!("left {view}"));
+            self.ctrl_c_streak = 0;
         }
     }
 

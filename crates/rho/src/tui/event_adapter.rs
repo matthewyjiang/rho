@@ -351,7 +351,7 @@ impl SdkEventAdapter {
                 self.presenter().step_started();
                 self.bound_stream_call_ids.clear();
                 vec![ViewEvent::Update(ViewModelEvent::ProviderStreamReset(
-                    ProviderRetryHint { reason },
+                    ProviderRetryHint { reason, wait: None },
                 ))]
             }
             RunEvent::ProviderContextUpdated { .. } => Vec::new(),

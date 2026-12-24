@@ -7,10 +7,11 @@ use std::{
 };
 
 use rho_protocol::{
-    CompactionId, CompactionStatus, ContentBlock, SessionEvent, ToolCallId, ToolCallUpdate,
-    ToolStatus,
+    AnswerStop, CompactionId, CompactionStatus, ContentBlock, SessionEvent, ToolCallId,
+    ToolCallUpdate, ToolStatus, TurnOutcome,
 };
 
+use crate::app::automation::CUT_OFF;
 use crate::control_chars::{escape_controls, LineBreaks};
 
 /// Writes one session's events for a person reading a terminal.
@@ -72,7 +73,16 @@ impl<O: Write, E: Write> TextView<O, E> {
             SessionEvent::ResponseDiscarded => {
                 writeln!(self.err, "rho: provider response discarded; retrying")?
             }
-            SessionEvent::TurnEnded { .. } => self.end_line()?,
+            SessionEvent::TurnEnded { outcome, .. } => {
+                self.end_line()?;
+                if let TurnOutcome::Answered {
+                    stop: AnswerStop::MaxTokens,
+                    ..
+                } = outcome
+                {
+                    writeln!(self.err, "rho: {CUT_OFF}")?;
+                }
+            }
             SessionEvent::ThoughtChunk { .. }
             | SessionEvent::Plan { .. }
             | SessionEvent::Usage { .. }
@@ -87,6 +97,7 @@ impl<O: Write, E: Write> TextView<O, E> {
             | SessionEvent::ProviderRequest
             // A retry shows only as the response it discarded, if any.
             | SessionEvent::ProviderRetry { .. }
+            | SessionEvent::PastTurnEnd { .. }
             // The steer shows once it applies, as a user message.
             | SessionEvent::SteeringDelivered { .. }
             | SessionEvent::Background { .. }

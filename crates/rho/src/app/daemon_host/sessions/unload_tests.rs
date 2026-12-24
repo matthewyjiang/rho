@@ -7,7 +7,8 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::FsMakeFolderParams, FsService as _, SessionChange, SessionConfigureParams,
+    methods::FsMakeFolderParams, FsService as _, SessionChange, SessionConfigureParams, Trigger,
+    TriggerTarget, TriggerTime,
 };
 use tempfile::TempDir;
 
@@ -27,7 +28,9 @@ use crate::{
             wire::session_to_wire,
         },
         pull_requests::ScriptedForge,
+        triggers::By,
     },
+    daemon::Ending,
     tools::workflow_tracker::WorkflowFinishedSnapshot,
 };
 
@@ -103,30 +106,48 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
 }
 
 // Covers: the idle unload keeps the opening of a saved session, so pull
-// request news can reopen it, only when it watches a pull request and its
-// client asked for daemon turns: otherwise nothing could wake it, and the
-// client's credentials would sit in memory for nothing.
+// request news or a trigger can reopen it, only when it watches a pull
+// request or a trigger runs in it, and its client asked for daemon turns:
+// otherwise nothing could wake it, and the client's credentials would sit in
+// memory for nothing. Neither keeps it loaded or an upgrade waiting: a
+// trigger has no end, so one that did would do so for good.
 // Owner: daemon idle session unload.
 #[tokio::test]
-async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() {
-    // (how it is loaded, whether it watches a pull request, whether its
-    // opening is kept)
+async fn an_unloaded_session_keeps_its_opening_only_while_something_can_wake_it() {
+    #[derive(Clone, Copy)]
+    enum Wakes {
+        Watch,
+        Trigger,
+        Nothing,
+    }
+    // (how it is loaded, what may wake it, whether its opening is kept)
     let cases = [
-        (Load::Waking, true, true),
-        (Load::Waking, false, false),
-        (Load::Saved, true, false),
+        (Load::Waking, Wakes::Watch, true),
+        (Load::Waking, Wakes::Trigger, true),
+        (Load::Waking, Wakes::Nothing, false),
+        (Load::Saved, Wakes::Watch, false),
     ];
     let mut unloaded = Vec::new();
-    for (loaded_as, watches, _) in cases {
+    for (loaded_as, wakes, _) in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(jobs, home.path(), forge.clone());
         let session = load(&sessions, &root, loaded_as).await;
-        if watches {
-            let inbox = sessions.pull_requests.inbox(&session.id, root.path());
-            watch_for_tests(&forge, &inbox).await;
+        match wakes {
+            Wakes::Watch => {
+                let inbox = sessions.pull_requests.inbox(&session.id, root.path());
+                watch_for_tests(&forge, &inbox).await;
+            }
+            Wakes::Trigger => {
+                let session = session_to_wire(session.id.clone());
+                let mut trigger = Trigger::new("ci", "Look.", TriggerTarget::Session { session });
+                trigger.when = Some(TriggerTime::Every { seconds: 3600 });
+                sessions.triggers().save(trigger, By::Person).await.unwrap();
+            }
+            Wakes::Nothing => {}
         }
+        let blockers = sessions.upgrade_blockers();
 
         sessions.sweep(GRACE).await;
         tokio::time::pause();
@@ -134,12 +155,13 @@ async fn an_unloaded_session_keeps_its_opening_only_while_a_watch_can_wake_it() 
         tokio::time::resume();
         sessions.sweep(GRACE).await;
         unloaded.push((
+            blockers,
             sessions.loaded().is_empty(),
             sessions.pull_requests.keeps_opening(&session.id),
         ));
     }
 
-    assert_eq!(unloaded, cases.map(|(_, _, kept)| (true, kept)).to_vec());
+    assert_eq!(unloaded, cases.map(|(_, _, kept)| (0, true, kept)).to_vec());
 }
 
 // Covers: a finished result no turn took keeps a session the daemon wakes
@@ -213,7 +235,11 @@ impl Drops {
                 tokio::time::resume();
                 sessions.sweep(GRACE).await;
             }
-            Self::Stop => assert!(sessions.stop(tokio::time::Instant::now()).await),
+            Self::Stop => assert!(
+                sessions
+                    .stop(Ending::Stop, tokio::time::Instant::now())
+                    .await
+            ),
         }
     }
 }

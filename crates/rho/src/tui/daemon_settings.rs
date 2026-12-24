@@ -13,12 +13,15 @@ use std::collections::BTreeMap;
 
 use rho_protocol::{
     Applies, ClientName, ConfigChangedParams, ConfigError, ConfigGetResponse, ConfigNamespace,
-    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, IntegerUnit, ModelChoice, ModelList,
-    ModelRuntime, ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
+    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelChoice, ModelList, ModelRuntime,
+    ModelSelection, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue,
 };
 
+use crate::app::machines_sync::View;
+
 use super::{
-    config_row::ConfigRow, picker::PickerDetail, PickerBadge, PickerBadgeTone, PickerItem,
+    config_row::ConfigRow, picker::PickerDetail, sync_state::SyncReading, PickerBadge,
+    PickerBadgeTone, PickerItem,
 };
 
 /// The `tui` client's namespace name.
@@ -103,6 +106,7 @@ pub(crate) struct DaemonSettings {
     /// The models a model setting may take, as `rho/model/list` answered
     /// this process.
     models: ListedModels,
+    sync: SyncReading,
 }
 
 /// The models a model setting may take, as the daemon listed them.
@@ -142,7 +146,25 @@ impl DaemonSettings {
             agent,
             tui,
             models,
+            sync: SyncReading::Unsupported,
         }
+    }
+
+    /// What this machine syncs, whether it does or not; `None` when that
+    /// could not be read.
+    pub(super) fn sync(&self) -> Option<&View> {
+        match &self.sync {
+            SyncReading::Read(view) => Some(view),
+            SyncReading::Unsupported | SyncReading::Failed(_) => None,
+        }
+    }
+
+    pub(super) fn sync_reading(&self) -> &SyncReading {
+        &self.sync
+    }
+
+    pub(super) fn set_sync(&mut self, reading: SyncReading) {
+        self.sync = reading;
     }
 
     /// The models rho runs that a model setting may take.
@@ -288,6 +310,17 @@ impl DaemonSettings {
             .collect()
     }
 
+    /// The settings of category `id`, in registry order.
+    pub(super) fn keys_in<'a>(
+        &'a self,
+        namespace: SettingsNamespace,
+        id: &'a str,
+    ) -> impl Iterator<Item = &'a SettingKey> {
+        (self.specs(namespace).iter())
+            .filter(move |spec| spec.category == id)
+            .map(|spec| &spec.key)
+    }
+
     /// The label a category page shows as its title.
     pub(super) fn category_label(&self, namespace: SettingsNamespace, id: &str) -> String {
         match namespace {
@@ -361,8 +394,21 @@ impl DaemonSettings {
         namespace: SettingsNamespace,
         key: &SettingKey,
     ) -> Option<Vec<PickerItem>> {
+        let from_file = (self.values(namespace).values.get(key))
+            .is_some_and(|entry| entry.source == rho_protocol::ValueSource::Global);
+        self.value_rows_at(namespace, key, self.value(namespace, key), from_file)
+    }
+
+    /// [`Self::value_rows`] with `current` as the value in force; `is_set`
+    /// offers to reset it.
+    pub(super) fn value_rows_at(
+        &self,
+        namespace: SettingsNamespace,
+        key: &SettingKey,
+        current: Option<&SettingValue>,
+        is_set: bool,
+    ) -> Option<Vec<PickerItem>> {
         let spec = self.spec(namespace, key)?;
-        let current = self.value(namespace, key);
         let set = |value: SettingValue| ConfigRow::Set {
             namespace,
             key: key.clone(),
@@ -415,12 +461,7 @@ impl DaemonSettings {
             // Bool, integer, and text change in place; `Unknown` cannot.
             _ => return None,
         };
-        let from_file = self
-            .values(namespace)
-            .values
-            .get(key)
-            .is_some_and(|entry| entry.source == rho_protocol::ValueSource::Global);
-        if from_file {
+        if is_set {
             let default = self.display_value(spec, spec.default.as_ref());
             rows.push(PickerItem {
                 detail: Some(PickerDetail::Text(
@@ -478,38 +519,7 @@ impl DaemonSettings {
 
     /// `value` as a row's badge says it.
     pub(super) fn display_value(&self, spec: &SettingSpec, value: Option<&SettingValue>) -> String {
-        let Some(value) = value else {
-            return "not set".into();
-        };
-        match (&spec.kind, value) {
-            (SettingKind::Bool, SettingValue::Bool(on)) => if *on { "on" } else { "off" }.into(),
-            (SettingKind::Choice { choices }, SettingValue::Text(text)) => choices
-                .iter()
-                .find(|choice| &choice.value == text)
-                .map_or_else(|| text.clone(), |choice| choice.label.clone()),
-            (SettingKind::Integer { unit, .. }, SettingValue::Integer(number)) => match unit {
-                Some(IntegerUnit::Percent) => format!("{number}%"),
-                Some(IntegerUnit::Seconds) => format!("{number}s"),
-                Some(IntegerUnit::Lines) => format!("{number} lines"),
-                Some(IntegerUnit::Bytes) => format!("{number} bytes"),
-                // `Unknown`, or a unit a newer daemon sends.
-                _ => number.to_string(),
-            },
-            (_, SettingValue::Model(ModelSelection::Rho { provider, model })) => self
-                .models()
-                .iter()
-                .find(|choice| &choice.model.provider == provider && &choice.model.model == model)
-                .map_or_else(
-                    || format!("{provider}/{model}"),
-                    |choice| choice.label.clone(),
-                ),
-            (_, SettingValue::Model(ModelSelection::ClaudeCli { model })) => {
-                format!("claude-code/{}", model.as_deref().unwrap_or("default"))
-            }
-            (_, SettingValue::Text(text)) => text.clone(),
-            (_, SettingValue::Integer(number)) => number.to_string(),
-            (_, SettingValue::Bool(on)) => on.to_string(),
-        }
+        crate::config::setting_value_text(spec, value, self.models())
     }
 }
 
@@ -524,15 +534,16 @@ fn applies_suffix(applies: Applies) -> Option<&'static str> {
     }
 }
 
-fn selected_badge(text: impl Into<String>) -> PickerBadge {
+pub(super) fn selected_badge(text: impl Into<String>) -> PickerBadge {
     PickerBadge {
         text: text.into(),
         tone: PickerBadgeTone::Selected,
     }
 }
 
-fn capitalized(id: &str) -> String {
-    let mut chars = id.chars();
+/// `text` with a capital first letter.
+pub(super) fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),

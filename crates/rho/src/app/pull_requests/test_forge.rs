@@ -11,7 +11,7 @@ use super::{
     gh::{Forge, ReadError, GH_ACTIONS},
     model::{
         Batch, BranchId, Budget, ChangeKey, CheckRun, CheckStatus, CustomOffers, FetchPlan, Found,
-        MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
+        Head, MergeMethod, Mergeable, PrDetail, PrId, PrState, PrSummary, RepoId, Review, Rollup,
     },
     registry::ForgeRegistry,
 };
@@ -87,10 +87,13 @@ impl ScriptedForge {
                 change: ChangeKey {
                     updated_at: format!("2026-11-22T00:{:02}:00Z", failed.len()),
                     head_oid: "1a2b3c4d5e6f".into(),
+                    repos: Vec::new(),
                     rollup,
                 },
                 opened_at: None,
                 merged_at: None,
+                mergeable: Some(Mergeable::Yes),
+                review: Some(Review::None),
             },
             author: "me".into(),
             head: "feature".into(),
@@ -99,7 +102,6 @@ impl ScriptedForge {
             additions: Some(1),
             deletions: Some(1),
             changed_files: Some(1),
-            review: Review::None,
             checks_total: u32::try_from(checks.len()).expect("a few checks"),
             queued_workflows: 0,
             unread_suites: 0,
@@ -108,7 +110,6 @@ impl ScriptedForge {
             older_posts: 0,
             threads: Vec::new(),
             older_threads: 0,
-            mergeable: Mergeable::Yes,
             merge_methods: vec![MergeMethod::Squash],
             viewer: Some("me".into()),
             merged_by: None,
@@ -129,7 +130,7 @@ impl ScriptedForge {
             .expect("the pull request was set open");
         detail.summary.state = PrState::Merged;
         detail.summary.change.updated_at = "2026-11-22T01:00:00Z".into();
-        detail.mergeable = Mergeable::Unknown;
+        detail.summary.mergeable = Some(Mergeable::Unknown);
     }
 
     /// Branch `branch` of pull request `target`'s (`owner/name#N`)
@@ -139,9 +140,17 @@ impl ScriptedForge {
         let id = PrId::parse(target, None).expect("an owner/name#N target");
         let branch = BranchId {
             repo: id.repo.clone(),
-            branch: branch.to_owned(),
+            head: Head::Branch(branch.to_owned()),
         };
         self.world().branches.insert(branch, id);
+    }
+
+    /// A lookup of `lookup` now finds pull request `target`
+    /// (`owner/name#N`), which reads as [`Self::set`] or [`Self::set_open`]
+    /// put it.
+    pub(crate) fn set_lookup(&self, target: &str, lookup: BranchId) {
+        let id = PrId::parse(target, None).expect("an owner/name#N target");
+        self.world().branches.insert(lookup, id);
     }
 
     /// The next read fails with `error`.

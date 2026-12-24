@@ -5,7 +5,7 @@ use crate::app::pull_requests::{
     gh::ReadError,
     model::{
         ChangeKey, CheckRun, CheckStatus, CustomOffers, MergeMethod, Mergeable, Post, PrDetail,
-        PrId, PrState, PrSummary, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
+        PrId, PrState, PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadState, Verdict,
     },
     state::{Baseline, Change, CheckRef, End, Failure, Gate, Owed, Remark, Reviewed, WatchState},
 };
@@ -35,10 +35,13 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
             change: ChangeKey {
                 updated_at: "2026-11-22T00:00:00Z".into(),
                 head_oid: HEAD.into(),
+                repos: Vec::new(),
                 rollup: Rollup::Pending,
             },
             opened_at: None,
             merged_at: None,
+            mergeable: Some(Mergeable::Yes),
+            review: Some(Review::None),
         },
         author: "me".into(),
         head: "feature".into(),
@@ -47,7 +50,6 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         additions: Some(1),
         deletions: Some(1),
         changed_files: Some(1),
-        review: Review::None,
         checks_total: u32::try_from(checks.len()).unwrap(),
         queued_workflows: 0,
         unread_suites: 0,
@@ -56,7 +58,6 @@ fn read(checks: Vec<CheckRun>) -> PrDetail {
         older_posts: 0,
         threads: Vec::new(),
         older_threads: 0,
-        mergeable: Mergeable::Yes,
         merge_methods: vec![MergeMethod::Squash],
         viewer: Some("me".into()),
         merged_by: None,
@@ -72,7 +73,7 @@ fn with_head(mut detail: PrDetail, head: &str) -> PrDetail {
 }
 
 fn with_mergeable(mut detail: PrDetail, mergeable: Mergeable) -> PrDetail {
-    detail.mergeable = mergeable;
+    detail.summary.mergeable = Some(mergeable);
     detail
 }
 
@@ -562,7 +563,43 @@ fn a_new_head_starts_over() {
         head_oid: Some(NEW_HEAD.into()),
         ..watched()
     };
+    // A pull request that changes two repositories, at `HEAD` in its own
+    // and at `other` in the second.
+    let across = |other: &str| {
+        let mut detail = with_mergeable(
+            read(vec![check("a", Running), check("b", Failed)]),
+            Mergeable::Unknown,
+        );
+        detail.summary.change.repos = [("widgets", HEAD), ("gears", other)]
+            .map(|(name, head_oid)| RepoHead {
+                owner: "acme".into(),
+                name: name.into(),
+                head_oid: head_oid.into(),
+            })
+            .into();
+        detail
+    };
+    let pushed = across(NEW_HEAD);
     assert_cases(vec![
+        Case {
+            name: "a push to another of its repositories is a new head too",
+            before: WatchState {
+                seen: across(HEAD).summary.change.seen(),
+                ..old_head.clone()
+            },
+            read: pushed.clone(),
+            expected: told(
+                vec![Change::ChecksFailed {
+                    failed: vec![failure("b")],
+                }],
+                WatchState {
+                    seen: pushed.summary.change.seen(),
+                    failed: names(&["b"]),
+                    owed: Owed::Everything,
+                    ..watched()
+                },
+            ),
+        },
         Case {
             name: "nothing owed from the old head is told",
             before: old_head.clone(),

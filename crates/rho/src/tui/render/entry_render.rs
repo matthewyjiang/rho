@@ -71,8 +71,8 @@ pub(in crate::tui) fn render_entry_with_options(
             inner_width,
             |text, width| render_assistant_content_linked(text, width, linker),
             assistant
-                .worked_for
-                .map(crate::tui::elapsed::worked_summary),
+                .receipt
+                .map(crate::tui::turn_end::TurnReceipt::text),
         ),
         Entry::Reasoning(reasoning) => render_markdown_entry_with_summary(
             &reasoning.text,
@@ -115,6 +115,7 @@ pub(in crate::tui) fn render_entry_with_options(
         | crate::tui::Entry::Reasoning(_)
         | crate::tui::Entry::Surface(_)
         | crate::tui::Entry::Notice(_)
+        | crate::tui::Entry::Alert(_)
         | crate::tui::Entry::Changelog(_)
         | crate::tui::Entry::Error(_) => lines
             .first()
@@ -123,7 +124,22 @@ pub(in crate::tui) fn render_entry_with_options(
             .unwrap_or_default(),
     };
     let mut padded = Vec::with_capacity(lines.len() + usize::from(trailing_blank.is_included()));
-    padded.extend(lines.into_iter().map(pad_display_line));
+    let gutter = match entry {
+        Entry::Surface(_) => crate::tui::surface::leading_gutter(inner_width),
+        Entry::User(_)
+        | Entry::Assistant(_)
+        | Entry::Reasoning(_)
+        | Entry::Tool(_)
+        | Entry::Notice(_)
+        | Entry::Changelog(_)
+        | Entry::Alert(_)
+        | Entry::Error(_) => TRANSCRIPT_LEADING_GUTTER,
+    };
+    padded.extend(
+        lines
+            .into_iter()
+            .map(|line| pad_line_with_gutter(line, gutter)),
+    );
     if trailing_blank.is_included() {
         padded.push(styled_blank_line(width, spacer_style));
     }
@@ -133,11 +149,7 @@ pub(in crate::tui) fn render_entry_with_options(
         image_placement,
         image_sources,
         image_rows,
-        // `pad_display_line` put the gutter column before every row.
-        links: links
-            .iter()
-            .map(|link| link.shifted(0, TRANSCRIPT_LEADING_GUTTER))
-            .collect(),
+        links: links.iter().map(|link| link.shifted(0, gutter)).collect(),
     }
 }
 

@@ -1,5 +1,8 @@
 use super::*;
-use crate::tui::{PickerItem, UiPicker};
+use crate::tui::{
+    picker::{align_badges, PickerDetail},
+    PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
+};
 use pretty_assertions::assert_eq;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
@@ -338,7 +341,7 @@ fn picker_lists_more_items_on_a_taller_viewport() {
     let picker = UiPicker::models("models", items);
 
     let item_rows = |height: usize| {
-        list_picker_frame(&picker, 80, height)
+        list_picker_frame(&picker, 80, height, /*root_escape*/ None)
             .lines
             .iter()
             // Item rows carry a selection marker before the label.
@@ -346,10 +349,38 @@ fn picker_lists_more_items_on_a_taller_viewport() {
             .count()
     };
 
-    assert_eq!(item_rows(18), 8);
-    assert_eq!(item_rows(40), 30);
+    assert_eq!(item_rows(13), 8);
+    assert_eq!(item_rows(35), 30);
     // A viewport with no room left still shows the selected item.
-    assert_eq!(item_rows(4), 1);
+    assert_eq!(item_rows(1), 1);
+}
+
+// Covers: a detail that only says its row again shows where the row is cut
+// off, and nowhere else, so nothing is lost and nothing is said twice.
+// Owner: pure unit (picker line generation)
+#[test]
+fn a_detail_that_repeats_its_row_shows_only_when_the_row_is_cut_off() {
+    let values = "node0: Medium · shared: High";
+    let row = |badge: &str, preview: &str| PickerItem {
+        badge: Some(PickerBadge {
+            text: badge.into(),
+            tone: PickerBadgeTone::Warning,
+        }),
+        preview: Some(preview.into()),
+        detail: Some(PickerDetail::Text(preview.into())),
+        detail_wraps: true,
+        detail_repeats_row: true,
+        ..PickerItem::new("Reasoning".into(), preview.into())
+    };
+    // The longer badge below pushes the values of the first row further out.
+    let mut rows = vec![row("Conflict", values), row("Approval required", "High")];
+    align_badges(&mut rows);
+    let picker = UiPicker::config("Sync node0", rows);
+    for width in 40..=100 {
+        let lines = list_picker_frame(&picker, width, 13, /*root_escape*/ None).lines;
+        let whole = lines.iter().filter(|line| line_text(line).contains(values));
+        assert_eq!(whole.count(), 1, "at {width} columns");
+    }
 }
 
 // Covers: wrapped key-hint rows must reduce the item viewport so the extra
@@ -369,7 +400,7 @@ fn picker_reserves_wrapped_footer_rows() {
         ..Default::default()
     });
 
-    let lines = list_picker_frame(&picker, 80, 18).lines;
+    let lines = list_picker_frame(&picker, 80, 13, /*root_escape*/ None).lines;
     let item_rows = lines
         .iter()
         .filter(|line| line_text(line).contains("model-"))
@@ -392,6 +423,32 @@ fn picker_reserves_wrapped_footer_rows() {
         "footer should wrap onto two rows: {footer:?}"
     );
     assert!(footer.iter().all(|line| !line.contains('…')));
+}
+
+// Covers: centering a surface must not add layout spaces to copied text.
+// Owner: transcript layout and selection, before terminal painting.
+#[test]
+fn surface_gutter_centers_without_indenting_copied_text() {
+    use crate::tui::text_selection::{SelectionPosition, TextSelection};
+
+    let mut selection = TextSelection::with_leading_gutter(
+        SelectionPosition { line: 0, column: 0 },
+        TRANSCRIPT_LEADING_GUTTER,
+    );
+    selection.update(SelectionPosition {
+        line: 1,
+        column: 100,
+    });
+    for (available, left) in [(60, 1), (80, 1), (81, 1), (83, 2), (120, 21)] {
+        let gutter = crate::tui::surface::leading_gutter(available);
+        let lines =
+            ["Deploy", "  staging"].map(|text| pad_line_with_gutter(Line::raw(text), gutter));
+        assert_eq!(line_text(&lines[0]).find('D'), Some(left));
+        assert_eq!(
+            selection.selected_text(&lines, 0),
+            Some("Deploy\n  staging".into())
+        );
+    }
 }
 
 // Covers: side gutters must not extend link underlines past the URL text, and
@@ -483,14 +540,15 @@ fn error_entries_include_text_severity_marker() {
 // Owner: entry render layout.
 #[test]
 fn duration_receipt_leaves_a_blank_row_after_body() {
-    let elapsed = std::time::Duration::from_millis(2_300);
+    let receipt =
+        crate::tui::turn_end::TurnReceipt::worked(std::time::Duration::from_millis(2_300));
     let body_only = crate::tui::Entry::Assistant("Hello".into());
     let with_receipt = crate::tui::Entry::Assistant(crate::tui::AssistantEntry {
         text: "Hello".into(),
-        worked_for: Some(elapsed),
+        receipt: Some(receipt),
     });
     let summary_only =
-        crate::tui::Entry::Assistant(crate::tui::AssistantEntry::summary_only(elapsed));
+        crate::tui::Entry::Assistant(crate::tui::AssistantEntry::receipt_only(receipt));
 
     let without = entry_lines(
         &body_only, 40, /*max_tool_output_lines*/ 0, /*max_image_height*/ 0,

@@ -5,8 +5,8 @@ use rho_providers::credentials::CredentialStore;
 use crate::{
     agent::{
         on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntime,
-        AgentRuntimeSpec, AntigravityTool, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel,
-        RhoTools, SessionAge, StarterHears, ToolCapability, ToolPolicy,
+        AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
+        SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
     config::{AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
@@ -14,7 +14,7 @@ use crate::{
 
 #[path = "agent_binding_acp.rs"]
 mod acp;
-use acp::{bind_antigravity_runtime, bind_devin_runtime};
+use acp::{bind_antigravity_runtime, bind_devin_runtime, bind_kiro_runtime};
 #[path = "agent_binding_claude.rs"]
 mod claude;
 use claude::bind_claude_runtime;
@@ -24,6 +24,9 @@ pub(crate) use frozen::{narrower_permission_mode, retired_runtime_refusal};
 #[path = "agent_binding_model_override.rs"]
 mod model_override;
 pub(crate) use model_override::ModelOverride;
+#[path = "agent_binding_runtime.rs"]
+mod runtime;
+pub(crate) use runtime::{BoundRuntime, CapacityClass};
 #[path = "agent_binding_cli_sessions.rs"]
 mod cli_sessions;
 pub(in crate::app) use cli_sessions::Launch;
@@ -34,8 +37,8 @@ pub(in crate::app) use cli_sessions::{ExternalLaunch, ResumedInstructions, Sessi
 pub(crate) enum AgentRole {
     InteractiveRoot,
     /// The root of a daemon session: an interactive root that an agent on
-    /// an external runtime (Claude Code, Antigravity, Devin) may run too, since
-    /// the daemon runs its turns one ACP process each.
+    /// an external runtime (Claude Code, Antigravity, Devin, Kiro) may run
+    /// too, since the daemon runs its turns one ACP process each.
     DaemonRoot,
     AutomationRoot,
     Delegated,
@@ -101,91 +104,12 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
     tools
 }
 
-/// Capacity class for nested concurrency pools.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CapacityClass {
-    Rho,
-    Claude,
-    Antigravity,
-    Devin,
-}
-
-/// Runtime-specific values produced by binding.
-///
-/// Callers must match exhaustively so Rho-shaped config and Claude spawn data
-/// stay separate after bind.
-#[derive(Clone, Debug)]
-pub(crate) enum BoundRuntime {
-    Rho {
-        config: Box<Config>,
-        capabilities: AgentCapabilities,
-    },
-    ClaudeCli {
-        /// Claude model, byte-for-byte from the definition when set. `None`
-        /// means inherit Claude's own default.
-        model: Option<String>,
-        tools: Vec<String>,
-        /// The tools it gets besides those: rho's, where a session serves
-        /// them, and Claude's own subagents.
-        rho_tools: RhoTools,
-        inherit_claude_config: bool,
-        /// Snapshot of the parent permission mode at bind time. Claude spawn
-        /// maps this; it is not a Rho model/provider config.
-        permission_mode: crate::permission::PermissionMode,
-        /// Exact Claude `maxTurns` value from the configured step budget.
-        max_turns: u64,
-        /// Definition `reasoning:`. `None` inherits Claude's default effort.
-        reasoning: Option<crate::agent::ReasoningLevel>,
-        /// Select config options the agent opens its sessions with
-        /// ([`crate::runtime_options`]).
-        options: RuntimeOptions,
-    },
-    Antigravity {
-        /// Session `model` config option. `None` keeps the server default.
-        model: Option<String>,
-        tools: Vec<AntigravityTool>,
-        /// Snapshot of the parent permission mode at bind time; Auto / Allow
-        /// edits / Supervised already failed at bind.
-        permission_mode: crate::permission::PermissionMode,
-        /// Select config options the agent opens its sessions with.
-        options: RuntimeOptions,
-    },
-    Devin {
-        /// Session `devin_version` config option. `None` keeps Devin's
-        /// default.
-        model: Option<String>,
-        /// Snapshot of the parent permission mode at bind time; every mode
-        /// but Bypass already failed at bind.
-        permission_mode: crate::permission::PermissionMode,
-        /// Select config options the agent opens its sessions with.
-        options: RuntimeOptions,
-    },
-}
-
-impl BoundRuntime {
-    pub(crate) fn capacity_class(&self) -> CapacityClass {
-        match self {
-            Self::Rho { .. } => CapacityClass::Rho,
-            Self::ClaudeCli { .. } => CapacityClass::Claude,
-            Self::Antigravity { .. } => CapacityClass::Antigravity,
-            Self::Devin { .. } => CapacityClass::Devin,
-        }
-    }
-
-    /// The runtime this was bound for.
-    fn runtime(&self) -> crate::agent::AgentRuntime {
-        match self {
-            Self::Rho { .. } => crate::agent::AgentRuntime::Rho,
-            Self::ClaudeCli { .. } => crate::agent::AgentRuntime::ClaudeCli,
-            Self::Antigravity { .. } => crate::agent::AgentRuntime::Antigravity,
-            Self::Devin { .. } => crate::agent::AgentRuntime::Devin,
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct BoundAgent {
+    /// Where the catalog entry of its id came from as it was bound, whatever
+    /// instructions a saved session keeps; `None` when no catalog was read.
     pub(super) origin: Option<crate::agent::AgentOrigin>,
+    role: AgentRole,
     definition: Arc<AgentDefinition>,
     fingerprint: AgentFingerprint,
     runtime: BoundRuntime,
@@ -222,6 +146,25 @@ impl BoundAgent {
         }
     }
 
+    /// This agent with `prompt` as its instructions; its tools, model and
+    /// runtime stay as they were bound.
+    pub(super) fn with_prompt(&self, prompt: PromptPolicy) -> Self {
+        let definition = AgentDefinition {
+            prompt,
+            ..(*self.definition).clone()
+        };
+        Self {
+            fingerprint: definition.fingerprint(),
+            definition: Arc::new(definition),
+            ..self.clone()
+        }
+    }
+
+    /// What it was bound to run as.
+    pub(super) fn role(&self) -> AgentRole {
+        self.role
+    }
+
     pub(crate) fn runtime(&self) -> &BoundRuntime {
         &self.runtime
     }
@@ -234,7 +177,8 @@ impl BoundAgent {
             BoundRuntime::Rho { .. } => None,
             BoundRuntime::ClaudeCli { options, .. }
             | BoundRuntime::Antigravity { options, .. }
-            | BoundRuntime::Devin { options, .. } => Some(options),
+            | BoundRuntime::Devin { options, .. }
+            | BoundRuntime::Kiro { options, .. } => Some(options),
         }
     }
 
@@ -244,7 +188,8 @@ impl BoundAgent {
             BoundRuntime::Rho { config, .. } => Some(config.as_ref()),
             BoundRuntime::ClaudeCli { .. }
             | BoundRuntime::Antigravity { .. }
-            | BoundRuntime::Devin { .. } => None,
+            | BoundRuntime::Devin { .. }
+            | BoundRuntime::Kiro { .. } => None,
         }
     }
 
@@ -263,7 +208,8 @@ impl BoundAgent {
             }
             BoundRuntime::ClaudeCli { model, .. }
             | BoundRuntime::Antigravity { model, .. }
-            | BoundRuntime::Devin { model, .. } => PromptModel::ExternalCli {
+            | BoundRuntime::Devin { model, .. }
+            | BoundRuntime::Kiro { model, .. } => PromptModel::ExternalCli {
                 runtime: self.runtime.runtime(),
                 requested: model.clone(),
                 resolved: None,
@@ -277,7 +223,8 @@ impl BoundAgent {
             BoundRuntime::Rho { capabilities, .. } => Some(capabilities),
             BoundRuntime::ClaudeCli { .. }
             | BoundRuntime::Antigravity { .. }
-            | BoundRuntime::Devin { .. } => None,
+            | BoundRuntime::Devin { .. }
+            | BoundRuntime::Kiro { .. } => None,
         }
     }
 
@@ -325,7 +272,9 @@ impl BoundAgent {
                 runtime: crate::agent::AgentRuntime::Rho,
                 reasoning: Some(config.reasoning),
             },
-            BoundRuntime::Antigravity { model, .. } | BoundRuntime::Devin { model, .. } => {
+            BoundRuntime::Antigravity { model, .. }
+            | BoundRuntime::Devin { model, .. }
+            | BoundRuntime::Kiro { model, .. } => {
                 let runtime = self.runtime.runtime();
                 crate::run_artifacts::RunArtifactIdentity {
                     agent_id: self.id().to_string(),
@@ -472,9 +421,13 @@ impl AgentBinder {
             AgentRuntimeSpec::Devin(config) => {
                 bind_devin_runtime(&definition, config, &invocation, host_config)?
             }
+            AgentRuntimeSpec::Kiro(config) => {
+                bind_kiro_runtime(&definition, config, &invocation, host_config)?
+            }
         };
         Ok(BoundAgent {
             origin: None,
+            role: invocation.role,
             definition,
             fingerprint,
             runtime,
@@ -509,6 +462,7 @@ impl AgentBinder {
             ),
             OnRuntime::ClaudeCode { config, listed } => Ok(BoundAgent {
                 origin: None,
+                role: invocation.role,
                 fingerprint: definition.fingerprint(),
                 runtime: bind_claude_runtime(
                     &definition,
@@ -608,11 +562,12 @@ fn bind_rho_capabilities(
 fn may_omit_unavailable_tool(tool: &ToolCapability, role: AgentRole) -> bool {
     match tool {
         // Only a session whose client draws A2UI surfaces offers `ui`, and
-        // only a daemon root session offers the pull request and browser
-        // tools.
+        // only a daemon root session offers the pull request, trigger and
+        // browser tools.
         ToolCapability::Questionnaire
         | ToolCapability::Ui
         | ToolCapability::PullRequests
+        | ToolCapability::Triggers
         | ToolCapability::Browser => true,
         ToolCapability::Agent
         | ToolCapability::Agents

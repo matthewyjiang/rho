@@ -34,11 +34,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          # The commit before this change, to hold an unstable protocol to.
-          # A pull request is checked out as its merge into the base, whose
-          # first parent is the base.
-          fetch-depth: 2
       - name: Check architecture guardrails
         run: python3 scripts/check_architecture.py
       - name: Test architecture guardrails
@@ -54,7 +49,7 @@ jobs:
       - name: Test shell installer release parsing
         run: sh scripts/install_tests.sh
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
         with:
           # For the step that checks rho-protocol for the browser.
           targets: wasm32-unknown-unknown
@@ -64,10 +59,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test validation scripts
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-      - name: Check protocol compatibility with the last release
+      - name: Check that the protocol only adds to the last release's
         run: python3 scripts/check_protocol_compat.py
-      - name: Check an unstable protocol's version against the commit before
-        run: python3 scripts/check_protocol_compat.py --baseline-ref HEAD^1 --unstable-only
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
@@ -89,7 +82,7 @@ jobs:
         run: python3 scripts/check_test_timing.py
 
   # Run workspace doctests here alongside quality's Clippy build. This job
-  # already has stable Rust and finishes early, so no extra runner is needed.
+  # already has the current Rust and finishes early, so no extra runner is needed.
   sdk:
     name: SDK contracts and MSRV
     runs-on: ubuntu-latest
@@ -106,8 +99,8 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - name: Install Rust
-        # Installed last, so stable is the default toolchain.
-        uses: dtolnay/rust-toolchain@stable
+        # Installed last, so it is the default toolchain, not the MSRV.
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
@@ -168,7 +161,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:

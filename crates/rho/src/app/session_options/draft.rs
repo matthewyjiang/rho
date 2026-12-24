@@ -358,6 +358,46 @@ impl DraftOptions {
         self.switched_model = switched_model;
     }
 
+    /// Takes `config`, `config.toml` as it is now settled for the draft's
+    /// agent, for the settings that come from config, which the daemon will
+    /// open the session on. The ones someone chose stay, unchecked: the
+    /// daemon judges them as the session opens, and says so when it refuses
+    /// one. It drops a carried one it refuses, so a carried permission mode
+    /// that is no longer offered comes from config here too. The reasoning
+    /// level is rounded to one a new default model takes, as a switch to
+    /// that model rounds it.
+    pub(crate) fn follow_config(&mut self, config: Config) {
+        let fresh = Self::new(config, self.available_auths.clone(), Vec::new(), Vec::new());
+        let mode_offered = fresh
+            .options()
+            .permission_mode
+            .available
+            .contains(&self.permission_mode.into());
+        if self.origins.permission_mode.from == SettingOrigin::Carried && !mode_offered {
+            self.origins.permission_mode = Origin::default();
+        }
+        for setting in Setting::ALL {
+            if self.origins.origin(setting).from != SettingOrigin::Config {
+                continue;
+            }
+            match setting {
+                Setting::Model => self.current.clone_from(&fresh.current),
+                Setting::Reasoning => self.reasoning = fresh.reasoning,
+                Setting::FastMode => self.fast_mode = fresh.fast_mode,
+                Setting::PermissionMode => self.permission_mode = fresh.permission_mode,
+            }
+        }
+        self.process_config = fresh.process_config;
+        if let Some(level) = self.current.as_ref().and_then(|current| {
+            let kept = AuthPick::AnyOf(&self.available_auths);
+            let selection =
+                resolve_model(&current.provider, &current.model, Some(current), kept).ok()?;
+            resolve_switch_reasoning(&selection, self.reasoning).ok()
+        }) {
+            self.reasoning = level;
+        }
+    }
+
     /// Sets `setting` as `options` have it; whether the draft took it.
     fn take(&mut self, setting: Setting, options: &wire::SessionOptions) -> bool {
         match setting {

@@ -7,6 +7,7 @@ use super::{
     line_editor::LineEditor,
     line_editor_view::EditorPresentation,
     picker::UiPicker,
+    sync_config::ConfigScope,
     view_composer::{editor_frame, ComposerFrame},
 };
 
@@ -17,12 +18,20 @@ pub(super) enum TextInputTarget {
     /// the range an integer takes.
     Setting {
         namespace: SettingsNamespace,
+        /// Which machines a change goes to, as the label says; `None` when it
+        /// is written to this machine's file as usual.
+        scope: Option<ConfigScope>,
         key: SettingKey,
         label: String,
     },
     AgentField(AgentField),
     /// One step of the `/login` endpoint wizard, which owns its own state.
     CustomHost(super::custom_provider_login::CustomHostStep),
+    /// A line typed on a `/machines` page; `label` is the prompt's.
+    Machines {
+        input: super::machines::MachinesInput,
+        label: String,
+    },
 }
 
 /// Editable agent frontmatter fields that use the shared line editor.
@@ -66,6 +75,7 @@ impl TextInput {
     pub(super) fn setting(
         namespace: SettingsNamespace,
         key: SettingKey,
+        scope: Option<ConfigScope>,
         label: String,
         value: String,
     ) -> Self {
@@ -73,6 +83,7 @@ impl TextInput {
             target: TextInputTarget::Setting {
                 namespace,
                 key,
+                scope,
                 label,
             },
             editor: LineEditor::new(value),
@@ -97,9 +108,24 @@ impl TextInput {
         }
     }
 
+    pub(super) fn machines(
+        input: super::machines::MachinesInput,
+        label: String,
+        value: String,
+    ) -> Self {
+        Self {
+            target: TextInputTarget::Machines { input, label },
+            editor: LineEditor::new(value),
+        }
+    }
+
     pub(super) fn with_return_picker(mut self, picker: UiPicker) -> Self {
         self.editor = self.editor.with_return_picker(picker);
         self
+    }
+
+    pub(super) fn return_picker(&self) -> Option<&UiPicker> {
+        self.editor.return_picker()
     }
 
     pub(super) fn take_return_picker(&mut self) -> Option<UiPicker> {
@@ -110,13 +136,16 @@ impl TextInput {
         match self.target {
             TextInputTarget::Setting { .. }
             | TextInputTarget::AgentField(_)
-            | TextInputTarget::CustomHost(_) => EditorPresentation::Plain,
+            | TextInputTarget::CustomHost(_)
+            | TextInputTarget::Machines { .. } => EditorPresentation::Plain,
         }
     }
 
     pub(super) fn label(&self) -> &str {
         match &self.target {
-            TextInputTarget::Setting { label, .. } => label,
+            TextInputTarget::Setting { label, .. } | TextInputTarget::Machines { label, .. } => {
+                label
+            }
             TextInputTarget::AgentField(field) => field.label(),
             TextInputTarget::CustomHost(step) => step.label(),
         }
@@ -125,15 +154,22 @@ impl TextInput {
     /// Footer verb for Enter. A wizard step advances; everything else saves.
     fn confirm_verb(&self) -> &'static str {
         match &self.target {
-            TextInputTarget::CustomHost(_) => "Enter continue",
+            TextInputTarget::CustomHost(_) | TextInputTarget::Machines { .. } => "Enter continue",
             TextInputTarget::Setting { .. } | TextInputTarget::AgentField(_) => "Enter save",
         }
     }
 }
 
 pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame {
+    // Nothing is there to edit yet on a `/machines` page.
+    let verb = match input.target {
+        TextInputTarget::Machines { .. } => "enter",
+        TextInputTarget::Setting { .. }
+        | TextInputTarget::AgentField(_)
+        | TextInputTarget::CustomHost(_) => "edit",
+    };
     let prompt = format!(
-        "edit {}  {}",
+        "{verb} {}  {}",
         input.label(),
         super::composer_chrome::join_footer_parts([input.confirm_verb(), "Esc cancel"])
     );

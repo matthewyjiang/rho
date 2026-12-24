@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, ErrorCode, RpcError, SessionAttachAnswer, Subscription,
+    self as wire, Cursor, DetachReason, RpcError, SessionAttachAnswer, Subscription,
 };
 use rho_sdk::SessionId;
 
@@ -21,7 +21,8 @@ use super::{
     attach_response,
     child_feeds::turn_end,
     feed::Feed,
-    options,
+    last_turn,
+    reopen::unknown_engine,
     store::{store_blocking, store_failed},
 };
 use crate::{
@@ -30,12 +31,12 @@ use crate::{
             jobs::{JobRecord, JobState, TurnEnd},
             subagents::{outcome, run_end},
         },
-        session_events::{external_options, ExternalEvents},
-        session_runtime::StartedSessions,
+        session_events::{external_options, past_turn_end, ExternalEvents},
     },
     run_artifacts::{AttachmentEvent, AttachmentReader},
     session::{
-        tree::ProjectedMessage, HandedOff, Session as StoredSession, SessionEngine, TurnEngine,
+        settled_turn::SettledTurn, tree::ProjectedMessage, HandedOff, Session as StoredSession,
+        SessionEngine, TurnEngine,
     },
     subagent::{self, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
@@ -58,6 +59,7 @@ pub(super) async fn saved_engine(
 /// how a handoff to that engine left it, if one did; `last_job` is the job
 /// of the run that wrote it, if the daemon still knows it.
 pub(super) async fn read(
+    sessions: &super::Sessions,
     id: &SessionId,
     workspace: &Path,
     engine: SessionEngine,
@@ -65,14 +67,6 @@ pub(super) async fn read(
     after: Option<&Cursor>,
     last_job: Option<&JobRecord>,
 ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-    let ended = last_job.and_then(|job| match &job.state {
-        JobState::Ended(end) => Some(end.clone()),
-        JobState::Idle
-        | JobState::Queued
-        | JobState::Running
-        | JobState::Requeued
-        | JobState::WaitingForInput => None,
-    });
     let feed = match engine {
         SessionEngine::Acp {
             artifacts,
@@ -92,7 +86,7 @@ pub(super) async fn read(
                 workspace,
                 permission_mode,
                 /*added_dirs*/ Vec::new(),
-                ended,
+                last_job,
             )
         }
         SessionEngine::AcpSession {
@@ -114,7 +108,7 @@ pub(super) async fn read(
                 Ok((folder, directory, run))
             })
             .await?;
-            let feed = match (run, &handed_off) {
+            match (run, &handed_off) {
                 // Its title is the session's, which its agent's runs leave
                 // to the session.
                 (Some((status, events)), handed_off) => {
@@ -132,7 +126,7 @@ pub(super) async fn read(
                         workspace,
                         folder.mode,
                         folder.added_dirs,
-                        ended,
+                        last_job,
                     )
                 }
                 // A session a handoff moved to an agent has no run until the
@@ -151,17 +145,13 @@ pub(super) async fn read(
                         &no_status(&directory),
                     ))
                 }
-            };
-            feed.seed_started_session_defaults(options::started_session_defaults(&folder.started));
-            feed
+            }
         }
         SessionEngine::Unknown => {
-            return Err(RpcError::new(
-                ErrorCode::SessionOpenFailed,
-                format!("session {id} ran on an engine this daemon does not know"),
-            ));
+            return Err(unknown_engine(id));
         }
     };
+    sessions.seed_unloaded(id, &feed).await?;
     feed.close(DetachReason::NotLoaded);
     Ok(attach_response(
         workspace,
@@ -188,8 +178,6 @@ fn no_status(directory: &Path) -> anyhow::Error {
 /// session reads it: what does not read fails closed for the sessions it
 /// starts, and leaves the title out.
 struct SessionFolder {
-    /// What the sessions it starts open with.
-    started: StartedSessions,
     /// The permission mode it runs in.
     mode: wire::PermissionMode,
     /// The directories it added beside its workspace.
@@ -207,7 +195,6 @@ impl SessionFolder {
         created_in: wire::PermissionMode,
     ) -> Self {
         Self {
-            started: acp_turns::started::kept_or_saved(directory, cwd, id.as_str()),
             mode: acp_turns::settings::kept_permission_mode(directory).unwrap_or(created_in),
             added_dirs: StoredSession::session_metadata_by_id(
                 cwd,
@@ -233,7 +220,7 @@ impl SessionFolder {
 
 /// The stream of a run whose `status` and recorded `events` the run left,
 /// in permission mode `mode` with `added_dirs`, as its live stream showed
-/// it, framed as one turn, which ended as `ended` says, or as its status
+/// it, framed as one turn, which ended as `job` says, or as its status
 /// does when the daemon no longer knows its job. A daemon session's journal
 /// holds every turn, each from its prompt, so its replay shows them all,
 /// under that one turn's id, ending as its last turn did. A run whose status
@@ -245,7 +232,7 @@ fn replay(
     workspace: &Path,
     mode: wire::PermissionMode,
     added_dirs: Vec<PathBuf>,
-    ended: Option<TurnEnd>,
+    job: Option<&JobRecord>,
 ) -> Feed {
     let mut options = external_options(
         status.provider.as_deref().unwrap_or_default(),
@@ -262,11 +249,19 @@ fn replay(
         status.agent_id.clone().unwrap_or_default(),
     );
     handed_off::publish_earlier(&feed, earlier, workspace);
-    publish_journal(&feed, events);
-    let end = ended
+    let end = job
+        .and_then(|job| job.state.ended())
+        .cloned()
         .or_else(|| run_end(status, /*stopping*/ false))
         .unwrap_or(TurnEnd::Interrupted);
     let outcome = outcome(&end, status);
+    let settled = if job.is_none_or(last_turn::journaled) {
+        last_turn::settled(&end, outcome.as_ref())
+    } else {
+        // The job and the status are of a turn the journal lacks.
+        None
+    };
+    publish_journal(&feed, events, settled.as_ref());
     feed.publish(turn_end(&turn, outcome, (&JobState::Ended(end)).into()));
     // Nothing of it runs or wakes it: it is settled.
     feed.update_activity(|| false);
@@ -302,8 +297,13 @@ fn before_first_turn(
 /// Publishes to `feed` what a journal's `events` showed, as the live
 /// stream mapped them, but for the terminals of the processes served
 /// `process` starts ran ([`without_terminals`]). A journal a dying daemon
-/// cut off leaves its calls running, which this closes.
-pub(super) fn publish_journal(feed: &Feed, events: &[AttachmentEvent]) {
+/// cut off leaves its calls running, which this closes. `settled` says how
+/// the last turn ended, which the journal does not keep.
+pub(super) fn publish_journal(
+    feed: &Feed,
+    events: &[AttachmentEvent],
+    settled: Option<&SettledTurn>,
+) {
     let mut mapped = ExternalEvents::default();
     feed.publish(
         events
@@ -313,6 +313,9 @@ pub(super) fn publish_journal(feed: &Feed, events: &[AttachmentEvent]) {
             .map(unsteered),
     );
     feed.publish(mapped.cut_short());
+    if !events.is_empty() {
+        feed.publish(settled.and_then(past_turn_end));
+    }
 }
 
 /// `event` as history: a steer's user message replays as one, carrying no

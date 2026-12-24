@@ -7,8 +7,8 @@
 //! lists it no more and a request for it finds nothing saved; the empty
 //! folder the daemon made for it goes too (see `dropped_folder`). An unloaded
 //! session that watches a pull request, whose client asked for daemon
-//! turns, leaves its opening in memory, so news can reopen it (see
-//! `pull_request_wake`).
+//! turns, leaves its opening in memory, so news can reopen it with its
+//! client's own environment and MCP servers (see `pull_request_wake`).
 //!
 //! A session is busy, never idle, while a turn or a subagent writes it, a
 //! settings change is queued on it or applying, a delete holds it, a client
@@ -16,7 +16,8 @@
 //! result, or a turn it started in another session through session control
 //! runs on or left a notice it has not taken (see `peer_wake`), or, as one
 //! that reports to its starter, it owes its starter word of its work, all of
-//! which an unload would lose.
+//! which an unload would lose. Nor is one that is to be compacted before its
+//! provider's cache runs out (see `cache_warm/quiet.rs`).
 //!
 //! A sweep every grace marks each idle session idle from then, and unloads
 //! or discards one a sweep already marked a grace ago, so a session leaves
@@ -34,10 +35,12 @@ use tokio::time::Instant;
 
 use super::{
     dropped_folder::Dropped, engine::Engine, self_questions::OwnQuestions, worktree::Act,
-    LoadedSession, Sessions,
+    LoadedSession, Sessions, TurnSlot,
 };
 use crate::app::{
-    background_delivery::CountedWork, daemon_host::jobs::SessionJob, peer_sessions::PeerInbox,
+    background_delivery::CountedWork,
+    daemon_host::{jobs::SessionJob, wire::session_to_wire},
+    peer_sessions::PeerInbox,
 };
 
 /// How long a session sits idle before the daemon unloads or discards it,
@@ -133,12 +136,9 @@ impl Sessions {
         let (idle_since, runtime) = loop {
             {
                 let mut turn = session.turn();
-                let busy = matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                    || turn.hold.is_some()
-                    || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
+                let busy = session.at_work(&turn)
                     || session.feed.followed()
-                    || session.runtime_keeps_loaded()
-                    || session.waits_on_word();
+                    || session.quiet_compaction_due();
                 let now = Instant::now();
                 let idle_since = match turn.residency {
                     Residency::Unloaded => return false,
@@ -209,6 +209,7 @@ impl Sessions {
             let record = self.jobs.get(&session.job);
             self.jobs.remove(&session.job);
             self.pull_requests.forget(id);
+            self.triggers.forget(&session_to_wire(id.clone()));
             self.background_history.forget(id);
             let kept = match record {
                 Some(record) => self.prune_worktree(&record, Act::Remove).await,
@@ -278,6 +279,16 @@ impl LoadedSession {
             // A turn that just ended, or a change, still holds it.
             Err(_) => true,
         }
+    }
+
+    /// Whether anything but a client that follows the session keeps it from
+    /// being idle. `turn` is its turn lock, held.
+    pub(super) fn at_work(&self, turn: &TurnSlot) -> bool {
+        matches!(self.jobs.session_job(&self.id), SessionJob::Busy(_))
+            || turn.hold.is_some()
+            || turn.guest.as_ref().is_some_and(|end| !end.is_cancelled())
+            || self.runtime_keeps_loaded()
+            || self.waits_on_word()
     }
 
     /// Whether the session waits on word only it, loaded, takes or gives,

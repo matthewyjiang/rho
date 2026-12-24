@@ -1,6 +1,8 @@
 $ErrorActionPreference = "Stop"
 
 $Repo = "matthewyjiang/rho"
+$Website = "https://github.com/$Repo"
+$Api = "https://api.github.com/repos/$Repo"
 $BinName = "rho.exe"
 $Version = if ($env:RHO_VERSION) { $env:RHO_VERSION } else { "latest" }
 $IsWindowsHost = if (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue) { $IsWindows } else { $true }
@@ -23,55 +25,116 @@ function Invoke-Download($Uri, $OutFile, $Required) {
     }
 }
 
-function Invoke-GitHubApi($Uri) {
+# Asks GitHub for $Uri: the answer's status, headers and body. Throws, saying
+# why, when there is no answer or it is cut off.
+function Invoke-GitHub($Uri, $Method) {
+    $Request = [System.Net.HttpWebRequest]::Create($Uri)
+    $Request.Method = $Method
+    $Request.UserAgent = "rho-installer"
+    # A HEAD asks where a redirect leads.
+    $Request.AllowAutoRedirect = $Method -eq "GET"
+    # In milliseconds, as rho's own lookup: a network that drops traffic does
+    # not take long to fail. The second is for each read of the body.
+    $Request.Timeout = 10000
+    $Request.ReadWriteTimeout = 10000
     try {
-        return Invoke-RestMethod -Uri $Uri -Headers @{ "User-Agent" = "rho-installer" }
+        $Response = $Request.GetResponse()
     } catch {
-        throw "failed to query $Uri. Original error: $($_.Exception.Message)"
+        # An HTTP error is an answer too, held by the innermost exception.
+        $Failure = $_.Exception
+        while ($Failure.InnerException -and -not $Failure.Response) { $Failure = $Failure.InnerException }
+        $Response = $Failure.Response
+        if (-not $Response) {
+            throw "Can't reach GitHub ($($Failure.Message)). Check this machine's internet connection, proxy or firewall, then try again"
+        }
+    }
+    try {
+        $Reader = New-Object System.IO.StreamReader($Response.GetResponseStream())
+        return [PSCustomObject]@{
+            Status = [int]$Response.StatusCode
+            Location = $Response.Headers["Location"]
+            Remaining = $Response.Headers["x-ratelimit-remaining"]
+            Reset = $Response.Headers["x-ratelimit-reset"]
+            RetryAfter = $Response.Headers["retry-after"]
+            Body = $Reader.ReadToEnd()
+        }
+    } catch {
+        throw "GitHub's answer could not be read ($($_.Exception.GetBaseException().Message)). Try again later"
+    } finally {
+        $Response.Close()
     }
 }
 
-function Test-ReleaseHasAssets($Release) {
-    return $Release.assets.name -contains $Asset -and $Release.assets.name -contains "$Asset.sha256"
+# Why GitHub's $Answer is no release, as `rho update` says it.
+function Get-LookupFailure($Answer) {
+    $Now = [DateTimeOffset]::UtcNow
+    $Until = $null
+    $Seconds = [long]0
+    if ($Answer.Remaining -eq "0" -and [long]::TryParse($Answer.Reset, [ref]$Seconds)) {
+        $Until = [DateTimeOffset]::FromUnixTimeSeconds($Seconds)
+    } elseif ([long]::TryParse($Answer.RetryAfter, [ref]$Seconds)) {
+        $Until = $Now.AddSeconds($Seconds)
+    }
+    $Limited = $Answer.Remaining -eq "0" -or $Answer.RetryAfter
+    if (-not ($Limited -and $Answer.Status -in 403, 429)) {
+        return "GitHub answered $($Answer.Status). Try again later"
+    }
+    # Rounded up to the minute, so trying again then is not too early.
+    $When = if ($Until) { "after " + $Until.AddSeconds(59).ToLocalTime().ToString("HH:mm '(UTC'zzz')'", [Globalization.CultureInfo]::InvariantCulture) } else { "in an hour" }
+    return "GitHub's hourly limit for this network address is used up. Try again $When"
 }
 
-function Get-ReleaseForAsset {
+# The tag of the release marked Latest on GitHub's website, if it is a rho
+# release with the files to install. The website does not count against the
+# API's limit of 60 requests an hour per address.
+function Get-LatestTagFromWebsite {
+    try {
+        $Tag = "$((Invoke-GitHub "$Website/releases/latest" "HEAD").Location)".Split("/")[-1]
+        if ($Tag -notlike "rho-coding-agent-v*") { return $null }
+        foreach ($File in $Asset, "$Asset.sha256") {
+            if ((Invoke-GitHub "$Website/releases/download/$Tag/$File" "HEAD").Status -ge 400) { return $null }
+        }
+        return $Tag
+    } catch {
+        # The API is asked next, and says what is wrong if it fails too.
+        return $null
+    }
+}
+
+# The first published rho release in the API's list, newest first, with the
+# files to install.
+function Get-LatestTagFromApi {
+    $Answer = Invoke-GitHub "$Api/releases?per_page=100" "GET"
+    if ($Answer.Status -ne 200) { throw (Get-LookupFailure $Answer) }
+    try {
+        $Releases = $Answer.Body | ConvertFrom-Json
+    } catch {
+        throw "GitHub's answer could not be read (it is not JSON). Try again later"
+    }
+    $Release = $Releases | Where-Object {
+        $_.tag_name -like "rho-coding-agent-v*" -and -not $_.draft -and -not $_.prerelease -and
+        $_.assets.name -contains $Asset -and $_.assets.name -contains "$Asset.sha256"
+    } | Select-Object -First 1
+    if (-not $Release) {
+        throw "GitHub lists no rho-coding-agent release with the files this machine needs, $Asset and $Asset.sha256. Install from source instead: cargo install rho-coding-agent"
+    }
+    return $Release.tag_name
+}
+
+function Get-ReleaseTag {
     if ($Version -eq "latest") {
-        $Latest = Invoke-GitHubApi "https://api.github.com/repos/$Repo/releases/latest"
-        if ([string]::IsNullOrWhiteSpace($Latest.tag_name)) {
-            throw "failed to determine latest release tag from GitHub API"
-        }
-        if (Test-ReleaseHasAssets $Latest) {
-            return $Latest
-        }
-
-        $Fallback = Invoke-GitHubApi "https://api.github.com/repos/$Repo/releases?per_page=100" |
-            Where-Object { Test-ReleaseHasAssets $_ } |
-            Select-Object -First 1
-        if (-not $Fallback) {
-            throw "$($Latest.tag_name) is tagged but required assets $Asset and $Asset.sha256 are not both published yet, and no earlier compatible release was found. Install from source instead: cargo install rho-coding-agent"
-        }
-        Write-Warning "$($Latest.tag_name) is tagged but required assets are not both published yet; installing $($Fallback.tag_name) instead"
-        return $Fallback
+        $Tag = Get-LatestTagFromWebsite
+        if ($Tag) { return $Tag }
+        return Get-LatestTagFromApi
     }
-
-    if ($Version -like "rho-coding-agent-*") {
-        $ReleaseTag = $Version
-    } elseif ($Version -match "^\d+\.\d+\.\d+([+-].*)?$") {
-        $ReleaseTag = "rho-coding-agent-v$Version"
-    } else {
-        $ReleaseTag = "rho-coding-agent-$Version"
-    }
-    $Release = Invoke-GitHubApi "https://api.github.com/repos/$Repo/releases/tags/$ReleaseTag"
-    if (-not (Test-ReleaseHasAssets $Release)) {
-        throw "release $ReleaseTag does not include both $Asset and $Asset.sha256. Install from source instead: cargo install rho-coding-agent"
-    }
-    return $Release
+    # A pinned release is not looked up: its download says what is wrong.
+    if ($Version -like "rho-coding-agent-*") { return $Version }
+    if ($Version -match "^\d+\.\d+\.\d+([+-].*)?$") { return "rho-coding-agent-v$Version" }
+    return "rho-coding-agent-$Version"
 }
 
 function Get-AssetUrl {
-    $Release = Get-ReleaseForAsset
-    return ($Release.assets | Where-Object { $_.name -eq $Asset } | Select-Object -First 1).browser_download_url
+    return "$Website/releases/download/$(Get-ReleaseTag)/$Asset"
 }
 
 function Add-ToUserPath($Dir) {
@@ -174,7 +237,7 @@ $DeferredCopyStarted = $false
 
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 try {
-    Write-Host "downloading rho for $Target..."
+    Write-Host "downloading $Url..."
     Invoke-Download $Url $Archive $true | Out-Null
 
     if (-not (Invoke-Download "$Url.sha256" $Checksum $false)) {

@@ -22,17 +22,7 @@ impl App {
         } else {
             "no cached provider models. Run /refresh-models."
         };
-        let last_notice =
-            self.streams
-                .pending_notices
-                .last()
-                .or_else(|| match self.history.last() {
-                    Some(Entry::Notice(text)) => Some(text),
-                    _ => None,
-                });
-        if last_notice.is_none_or(|text| text != notice) {
-            self.insert_entry(&Entry::Notice(notice.into()));
-        }
+        self.insert_notice_once(notice);
         self.set_status(notice);
     }
 
@@ -106,7 +96,7 @@ impl App {
             Ok(saved) => saved,
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "could not save pinned models: {err}"
+                    "could not save pinned models: {err:#}"
                 )));
                 self.set_status("config save failed");
                 return Ok(());
@@ -204,7 +194,7 @@ impl App {
             }
             Err(err) => {
                 self.insert_entry(&Entry::Error(format!(
-                    "{subject} now uses {label} for this session, but saving config failed: {err}"
+                    "{subject} now uses {label} for this session, but saving config failed: {err:#}"
                 )));
                 self.set_status("config save failed");
             }

@@ -109,7 +109,7 @@ pub(super) fn session_header_lines(
     lines.push(Line::raw(""));
     let hints = setup.hints(header_hints);
     if !hints.is_empty() {
-        push_session_header_hints(&mut lines, hints, width);
+        push_session_header_hints(&mut lines, &hints, width);
         lines.push(Line::raw(""));
     }
     lines
@@ -512,6 +512,9 @@ fn render_non_assistant_entry(
         Entry::Notice(text) => {
             push_wrapped_text(lines, text, width, Theme::dim_italic(), LineFill::Natural)
         }
+        Entry::Alert(text) => {
+            push_wrapped_text(lines, text, width, Theme::warning(), LineFill::Natural)
+        }
         Entry::Changelog(display) => lines.extend(changelog_lines(display, width)),
         Entry::Error(text) => {
             // Text marker keeps severity readable when color is flattened
@@ -697,10 +700,8 @@ pub(super) fn padded_content_width(width: usize) -> usize {
     width.saturating_sub(2).max(1)
 }
 
-/// Leading gutter columns on every transcript row. [`pad_display_line`] adds
-/// one, and the session header keeps the same leading indent, so selections
-/// can leave it out. (The right edge is not reserved on every row: the session
-/// header may fill the last column.)
+/// Minimum leading gutter on transcript rows, including the session header.
+/// Centered surfaces widen the gutter rather than indenting the text.
 pub(super) const TRANSCRIPT_LEADING_GUTTER: usize = 1;
 
 /// Indent a rendered line by one column on each side.
@@ -710,13 +711,17 @@ pub(super) const TRANSCRIPT_LEADING_GUTTER: usize = 1;
 /// underline left bare URLs and other link lines drawing a one-cell underline
 /// past the real text.
 pub(super) fn pad_display_line(line: Line<'static>) -> Line<'static> {
+    pad_line_with_gutter(line, TRANSCRIPT_LEADING_GUTTER)
+}
+
+pub(super) fn pad_line_with_gutter(line: Line<'static>, gutter: usize) -> Line<'static> {
     let edge_style = line
         .spans
         .first()
         .map(|span| chrome_edge_style(span.style))
         .unwrap_or_default();
     let mut spans = Vec::with_capacity(line.spans.len() + 2);
-    spans.push(Span::styled(" ", edge_style));
+    spans.push(Span::styled(pad_spaces(gutter), edge_style));
     spans.extend(line.spans);
     spans.push(Span::styled(" ", edge_style));
     Line::from(spans)

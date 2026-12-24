@@ -39,8 +39,8 @@ pub(crate) struct ToolCatalogEntry {
 pub(crate) enum ContextExposure {
     /// Declared directly while `[codemode] mode` is `on`.
     Direct,
-    /// Declared in every mode: tools whose calls must stay top-level, such
-    /// as `ui`, whose surfaces a reload shows again from saved direct calls.
+    /// Declared in every mode: `ui`, which the model then uses without a
+    /// script.
     Kept,
     /// Never declared: scripts discover and call it, and top-level
     /// `tool_search` returns its schema. Large generated catalogs, such as

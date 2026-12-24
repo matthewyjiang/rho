@@ -4,10 +4,10 @@
 
 use std::time::Duration;
 
-use rho_protocol::{TurnError, TurnErrorKind, TurnOutcome};
+use rho_protocol::{AnswerStop, TurnError, TurnErrorKind, TurnOutcome};
 
 use super::{AutomationExit, TerminalReason};
-use crate::{app::session_events::outcome, config::Config};
+use crate::{app::session_runtime, config::Config, usage::CONTENT_FILTERED};
 
 /// How a turn that failed with `error` failed, in a session whose model
 /// runs as `model` selects: as the daemon tells its clients, unless
@@ -15,7 +15,7 @@ use crate::{app::session_events::outcome, config::Config};
 /// reason and message say it.
 pub(super) fn turn_error(error: &anyhow::Error, model: &Config) -> TurnError {
     let Some(exit) = error.downcast_ref::<AutomationExit>() else {
-        return outcome::turn_error(error, model);
+        return session_runtime::turn_error(error, model);
     };
     let kind = match exit.end.reason {
         TerminalReason::Authentication => TurnErrorKind::Authentication,
@@ -47,9 +47,22 @@ pub(super) fn failure(error: &anyhow::Error, turn: TurnError) -> AutomationExit 
     failed(turn)
 }
 
-/// The exit of a turn that ended as `outcome`: none for an answer.
+/// What a run whose answer is cut off says, though it ends well.
+pub(in crate::app) const CUT_OFF: &str =
+    "the answer was cut off at the provider's output token limit";
+
+/// The exit of a turn that ended as `outcome`: none for an answer, unless the
+/// provider's content filter stopped it.
 pub(in crate::app) fn outcome_exit(outcome: &TurnOutcome) -> Result<(), AutomationExit> {
     match outcome {
+        TurnOutcome::Answered {
+            stop: AnswerStop::Refusal,
+            ..
+        } => Err(AutomationExit::new(
+            1,
+            TerminalReason::ProviderError,
+            CONTENT_FILTERED,
+        )),
         TurnOutcome::Answered { .. } => Ok(()),
         TurnOutcome::MaxSteps { .. } => Err(AutomationExit::new(
             124,

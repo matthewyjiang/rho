@@ -44,10 +44,14 @@ pub use internal_agent::{
 
 #[path = "config_document.rs"]
 mod document;
-pub(crate) use document::ConfigDocument;
+pub(crate) use document::{ConfigDocument, SaveError, SavedChange};
 
 #[path = "config_entries.rs"]
 pub(crate) mod entries;
+
+#[path = "config_file_mode.rs"]
+mod file_mode;
+pub(crate) use file_mode::{permission_mode_in, FileMode};
 
 #[path = "config_forges.rs"]
 mod forges;
@@ -69,7 +73,7 @@ pub(crate) use tables::{apply_table_changes, read_table, table_revision, Editabl
 mod setting;
 pub(crate) use setting::{
     any_value, load_settings, unknown_keys, AnySetting, Apply, ConfigError, IntegerSpec, Setting,
-    SettingMeta,
+    SettingMeta, MODEL_LEAVES,
 };
 
 #[path = "config_registry.rs"]
@@ -84,6 +88,10 @@ pub(crate) use wire::{
     client_specs_problem, internal_agent_selection, set_internal_agent_override, spec_values,
     write_changes,
 };
+
+#[path = "config_value_text.rs"]
+mod value_text;
+pub(crate) use value_text::setting_value_text;
 
 #[path = "config_migrate_2x.rs"]
 mod migrate_2x;
@@ -157,9 +165,9 @@ pub use web_search::{
 
 #[path = "config_load.rs"]
 mod load;
-pub(crate) use load::resolve as resolve_document;
+pub(crate) use load::{check_loads, resolve as resolve_document};
 
-pub(crate) use provider_config::{ProviderConfigs, ProxySetup};
+pub(crate) use provider_config::{ProviderConfigs, ProviderEndpointConfig, ProxySetup};
 
 /// Keep in lockstep with [`rho_tools::DEFAULT_MAX_OUTPUT_BYTES`].
 pub(crate) const DEFAULT_MAX_OUTPUT_BYTES: usize = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
@@ -644,12 +652,14 @@ impl Config {
     ///
     /// Holds the file's edit lock throughout and fails without waiting when
     /// another writer holds it. Nothing is written when the file does not
-    /// load before the edit, or would not load after it.
+    /// load before the edit, or would not load after it. What an editor
+    /// saves meanwhile, which takes no lock, stays beside the change.
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
+        // Waits out a save under way before the lock, which refuses others.
+        ConfigDocument::read(path)?;
         let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
-        let original = doc.text();
         let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {
             ChangeError::FileInvalid(errors) => load::errors_error(&errors)
                 .context(format!("invalid config file {}", path.display())),
@@ -657,9 +667,8 @@ impl Config {
                 load::errors_error(&errors).context("the change was not saved")
             }
         })?;
-        if doc.text() != original {
-            doc.write(path)?;
-        }
+        doc.save(path, check_loads)
+            .with_context(|| format!("could not write config file {}", path.display()))?;
         Ok(value)
     }
 

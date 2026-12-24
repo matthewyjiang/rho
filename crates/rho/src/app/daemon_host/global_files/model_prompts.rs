@@ -134,13 +134,9 @@ pub(super) fn set(
     refuse_taken(&catalog, &target, &path)?;
     refuse_shared(&catalog, &folder, &path)?;
     let contents = compose(source(current.as_deref()))?;
-    let written = match &current {
-        Some(current) if current == contents.as_bytes() => Ok(()),
-        Some(_) => text_file::replace(&path, contents.as_bytes()),
-        // A new file, or a link whose target is missing, which this creates.
-        None => text_file::create(&path, contents.as_bytes()),
-    };
-    written.map_err(|error| text_file::not_written(&path, &error))?;
+    if current.as_deref() != Some(contents.as_bytes()) {
+        text_file::save(&path, current.as_deref(), contents.as_bytes())?;
+    }
     Ok(ModelPromptsFileSetResponse::new(
         text_file::name(&path),
         text_file::revision(Some(contents.as_bytes())),

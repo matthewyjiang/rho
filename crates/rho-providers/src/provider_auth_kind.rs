@@ -2,6 +2,14 @@
 
 use super::BearerCredentialAcquisition;
 
+/// How one auth mode of a provider gets its credential.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-providers): mark ProviderAuthKind #[non_exhaustive].
+///
+/// Without it, a variant added in a minor breaks a `match` that names every
+/// variant; keep a wildcard arm until then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderAuthKind {
     None,
@@ -47,12 +55,20 @@ pub enum ProviderAuthKind {
     OllamaDeviceKey {
         missing_message: &'static str,
     },
+    /// A custom host whose `auth.command` in the user's config prints its
+    /// credential. Nothing is stored; `missing_message` says the command is
+    /// not set up in this process.
+    Command {
+        /// The host the command was registered for.
+        provider: &'static str,
+        missing_message: &'static str,
+    },
 }
 
 impl ProviderAuthKind {
     pub fn env_var(self) -> Option<&'static str> {
         match self {
-            Self::None | Self::OllamaDeviceKey { .. } => None,
+            Self::None | Self::OllamaDeviceKey { .. } | Self::Command { .. } => None,
             Self::ApiKey { env_var, .. }
             | Self::CodexOAuth { env_var, .. }
             | Self::GithubCopilotDevice { env_var, .. }
@@ -65,7 +81,7 @@ impl ProviderAuthKind {
 
     pub fn account(self) -> Option<&'static str> {
         match self {
-            Self::None | Self::OllamaDeviceKey { .. } => None,
+            Self::None | Self::OllamaDeviceKey { .. } | Self::Command { .. } => None,
             Self::ApiKey { account, .. }
             | Self::CodexOAuth { account, .. }
             | Self::GithubCopilotDevice { account, .. }
@@ -106,6 +122,9 @@ impl ProviderAuthKind {
                 missing_message, ..
             }
             | Self::OllamaDeviceKey {
+                missing_message, ..
+            }
+            | Self::Command {
                 missing_message, ..
             } => Some(missing_message),
         }

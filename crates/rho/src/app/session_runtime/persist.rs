@@ -30,7 +30,7 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use rho_protocol::MessageOrigin;
@@ -43,14 +43,22 @@ use super::{
     events::{InsertedMessage, TurnKeys},
     left_out::LeftOut,
     saved_settings::SettingsRecord,
+    shown_outputs::{FinishedCall, UnsavedOutputs},
+    started_sessions::SharedChoice,
     subagent_links::linked_subagents,
-    PromptScope, SessionRuntime, StartedSessions,
+    tree::SavedTree,
+    PromptScope, SessionRuntime,
 };
 use crate::{
     added_dirs::AddedDirs,
-    app::{active_prompt::ActivePrompt, subagent_manager::SubagentManager},
+    app::{
+        active_prompt::ActivePrompt, starter_report::StarterReport,
+        subagent_manager::SubagentManager,
+    },
+    config::Config,
     session::{
-        tree::{DisplayMarks, DisplayRowOrigin, MessageKey, NodeId, TurnEnd},
+        settled_turn::{SettledTurn, TurnEnd, TurnMark, TurnSave, UserRow},
+        tree::{DisplayMarks, NodeId},
         Session as StoredSession, SessionPersistence, SessionProvenance,
     },
     tools::todo::TodoState,
@@ -63,14 +71,10 @@ pub(crate) type CreateStoredSession = Box<dyn Fn() -> anyhow::Result<StoredSessi
 /// of a new session, and always for an ephemeral one.
 pub(crate) struct SessionStorage {
     cwd: PathBuf,
-    file: SessionFile,
-}
-
-enum SessionFile {
-    Unsaved(CreateStoredSession),
-    Saved(StoredSession),
-    /// Never written; see [`SessionPersistence::Ephemeral`].
-    Ephemeral,
+    file: OnceLock<StoredSession>,
+    create: Mutex<Option<CreateStoredSession>>,
+    /// Reads the tree of `file` beside the runtime, from its first save on.
+    tree: SavedTree,
 }
 
 impl SessionStorage {
@@ -95,7 +99,9 @@ impl SessionStorage {
     pub(crate) fn unsaved(cwd: PathBuf, create: CreateStoredSession) -> Self {
         Self {
             cwd,
-            file: SessionFile::Unsaved(create),
+            file: OnceLock::new(),
+            create: Mutex::new(Some(create)),
+            tree: SavedTree::default(),
         }
     }
 
@@ -103,7 +109,9 @@ impl SessionStorage {
     pub(crate) fn saved(stored: StoredSession) -> Self {
         Self {
             cwd: stored.cwd().to_path_buf(),
-            file: SessionFile::Saved(stored),
+            tree: SavedTree::of(&stored),
+            file: OnceLock::from(stored),
+            create: Mutex::new(None),
         }
     }
 
@@ -111,7 +119,9 @@ impl SessionStorage {
     pub(crate) fn ephemeral(cwd: PathBuf) -> Self {
         Self {
             cwd,
-            file: SessionFile::Ephemeral,
+            file: OnceLock::new(),
+            create: Mutex::new(None),
+            tree: SavedTree::default(),
         }
     }
 
@@ -122,18 +132,60 @@ impl SessionStorage {
 
     /// The session file, if it exists yet.
     pub(crate) fn file(&self) -> Option<&StoredSession> {
-        match &self.file {
-            SessionFile::Saved(stored) => Some(stored),
-            SessionFile::Unsaved(_) | SessionFile::Ephemeral => None,
+        self.file.get()
+    }
+
+    /// A child edit can make the first save without holding the runtime.
+    /// Bind the sidecars then too, including files inherited by a fork.
+    pub(super) fn bind_tools(&mut self, tools: &crate::tools::sdk_registry::AppToolSet) {
+        let pending = self
+            .create
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(create) = pending.take() {
+            let bind = tools.storage_binding();
+            *pending = Some(Box::new(move || {
+                let stored = create()?;
+                bind(Some(&stored));
+                Ok(stored)
+            }));
+        } else if let Some(file) = self.file() {
+            tools.bind_storage(Some(file));
         }
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<CreateStoredSession>> {
+        self.create
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn ensure_file(&self) -> anyhow::Result<Option<&StoredSession>> {
+        if self.file().is_none() {
+            // Release the tool handles on success, but keep them for a retry.
+            let mut pending = self.pending();
+            if let Some(create) = &*pending {
+                let stored = create()?;
+                self.tree.saved_as(&stored);
+                let _ = self.file.set(stored);
+                *pending = None;
+            }
+        }
+        Ok(self.file())
+    }
+
+    /// The session's saved tree, for a reader that holds no runtime.
+    pub(super) fn saved_tree(&self) -> &SavedTree {
+        &self.tree
     }
 
     /// Whether the session is ever written, which the children it starts
     /// follow.
     pub(crate) fn persistence(&self) -> SessionPersistence {
-        match &self.file {
-            SessionFile::Unsaved(_) | SessionFile::Saved(_) => SessionPersistence::Saved,
-            SessionFile::Ephemeral => SessionPersistence::Ephemeral,
+        if self.pending().is_some() || self.file().is_some() {
+            SessionPersistence::Saved
+        } else {
+            SessionPersistence::Ephemeral
         }
     }
 }
@@ -142,12 +194,29 @@ impl SessionRuntime {
     /// The session file, created now if this is the session's first save,
     /// or `None` for an ephemeral session, which saves nothing.
     pub(super) fn stored(&mut self) -> anyhow::Result<Option<&StoredSession>> {
-        if let SessionFile::Unsaved(create) = &self.storage.file {
-            let stored = create()?;
-            self.built.tools.bind_recall(Some(&stored));
-            self.storage.file = SessionFile::Saved(stored);
-        }
-        Ok(self.storage.file())
+        self.storage.ensure_file()
+    }
+
+    /// The session's file and the node the conversation goes on from, which
+    /// this saves first when nothing has, as for a new session or a fork.
+    /// `None` for an ephemeral session.
+    pub(super) fn saved_start(&mut self) -> anyhow::Result<Option<(StoredSession, NodeId)>> {
+        let Some(stored) = self.stored()?.cloned() else {
+            return Ok(None);
+        };
+        let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
+        let start = match active_leaf()? {
+            Some(leaf) => leaf,
+            None => {
+                self.started_sessions
+                    .commit(self.durable_snapshot(), |snapshot| {
+                        stored.save_snapshot(snapshot, &[])
+                    })?;
+                active_leaf()?
+                    .ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))?
+            }
+        };
+        Ok(Some((stored, start)))
     }
 
     /// Saves the coming turn at every step boundary. Call while idle, with
@@ -160,13 +229,18 @@ impl SessionRuntime {
         model: &UserInput,
         origin: Option<MessageOrigin>,
     ) -> anyhow::Result<TurnCheckpoint> {
-        let stored = self.stored()?.cloned();
-        let rollback = match &stored {
-            Some(stored) => Rollback::ToNode {
-                base: turn_base(stored, || self.durable_snapshot())?,
-                stored: stored.clone(),
-            },
-            None => Rollback::LiveHistory,
+        let (stored, rollback) = match self.saved_start()? {
+            Some((stored, base)) => {
+                let rolled_back = Box::new(stored.clone());
+                (
+                    Some(stored),
+                    Rollback::ToNode {
+                        stored: rolled_back,
+                        base,
+                    },
+                )
+            }
+            None => (None, Rollback::LiveHistory),
         };
         let display = TurnDisplay::new(
             Message::User(display.blocks().into()),
@@ -207,6 +281,7 @@ impl SessionRuntime {
             rollback,
             state: self.durable_state(),
             subagents: self.built.tools.subagents().cloned(),
+            report: self.starter_report().cloned(),
             display: Mutex::new(display),
         }));
         self.built
@@ -227,59 +302,20 @@ impl SessionRuntime {
             return Ok(InsertedMessage::Unreplayed);
         };
         let origin = display.user_origin.clone();
-        let (inserted, []) = self.save_prompt_rows(user, origin, prompt.take_user_key(), [])?;
+        let (inserted, []) =
+            self.save_user_rows(UserRow::Prompt, user, origin, prompt.take_user_key(), [])?;
         display.mark_user_written();
         Ok(inserted)
     }
 
-    /// Saves the prompt's `user` message, written by `origin` when the
-    /// person did not, under `user_key` when the host named one (see
-    /// [`PromptScope::key_user_message`]), with the display rows `following`
-    /// it as one node, and returns the rows a reload replays each message
-    /// as, in order. An ephemeral runtime saves nothing, so its messages are
-    /// unreplayed.
-    pub(crate) fn save_prompt_rows<const N: usize>(
-        &mut self,
-        user: Message,
-        origin: Option<MessageOrigin>,
-        user_key: Option<MessageKey>,
-        following: [Message; N],
-    ) -> anyhow::Result<(InsertedMessage, [InsertedMessage; N])> {
-        let unreplayed = || {
-            (
-                InsertedMessage::Unreplayed,
-                [(); N].map(|()| InsertedMessage::Unreplayed),
-            )
-        };
-        let rows: Vec<Message> = std::iter::once(user).chain(following).collect();
-        let snapshot = self.durable_snapshot();
-        let Some(stored) = self.stored()? else {
-            return Ok(unreplayed());
-        };
-        let marks = DisplayMarks {
-            keys: user_key.iter().map(|key| (0, key.clone())).collect(),
-            origins: origin.into_iter().map(|origin| (0, origin)).collect(),
-            ..DisplayMarks::default()
-        };
-        let node = stored.save_snapshot_node(&snapshot, &rows, marks)?;
-        let row = |row| {
-            InsertedMessage::Saved(DisplayRowOrigin {
-                node: node.clone(),
-                row,
-            })
-        };
-        let user = user_key.map_or_else(|| row(0), InsertedMessage::Keyed);
-        Ok((user, std::array::from_fn(|index| row(index + 1))))
-    }
-
     /// Saves the settled turn with the display rows its step checkpoints
-    /// have not written yet, recording that it ended as `ended`.
+    /// have not written yet, recording how it ended.
     /// `assistant_text` is the reply to show when the turn's history rows
     /// could not be followed.
     pub(super) fn persist_turn(
         &mut self,
         checkpoint: &TurnCheckpoint,
-        ended: TurnEnd,
+        settled: SettledTurn,
         assistant_text: Option<&str>,
     ) -> anyhow::Result<()> {
         let snapshot = self.durable_snapshot();
@@ -297,8 +333,11 @@ impl SessionRuntime {
                     .map(Message::assistant_text),
             );
         }
+        let turn = TurnMark::settling(display.next_save, settled);
         let marks = std::mem::take(&mut pending.marks);
-        stored.save_settled_turn(&snapshot, &pending.rows, marks, ended)?;
+        self.started_sessions.commit(snapshot, |snapshot| {
+            stored.save_turn(snapshot, &pending.rows, marks, turn)
+        })?;
         display.mark_written(pending);
         Ok(())
     }
@@ -308,10 +347,20 @@ impl SessionRuntime {
     /// stays, since its effects are already real.
     pub(super) fn settle_turn(
         &mut self,
+        prompt: &PromptScope,
         checkpoint: &TurnCheckpoint,
         outcome: &RunOutcome,
     ) -> anyhow::Result<()> {
-        self.persist_turn(checkpoint, TurnEnd::Completed, Some(outcome.text()))?;
+        let end = match outcome.stop_reason() {
+            rho_sdk::StopReason::Refusal => TurnEnd::Refused,
+            rho_sdk::StopReason::MaxTokens => TurnEnd::TokenLimit,
+            rho_sdk::StopReason::MaxSteps => TurnEnd::StepLimit,
+            // `StopReason` is non-exhaustive; a reason a newer SDK adds
+            // still answered.
+            _ => TurnEnd::Completed,
+        };
+        let settled = prompt.settle(end);
+        self.persist_turn(checkpoint, settled, Some(outcome.text()))?;
         if outcome.stop_reason() != rho_sdk::StopReason::Refusal {
             return Ok(());
         }
@@ -349,16 +398,27 @@ impl SessionRuntime {
         // was saved, such as the selected model, without the refused rows. If
         // it fails, the file still selects the base, which matches the live
         // history; only that session state waits for the next save.
-        stored.save_snapshot(&self.durable_snapshot(), &[])
+        self.started_sessions
+            .commit(self.durable_snapshot(), |snapshot| {
+                stored.save_snapshot(snapshot, &[])
+            })
     }
 
     /// Saves what a failed turn already showed, such as background results
     /// delivered before the failure. The turn's own error is the one to
     /// report, so a failed save is only logged.
-    pub(super) fn persist_failed_turn(&mut self, checkpoint: &TurnCheckpoint) {
-        if let Err(error) =
-            self.persist_turn(checkpoint, TurnEnd::Failed, /*assistant_text*/ None)
-        {
+    pub(super) fn persist_failed_turn(
+        &mut self,
+        prompt: &PromptScope,
+        checkpoint: &TurnCheckpoint,
+        error: &anyhow::Error,
+        process_config: &Config,
+    ) {
+        let settled = SettledTurn {
+            failure: Some(self.saved_failure(error, process_config)),
+            ..prompt.settle(TurnEnd::Failed)
+        };
+        if let Err(error) = self.persist_turn(checkpoint, settled, /*assistant_text*/ None) {
             tracing::warn!(%error, "could not save failed turn");
         }
     }
@@ -387,11 +447,15 @@ impl SessionRuntime {
     /// differs from its leaf only by state a load restores, such as its
     /// settings or what it leaves out. A new session's first save writes it.
     pub(crate) fn save_state(&mut self) -> anyhow::Result<()> {
+        self.started_sessions.refresh_initial(self);
         let Some(stored) = self.storage.file() else {
             return Ok(());
         };
         self.built.session.advance_revision()?;
-        stored.save_snapshot(&self.durable_snapshot(), &[])
+        self.started_sessions
+            .commit(self.durable_snapshot(), |snapshot| {
+                stored.save_snapshot(snapshot, &[])
+            })
     }
 }
 
@@ -409,7 +473,7 @@ pub(super) struct DurableState {
     pub(super) settings: SettingsRecord,
     /// What the sessions it starts open with, kept whether or not it keeps
     /// its settings.
-    pub(super) started_sessions: StartedSessions,
+    pub(super) started_sessions: SharedChoice,
     pub(super) continuation: super::persistent::Continuation,
 }
 
@@ -424,31 +488,17 @@ impl DurableState {
             host_prompt,
             auth,
             settings,
-            started_sessions,
+            started_sessions: _,
             continuation,
         } = self;
         let snapshot = continuation.decorate(snapshot);
         let snapshot = todo.decorate(prompt.decorate(snapshot));
         let snapshot = super::host_prompt::decorate(host_prompt.as_ref(), snapshot);
-        started_sessions.decorate(settings.decorate(super::agent::decorate_model_override(
+        settings.decorate(super::agent::decorate_model_override(
             left_out.decorate(added_dirs.decorate(snapshot)),
             auth,
-        )))
+        ))
     }
-}
-
-/// The node a refused turn rolls back to: the active leaf, or for a session's
-/// first turn a new session-start node holding the state before the prompt.
-fn turn_base(
-    stored: &StoredSession,
-    snapshot: impl FnOnce() -> SessionSnapshot,
-) -> anyhow::Result<NodeId> {
-    let active_leaf = || stored.with_session_tree(|tree| Ok(tree.active_leaf_id().cloned()));
-    if let Some(leaf) = active_leaf()? {
-        return Ok(leaf);
-    }
-    stored.save_snapshot(&snapshot(), &[])?;
-    active_leaf()?.ok_or_else(|| anyhow::anyhow!("session start was saved without a leaf"))
 }
 
 /// One turn's SDK checkpoint store, installed by
@@ -492,28 +542,59 @@ impl TurnCheckpoint {
             .applied
             .push_back((Message::BoundaryInput(input.blocks().into()), shown));
     }
+
+    /// Records a finished call, for a save to write what it showed that the
+    /// model did not get.
+    pub(super) fn record_finished(&self, finished: FinishedCall) {
+        self.0.lock_display().outputs.record(finished);
+    }
 }
 
 /// What a refusal of one turn rolls back to.
 enum Rollback {
-    /// `stored`'s node before the turn; see [`turn_base`].
-    ToNode { stored: StoredSession, base: NodeId },
+    /// `stored`'s node before the turn; see
+    /// [`SessionRuntime::saved_start`].
+    ToNode {
+        stored: Box<StoredSession>,
+        base: NodeId,
+    },
     /// The live history before the prompt, for an ephemeral session.
     LiveHistory,
     /// Nothing: a continuation added no prompt.
     Never,
 }
 
+/// The text of `message`, if it is a model reply that calls no tool, which
+/// its turn ends on unless something makes the turn go on.
+fn ending_reply(message: &Message) -> Option<String> {
+    message
+        .completed_assistant_content()?
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(Some(text.as_str())),
+            ContentBlock::ToolCall(_) => Some(None),
+            ContentBlock::Image(_) => None,
+        })
+        .collect()
+}
+
 struct CheckpointStore {
     /// The session file, or `None` for an ephemeral session.
     stored: Option<StoredSession>,
     rollback: Rollback,
-    /// The session state as the turn began; only the host changes it, such
-    /// as its settings, between turns.
+    /// The session state as the turn began. Only the host changes it, such
+    /// as its settings, between turns, but for where the parts of its prompt
+    /// came from: a compaction of this turn may change its agent's, which
+    /// the save that settles the turn writes. The choice for the sessions
+    /// it starts is shared, and may change during the turn.
     state: DurableState,
     /// The session's subagents, whose runs saves link the rows of the
     /// `agent` calls that started them to.
     subagents: Option<SubagentManager>,
+    /// Where the turn makes its reports, for a session that reports to its
+    /// starter. The run saves each model reply as it is complete, before
+    /// anything makes the turn go on past it.
+    report: Option<StarterReport>,
     display: Mutex<TurnDisplay>,
 }
 
@@ -526,20 +607,28 @@ impl CheckpointStore {
 
     /// Saves `snapshot` to the session file.
     fn save_now(&self, snapshot: SessionSnapshot) -> anyhow::Result<()> {
+        if let Some(report) = &self.report {
+            if let Some(reply) = snapshot.history().last().and_then(ending_reply) {
+                report.replied(&reply);
+            }
+        }
         let snapshot = self.state.decorate(snapshot);
         if let Some(stored) = &self.stored {
             let mut display = self.lock_display();
             let mut pending = self.pending_rows(&display, snapshot.history(), SaveScope::Step);
+            let turn = display.next_save.into();
             let marks = std::mem::take(&mut pending.marks);
-            stored.save_snapshot_keyed(&snapshot, &pending.rows, marks)?;
+            self.state.started_sessions.commit(snapshot, |snapshot| {
+                stored.save_turn(snapshot, &pending.rows, marks, turn)
+            })?;
             display.mark_written(pending);
         }
         Ok(())
     }
 
     /// The rows a save of `history` adds, as `display` has them, marked
-    /// with their keys and with the runs the `agent` call results among
-    /// them link.
+    /// with their keys, with the runs the `agent` call results among them
+    /// link, and with what results showed that the model did not get.
     fn pending_rows(
         &self,
         display: &TurnDisplay,
@@ -547,6 +636,7 @@ impl CheckpointStore {
         scope: SaveScope,
     ) -> PendingRows {
         let mut pending = display.pending_rows(history, scope);
+        pending.marks.outputs = display.outputs.of(&pending.rows);
         pending.marks.subagents = linked_subagents(&pending.rows, history, self.subagents.as_ref());
         pending
     }
@@ -583,6 +673,8 @@ impl SessionStore for CheckpointStore {
 /// its recorded results and final reply.
 #[derive(Debug)]
 struct TurnDisplay {
+    /// Where in the turn its next save is.
+    next_save: TurnSave,
     /// The user's message as sent, until a save writes it.
     unsaved_user: Option<Message>,
     /// Who wrote the user's message, when the person did not.
@@ -596,6 +688,8 @@ struct TurnDisplay {
     /// Steers offered to the run. A withdrawn steer never matches a
     /// history row.
     steered: Vec<Steered>,
+    /// What finished calls showed that the model did not get.
+    outputs: UnsavedOutputs,
     /// What saves key the rows of model replies and steers with.
     turn_keys: TurnKeys,
 }
@@ -677,6 +771,7 @@ impl TurnDisplay {
         user_origin: Option<MessageOrigin>,
     ) -> Self {
         Self {
+            next_save: TurnSave::Start,
             unsaved_user: Some(user),
             user_origin,
             anchor: Anchor::Input {
@@ -689,6 +784,7 @@ impl TurnDisplay {
             },
             applied: VecDeque::new(),
             steered: Vec::new(),
+            outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
     }
@@ -779,6 +875,7 @@ impl TurnDisplay {
     /// turn's.
     fn continuing(anchor: Anchor) -> Self {
         Self {
+            next_save: TurnSave::Start,
             unsaved_user: None,
             user_origin: None,
             anchor,
@@ -788,18 +885,22 @@ impl TurnDisplay {
             },
             applied: VecDeque::new(),
             steered: Vec::new(),
+            outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
     }
 
     /// Records that the user's message was saved ahead of the turn's rows.
     fn mark_user_written(&mut self) {
+        self.next_save = TurnSave::Step;
         self.unsaved_user = None;
     }
 
     /// Records that a save wrote `pending`'s rows.
     fn mark_written(&mut self, pending: PendingRows) {
+        self.next_save = TurnSave::Step;
         self.unsaved_user = None;
+        self.outputs.mark_written(&pending.rows);
         self.applied.drain(..pending.applied_written);
         self.followed = pending.followed;
         if let (Anchor::Empty { first }, Some(row)) = (&mut self.anchor, pending.first) {

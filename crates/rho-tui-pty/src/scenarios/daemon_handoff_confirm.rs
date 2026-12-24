@@ -68,10 +68,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: SETTLE,
         },
         Step::SubmitText("after the cancel"),
-        Step::WaitText {
-            text: "fixture response: after the cancel",
-            timeout: STREAM,
-        },
+        Step::Custom(|harness| wait_for_ended_turn(harness, "fixture response: after the cancel")),
         Step::Custom(nothing_handed_off),
         Step::Phase("picker_asks_and_esc_returns_to_it"),
         Step::SubmitText("/model"),
@@ -173,10 +170,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Phase("config_yes_returns_to_config"),
         Step::SubmitText("one more on grok"),
-        Step::WaitText {
-            text: "fixture response: one more on grok",
-            timeout: STREAM,
-        },
+        Step::Custom(|harness| wait_for_ended_turn(harness, "fixture response: one more on grok")),
         Step::SubmitText("/config"),
         Step::WaitText {
             text: CONFIG_TITLE,
@@ -208,6 +202,16 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
 )
 .with_setup(pin_three_models)
 .with_env(THREE_PROVIDERS_ENV);
+
+/// Waits for the footer that closes the turn `reply` belongs to. Until then
+/// the model picker says its choice is for the next turn.
+fn wait_for_ended_turn(harness: &mut PtyHarness, reply: &str) -> Result<()> {
+    harness.wait_for_screen("the turn ended below its reply", STREAM, |screen| {
+        let rows = screen.rows_text();
+        let reply = rows.iter().rposition(|row| row.contains(reply));
+        reply.is_some_and(|reply| rows[reply..].iter().any(|row| row.contains("Worked for")))
+    })
+}
 
 /// The prompt after a cancelled switch got its reply on the session's
 /// model, with no handoff card above it.
@@ -397,6 +401,7 @@ fn waiting_on_an_approval(runner: &crate::scenario::ScenarioRunner) -> Result<Pt
             "the launch's question replaced the approval"
         );
         harness.set_phase("then_the_question");
+        harness.wait_for_text("Enter confirm", SETTLE)?;
         // Allow once, the first choice.
         harness.inject_key(&Key::Up)?;
         harness.inject_key(&Key::Up)?;

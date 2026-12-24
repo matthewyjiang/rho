@@ -102,8 +102,10 @@ pub trait DeviceService: Send + Sync {
     }
 
     /// Answers `rho/device/vouch`: asks a linked machine for a one-time
-    /// code that pairs the client the params name, a device paired with
-    /// this machine directly, with it, refusing with
+    /// code that pairs the client the params name with it. Through the
+    /// bridge, that client must be a device paired with this machine
+    /// directly; on the daemon's own socket it need not be paired, but the
+    /// bridge must run, else [`ErrorCode::BridgeNotSetUp`]. Refuses with
     /// [`ErrorCode::VouchRefused`] where that cannot be.
     fn vouch(
         &self,

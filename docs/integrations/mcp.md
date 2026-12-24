@@ -359,7 +359,7 @@ An elicitation is for the user alone, since the server takes any answer as the u
 | What happened | What the server is told |
 | --- | --- |
 | The user filled the form in | `accept`, with the answers typed to the schema |
-| The user dismissed the form | `cancel`, which also ends the turn |
+| The user dismissed the form | `cancel` |
 | Rho could not ask, or could not type the answer | `decline` |
 
 Rho declines rather than failing the request, because a decline is a first-class MCP answer that lets the server carry on without the information.

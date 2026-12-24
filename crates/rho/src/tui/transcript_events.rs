@@ -11,7 +11,7 @@
 //! retraction path shares the same flush-then-insert order, and only when a
 //! matching accepted steer is still queued.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ratatui::{backend::Backend, Terminal};
 
@@ -23,6 +23,7 @@ use super::{
     markdown_image::markdown_image_suffix_may_have_changed,
     render::padded_content_width,
     stream::StreamFragment,
+    turn_end::TurnReceipt,
     usage_cost::{add_optional, merge_usage, usage_with_estimated_cost, CostSource},
     App, AssistantEntry, Entry, LiveStreamPreview, ReasoningEntry, StreamKind, ToolEntry,
 };
@@ -256,6 +257,7 @@ impl App {
                 None
             }
             ViewModelEvent::ToolStarted { call_id, card } => {
+                self.card_started(&call_id);
                 self.turn.tool_started(call_id, card);
                 None
             }
@@ -368,6 +370,7 @@ impl App {
                     rho_protocol::display::Presentation::Notification(_) => None,
                 };
                 self.refresh_git_after_command(command);
+                self.card_finished(&call_id);
                 let expanded = self.turn.tool_finished(&call_id);
                 self.turn
                     .set_activity_phase(if self.turn.tool_calls().is_running() {
@@ -413,7 +416,7 @@ impl App {
                 let can_append = matches!(
                     self.history.last(),
                     Some(Entry::Assistant(previous))
-                        if previous.worked_for.is_none() && assistant.worked_for.is_none()
+                        if previous.receipt.is_none() && assistant.receipt.is_none()
                 );
                 if can_append {
                     let added = assistant.text;
@@ -500,14 +503,14 @@ impl App {
         }
     }
 
-    /// Stamps this turn's last open assistant row, or inserts a summary-only receipt.
+    /// Stamps this turn's last open assistant row, or inserts the receipt alone.
     ///
     /// Generated-image tool rows can sit after the answer, so this searches
     /// backward from the turn tail. Missing `current_turn_start` never scans
     /// earlier history.
-    pub(super) fn attach_turn_worked(&mut self, elapsed: Duration) {
+    pub(super) fn attach_turn_receipt(&mut self, receipt: TurnReceipt) {
         let Some(start) = self.turn.current_turn_start() else {
-            self.insert_entry(&Entry::Assistant(AssistantEntry::summary_only(elapsed)));
+            self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
             return;
         };
         let start = start.min(self.history.len());
@@ -516,19 +519,17 @@ impl App {
             .enumerate()
             .rev()
             .find_map(|(offset, entry)| match entry {
-                Entry::Assistant(assistant) if assistant.worked_for.is_none() => {
-                    Some(start + offset)
-                }
+                Entry::Assistant(assistant) if assistant.receipt.is_none() => Some(start + offset),
                 _ => None,
             })
         {
             if let Entry::Assistant(assistant) = &mut self.history.entries_mut()[index] {
-                assistant.worked_for = Some(elapsed);
+                assistant.receipt = Some(receipt);
             }
             self.history.lines_mut().invalidate_from(index);
             return;
         }
-        self.insert_entry(&Entry::Assistant(AssistantEntry::summary_only(elapsed)));
+        self.insert_entry(&Entry::Assistant(AssistantEntry::receipt_only(receipt)));
     }
 
     pub(super) fn finish_stream(&mut self, kind: StreamKind) -> bool {
@@ -557,6 +558,22 @@ impl App {
 
     pub(super) fn insert_entry(&mut self, entry: &Entry) {
         self.record_inserted_entry(entry.clone());
+    }
+
+    /// Inserts `notice`, unless it is the last thing said, shown or still
+    /// waiting for the open message to end.
+    pub(super) fn insert_notice_once(&mut self, notice: &str) {
+        let last = self
+            .streams
+            .pending_notices
+            .last()
+            .or_else(|| match self.history.last() {
+                Some(Entry::Notice(text)) => Some(text),
+                _ => None,
+            });
+        if last.is_none_or(|text| text != notice) {
+            self.insert_entry(&Entry::Notice(notice.into()));
+        }
     }
 
     /// Show ephemeral status feedback.
@@ -667,7 +684,7 @@ impl App {
             self.history.images_mut().clear();
         }
         self.set_status(retry.status_label());
-        self.turn.set_provider_retry(retry);
+        self.turn.set_provider_retry(retry, Instant::now());
     }
 }
 

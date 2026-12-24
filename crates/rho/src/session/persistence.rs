@@ -127,11 +127,13 @@ impl SessionStore {
     /// once on a miss, so a session another process saved before indexing it
     /// is still found.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
-        if let Some(cwd) = indexed_workspace(root, id)? {
-            return Ok(Some(cwd));
-        }
-        index::reconcile_all_workspaces(root)?;
-        indexed_workspace(root, id)
+        Ok(find_indexed(root, id)?.map(|found| found.cwd))
+    }
+
+    /// The file of the session saved under exactly `id`, found as
+    /// [`Self::workspace_of`] finds its workspace.
+    pub(super) fn file_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(find_indexed(root, id)?.map(|found| found.path))
     }
 
     /// [`Self::workspace_of`] of each of `ids`, in order, each with its own
@@ -272,6 +274,26 @@ pub(crate) struct StoredDisplayMessage {
     /// (`SessionNode::display_origins`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) message_origin: Option<rho_protocol::MessageOrigin>,
+    /// What the row, a tool result, showed that the model did not get
+    /// (`SessionNode::display_outputs`). Only
+    /// `SessionTree::projected_display_rows` fills it: a later node may hold
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) output: Option<std::sync::Arc<super::display_marks::ShownOutput>>,
+}
+
+impl StoredDisplayMessage {
+    /// A row that shows `message`, saved at `timestamp`, with no marks.
+    pub(crate) fn new(timestamp: String, message: Message) -> Self {
+        Self {
+            timestamp,
+            message,
+            key: None,
+            subagent: None,
+            message_origin: None,
+            output: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -567,11 +589,30 @@ impl Session {
 /// The workspace the index names for the session saved under exactly `id`,
 /// without reconciling it; `None` when it names none.
 fn indexed_workspace(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(indexed(root, id)?.map(|found| found.cwd))
+}
+
+/// [`indexed`], the index reconciled once on a miss.
+fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    index::reconcile_all_workspaces(root)?;
+    indexed(root, id)
+}
+
+/// The session indexed under exactly `id`, in whichever workspace it is.
+fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
         .into_iter()
         .filter(|(path, _)| session_id_from_path(path).as_deref() == Some(id))
         .collect();
-    Ok(single_workspace(&exact, id)?.map(|(_, cwd)| cwd.clone()))
+    let found = single_workspace(&exact, id)?;
+    Ok(found.map(|(path, cwd)| ResolvedSession {
+        id: id.to_owned(),
+        path: path.clone(),
+        cwd: cwd.clone(),
+    }))
 }
 
 /// Workspace directory recorded on the session header line.
@@ -761,7 +802,8 @@ pub(super) fn test_transcript(cwd: &Path, id: &str, created_at: u64, prompts: &[
                 display_keys: Default::default(),
                 display_subagents: Default::default(),
                 display_origins: Default::default(),
-                turn_end: None,
+                display_outputs: Default::default(),
+                turn: Default::default(),
                 transition: StoredStateTransition::Snapshot {
                     snapshot: Box::new(snapshot),
                 },

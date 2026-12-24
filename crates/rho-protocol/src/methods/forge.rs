@@ -226,14 +226,33 @@ pub struct ForgeActParams {
     /// The pull request, whose host says which forge acts on it.
     pub pull_request: PullRequestId,
     pub action: ForgePullRequestAction,
+    /// For a merge or a pinned custom action of a pull request whose summary
+    /// has `repos`, that summary's [`super::PullRequestSummary::seen`]: it is
+    /// done only while each of its heads there is still the one the person
+    /// saw, and refused without `seen`. Other actions ignore it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): move ForgeActParams::seen into ForgePullRequestAction::Merge and ForgePullRequestAction::Custom, beside the `head_oid` it completes, and mark both variants #[non_exhaustive].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
 }
 
 impl ForgeActParams {
+    /// Builds it without `seen` ([`Self::with_seen`]).
     pub fn new(pull_request: PullRequestId, action: ForgePullRequestAction) -> Self {
         Self {
             pull_request,
             action,
+            seen: None,
         }
+    }
+
+    /// The same, with the `seen` of the summary the person saw, if it has
+    /// one.
+    #[must_use]
+    pub fn with_seen(self, seen: Option<String>) -> Self {
+        Self { seen, ..self }
     }
 }
 
@@ -454,6 +473,9 @@ pub enum ForgePullRequestAction {
     /// gives it), so a push the person has not seen is never merged. Its
     /// branch stays. A `method` the daemon does not know gets
     /// [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// One of a pull request whose summary has `repos` needs
+    /// [`ForgeActParams::seen`] too.
     Merge {
         method: PullRequestMergeMethod,
         head_oid: String,
@@ -464,7 +486,8 @@ pub enum ForgePullRequestAction {
     /// commit, as a merge is. An `id` the forge does not offer, or one
     /// sent to `gh`, which offers none, gets
     /// [`crate::ErrorCode::InvalidParams`] or
-    /// [`crate::ErrorCode::HostCallFailed`] saying so.
+    /// [`crate::ErrorCode::HostCallFailed`] saying so. A pinned one needs
+    /// [`ForgeActParams::seen`] as a merge does.
     Custom {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

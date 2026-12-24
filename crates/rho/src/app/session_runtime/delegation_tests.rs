@@ -15,6 +15,7 @@ use crate::{
         mesh::addressed::{here, Addressed},
         peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
+        starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
     subagent::{RunState, RunStatus},
@@ -149,6 +150,7 @@ impl Fixture {
             BackgroundSources {
                 surfaces: None,
                 pull_requests: pull_requests.as_ref(),
+                triggers: None,
                 subagents: Some(&manager),
                 processes: Some(&processes),
                 workflows: &workflows,
@@ -570,6 +572,73 @@ async fn a_started_sessions_notice_is_heard_once_offered() {
     assert!(heard, "the offered notice's session was not heard from");
 }
 
+// Covers: a result that arrives once a turn marked its session's report to
+// its starter, or wrote it, waits for the session's next turn, and the turn
+// ends on the report; a turn that reports nothing goes on with the result.
+// A miss puts the result ahead of the report, which the model then forgets,
+// or keeps the starter waiting while its session works on the news.
+// Owner: session runtime delegation (natural completion).
+#[tokio::test]
+async fn a_turn_ends_on_the_report_it_wrote() {
+    /// How far the turn's report is as the result arrives.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Report {
+        None,
+        Marked,
+        Written,
+    }
+    let mut seen = Vec::new();
+    for reported in [Report::None, Report::Marked, Report::Written] {
+        let mut fixture = Fixture::build(
+            Child::Absent,
+            BackgroundWait::HostTurns,
+            ProcessManager::new(ProcessLimits::default()),
+            WorkflowRunTracker::new(),
+            /*pull_requests*/ None,
+        )
+        .await;
+        let report = StarterReport::to(here("starter"));
+        fixture.host = fixture.host.ends_on(Some(report.clone()));
+        let request = match reported {
+            Report::None => fixture.final_boundary().await,
+            // Before the request to the model that writes the report.
+            Report::Marked => {
+                report.mark(ReportKind::NeedsDecision);
+                fixture.host.requests.recv().await.unwrap()
+            }
+            Report::Written => {
+                let request = fixture.final_boundary().await;
+                report.mark(ReportKind::NeedsDecision);
+                report.replied("initial answer");
+                request
+            }
+        };
+        let peers = fixture.peers.clone();
+        peers.expect_for_tests("started").tell_ended(
+            /*title*/ None,
+            PeerTurnEnd::Cancelled,
+            Receipt::new(|| {}),
+        );
+        let (host, run) = (&mut fixture.host, &mut fixture.run);
+        tokio::join!(host.respond(request), async {
+            // The run takes the answer to its boundary as it is polled.
+            run.next_event().await;
+        });
+        let (answer, _) = fixture.finish_run().await;
+        seen.push((reported, answer, peers.has_notices()));
+    }
+
+    // (reported, the turn's answer, whether the news still waits)
+    assert_eq!(
+        seen,
+        vec![
+            (Report::None, "result incorporated".to_owned(), false),
+            (Report::Marked, "initial answer".to_owned(), true),
+            (Report::Written, "initial answer".to_owned(), true),
+        ]
+    );
+}
+
 // Covers: started sessions' notices a boundary reserved and then put back
 // come before those that arrived while it held them, in the order they
 // first came, and a newer notice of a session that arrived meanwhile
@@ -768,6 +837,7 @@ async fn failed_attach_keeps_held_notices() {
         BackgroundSources {
             surfaces: None,
             pull_requests: None,
+            triggers: None,
             subagents: Some(&manager),
             processes: Some(&processes),
             workflows: &workflows,
@@ -842,6 +912,7 @@ async fn only_live_processes_and_task_results_are_background_work() {
         let sources = BackgroundSources {
             surfaces: None,
             pull_requests: pull_requests.as_ref().map(|watched| &watched.inbox),
+            triggers: None,
             subagents: None,
             processes: Some(&processes),
             workflows: &workflows,

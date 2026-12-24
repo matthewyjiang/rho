@@ -93,6 +93,9 @@ pub struct SystemPrompt {
     /// Problems with other models' prompt files, for the person and never
     /// for the model. Empty for a prompt rendered without reading the files.
     pub(crate) ignored_model_prompts: Vec<model_prompts::ModelPromptProblem>,
+    /// Where `text` holds the section of the agent's instructions, empty for
+    /// an agent without any; `None` for a prompt with no place for one.
+    pub(crate) agent_section: Option<std::ops::Range<usize>>,
 }
 
 /// How plugin skills are supplied to system prompt assembly.

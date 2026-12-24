@@ -12,7 +12,7 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 | --- | --- | --- |
 | `list` | Lists sessions with their id, workspace, state, who opened them, title, and parent session. Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
 | `read` | Returns a session's transcript as text, a page at a time. | read |
-| `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, or `devin`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. | write |
+| `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, `devin`, or `kiro`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. | write |
 | `prompt` | Starts the session's next turn with `prompt`. | write |
 | `steer` | Sends `prompt` to the running turn. | write |
 | `cancel` | Stops the turn in progress. | write |
@@ -262,6 +262,10 @@ rho mcp serve: refused 49 more requests with 400 in the last 60 s (token grok)
 ```
 
 A host that still sends its old session ID gets `404 Not Found: Session not found` instead. A JSON-RPC error, such as an unknown tool, is an answer the host reads, and is not said here, nor is the `GET` without a session ID that `mcp-remote` sends before it initializes.
+
+### Connection limits {#http-connection-limits}
+
+At most 256 connections that haven't sent a valid token stay open at once, or fewer where the system allows few open files, and a request without one has 30 seconds to arrive. Past that the server closes connections as [the bridge does](/bridge#connection-limits). A host's connection that sent a valid token doesn't count, however long it is quiet.
 
 ### Registering by URL
 

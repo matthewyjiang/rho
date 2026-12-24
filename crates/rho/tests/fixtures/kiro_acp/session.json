@@ -1,0 +1,272 @@
+{
+  "kiro": {
+    "loaded_turns": [
+      [
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "rho-kiro-replayed"
+            },
+            "_meta": {
+              "kiro": {
+                "replay": true
+              }
+            }
+          }
+        },
+        {
+          "step": "update",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "rho-kiro-loaded"
+            }
+          }
+        },
+        {
+          "step": "stop",
+          "reason": "end_turn"
+        }
+      ]
+    ]
+  },
+  "turns": [
+    [
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "read-1",
+          "title": "Read File",
+          "kind": "read",
+          "status": "completed",
+          "_meta": {
+            "kiro": {
+              "toolOrigin": "default"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "write-1",
+          "title": "Write File",
+          "kind": "edit",
+          "status": "pending",
+          "_meta": {
+            "kiro": {
+              "toolOrigin": "default"
+            }
+          }
+        }
+      },
+      {
+        "step": "extension",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "kiro-session",
+          "toolCall": {
+            "toolCallId": "write-1",
+            "status": "pending",
+            "title": "Write File"
+          },
+          "options": [
+            {
+              "optionId": "accept",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "always-accept",
+              "name": "Always allow",
+              "kind": "allow_always"
+            },
+            {
+              "optionId": "reject",
+              "name": "Deny",
+              "kind": "reject_once"
+            },
+            {
+              "optionId": "always-reject",
+              "name": "Always deny",
+              "kind": "reject_always"
+            }
+          ],
+          "_meta": {
+            "kiro": {
+              "toolId": "fs_write",
+              "consent": {
+                "capability": "fs_write",
+                "resource": "new.txt",
+                "askType": "explicit"
+              },
+              "consentRound": 1
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "run-1",
+          "title": "Say hello",
+          "kind": "execute",
+          "status": "pending",
+          "rawInput": {
+            "command": "echo hello",
+            "cwd": "/elsewhere"
+          },
+          "_meta": {
+            "kiro": {
+              "toolOrigin": "default"
+            }
+          }
+        }
+      },
+      {
+        "step": "extension",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "kiro-session",
+          "toolCall": {
+            "toolCallId": "run-1",
+            "status": "pending",
+            "title": "echo hello"
+          },
+          "options": [
+            {
+              "optionId": "accept",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "always-accept",
+              "name": "Always allow",
+              "kind": "allow_always"
+            },
+            {
+              "optionId": "reject",
+              "name": "Deny",
+              "kind": "reject_once"
+            },
+            {
+              "optionId": "always-reject",
+              "name": "Always deny",
+              "kind": "reject_always"
+            }
+          ],
+          "_meta": {
+            "kiro": {
+              "toolId": "run_command",
+              "command": "echo hello",
+              "consent": {
+                "capability": "shell",
+                "resource": "echo hello",
+                "askType": "explicit"
+              },
+              "consentRound": 1
+            }
+          }
+        }
+      },
+      {
+        "step": "extension",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "kiro-session",
+          "toolCall": {
+            "toolCallId": "write-1",
+            "status": "pending",
+            "title": "Review changes"
+          },
+          "options": [
+            {
+              "optionId": "accept",
+              "name": "Allow",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "reject",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ],
+          "_meta": {
+            "kiro": {
+              "toolId": "fs_write"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "a sub-agent's words"
+          },
+          "_meta": {
+            "kiro": {
+              "agentSubtaskId": "sub-1"
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "rho-kiro-first"
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "_meta": {
+            "kiro": {
+              "kind": "context_usage",
+              "contextUsage": {
+                "usagePercentage": 3.4
+              },
+              "usagePercentage": 3.4
+            }
+          }
+        }
+      },
+      {
+        "step": "update",
+        "update": {
+          "sessionUpdate": "session_info_update",
+          "_meta": {
+            "kiro": {
+              "kind": "session_usage",
+              "credits": [
+                {
+                  "usage": 0.27,
+                  "unit": "credit",
+                  "unitPlural": "credits"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "step": "stop",
+        "reason": "end_turn"
+      }
+    ]
+  ]
+}

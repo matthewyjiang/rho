@@ -46,6 +46,15 @@ impl WorkflowPanel {
         self.rail.live_count()
     }
 
+    /// How long `run_id` has run, when the rail has its row.
+    pub(super) fn elapsed_seconds(&self, run_id: &str) -> Option<u64> {
+        self.rail
+            .items()
+            .iter()
+            .find(|run| run.run_id == run_id)
+            .map(|run| run.elapsed_seconds)
+    }
+
     pub(super) fn desired_height(&self) -> usize {
         self.rail.desired_height()
     }
@@ -110,7 +119,7 @@ impl WorkflowPanel {
             let mut trailing = match row_state {
                 activity::RailRowState::Idle => elapsed,
                 activity::RailRowState::Hovered | activity::RailRowState::Pressed => {
-                    format!("⏎ watch · {elapsed}")
+                    format!("watch · {elapsed}")
                 }
             };
             let (mut status, status_style) = workflow_status(run);
