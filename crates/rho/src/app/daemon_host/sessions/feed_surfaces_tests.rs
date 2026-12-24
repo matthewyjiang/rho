@@ -97,6 +97,7 @@ impl Branch {
                     key: None,
                     turn_end: None,
                     subagent: None,
+                    output: None,
                 });
             }
         }
