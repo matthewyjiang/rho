@@ -12,7 +12,7 @@
 //! out, and the next pairing prunes it. So a name a later pairing takes
 //! never inherits another device's origin, and a pairing saves a device's
 //! origin before its token: until the token is saved too, the origin is no
-//! one's, and from then on no one finds the device without it.
+//! one's, and from then on no one finds the device paired without it.
 //!
 //! A code minted for a vouched device ([`DeviceOrigins::vouched`]) is kept
 //! here too, as its SHA-256, until it is redeemed or expires, so the bridge
@@ -272,7 +272,8 @@ impl DeviceOrigins {
 
     /// Drops each origin not live in `tokens`, as they are saved: only
     /// under the tokens' lock, or it could drop the origin of a device
-    /// whose token is about to be.
+    /// whose token is about to be. One who read the tokens before a device
+    /// lost its own may still find it, without its origin, once this ran.
     pub(crate) fn prune(&mut self, tokens: &DaemonTokenSet) {
         self.origins.retain(|origin| holds(origin, tokens));
     }

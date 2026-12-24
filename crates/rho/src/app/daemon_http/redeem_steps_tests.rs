@@ -5,9 +5,8 @@
 use std::{
     fs::OpenOptions,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex},
     thread::JoinHandle,
-    time::Duration,
 };
 
 use pretty_assertions::assert_eq;
@@ -216,9 +215,9 @@ fn a_device_is_never_saved_without_the_client_id_it_sent() {
     }
 }
 
-// Covers: two devices pairing at once both keep their clients' ids: the
-// second, under way as the first is about to save its token, does not
-// prune the first's origin as one no token holds.
+// Covers: two devices pairing at once both keep their clients' ids: from
+// before the first's origin is saved, the tokens' lock holds off the
+// second, which would prune that origin as one no token holds.
 // Owner: daemon_http::redeem.
 #[test]
 fn two_devices_pairing_at_once_keep_both_client_ids() {
@@ -227,31 +226,24 @@ fn two_devices_pairing_at_once_keep_both_client_ids() {
         bridge.mint(DeviceName::FromDevice),
         bridge.mint(DeviceName::FromDevice),
     );
-    let (under_way, started) = mpsc::channel();
-    let second_accounts = bridge.stepped(move |access| {
-        if access == Access::Write(PairingCodeSet::ACCOUNT) {
-            under_way.send(()).unwrap();
-        }
-        Ok(())
-    });
-    let started = Mutex::new(started);
     let other: Arc<Mutex<Option<JoinHandle<()>>>> = Arc::default();
-    let first_accounts = bridge.stepped({
-        let (home, other) = (bridge.home(), other.clone());
+    let stepped = bridge.stepped({
+        let (accounts, home, other) = (bridge.accounts(), bridge.home(), other.clone());
         move |access| {
-            if access == Access::Write(DaemonTokenSet::ACCOUNT) {
-                let (accounts, home, code) =
-                    (second_accounts.clone(), home.clone(), second.clone());
+            if access == Access::Write(DeviceOrigins::ACCOUNT) {
+                assert!(
+                    !is_free(&home.join(DaemonTokenSet::LOCK_FILE)),
+                    "the second could pair before the first's token is saved"
+                );
+                let (accounts, home, code) = (accounts.clone(), home.clone(), second.clone());
                 *other.lock().unwrap() = Some(std::thread::spawn(move || {
                     pair(&accounts, &home, &code, "second-app").unwrap();
                 }));
-                let started = started.lock().unwrap();
-                started.recv_timeout(Duration::from_secs(30)).unwrap();
             }
             Ok(())
         }
     });
-    pair(&first_accounts, bridge.home.path(), &first, "first-app").unwrap();
+    pair(&stepped, bridge.home.path(), &first, "first-app").unwrap();
     let other = other.lock().unwrap().take().expect("the second started");
     other.join().unwrap();
 

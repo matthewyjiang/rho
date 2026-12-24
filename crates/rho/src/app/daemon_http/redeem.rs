@@ -128,10 +128,10 @@ struct Pairing {
 ///
 /// The whole pairing is one change of the tokens, under their lock, with
 /// the change of the origins inside it. So the device's origin is saved
-/// before its token is, and no one who reads the tokens finds the device
-/// without it; two pairings, or a pairing and a revoke, never run between
-/// each other's steps; and when either can't be saved, no token is, and
-/// the device is told it did not pair.
+/// before its token is, and no one finds the device paired without it;
+/// two pairings, or a pairing and a revoke, never run between each other's
+/// steps; and when either can't be saved, no token is, and the device is
+/// told it did not pair.
 fn redeem(
     accounts: &Accounts,
     state_dir: &Path,
