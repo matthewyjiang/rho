@@ -83,8 +83,15 @@ pub(super) fn fifo(path: PathBuf) -> PathBuf {
 /// Opens FIFO `gate` for writing once something opened it to read, and
 /// writes a line, which lets that reader go on.
 pub(super) async fn open_gate(sandbox: &Sandbox, gate: &Path) {
+    let mut writer = held_reader(sandbox, gate).await;
+    writer.write_all(b"go\n").unwrap();
+}
+
+/// Opens FIFO `gate` for writing once something opened it to read. That
+/// reader gets what is written, up to where the file is dropped.
+pub(super) async fn held_reader(sandbox: &Sandbox, gate: &Path) -> fs::File {
     // Without a reader, a non-blocking open fails at once with ENXIO.
-    let mut writer = sandbox
+    sandbox
         .poll_until("something to wait on the gate", async || {
             fs::OpenOptions::new()
                 .write(true)
@@ -92,8 +99,7 @@ pub(super) async fn open_gate(sandbox: &Sandbox, gate: &Path) {
                 .open(gate)
                 .ok()
         })
-        .await;
-    writer.write_all(b"go\n").unwrap();
+        .await
 }
 
 /// Everything the daemon sends on a connection until it closes it.

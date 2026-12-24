@@ -87,15 +87,20 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `$` | Open skill autocomplete. Sending the prompt loads every mentioned [skill](/skills#load-a-skill-yourself) first |
 | `up` / `down` | Re-enter previous prompts from this and earlier sessions, or select a command or file while a picker is open |
 | `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
+| `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
+| `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
 | `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
 | `alt-up` | Pull the most recent queued prompt back into the composer for editing |
+| `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
 | `ctrl-r` | Search previous prompts, newest first. Type to filter, then `enter` recalls the prompt into the composer; `down` steps forward and back to your draft. Configurable as `search_prompt_history`. Start a new session with `/new`; `reset_conversation` has no default key |
 | `ctrl-f` | Find text in the transcript. See [Find in the transcript](/interactive-tui/transcript#find-in-the-transcript). Configurable as `search_transcript` |
+| `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
 | `pageup` / `pagedown` | Scroll the transcript viewport |
 | `ctrl-g` | Open the current composer text in a non-empty `$VISUAL`, else `$EDITOR` |
 | `ctrl-end` | Jump the transcript viewport back to the bottom |
@@ -103,6 +108,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | left-click and drag | Select transcript text and copy it on release |
 | right-click | Paste clipboard text into the composer |
 | code block `COPY` | Copy the full code block contents |
+| `ctrl-v` / `alt-v` | Paste a clipboard image. `ctrl-v` is configurable as `paste_image` |
 | `ctrl-c` | Clear input, then quit if pressed again |
 | `ctrl-z` | Undo the last composer edit. Typing undoes a word at a time, and a run of `backspace` or `delete` undoes together. Configurable as `undo` |
 | `ctrl-shift-z` | Redo the last undone edit, on terminals that report it. A new edit clears the redo history. Configurable as `redo` |
@@ -148,14 +154,16 @@ Suggestions reflect the current model's capabilities. `/fast` and its argument s
 
 A single `/` as the first character opens the command palette. Any later `/` characters are treated as normal message text and do not reopen the palette.
 
+A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. A command that cannot run during a turn stays there too.
+
 | Command | Action |
 | --- | --- |
 | `/add-dir [path]` | Add a directory to this session's workspace scope. See [additional workspace directories](/tools-workspace#additional-workspace-directories). Without a path, lists the added directories. Unavailable during a running turn. |
 | `/advisor [on\|off\|model]` | Toggle or set [advisor mode](/configuration/advisor-mode), which gives the agent an `advisor` tool backed by a second model. `/advisor on` without an advisor model opens a picker first; the mode turns on once a model is selected, and `esc` leaves it off. `/advisor model` changes the advisor model without changing the mode; `esc` keeps the current model. Set its reasoning under `/config` → **Agent** → **Advisor reasoning**. The choice saves to configuration through the [daemon](/daemon#configuration-changes) and applies before the next turn. |
 | `/codemode [status\|on\|only]` | Set how the always-available `codemode` tool, which composes other tools (including MCP) in a Starlark script, presents them. `on` keeps direct tools declared so the model can use either; `only` hides them so work goes through `codemode`. `/codemode status` (or bare `/codemode`) shows the mode. Nested calls follow the current `/permissions` mode exactly like direct calls; there is no separate codemode permission level. The `codemode` card shows the script with syntax highlighting. When it finishes, the header shows the nested-call count. The choice saves to `[codemode] mode` and applies to the next model request. See [Codemode](/tools-workspace/codemode). |
-| `/login [provider]` | Log in with a provider or an external runtime (Claude Code, Antigravity, Devin). No args opens a picker; agent runtimes are marked `(agent runtime)` and nest under a vendor group (Claude Code under **Anthropic**, Antigravity under **Google**), or, with no such group, stand as their own row (Devin). Typing a nested method such as `kimi` still finds its group; direct args target a single [provider](/authentication-and-models#providers), `/login claude-code`, `/login antigravity` or `/login devin`. |
+| `/login [provider]` | Log in with a provider or an external runtime (Claude Code, Antigravity, Devin, Kiro). No args opens a picker; agent runtimes are marked `(agent runtime)` and nest under a vendor group (Claude Code under **Anthropic**, Antigravity under **Google**), or, with no such group, stand as their own row (Devin, Kiro). Typing a nested method such as `kimi` still finds its group; direct args target a single [provider](/authentication-and-models#providers), `/login claude-code`, `/login antigravity`, `/login devin` or `/login kiro`. |
 | `/logout [provider]` | Delete stored provider credentials, or sign out of Claude Code everywhere with `/logout claude-code` (after confirmation). `/logout antigravity` is not available from Rho; see [Antigravity sign-out](/subagents/antigravity#how-to-use-it). No args opens a picker; direct args target a single [provider](/authentication-and-models#providers). |
-| `/model [provider/model]` | Open a picker for models with available auth, or choose a provider/model and save it to [configuration](/configuration). Switching a conversation under way to another model hands it off first: the model that wrote it summarizes it, and the new model starts from that summary; a switch back to that model needs no summary (see [context handoffs](/protocol#context-handoffs)). Rho asks before such a switch, from `/model`, the pinned-model cycle keys, a sign-in that moves the session to another provider, or `--model` on a resumed session: `Enter` switches and `Esc` keeps the session as it was. A resume's reasoning level and fast mode wait for that answer; its permission mode applies at once. While the question shows, the cycle key moves it to the next pinned model. A session with nothing said yet, a reasoning or fast mode change, and a Claude Code, Antigravity or Devin session switch without asking. A handoff that fails leaves the session on its model, with the error. The picker opens on pinned models when any pin has auth. Press `ctrl-o` to switch between pinned and all models, and `ctrl-p` to pin or unpin the highlighted model. |
+| `/model [provider/model]` | Open a picker for models with available auth, or choose a provider/model and save it to [configuration](/configuration). Switching a conversation under way to another model hands it off first: the model that wrote it summarizes it, and the new model starts from that summary; a switch back to that model needs no summary (see [context handoffs](/protocol#context-handoffs)). Rho asks before such a switch, from `/model`, the pinned-model cycle keys, a sign-in that moves the session to another provider, or `--model` on a resumed session: `Enter` switches and `Esc` keeps the session as it was. A resume's reasoning level and fast mode wait for that answer; its permission mode applies at once. While the question shows, the cycle key moves it to the next pinned model. A session with nothing said yet, a reasoning or fast mode change, and a Claude Code, Antigravity, Devin or Kiro session switch without asking. A handoff that fails leaves the session on its model, with the error. The picker opens on pinned models when any pin has auth. Press `ctrl-o` to switch between pinned and all models, and `ctrl-p` to pin or unpin the highlighted model. |
 | `/remember [global] <text>` | Append one instruction bullet to the project-root `AGENTS.md`, or `~/.rho/AGENTS.md` with `global`. Applies to the current conversation without starting a model turn; the file is re-read when you start or switch to a different session (`/new`, `/resume` of another session, or the next launch). Use a single line; available between turns. See [Project and global instructions](/configuration#project-and-global-instructions). |
 | `/refresh-models` | Have the daemon refresh the cached model list of every signed-in provider, redownload the models.dev catalog, and, when agy is installed, ask Antigravity for its models. |
 | `/persistent [on\|off]` | Toggle [persistent reasoning](/providers/openai#persistent-reasoning-gpt-6-3-astra-beta) for GPT-6.3 Astra (beta). Up to 24 hours per turn, potentially much higher cost. Only for the loaded session; Codex endpoint unverified. |
@@ -178,14 +186,15 @@ A single `/` as the first character opens the command palette. Any later `/` cha
 | `/handoff [focus]` | Start the conversation over on the current model from a full summary, with none of the recent history kept word for word, for a long session whose context has gone stale. Optional text says what the summary should focus on, as `/compact`'s instructions do. It shows the same handoff card a model switch does. Press `esc` to cancel. |
 | `/skills` | Show available workspace skills and insert a `/skill:<name>` command for one. Running the inserted command loads the skill through the skill tool before the model responds. Add text after the command to include extra instructions in the same turn. |
 | `/theme` | Preview and apply a color theme. Lists the host terminal theme, built-in light/dark schemes, and custom files from `~/.rho/themes/`. Moving the selection previews colors; Enter saves. See [Theme](/interactive-tui/theme). |
-| `/hooks` | Reload [lifecycle hooks](/hooks) and open a single-pane overlay showing what each one will run: the resolved argv, working directory, timeout, and environment. Also names any project hooks file ignored because the workspace is not trusted. Press `Enter` or `Esc` to close. |
-| `/agents [create]` | With no argument, reload agent definitions and browse them grouped by source (yours, workflow, shared, built in, internal). Each agent shows a fact sheet (runtime `rho`, `claude-cli`, or `antigravity`; model policy; reasoning; tools; source file) and a short prompt excerpt. Enter edits agents under `~/.rho/agents` or the project, configures the model of a reserved internal agent, and opens the full prompt read-only for everything else. Press Delete on one of your agents to delete its definition file after confirmation. `/agents create [request]` starts the guided agent creator when the active agent has `skill`, `questionnaire`, `read_file`, `write`, and `rho`. The creator writes the file with `write`, then checks it with `rho` action `agents`. |
+| `/hooks` | Reload [lifecycle hooks](/hooks) and open a single-pane overlay showing what each one will run: the resolved argv, working directory, timeout, and environment, and a failed hook's latest failure. Also names any project hooks file ignored because the workspace is not trusted. Press `Enter` or `Esc` to close. |
+| `/agents [create]` | With no argument, reload agent definitions and browse them grouped by source (yours, workflow, shared, built in, internal), after any files that could not load and why. Each agent shows a fact sheet (runtime `rho`, `claude-cli`, `antigravity`, `devin`, or `kiro`; model policy; reasoning; tools; source file) and a short prompt excerpt. Enter edits agents under `~/.rho/agents` or the project, configures the model of a reserved internal agent, and opens the full prompt read-only for everything else. Press Delete on one of your agents to delete its definition file after confirmation. `/agents create [request]` starts the guided agent creator when the active agent has `skill`, `questionnaire`, `read_file`, `write`, and `rho`. The creator writes the file with `write`, then checks it with `rho` action `agents`. |
 | `/create-agent [request]` | Alias for `/agents create`. |
 | `/init` | Survey the repository and create or update its root `AGENTS.md` with project-specific instructions. Preserves existing instructions with targeted edits. Start or switch sessions (`/new`, `/resume`) afterward to reload them. Requires skill, write, and file-edit tools; unavailable in Plan mode or during a model turn. See [Project and global instructions](/configuration#project-and-global-instructions). |
 | `/attach` | Open a picker of subagents from this directory and the sessions this one started. A subagent opens read-only in place; a session is followed, as `/jobs` attaches one. See [Activity rail](/interactive-tui/activity). |
+| `/background` | List what the session runs in the background, and what ended. `Enter` opens one, `s` stops it. See [Background work](/interactive-tui/activity#background-work). |
 | `/diff` | Open a popup listing changed files under Staged, Unstaged, and Untracked, with the selected file's patch beside them. `↑↓` or `Tab`/`Shift+Tab` move between files, `→` scrolls the patch, and typing filters by path. Patches load per file on selection, and nothing is added to the transcript. A clean worktree opens the popup with a `worktree clean` notice. |
 | `/doctor` | Open a single-pane diagnostics dashboard. Rows are grouped into Authentication, Providers, Runtimes, Workspace, Extensions, and Daemon, each with a status marker (`✓` ok, `·` info, `!` warning, `✗` failure) and a hint under any issue. The overlay opens immediately with the instant checks; provider endpoints, the Claude Code binary and login, agy, rtk, and the [daemon](/daemon#checking-the-daemon) are probed in the background and fill in as they answer, so it works during a model turn. Authentication lists only signed-in auth modes plus the active one, which warns when its key is missing; unused providers without credentials are omitted. The Antigravity row stays informational when agy is missing or signed out; it runs `agy --version` and `agy models` and warns when agy is older than 1.5.0. No secrets are displayed. Press `Esc` or `Enter` to close. The same checks run headlessly with `rho doctor [--json]`; see [automation CLI](/automation-cli). |
-| `/jobs` | List every job the [daemon](/daemon) runs, grouped by project, with its status, title, model, run time, and cost. Subagents, sessions a session started, and workflow runs show under the session that started them; a subagent, started session, or workflow node leads with the agent it runs as (unless it's the default agent), and the runtime when that isn't Rho: `Claude Code` for a Claude Code session, `planner (Claude Code)` for a Claude Code agent named `planner`. Keys: `↑`/`↓` select, `Tab` jumps to the next job that needs input, `y`, `a`, or `d` allow once, allow for the session, or deny a waiting permission prompt, `m` sends a message, `c` twice cancels the turn, `n` starts a session, `/` filters, and `Enter` attaches: a session is followed, and a subagent's run opens read-only in place, as `/attach` opens it. Press `Tab` while starting a session to give it its own [worktree](/daemon#sessions-in-worktrees). Attaching to a session of another project moves the TUI to that session's directory. Answer plan approvals and questions after you attach. |
+| `/jobs` | List every job the [daemon](/daemon) runs, grouped by project, with its [state](/daemon#sessions-and-jobs), title, model, run time, and cost. A listed job that failed shows why under its row. Ended runs leave the list, and so does a session once the daemon unloads it. Subagents, sessions a session started, and workflow runs show under the session that started them; a subagent, started session, or workflow node leads with the agent it runs as (unless it's the default agent), and the runtime when that isn't Rho: `Claude Code` for a Claude Code session, `planner (Claude Code)` for a Claude Code agent named `planner`. Keys: `↑`/`↓` select, `Tab` jumps to the next job that needs input, `y`, `a`, or `d` allow once, allow for the session, or deny a waiting permission prompt, `m` sends a message, `c` twice cancels the turn, `n` starts a session, `/` filters the listed jobs, by state too, and `Enter` attaches: a session is followed, and a subagent's run opens read-only in place, as `/attach` opens it. Press `Tab` while starting a session to give it its own [worktree](/daemon#sessions-in-worktrees). Attaching to a session of another project moves the TUI to that session's directory. Answer plan approvals and questions after you attach. |
 | `/mcp [reload \| login <server>]` | List configured MCP servers for this session, including in-flight connects. Connecting servers are not treated as failures. `reload` brings the servers in line with config; `login <server>` signs a server that needs it in with OAuth, in your browser. `/doctor` includes the same MCP health row. See [Model Context Protocol](/integrations/mcp). |
 | `/limits` | Open a single-pane overlay with the usage windows reported by connected providers. Codex OAuth, Kimi Code OAuth, SpaceXSI OAuth, and OpenCode Go are supported when logged in; absent windows are omitted. The overlay opens immediately, reads cached or last-observed values from the daemon, then fills in live windows as each provider responds. When Claude Code is signed in, Rho reads `/usage` in print mode (`claude-agent-acp --cli -p /usage`; the token stays in Claude) and shows those windows live. Last-observed windows remain as fallback if the read fails. When `agy` 1.5.22 or later is on the daemon’s `PATH`, Rho runs `agy usage --json` and shows each Antigravity model group's 5-hour and weekly quota. Press `esc` or `enter` to close. |
 | `/usage` | Alias for `/limits`. |
@@ -239,14 +248,24 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 - **Questionnaires, approvals, and confirmation prompts:** click a choice to focus it and double-click to confirm it. Clicks are ignored until the prompt has been drawn, so a stray click cannot move an approval off **Deny** before you see it.
 - **`/`, `$`, and `@` palettes:** click a row to select it, and scroll over the palette to move the selection. Double-click completes the row like `tab`; it never runs a command.
 - **Panels and side chat** (`/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
-- **Status line:** click the model, provider, or reasoning to open `/model`; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
+- **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, rate, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
 - **Attachments:** click the `✕` after a queued attachment's label to remove it. Clicking the preview or label does nothing, and a double click removes only one attachment.
 
 ## Status line
 
 Approval prompts are documented with [permission modes](/configuration/permissions). `plan`, `auto`, and `supervised` appear dim. `bypass` appears in warning style.
 
-When the workspace is a Git repository with a GitHub remote and `gh` is on `PATH`, the status line shows the current branch's pull request number next to the path. Ready-to-merge PRs are green. Merge conflicts, failing checks, or requested changes are red.
+Next to the path and branch, the status line shows the number of the branch's pull request, or of the newest one linked to the session when the branch has none. The [daemon](/daemon#pull-requests) reads it, from GitHub or any forge in [`[forges]`](/configuration#source-control-forges).
+
+| Color | Pull request |
+| --- | --- |
+| Green | Ready to merge: its checks passed, nothing conflicts, and no review is missing |
+| Red | A check failed, it conflicts, or a reviewer asked for changes |
+| Dim | Anything else, such as a draft, running checks or a review it still needs |
+| Accent, with `merged` | Merged |
+| Plain, with `closed` | Closed without merging |
+
+While the terminal has the focus, the daemon reads the pull request every 30 seconds. Without it, it reads every 5 minutes and doesn't look for conflicts and reviews: the last ones it read stand until a new commit is pushed. After a `gh pr` or `git push` command it reads the pull request at once either way. A terminal that doesn't report focus, such as tmux by default, counts as focused for 10 minutes after launch and after each key or click. Before the first message of a folder's first session, no number shows. A pull request opened from a fork shows only once it is linked to the session.
 
 While Rho keeps an idle session's prompt cache warm for a long process, the status line shows `warming cache · n/max`: the pings sent so far, of the most it sends before it lets the cache expire. A terminal too narrow for every field drops this one first.
 
@@ -256,11 +275,21 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 
 Rho 3 removed `/goal` and `/computer`. For `/goal`, state the outcome you want in your prompt. [Upgrading to Rho 3](/upgrading-to-3#removed) lists everything else that changed.
 
+## Requests while you write
+
+A question, an approval, or a request for a secret can open while you write a message. The message stays as it is, attachments and undo included, and keeps the keyboard; the request shows above it. Press `Tab` to go to the request, and `Tab` again to come back to the message. In a form with several questions, `Tab` comes back from the last question and `Shift+Tab` from the first. In a `!` shell command `Tab` completes paths, so press `Esc` to leave shell mode first.
+
+`Esc` on a question or an approval also goes to the message box. It answers nothing: the request stays open above it, with what you chose, and `Tab` goes back. A second `Esc`, in the message box, stops the turn as usual, and the turn's requests close with it. In a request for a secret, `Esc` declines.
+
+With an empty message box, a request takes the keyboard when it opens. It ignores keys for the first moment, and for as long as you go on typing, so an `Enter` meant for something else never answers it. Its key hints show once it takes keys. Text typed in that moment, or text the request has no field for, goes to the message box.
+
 ## Questionnaires
 
-A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc cancels the form. The footer under the choices lists the keys that apply.
+A form with several questions shows one question at a time. Up and Down move among that question's choices. Tab moves to the next question, and Shift+Tab moves to the previous question. Enter confirms the current question and moves forward, or submits on the last question. Esc goes to the message box and [leaves the form open](#requests-while-you-write). Ctrl+C clears the current answer, and a second Ctrl+C dismisses the form: the agent is told and goes on without an answer. The footer under the choices lists the keys that apply.
 
 You can also use the mouse. Click a question's tab to show it, and click a choice to select it; on a multi-select question, each click toggles the choice. Double-clicking a single-select choice confirms it like Enter.
+
+Afterwards the transcript shows each answer with its question.
 
 Confirmation prompts, such as deleting a session, work the same way: click an option to focus it, and double-click it to confirm.
 
@@ -272,10 +301,10 @@ its assumption; the form then shows a countdown such as `Continuing with nextest
 in 4:32`, with the assumption under it, and expires after the
 [questionnaire timeout](/configuration#questionnaire-timeout) (5 minutes by
 default). A form it truly needs you for has no fallback and waits until you
-submit or cancel it. A preselected default is never a fallback.
+submit or dismiss it. A preselected default is never a fallback.
 
-Any keyboard, paste, or mouse interaction pauses the countdown permanently for
-that form. Nothing automatically submits while you edit. Mouse movement counts
+Any keyboard, paste, or mouse interaction, `Esc` included, pauses the countdown permanently for
+that form. Typing a message under the form does not; going to it with `Tab` does. Nothing automatically submits while you edit. Mouse movement counts
 as interaction, even without a click. Explicit submit still returns your answers
 with `source: "user"`. Expiry returns the fallback with
 `source: "timeout_fallback"` and a note telling the model you did not answer,
@@ -289,7 +318,7 @@ another question or an approval then gets its whole timeout.
 
 ## Activity rail
 
-Live turns, background agents, and process jobs hang off a spinner at the bottom of the transcript. Click a row to attach or peek. Details: [Activity rail](/interactive-tui/activity).
+Live turns, background agents, workflows, and processes hang off a spinner at the bottom of the transcript. Click a row to open it, or press `Alt+J` to list, read, and stop them. Details: [Activity rail](/interactive-tui/activity).
 
 ## Attachments
 

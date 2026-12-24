@@ -3,7 +3,8 @@ use std::{path::Path, sync::Arc};
 use crate::{
     diff::{unified_diff, UNREADABLE_FILE_DIFF_MESSAGE},
     file_mutation::FileMutationOutcome,
-    host_files::{HostTextFiles, TextRoute},
+    host_files::{CommitError, HostTextFiles, TextRoute},
+    seen_files::{FileVersion, SeenFiles},
     text_view::format_chain_snapshot,
     tool::*,
 };
@@ -42,6 +43,7 @@ impl Tool for WriteFile {
                 &args.content,
                 ctx.max_output_bytes,
                 /*host_files*/ None,
+                &SeenFiles::default(),
             )
             .await?;
             Ok(ToolResult::succeeded(id, outcome.content))
@@ -49,46 +51,74 @@ impl Tool for WriteFile {
     }
 }
 
-/// Writes a whole file. A path the host serves takes its old text from the
-/// host and its new text goes to the host, unless the file on disk is not
-/// UTF-8 text, which no editor buffer holds. The result shows the text the
-/// file holds afterwards, which a host may have formatted.
+/// Writes a whole file, unless it changed since the agent last saw it, as
+/// `seen` remembers; a file `seen` does not know is replaced as it is. A path
+/// the host serves takes its old text from the host and its new text goes to
+/// the host, unless the file on disk is not UTF-8 text, which no editor buffer
+/// holds. The result shows the text the file holds afterwards, which a host
+/// may have formatted.
 pub(super) async fn write_file_content(
     path: &Path,
     display_path: &str,
     content: &str,
     max_output_bytes: usize,
     host_files: Option<&Arc<dyn HostTextFiles>>,
+    seen: &SeenFiles,
 ) -> Result<FileMutationOutcome, ToolError> {
+    let seen_version = seen.version(path);
     let route = TextRoute::for_path(host_files, path);
-    let (route, old_content, existing_file_is_unreadable) =
-        match (tokio::fs::read_to_string(path).await, route.is_host()) {
-            // No editor buffer holds a file that is not UTF-8 text.
-            (Err(error), _) if error.kind() == std::io::ErrorKind::InvalidData => {
-                (TextRoute::Disk, None, true)
-            }
-            // A host can hold a file it has not saved yet.
-            (Err(error), true) if error.kind() == std::io::ErrorKind::NotFound => {
-                let old_content = route.read_if_held(path, display_path).await?;
-                (route, old_content, false)
-            }
-            (_, true) => {
-                let old_content = route.read(path, display_path).await?;
-                (route, Some(old_content), false)
-            }
-            (Err(error), false) if error.kind() == std::io::ErrorKind::NotFound => {
-                (route, None, false)
-            }
-            (Err(_), false) => (route, None, true),
-            (Ok(disk), false) => (route, Some(disk), false),
-        };
+    let on_disk = match tokio::fs::read(path).await {
+        Ok(bytes) => OldFile::from(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => OldFile::Missing,
+        Err(error) => OldFile::Unreadable(error),
+    };
+    let (route, old) = match (on_disk, route.is_host()) {
+        // No editor buffer holds a file that is not UTF-8 text.
+        (old @ OldFile::Binary(_), _) => (TextRoute::Disk, old),
+        // A host can hold a file it has not saved yet.
+        (OldFile::Missing, true) => match route.read_if_held(path, display_path).await? {
+            Some(text) => (route, OldFile::Text(text)),
+            None => (route, OldFile::Missing),
+        },
+        (OldFile::Text(_) | OldFile::Unreadable(_), true) => {
+            let text = route.read(path, display_path).await?;
+            (route, OldFile::Text(text))
+        }
+        (old, false) => (route, old),
+    };
 
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
 
-    let written = route.write(path, display_path, content).await?;
+    let written = match (seen_version, &old) {
+        (None, _) => route.write(path, display_path, content).await?,
+        (Some(version), OldFile::Text(text)) => {
+            let old = text.as_bytes();
+            replace_seen(&route, path, display_path, old, version, content).await?
+        }
+        (Some(version), OldFile::Binary(old)) => {
+            replace_seen(&route, path, display_path, old, version, content).await?
+        }
+        // Deleted since the agent saw it.
+        (Some(_), OldFile::Missing) => route
+            .create(path, display_path, content)
+            .await
+            .map_err(|error| commit_error(error, display_path))?,
+        // It may have changed.
+        (Some(_), OldFile::Unreadable(error)) => {
+            return Err(ToolError::Message(format!(
+                "could not read {display_path}: {error}"
+            )));
+        }
+    };
+    seen.saw(path, FileVersion::of(written.as_bytes()));
     let content = written.as_str();
+    let existing_file_is_unreadable = matches!(old, OldFile::Binary(_) | OldFile::Unreadable(_));
+    let old_content = match old {
+        OldFile::Text(text) => Some(text),
+        OldFile::Missing | OldFile::Binary(_) | OldFile::Unreadable(_) => None,
+    };
     let diff = if existing_file_is_unreadable {
         UNREADABLE_FILE_DIFF_MESSAGE.into()
     } else {
@@ -127,6 +157,55 @@ pub(super) async fn write_file_content(
     })
 }
 
+/// What a write finds at its path.
+enum OldFile {
+    Missing,
+    Text(String),
+    /// Not UTF-8 text.
+    Binary(Vec<u8>),
+    /// There, but it could not be read.
+    Unreadable(std::io::Error),
+}
+
+impl From<Vec<u8>> for OldFile {
+    fn from(bytes: Vec<u8>) -> Self {
+        String::from_utf8(bytes).map_or_else(|error| Self::Binary(error.into_bytes()), Self::Text)
+    }
+}
+
+/// Replaces `old`, what the file held a moment ago, if it is the `version` the
+/// agent saw. The commit fails if the file holds anything else by the time it
+/// is locked for the write.
+async fn replace_seen(
+    route: &TextRoute,
+    path: &Path,
+    display_path: &str,
+    old: &[u8],
+    version: FileVersion,
+    content: &str,
+) -> Result<String, ToolError> {
+    if FileVersion::of(old) != version {
+        return Err(changed_error(display_path));
+    }
+    route
+        .commit(path, display_path, old, content)
+        .await
+        .map_err(|error| commit_error(error, display_path))
+}
+
+fn commit_error(error: CommitError, display_path: &str) -> ToolError {
+    match error {
+        CommitError::PathChanged | CommitError::Changed { .. } => changed_error(display_path),
+        CommitError::Failed(error) => error,
+    }
+}
+
+fn changed_error(display_path: &str) -> ToolError {
+    ToolError::Message(format!(
+        "{display_path} changed since you last read it; nothing was written. Read it again, then write."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
@@ -155,9 +234,16 @@ mod tests {
         host.format = str::to_uppercase;
         let host: Arc<dyn HostTextFiles> = Arc::new(host);
 
-        let outcome = write_file_content(&path, "a.txt", "draft\n", 12_000, Some(&host))
-            .await
-            .unwrap();
+        let outcome = write_file_content(
+            &path,
+            "a.txt",
+            "draft\n",
+            12_000,
+            Some(&host),
+            &SeenFiles::default(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(
             (outcome.content, outcome.file_changes),
@@ -183,9 +269,16 @@ mod tests {
         let host: Arc<dyn HostTextFiles> =
             Arc::new(MemoryHost::new(root.path(), &[(&path, "unsaved\n")]));
 
-        let outcome = write_file_content(&path, "a.txt", "next\n", 12_000, Some(&host))
-            .await
-            .unwrap();
+        let outcome = write_file_content(
+            &path,
+            "a.txt",
+            "next\n",
+            12_000,
+            Some(&host),
+            &SeenFiles::default(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(
             outcome.file_changes,

@@ -29,8 +29,8 @@ use rho_protocol::{
 };
 
 use super::{
-    by_id, could_not, could_not_say, link, machines, need, pair, qr, reported_join_once, text,
-    Clock, Reader, WAIT_POLL,
+    by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
+    text, Clock, Reader, WAIT_POLL,
 };
 
 /// The longest `link --all` waits for the machine it joins through to
@@ -191,9 +191,36 @@ impl Waiting {
     }
 }
 
+/// Whether `device` is still paired here, directly, as when it paired.
+async fn still_paired(client: &Client, device: &Device) -> Result<bool, ClientError> {
+    Ok(devices(client).await?.iter().any(|current| {
+        current.name == device.name
+            && current.client_id == device.client_id
+            && current.paired_at == device.paired_at
+            && current.vouched_by.is_none()
+    }))
+}
+
+/// Has this machine vouch as `asked`, `None` once `device` is no longer
+/// paired here. A vouch on the daemon's own socket needs no pairing, but
+/// `pair --all` acts for the device it paired, so this checks before asking
+/// and again before handing out the code.
+async fn vouch_while_paired(
+    client: &Client,
+    device: &Device,
+    asked: &DeviceVouchParams,
+) -> Result<Option<VouchedPairing>, ClientError> {
+    if !still_paired(client, device).await? {
+        return Ok(None);
+    }
+    let vouched = client.request::<DeviceVouch>(asked).await?;
+    Ok(still_paired(client, device).await?.then_some(vouched))
+}
+
 /// Has this machine vouch for `device`, of client `client_id`, to
 /// `machine`, printing that machine's pairing string for it, or why there
-/// is none; fails only when this machine's daemon can't be asked.
+/// is none. Fails when `device` is no longer paired here, or this machine's
+/// daemon can't be asked.
 async fn add(
     client: &Client,
     device: &Device,
@@ -201,11 +228,15 @@ async fn add(
     machine: &LinkedMachine,
 ) -> anyhow::Result<Added> {
     let asked = DeviceVouchParams::new(machine.identity.id.as_str(), client_id.clone());
-    let error = match client.request::<DeviceVouch>(&asked).await {
-        Ok(vouched) => {
+    let error = match vouch_while_paired(client, device, &asked).await {
+        Ok(Some(vouched)) => {
             hand_out(&device.name, &machine.name, &vouched);
             return Ok(Added::Handed);
         }
+        Ok(None) => anyhow::bail!(
+            "{} is no longer paired here as before; stopping `rho machines pair --all`",
+            device.name
+        ),
         Err(ClientError::Rpc { error, .. }) => error,
         Err(error) => {
             return Err(could_not(
@@ -282,7 +313,7 @@ pub(super) async fn link_all(
     client: &Client,
     reader: &Reader,
     target: &str,
-    rho: &str,
+    rho: Option<&str>,
 ) -> anyhow::Result<()> {
     need(client, DaemonFeature::JoinOnce, "link with every machine")?;
     let listed = machines(client, "link with every machine").await?;
@@ -313,11 +344,13 @@ pub(super) async fn link_all(
         .await
         .map_err(|error| could_not(&what, error))?;
     if joined.machines.is_empty() {
-        println!("{} is linked with no other machine", via.name);
+        println!("{} has no other direct links", via.name);
         return Ok(());
     }
+    eprintln!("--all only checks {}'s direct links; for another machine's links, run `rho machines link <machine> --all`", via.name);
     let mut linked_any = false;
     let mut not_linked = Vec::new();
+    let mut current = None;
     for JoinedMachine {
         machine, outcome, ..
     } in joined.machines
@@ -330,7 +363,23 @@ pub(super) async fn link_all(
             JoinOutcome::Refused {
                 refusal: VouchRefusal::AlreadyLinked,
                 ..
-            } => println!("{this} and {} were linked already", machine.name),
+            } => {
+                // The other end still lists us. Our links can change
+                // during the wait, so check this end now, once.
+                let local = match &current {
+                    Some(local) => local,
+                    None => current.insert(machines(client, "check existing links").await),
+                };
+                match local.as_ref().map(|list| by_id(&list.machines, &machine.id)) {
+                    Ok(Some(link)) => {
+                        println!("{this} and {} were linked already", link.name);
+                        continue;
+                    }
+                    Ok(None) => eprintln!("could not link {}: it already lists {this}; check `rho machines` on both machines", machine.name),
+                    Err(error) => eprintln!("could not verify the link with {}: {error}", machine.name),
+                }
+                not_linked.push(machine.name);
+            }
             // Each message names the machine, why, and what to do.
             JoinOutcome::Refused { message, .. } | JoinOutcome::Failed { message } => {
                 eprintln!("could not link with {}: {message}", machine.name);
@@ -355,7 +404,7 @@ pub(super) async fn link_all(
         return Ok(());
     }
     anyhow::bail!(
-        "could not link with {}, as said above",
+        "could not confirm links with {}: see the reasons above",
         text::and_list(not_linked.into_iter())
     )
 }
@@ -388,11 +437,10 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
             // Just linked, or a connection that dropped as the two
             // connected: the supervisor dials again at once.
             LinkState::Connecting | LinkState::Unreachable { .. } if !waited => None,
-            LinkState::Connecting | LinkState::Unreachable { .. } => Some(format!(
-                "{name} did not come online within JOIN_WAIT ({JOIN_WAIT:?}; waited {:.1?}), as it is {}; once it is online, {again}",
-                started.elapsed(),
-                state()
-            )),
+            LinkState::Connecting | LinkState::Unreachable { .. } => {
+                tracing::warn!(%name, limit = ?JOIN_WAIT, waited = ?started.elapsed(), "timed out waiting for the link");
+                Some(format!("can't reach {name}; check that it's awake and online, then {again}"))
+            }
             LinkState::Asleep { .. } => Some(format!(
                 "{name} is not online ({}); once it is, {again}",
                 state()

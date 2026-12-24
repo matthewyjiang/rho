@@ -161,6 +161,14 @@ impl PrState {
             Self::Closed => "closed",
         }
     }
+
+    /// Whether it can still merge: a draft can too.
+    pub(crate) fn is_open(self) -> bool {
+        match self {
+            Self::Open | Self::Draft => true,
+            Self::Merged | Self::Closed => false,
+        }
+    }
 }
 
 /// What a PR's checks come to, together.
@@ -178,7 +186,8 @@ pub(crate) enum Rollup {
 /// What changes when anything about a PR does: its last update, its head
 /// commit, and its checks, which change neither. A detail read with the
 /// same key would read the same, except for what GitHub works out on its
-/// own, such as whether it still merges cleanly.
+/// own, such as whether it still merges cleanly: [`super::due::reads_as`]
+/// compares that beside the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChangeKey {
     /// Empty when an adapter didn't say.
@@ -202,6 +211,19 @@ pub(crate) struct PrSummary {
     /// When it merged, in unix seconds; `None` while it has not, or when
     /// the answer did not say.
     pub(crate) merged_at: Option<i64>,
+    /// Whether it merges cleanly, and where its review is; `None` when an
+    /// adapter didn't say. Once it merged or closed, the first is
+    /// [`Mergeable::Unknown`] and the second its last, and a list is told
+    /// neither.
+    pub(crate) mergeable: Option<Mergeable>,
+    pub(crate) review: Option<Review>,
+}
+
+impl PrSummary {
+    /// Whether the forge is still working out whether it merges.
+    pub(crate) fn merge_undetermined(&self) -> bool {
+        self.state.is_open() && self.mergeable == Some(Mergeable::Unknown)
+    }
 }
 
 /// Whether a PR's reviews let it merge.
@@ -212,8 +234,6 @@ pub(crate) enum Review {
     Required,
     ChangesRequested,
     Approved,
-    /// An adapter didn't say.
-    Unsaid,
 }
 
 /// How one check stands.
@@ -256,7 +276,6 @@ pub(crate) struct PrDetail {
     pub(crate) additions: Option<u32>,
     pub(crate) deletions: Option<u32>,
     pub(crate) changed_files: Option<u32>,
-    pub(crate) review: Review,
     /// The first checks, those that need a look first; see
     /// [`Self::checks_total`].
     pub(crate) checks: Vec<CheckRun>,
@@ -277,7 +296,6 @@ pub(crate) struct PrDetail {
     pub(crate) threads: Vec<Thread>,
     /// Threads older than `threads`, not read.
     pub(crate) older_threads: u32,
-    pub(crate) mergeable: Mergeable,
     /// How its repository lets it merge, the viewer's default first.
     pub(crate) merge_methods: Vec<MergeMethod>,
     /// The login of the account that read it, whose own posts are not news
@@ -305,6 +323,11 @@ pub(crate) struct CustomOffers {
 }
 
 impl PrDetail {
+    /// Whether it merges cleanly; an adapter that didn't say doesn't know.
+    pub(crate) fn mergeable(&self) -> Mergeable {
+        self.summary.mergeable.unwrap_or(Mergeable::Unknown)
+    }
+
     /// How many checks the read left out, past the first ones it lists:
     /// how they stand is not known.
     pub(crate) fn unread_checks(&self) -> u32 {

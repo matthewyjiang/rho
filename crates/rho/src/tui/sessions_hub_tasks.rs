@@ -337,6 +337,8 @@ impl App {
             Ok(TaskOutput::Delete { report, relisted }) => {
                 let notice = self.report_sessions_delete(report);
                 self.apply_relisted(relisted)?;
+                // A deleted session calls no more.
+                self.info.session.daemon.recheck_session_calls();
                 self.set_status(notice);
             }
             Err(error) => {

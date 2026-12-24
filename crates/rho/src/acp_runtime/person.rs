@@ -34,12 +34,8 @@ impl Attendance {
 /// What an agent asks the person.
 #[derive(Debug)]
 pub(crate) enum PersonAsk {
-    /// May the agent run its tool call `tool_call`, which it titles `title`
-    /// when it gave one?
-    Tool {
-        tool_call: String,
-        title: Option<String>,
-    },
+    /// May the agent run its tool call `tool_call`?
+    Tool { tool_call: String, asked: AskedCall },
     /// May the agent leave plan mode to carry out `plan` in mode `to`?
     PlanExit {
         tool_call: String,
@@ -52,6 +48,16 @@ pub(crate) enum PersonAsk {
         tool_call: Option<String>,
         request: HostInputRequest,
     },
+}
+
+/// A tool call as the person is asked about it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct AskedCall {
+    /// What it does, when the agent said.
+    pub(crate) title: Option<String>,
+    /// What an approval for the session covers: every later ask with the
+    /// same. `None` when it covers none, so each is asked about.
+    pub(crate) covers: Option<String>,
 }
 
 /// The person's answer to a [`PersonAsk`].

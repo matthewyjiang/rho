@@ -5,7 +5,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use anyhow::Context;
@@ -20,7 +20,7 @@ use super::{
 use crate::{
     app::{
         daemon_host::wire::session_to_wire,
-        session_runtime::{ChildChoice, ChoiceEditor, StartedMode, StartedSessions},
+        session_runtime::{ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions},
     },
     caller_context::ModeCap,
     permission::PermissionMode,
@@ -46,17 +46,24 @@ pub(super) enum LocalStarter {
     Saved(SessionId),
 }
 
-impl LocalStarter {
-    pub(super) fn for_opening(id: SessionId, opening: &Opening) -> Self {
-        match opening {
-            Opening::New {
+impl Opening {
+    /// A job can be new even when its session isn't. Keep the session's
+    /// origin for refusal cleanup and for seeding its first follower copy.
+    pub(super) fn admission(
+        &self,
+        starter: Option<SessionId>,
+    ) -> (super::Freshness, Option<LocalStarter>) {
+        use super::Freshness::{New, Reopened};
+        match self {
+            Self::New {
                 asked_mode: Some(_),
                 ..
-            } => Self::Explicit(id),
-            Opening::New {
+            } => (New, starter.map(LocalStarter::Explicit)),
+            Self::New {
                 asked_mode: None, ..
-            } => Self::New(id),
-            Opening::Saved(_) | Opening::Fork(_) => Self::Saved(id),
+            } => (New, starter.map(LocalStarter::New)),
+            Self::Saved(_) => (Reopened, starter.map(LocalStarter::Saved)),
+            Self::Fork(_) => (New, starter.map(LocalStarter::Saved)),
         }
     }
 }
@@ -68,18 +75,23 @@ pub(super) struct Local {
 
 enum Record {
     Rho(ChoiceEditor),
-    Agent(PathBuf, ChildChoice),
+    Agent {
+        folder: PathBuf,
+        fallback: ChildChoice,
+        file: Weak<StoredSession>,
+    },
 }
 
 impl Local {
     pub(super) fn new(starter: Option<LocalStarter>, engine: &Engine) -> Self {
         let record = match engine {
             Engine::Rho(runtime) => Record::Rho(runtime.choice_editor()),
-            Engine::Acp(turns) => Record::Agent(
-                turns.choice_folder().to_owned(),
-                ChildChoice::saved_in(turns.file())
+            Engine::Acp(turns) => Record::Agent {
+                folder: turns.choice_folder().to_owned(),
+                fallback: ChildChoice::saved_in(turns.file())
                     .unwrap_or(ChildChoice::Own(StartedSessions::Unreadable(None))),
-            ),
+                file: Arc::downgrade(turns.file()),
+            },
         };
         Self { starter, record }
     }
@@ -93,7 +105,9 @@ impl Local {
     fn read(&self) -> ChildChoice {
         match &self.record {
             Record::Rho(editor) => editor.read(),
-            Record::Agent(dir, fallback) => match SavedChoice::in_folder(dir) {
+            Record::Agent {
+                folder, fallback, ..
+            } => match SavedChoice::in_folder(folder) {
                 Ok(Some(saved)) => ChildChoice::from_saved(saved),
                 Ok(None) => fallback.clone(),
                 Err(_) => ChildChoice::Own(StartedSessions::Unreadable(None)),
@@ -101,10 +115,15 @@ impl Local {
         }
     }
 
-    fn save(&self, next: ChildChoice) -> anyhow::Result<()> {
+    fn save(&self, next: ChildChoice, write: ChoiceWrite) -> anyhow::Result<()> {
         match &self.record {
-            Record::Rho(editor) => editor.save(next),
-            Record::Agent(dir, _) => started::save(dir, &next),
+            Record::Rho(editor) => editor.save(next, write),
+            Record::Agent { folder, file, .. } => {
+                // Pin only the writer lease during a refresh. A background
+                // copy is neither a client visit nor a queued mode change.
+                let _lease = file.upgrade().context("session unloaded")?;
+                started::save(folder, &next)
+            }
         }
     }
 }
@@ -280,7 +299,13 @@ impl Sessions {
                     parent.readable()?;
                 }
             }
-            Ok(projection.loaded(&local))
+            let (view, refresh) = projection.view(local.read(), local.starter());
+            if let Some(next) = refresh {
+                local
+                    .save(next, ChoiceWrite::Refresh)
+                    .context("could not keep the starter's choice")?;
+            }
+            Ok(view)
         })
         .await
         .map_err(|e| RpcError::new(ErrorCode::SessionOpenFailed, e.message))?;
@@ -305,7 +330,7 @@ impl Sessions {
                     (ChildChoice::Own(StartedSessions::Unreadable(None)), None)
                 }
             };
-            Ok(Projection::new(&sessions).view(local, starter.as_ref(), None))
+            Ok(Projection::new(&sessions).view(local, starter.as_ref()).0)
         })
         .await?;
         feed.seed_choices(projection);
@@ -316,21 +341,13 @@ impl Sessions {
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
         let mut projection = Projection::new(self);
         for session in loaded {
-            // The rho editor pins its own storage on write, even under a
-            // queued switch. An external session owns the folder lease.
-            let _held = match session.choice.record {
-                Record::Rho(_) => None,
-                Record::Agent(..) => {
-                    let Some(mut turn) = session.enter() else {
-                        continue;
-                    };
-                    let Ok(held) = super::Held::change(&session, &mut turn) else {
-                        continue;
-                    };
-                    Some(held)
+            let local = &session.choice;
+            let ((value, source), refresh) = projection.view(local.read(), local.starter());
+            if let Some(next) = refresh {
+                if let Err(error) = local.save(next, ChoiceWrite::Refresh) {
+                    tracing::warn!(session = %session.id, %error, "could not refresh the child settings copy");
                 }
-            };
-            let (value, source) = projection.loaded(&session.choice);
+            }
             session.feed.update_started_session_defaults(value, source);
         }
     }
@@ -362,10 +379,6 @@ impl<'a> Projection<'a> {
         }
     }
 
-    fn loaded(&mut self, local: &Local) -> View {
-        self.view(local.read(), local.starter(), Some(local))
-    }
-
     fn parent(&mut self, id: &SessionId) -> anyhow::Result<Option<Resolved>> {
         if let Some(parent) = self.parents.get(id) {
             return Ok(parent.clone());
@@ -379,8 +392,7 @@ impl<'a> Projection<'a> {
         &mut self,
         local: ChildChoice,
         starter: Option<&SessionId>,
-        writer: Option<&Local>,
-    ) -> View {
+    ) -> (View, Option<ChildChoice>) {
         let own = matches!(local, ChildChoice::Own(_));
         let (value, source, refresh) = match starter.map(|id| self.parent(id)) {
             Some(Ok(Some(parent))) => {
@@ -402,15 +414,11 @@ impl<'a> Projection<'a> {
             }
             _ => (local.local(), None, None),
         };
-        if let (Some(writer), Some(next)) = (writer, refresh.filter(|next| *next != local)) {
-            if let Err(error) = writer.save(next) {
-                tracing::warn!(?starter,%error,"could not refresh the child settings copy");
-            }
-        }
         let overridden = own && source.is_some();
-        (
+        let view = (
             options::started_session_defaults(&value),
             wire::StartedSessionsSource::new(source, overridden),
-        )
+        );
+        (view, refresh.filter(|next| *next != local))
     }
 }

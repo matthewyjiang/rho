@@ -41,6 +41,7 @@ impl CommandContext {
             | CommandId::Agents
             | CommandId::CreateAgent
             | CommandId::Attach
+            | CommandId::Background
             | CommandId::Changelog
             | CommandId::Codemode
             | CommandId::Diff

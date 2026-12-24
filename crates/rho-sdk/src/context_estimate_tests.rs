@@ -82,7 +82,8 @@ async fn context_unchanged_compaction_preserves_provider_baseline() {
         session.complete("first").await.unwrap();
         match trigger {
             crate::CompactionTrigger::Manual => {
-                session.compact().await.unwrap();
+                let outcome = session.compact().await.unwrap();
+                assert_eq!(outcome.context_estimate(), session.context_estimate());
             }
             crate::CompactionTrigger::Automatic => {
                 session.complete("second").await.unwrap();

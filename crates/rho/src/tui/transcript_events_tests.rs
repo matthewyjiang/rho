@@ -10,6 +10,7 @@ use crate::tui::{
     compaction_display::CompactionUiOutcome,
     event_adapter::{compact_finished_event, ViewModelEvent},
     tests::test_app,
+    turn_end::TurnReceipt,
     App,
 };
 
@@ -174,7 +175,7 @@ fn cache_stats_count_a_miss_from_usage_then_model_call_completed() {
 // an earlier reply or a later notice.
 // Owner: pure unit (turn receipt attachment)
 #[test]
-fn attach_turn_worked_stamps_current_turn_assistant() {
+fn attach_turn_receipt_stamps_current_turn_assistant() {
     let mut app = test_app();
     app.push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
     app.push_transcript_entry(crate::tui::Entry::User("prompt".into()));
@@ -182,7 +183,7 @@ fn attach_turn_worked_stamps_current_turn_assistant() {
     app.push_transcript_entry(crate::tui::Entry::Assistant("answer".into()));
     app.push_transcript_entry(crate::tui::Entry::Notice("after".into()));
 
-    app.attach_turn_worked(Duration::from_secs(15));
+    app.attach_turn_receipt(TurnReceipt::worked(Duration::from_secs(15)));
 
     assert!(matches!(
         app.history.entries(),
@@ -191,38 +192,38 @@ fn attach_turn_worked_stamps_current_turn_assistant() {
             crate::tui::Entry::User(_),
             crate::tui::Entry::Assistant(answer),
             crate::tui::Entry::Notice(_)
-        ] if previous.worked_for.is_none()
+        ] if previous.receipt.is_none()
             && answer.text == "answer"
-            && answer.worked_for == Some(Duration::from_secs(15))
+            && answer.receipt == Some(TurnReceipt::worked(Duration::from_secs(15)))
     ));
 }
 
 // Covers: a completed tool-only turn still gets a duration receipt.
 // Owner: pure unit (turn receipt attachment)
 #[test]
-fn attach_turn_worked_inserts_summary_when_turn_has_no_assistant() {
+fn attach_turn_receipt_inserts_summary_when_turn_has_no_assistant() {
     let mut app = test_app();
     app.push_transcript_entry(crate::tui::Entry::User("prompt".into()));
     app.turn.set_current_turn_start(Some(app.history.len()));
 
-    app.attach_turn_worked(Duration::from_millis(1_500));
+    app.attach_turn_receipt(TurnReceipt::worked(Duration::from_millis(1_500)));
 
     assert!(matches!(
         app.history.entries(),
         [crate::tui::Entry::User(_), crate::tui::Entry::Assistant(assistant)]
             if assistant.text.is_empty()
-                && assistant.worked_for == Some(Duration::from_millis(1_500))
+                && assistant.receipt == Some(TurnReceipt::worked(Duration::from_millis(1_500)))
     ));
 }
 
 // Covers: a missing turn start never stamps earlier history.
 // Owner: pure unit (turn receipt attachment)
 #[test]
-fn attach_turn_worked_without_turn_start_inserts_summary() {
+fn attach_turn_receipt_without_turn_start_inserts_summary() {
     let mut app = test_app();
     app.push_transcript_entry(crate::tui::Entry::Assistant("previous".into()));
 
-    app.attach_turn_worked(Duration::from_secs(4));
+    app.attach_turn_receipt(TurnReceipt::worked(Duration::from_secs(4)));
 
     assert!(matches!(
         app.history.entries(),
@@ -230,8 +231,8 @@ fn attach_turn_worked_without_turn_start_inserts_summary() {
             crate::tui::Entry::Assistant(previous),
             crate::tui::Entry::Assistant(summary)
         ] if previous.text == "previous"
-            && previous.worked_for.is_none()
+            && previous.receipt.is_none()
             && summary.text.is_empty()
-            && summary.worked_for == Some(Duration::from_secs(4))
+            && summary.receipt == Some(TurnReceipt::worked(Duration::from_secs(4)))
     ));
 }

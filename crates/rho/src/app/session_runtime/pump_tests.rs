@@ -118,7 +118,7 @@ impl Harness {
                     approvals: ApprovalSource::Channel(&mut approval_rx),
                     plan_approvals: Some(&mut plan_rx),
                     secret_asks: Some(&mut secret_rx),
-                    displays: None,
+                    recorder: None,
                     hooks: dispatcher,
                     session: &session,
                     diagnostics: &diagnostics,

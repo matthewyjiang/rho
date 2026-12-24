@@ -7,7 +7,7 @@ use crate::{
 /// Schedulers may park it; only a normal commit delivers the images.
 pub(super) struct CompletedToolOutput {
     result: ToolResult,
-    /// Successful output images, attached to `result` when it commits.
+    /// The output's images, attached to `result` when it commits.
     images: Vec<ImageContent>,
 }
 
@@ -17,7 +17,6 @@ impl CompletedToolOutput {
             result: completion.model_result(name, id),
             images: completion
                 .output()
-                .filter(|_| !completion.is_failure())
                 .map(|output| output.images().to_vec())
                 .unwrap_or_default(),
         }

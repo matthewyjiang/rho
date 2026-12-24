@@ -15,7 +15,7 @@ use crate::{
         after_compaction::AfterCompaction,
         agent_event::{render::EventRenderer, AgentEvent},
         parent_messages::{ParentMessage, ParentMessageInbox},
-        read_log_tail,
+        read_log_from, read_log_tail,
         status_sink::StatusSink,
         stream_effect::TerminalResult,
         BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild,
@@ -201,6 +201,9 @@ async fn run_process<P: AcpAgentPolicy>(
         .map_err(|source| format!("{program}: could not open log file: {source}"))?
         .into_std()
         .await;
+    // The log can hold earlier turns' processes; what this one says starts
+    // here.
+    let said_from = log.metadata().map_or(0, |log| log.len());
     let (mut child, stdin, stdout) = spawn_agent(
         program,
         executable,
@@ -233,18 +236,26 @@ async fn run_process<P: AcpAgentPolicy>(
         // 200 ms then kills the tree.
         child.terminate().await;
     }
+    let source = match outcome {
+        Ok(driven) => return Ok(driven),
+        Err(source) => source,
+    };
+    // Whether or not its exit was seen before the pipe it closed.
+    let said = read_log_from(log_path, said_from).await;
+    let explained = policy.lock().expect("ACP policy").explain_exit(&said);
+    if let Some(explained) = explained {
+        return Err(explained);
+    }
+    let source = match exit {
+        Some(Ok(status)) => format!("{source} ({program} exited: {status})"),
+        Some(Err(wait)) => format!("{source} ({program} wait failed: {wait})"),
+        None => source,
+    };
     let tail = read_log_tail(log_path).await;
-    outcome.map_err(|source| {
-        let source = match exit {
-            Some(Ok(status)) => format!("{source} ({program} exited: {status})"),
-            Some(Err(wait)) => format!("{source} ({program} wait failed: {wait})"),
-            None => source,
-        };
-        if tail.is_empty() {
-            source
-        } else {
-            format!("{source}: {tail}")
-        }
+    Err(if tail.is_empty() {
+        source
+    } else {
+        format!("{source}: {tail}")
     })
 }
 

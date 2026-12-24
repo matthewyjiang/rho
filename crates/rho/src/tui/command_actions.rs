@@ -121,6 +121,7 @@ impl App {
             CommandId::Theme => self.open_theme_picker(),
             CommandId::Agents => self.execute_agents_command(),
             CommandId::Attach => self.execute_attach_command(),
+            CommandId::Background => self.execute_background_command(),
             CommandId::Changelog => self.execute_changelog_command(&invocation, terminal),
             CommandId::Diff => self.execute_diff_command(),
             CommandId::Doctor => self.execute_doctor_command(terminal),
@@ -150,18 +151,6 @@ impl App {
                 unreachable!("command_route sends /{} to the daemon", invocation.name)
             }
         }
-    }
-
-    pub(super) fn report_unknown_command(&mut self, name: &str) {
-        self.insert_entry(&Entry::Error(format!(
-            "unknown command '/{name}'. Type / to choose one of: {}",
-            super::commands::COMMANDS
-                .iter()
-                .map(|command| command.usage)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-        self.set_status("unknown command");
     }
 
     pub(super) fn execute_exit_command(&mut self) -> anyhow::Result<()> {

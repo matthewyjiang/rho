@@ -1,6 +1,6 @@
 //! App construction helpers for the interactive TUI.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use rho_providers::credentials::CredentialStore;
 
@@ -13,6 +13,7 @@ use super::{
     feed_image::picker_from_environment,
     palette::PaletteCaches,
     process_panel::ProcessPanel,
+    pull_requests::PullRequests,
     statusline::StatusLine,
     workflow_panel::WorkflowPanel,
     App, StatusSource, StreamUi, TuiBootstrap, UsageUi,
@@ -116,6 +117,7 @@ impl App {
             info_compaction_read: Default::default(),
             awaited_daemon_report: None,
             daemon_rail: Default::default(),
+            pull_requests: PullRequests::launched(Instant::now()),
             daemon_login: None,
             daemon_settings: None,
             todo_list: None,
@@ -136,6 +138,8 @@ impl App {
             side_chat: None,
             herdr_sync: Default::default(),
             notifier,
+            session_calls: Default::default(),
+            window_title: super::window_title::WindowTitle::new(|key| std::env::var(key).ok()),
             program_status: super::program_status::ProgramStatusReporter::new(
                 program_status_support,
             ),

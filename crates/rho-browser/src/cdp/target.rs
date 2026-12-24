@@ -141,6 +141,34 @@ impl Command for GetTargets {
     type Response = Targets;
 }
 
+/// `Target.setAutoAttach`: attach to each related target as it opens, and
+/// pause it until its session lets it go: on the browser, each new tab, on a
+/// tab, its cross-site frames and its workers.
+#[derive(Debug, Clone)]
+pub struct SetAutoAttach {
+    /// The kinds of target to attach to; the browser's default when `None`.
+    pub only: Option<&'static str>,
+}
+
+impl Serialize for SetAutoAttach {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut params = serializer.serialize_map(None)?;
+        params.serialize_entry("autoAttach", &true)?;
+        params.serialize_entry("waitForDebuggerOnStart", &true)?;
+        params.serialize_entry("flatten", &true)?;
+        if let Some(only) = self.only {
+            params.serialize_entry("filter", &[serde_json::json!({ "type": only })])?;
+        }
+        params.end()
+    }
+}
+
+impl Command for SetAutoAttach {
+    const METHOD: &'static str = "Target.setAutoAttach";
+    type Response = Empty;
+}
+
 /// `Target.attachedToTarget`: a session opened. It arrives before the
 /// response to the attach that caused it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

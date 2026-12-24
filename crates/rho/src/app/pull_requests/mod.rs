@@ -57,6 +57,7 @@ pub(crate) use self::{
         CheckCounts, LastRead, Linked, ListedPullRequest, NewsBatch, PullRequestError,
         PullRequestInbox, Unlinked, Unwatched, Watched,
     },
+    interest::LISTED_LEASE,
     model::{Mergeable, PrId, PrState, RepoId, Rollup, GITHUB},
     poller::WATCH_POLL,
     record::LinkOrigin,

@@ -319,7 +319,7 @@ impl SessionRuntime {
         self.auth_origin = chosen.auth_origin;
         tracing::debug!(previous = %self.agent.id(), agent = %bound.id(), "rebound session agent");
         self.agent = bound;
-        self.built.tools.bind_recall(self.storage.file());
+        self.built.tools.bind_storage(self.storage.file());
         self.report_ignored_model_prompts();
         // The rebuilt tools hold new subagents.
         self.send_child_questions_to_host();

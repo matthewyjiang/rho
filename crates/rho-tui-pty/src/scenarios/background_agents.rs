@@ -151,6 +151,11 @@ const BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
     },
     // Check dispatch before answering. Completion can scroll the dispatch
     // receipt out of view as soon as the child receives the answer.
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
+        timeout: STREAM,
+    },
     Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {
@@ -172,7 +177,9 @@ fn release_child_questionnaire(harness: &mut crate::PtyHarness) -> Result<()> {
 
 // Covers: a subagent that asks after its parent's turn ended must still
 // reach the person, and its answer must reach the subagent, without a
-// parent turn in between.
+// parent turn in between. Meanwhile the subagent's own view says its
+// question waits for an answer in the parent, and the rail that it needs
+// input rather than works.
 // Owner: interactive delegated-questionnaire routing. The scenario above
 // holds the parent's turn open until the form shows.
 const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
@@ -192,14 +199,44 @@ const LATE_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "Worked for",
         timeout: STREAM,
     },
-    Step::Phase("answer_child_questionnaire_while_idle"),
+    Step::Phase("child_view_shows_its_question_waiting"),
+    Step::Custom(super::subagent_rail::wait_for_worker_row),
+    Step::SubmitText("/attach"),
+    Step::WaitText {
+        text: "attach agent",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Enter),
+    Step::WaitText {
+        text: "q back",
+        timeout: STREAM,
+    },
     Step::Custom(release_child_questionnaire),
+    Step::WaitText {
+        text: "waiting for an answer in the parent",
+        timeout: STREAM,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitTextGone {
+        text: "q back",
+        timeout: STREAM,
+    },
+    Step::Phase("answer_child_questionnaire_while_idle"),
+    Step::WaitText {
+        text: "1 needs input",
+        timeout: STREAM,
+    },
     Step::WaitText {
         text: "asks: Background questionnaire",
         timeout: STREAM,
     },
     Step::WaitText {
         text: "Choose one color",
+        timeout: STREAM,
+    },
+    // The key hints show once the form takes keys.
+    Step::WaitText {
+        text: "Enter submit",
         timeout: STREAM,
     },
     Step::Key(Key::Down),
@@ -225,16 +262,14 @@ fn release_refused_child(harness: &mut crate::PtyHarness) -> Result<()> {
 /// output: the status can be repainted or scrolled off the screen since.
 fn assert_parent_turn_not_cancelled(harness: &mut crate::PtyHarness) -> Result<()> {
     let output = String::from_utf8_lossy(harness.raw_output());
-    for said in ["model interrupted", "questionnaire cancelled"] {
-        if output.contains(said) {
-            anyhow::bail!("cancelling the child's questionnaire ended the parent turn: {said}");
-        }
+    if output.contains("model interrupted") {
+        anyhow::bail!("dismissing the child's questionnaire ended the parent turn");
     }
     Ok(())
 }
 
-// Covers: Esc at a subagent's questionnaire while its parent's turn runs
-// dismisses only the questionnaire; the parent's turn runs on to its end.
+// Covers: dismissing a subagent's questionnaire while its parent's turn runs
+// closes only the questionnaire; the parent's turn runs on to its end.
 // Owner: interactive delegated-questionnaire routing. Holds the parent's
 // turn open until the form is cancelled, as the answering scenario does.
 const CANCEL_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
@@ -249,14 +284,15 @@ const CANCEL_BACKGROUND_AGENT_QUESTIONNAIRE_STEPS: &[Step] = &[
         text: "asks: Background questionnaire",
         timeout: STREAM,
     },
-    // The modal controls show once the form takes keys, so Esc reaches it
-    // rather than the running turn.
+    // The modal controls show once the form takes keys, so Ctrl+C reaches
+    // it rather than the message box.
     Step::WaitText {
-        text: "Esc cancel",
+        text: "Ctrl+C dismiss",
         timeout: STREAM,
     },
-    Step::Phase("cancel_child_questionnaire"),
-    Step::Key(Key::Esc),
+    Step::Phase("dismiss_child_questionnaire"),
+    Step::Key(Key::Ctrl('c')),
+    Step::Key(Key::Ctrl('c')),
     Step::WaitText {
         text: "cancelled questionnaire for agent",
         timeout: STREAM,

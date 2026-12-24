@@ -651,6 +651,8 @@ impl App {
             max_tool_output_lines,
             prompt_history_limit,
             check_for_updates,
+            // Read on each pass of the event loop.
+            window_title: _,
             // Local to `tui.toml`; the daemon never serves them.
             theme: _,
             keybindings,

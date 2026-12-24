@@ -19,7 +19,7 @@ impl App {
         });
         if let Err(err) = result {
             self.insert_entry(&Entry::Error(format!(
-                "stored credentials, but saving auth mode failed: {err}"
+                "stored credentials, but saving auth mode failed: {err:#}"
             )));
         }
     }

@@ -965,6 +965,10 @@ pub(in crate::app::daemon_host) use hops::PeerHops;
 mod prompted;
 pub(in crate::app::daemon_host) use prompted::{PersonWaits, WorkLeft};
 
+#[path = "registry_reports.rs"]
+mod reports;
+pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
+
 #[path = "registry_seen.rs"]
 mod seen;
 pub(in crate::app::daemon_host) use seen::JobListing;

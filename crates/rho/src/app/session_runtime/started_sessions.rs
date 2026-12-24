@@ -229,12 +229,20 @@ pub(crate) struct ChoiceEditor {
     storage: Weak<super::SessionStorage>,
 }
 
+pub(crate) enum ChoiceWrite {
+    Edit,
+    Refresh,
+}
+
 impl ChoiceEditor {
     pub(crate) fn read(&self) -> ChildChoice {
         self.choice.state().local.clone()
     }
 
-    pub(crate) fn save(&self, next: ChildChoice) -> anyhow::Result<()> {
+    /// A person's edit creates a file immediately; a follower copy is
+    /// kept in memory until the session itself has something to save.
+    /// In particular a refresh cannot persist an uncapped opening mode.
+    pub(crate) fn save(&self, next: ChildChoice, write: ChoiceWrite) -> anyhow::Result<()> {
         let mut state = self.choice.state();
         if state.local == next {
             return Ok(());
@@ -243,7 +251,11 @@ impl ChoiceEditor {
             .storage
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("session unloaded"))?;
-        if let Some(stored) = storage.ensure_file()? {
+        let file = match write {
+            ChoiceWrite::Edit => storage.ensure_file()?,
+            ChoiceWrite::Refresh => storage.file(),
+        };
+        if let Some(stored) = file {
             next.saved().save_metadata(stored, state.initial.as_ref())?;
             state.initial = None;
         }

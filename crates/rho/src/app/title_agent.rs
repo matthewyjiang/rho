@@ -144,7 +144,8 @@ fn bind_title_agent(
         AgentRuntimeSpec::Rho { reasoning, .. } => *reasoning = Some(model.reasoning),
         AgentRuntimeSpec::ClaudeCli(_)
         | AgentRuntimeSpec::Antigravity(_)
-        | AgentRuntimeSpec::Devin(_) => {
+        | AgentRuntimeSpec::Devin(_)
+        | AgentRuntimeSpec::Kiro(_) => {
             unreachable!("the title agent is defined on the Rho runtime")
         }
     }

@@ -695,8 +695,11 @@ impl UiPicker {
 
     /// Key-hint segments for overlay and inline footers (no title prefix).
     pub(super) fn action_footer_parts(&self) -> Vec<String> {
+        self.footer_parts_with_escape(self.escape_verb())
+    }
+
+    fn footer_parts_with_escape(&self, escape: &str) -> Vec<String> {
         let confirm = self.confirm_action_label();
-        let escape = self.escape_verb();
         let mut parts = Vec::new();
         // Dismiss overlays use Enter and Esc for the same exit.
         if confirm == escape {
@@ -728,9 +731,13 @@ impl UiPicker {
     }
 
     /// Inline list footer: title plus shared action hints and search cue.
-    pub(super) fn list_footer_parts(&self) -> Vec<String> {
+    /// `root_escape` names what Esc does on a picker with no parent.
+    pub(super) fn list_footer_parts(&self, root_escape: Option<&str>) -> Vec<String> {
         let mut parts = vec![self.title.clone(), "Type to search".into()];
-        parts.extend(self.action_footer_parts());
+        let escape = root_escape
+            .filter(|_| !self.has_parent())
+            .unwrap_or_else(|| self.escape_verb());
+        parts.extend(self.footer_parts_with_escape(escape));
         parts
     }
 

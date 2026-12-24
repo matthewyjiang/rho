@@ -7,6 +7,7 @@ use super::{composer_target_at, lift_hovered_hit, ComposerChoice, ComposerHit};
 use crate::tui::{
     approval::ApprovalChoice,
     questionnaire::{questionnaire_frame, QuestionnaireComposer, QuestionnaireTarget},
+    request_focus::RequestKeys,
     tests::test_app,
     ComposerMode, QuestionnaireResponseChannel,
 };
@@ -98,7 +99,7 @@ fn choice_hits_tile_each_choice_block_in_order() {
         if type_other {
             assert!(composer.insert_text("typed other text that also wraps around"));
         }
-        let frame = questionnaire_frame(&composer, width);
+        let frame = questionnaire_frame(&composer, width, 24, RequestKeys::Active);
         let choices: Vec<_> = frame
             .hits
             .iter()
@@ -177,7 +178,7 @@ fn tab_chip_hits_cover_their_painted_labels() {
     composer.focus_question(3);
 
     // Narrow enough that the tab bar scrolls and paints a left overflow mark.
-    let frame = questionnaire_frame(&composer, 40);
+    let frame = questionnaire_frame(&composer, 40, 24, RequestKeys::Active);
     let mut tabs = Vec::new();
     for hit in &frame.hits {
         let QuestionnaireTarget::Question(index) = hit.target else {
@@ -205,13 +206,10 @@ fn tab_chip_hits_cover_their_painted_labels() {
     }
 }
 
-// Covers: a click that races a newly opened approval (before its first paint)
-// must not move focus off Deny; the same click after the paint does.
-// Owner: composer pointer gating (a PTY cannot order a click before a repaint)
-#[tokio::test]
-async fn approval_clicks_wait_for_the_prompt_to_be_painted() {
-    let mut app = test_app();
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+/// Keep what this returns: dropping it closes the approval.
+async fn open_approval(
+    app: &mut crate::tui::App,
+) -> tokio::sync::oneshot::Receiver<rho_sdk::ApprovalDecision> {
     let prompt = crate::tui::approval::ApprovalPrompt::of_daemon_ask(&rho_protocol::ApprovalAsk {
         source: rho_protocol::ApprovalSource::BuiltInTool {
             name: "read_file".into(),
@@ -222,8 +220,61 @@ async fn approval_clicks_wait_for_the_prompt_to_be_painted() {
         },
         reason: "approval required".into(),
     });
-    let (reply, _decision) = tokio::sync::oneshot::channel();
+    let (reply, decision) = tokio::sync::oneshot::channel();
     app.open_replying_approval(prompt, reply).await;
+    decision
+}
+
+/// The screen row of `Deny` in the approval above the message box.
+fn deny_row(app: &mut crate::tui::App) -> u16 {
+    let ctx = app.frame_context(Rect::new(0, 0, 80, 24));
+    let request = ctx.request.as_ref().expect("the request has its own rows");
+    let hit = request
+        .choice_hits
+        .iter()
+        .find(|hit| hit.target == ComposerChoice::Approval(ApprovalChoice::Deny))
+        .expect("deny is painted");
+    ctx.layout.request.y + (hit.lines.start - ctx.layout.request_start) as u16
+}
+
+// Covers: once the message box had the keyboard, after Esc or for a draft that
+// is gone since, the first press of a double click on Deny must not move Allow
+// once under the pointer for the second.
+// Owner: composer pointer hit mapping across a focus change
+#[tokio::test]
+async fn a_click_back_to_a_request_moves_none_of_its_choices() {
+    for draft in ["", "a draft"] {
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        app.input_ui.set_text(draft.into());
+        let _decision = open_approval(&mut app).await;
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        app.go_to_message();
+        app.input_ui.set_text(String::new());
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+
+        let row = deny_row(&mut app);
+        app.handle_mouse_event(
+            MouseEventKind::Down(MouseButton::Left),
+            /*column*/ 4,
+            row,
+            &mut terminal,
+        )
+        .unwrap();
+
+        assert!(matches!(app.input_ui.composer(), ComposerMode::Approval(_)));
+        assert_eq!(deny_row(&mut app), row, "opened beside {draft:?}");
+    }
+}
+
+// Covers: a click that races a newly opened approval (before its first paint)
+// must not move focus off Deny; the same click after the paint does.
+// Owner: composer pointer gating (a PTY cannot order a click before a repaint)
+#[tokio::test]
+async fn approval_clicks_wait_for_the_prompt_to_be_painted() {
+    let mut app = test_app();
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let _decision = open_approval(&mut app).await;
     let active = |app: &crate::tui::App| match app.input_ui.composer() {
         ComposerMode::Approval(approval) => approval.active(),
         other => panic!("approval closed: {other:?}"),

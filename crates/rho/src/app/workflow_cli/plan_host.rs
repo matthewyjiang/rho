@@ -296,6 +296,9 @@ fn resolve_agent(
         }
         | BoundRuntime::Devin {
             permission_mode, ..
+        }
+        | BoundRuntime::Kiro {
+            permission_mode, ..
         } => permission_mode.to_string(),
     };
     let common = ResolvedAgent {
@@ -306,6 +309,7 @@ fn resolve_agent(
             BoundRuntime::ClaudeCli { .. } => crate::workflow::AgentRuntime::ClaudeCli,
             BoundRuntime::Antigravity { .. } => crate::workflow::AgentRuntime::Antigravity,
             BoundRuntime::Devin { .. } => crate::workflow::AgentRuntime::Devin,
+            BoundRuntime::Kiro { .. } => crate::workflow::AgentRuntime::Kiro,
         },
         source_origin,
         // Workflow-local agents ship with the workflow source the user planned.
@@ -419,6 +423,31 @@ fn resolve_agent(
                 // Unused at launch (the policy rebuilds argv); recorded so
                 // the plan shows what will run.
                 arguments: crate::devin_runtime::executable::SERVER_ARGS
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect(),
+                options: options.clone(),
+                ..common
+            }
+        }
+        BoundRuntime::Kiro {
+            model,
+            permission_mode,
+            options,
+        } => {
+            let (executable, executable_identity) =
+                host.resolve_executable(crate::kiro_runtime::executable::KIRO_PROGRAM)?;
+            crate::kiro_runtime::fence::KiroFence::new(
+                *permission_mode,
+                crate::acp_runtime::person::Attendance::Unattended,
+            )?;
+            ResolvedAgent {
+                model: model.clone(),
+                executable: Some(crate::paths::display(&executable)),
+                executable_identity: Some(executable_identity),
+                // Unused at launch (the policy rebuilds argv and adds the
+                // mode's own flag); recorded so the plan shows what will run.
+                arguments: crate::kiro_runtime::executable::SERVER_ARGS
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),

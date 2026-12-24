@@ -670,7 +670,7 @@
             }
           ],
           "default": "undetermined",
-          "description": "Absent: `undetermined`."
+          "description": "Absent when the adapter does not say, which is not the same as\n`undetermined`: after that, rho reads the detail again once the\nsummary says."
         },
         "merged_at": {
           "anyOf": [
@@ -750,7 +750,7 @@
               "type": "null"
             }
           ],
-          "description": "Absent when the adapter does not say, which is not the same as `none`."
+          "description": "Absent when the adapter does not say, which is not the same as `none`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove forge_adapter::Detail::{review, mergeable}, which its summary has."
         },
         "rollup": {
           "anyOf": [
@@ -800,7 +800,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` says something else than the detail did, other than\n`undetermined`."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",
@@ -910,7 +910,7 @@
         },
         {
           "const": "undetermined",
-          "description": "The forge does not say, has not worked it out yet, or the pull\nrequest is closed.",
+          "description": "The forge has not worked it out yet, or the pull request is closed.",
           "type": "string"
         }
       ]
@@ -1236,6 +1236,17 @@
           ],
           "description": "The commit its head branch is at. Required while it is open or a\ndraft when the adapter can `merge`, and in each state the adapter\noffers a `pinned` custom action for."
         },
+        "mergeable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mergeable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether it merges into its base, which a list of pull requests\nshows. Absent when the adapter does not say."
+        },
         "merged_at": {
           "anyOf": [
             {
@@ -1267,6 +1278,17 @@
           "$ref": "#/$defs/Repo",
           "description": "The repository the pull request is in. Answering `summary` or\n`detail`, the one rho asked for, spelled as rho spelled it. Answering\n`branch`, it may be another on the same host, such as the one a fork\nwas made from."
         },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its review is, which a list of pull requests shows. Absent when\nthe adapter does not say, which is not the same as `none`."
+        },
         "rollup": {
           "anyOf": [
             {
@@ -1293,7 +1315,7 @@
               "type": "null"
             }
           ],
-          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes."
+          "description": "When it last changed, which a new comment does too. rho reads the\ndetail again when this, `head_oid` or `rollup` changes, or when\n`mergeable` says something else than the detail did, other than\n`undetermined`."
         },
         "url": {
           "$ref": "#/$defs/WebUrl",

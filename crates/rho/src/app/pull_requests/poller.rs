@@ -43,11 +43,12 @@ use super::{
 
 /// How often the poller reads watched pull requests: a cadence, not a cap.
 ///
-/// Receipt (2026-11-22, matthewyjiang/rho, gh 2.99.0): a query of up to 100
-/// summaries and 3 details costs 1 point, so a tick a minute is 60 points an
-/// hour, 1.2% of GitHub's 5,000. rho's own CI run took 21 min 40 s (rho-ui
-/// `pull_requests.rs:32-34`), about 22 ticks. `list_session_pull_requests`
-/// shows each PR's read age.
+/// Receipt (2026-12-23, matthewyjiang/rho): a query of up to 100 linked
+/// summaries costs 1 point, so a quiet tick a minute is 60 points an hour,
+/// 1.2% of GitHub's 5,000. While checks run each tick reads details
+/// instead: 25 of them cost 17 points, 1,020 an hour. rho's own CI run took
+/// 21 min 40 s (rho-ui `pull_requests.rs:32-34`), about 22 ticks.
+/// `list_session_pull_requests` shows each PR's read age.
 pub(crate) const WATCH_POLL: Duration = Duration::from_secs(60);
 
 /// How often the poller reads a linked pull request that no session
@@ -55,7 +56,7 @@ pub(crate) const WATCH_POLL: Duration = Duration::from_secs(60);
 /// cap. It stops once a read finds the pull request merged or closed.
 ///
 /// Receipt: [`super::interest::LISTED_POLL`]'s, whose query this is. Up to
-/// 100 summaries cost 1 point (`gh_query::SUMMARIES_PER_QUERY`), and a
+/// 100 links cost 1 point (`gh_query::SUMMARIES_PER_QUERY`), and a
 /// host's linked reads go together (see `due::due`), so every open link on
 /// a host costs 12 points an hour together, 0.24% of GitHub's 5,000, and
 /// 12 more for each further 100, which `reads::read_into` logs. A new link
@@ -68,24 +69,27 @@ pub(crate) const LINKED_POLL: Duration = Duration::from_secs(300);
 ///
 /// Receipt: rho-ui's `BUDGET_FLOOR` (`pull_requests.rs:43-47`), which keeps
 /// points for the user's own `gh` and tools. At [`WATCH_POLL`] it holds back
-/// 50 quiet ticks, and the dearest measured query (25 full details) costs
-/// 10 points, so one tick cannot take the budget below 40. When it is hit,
+/// 50 quiet ticks. The budget is checked before each query, and the dearest
+/// costs [`DEAREST_MEASURED_COST`], so none takes it below 28. When it is hit,
 /// `watch_pull_request` refuses with the remaining points, this floor and
 /// the reset time, and the daemon logs one `warn` per pause.
 pub(crate) const BUDGET_FLOOR: u32 = 50;
 
 /// The most pull requests one session may watch at once.
 ///
-/// Receipt: the largest batch measured, 25 full details in one query, cost
-/// 10 points and took 4.9 s (812 KB), a twelfth of `gh::DEADLINE`; a
-/// session's worst tick stays one measured query. A tripwire: a 26th watch
-/// is refused at check time with this limit and the asked count.
+/// Receipt: 25 full details in one query, the most it asks
+/// (`gh_query::DETAILS_PER_QUERY`), cost 17 points and took 3.2 s (443 KB)
+/// on 2026-12-23; a session's worst tick stays one measured query. A
+/// tripwire: a 26th watch is refused at check time with this limit and the
+/// asked count.
 pub(crate) const WATCHES_PER_SESSION: usize = 25;
 
-/// A query's rate-limit cost above which the poller warns: the dearest
-/// query measured, 25 full details, cost 10 points (2026-11-22). A cost
-/// above it means the receipts above are wrong.
-pub(super) const DEAREST_MEASURED_COST: u32 = 10;
+/// A query's rate-limit cost above which the poller warns. The dearest query
+/// `gh_query::split` makes, 100 branches (6 points) and 25 full details (17),
+/// cost 23 points on 2026-12-23. A cost above it means that a query asks for
+/// more than when it was measured, or that GitHub counts anew: the receipts
+/// above are wrong, so measure them again.
+pub(super) const DEAREST_MEASURED_COST: u32 = 23;
 
 /// Each host's budget as its last answer told it. [`super::reader::Reader`]
 /// is its one writer; anything may read it without waiting on a read in

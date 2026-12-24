@@ -30,7 +30,7 @@ pub(crate) async fn str_replace_content(
     let updated = replace_spans(&original, &spans, &replacement);
 
     let updated = route
-        .commit(path, display_path, &original, &updated)
+        .commit(path, display_path, original.as_bytes(), &updated)
         .await
         .map_err(|error| match error {
             CommitError::PathChanged => ToolError::Message(format!(

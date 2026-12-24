@@ -168,7 +168,9 @@ fn reads_rhos_served_tools_from_agys_mcp_names() {
             policy.agent_tool(AgentToolCallRef {
                 meta: None,
                 name: Some(name),
+                title: None,
                 kind,
+                ask: None,
             }),
             expected,
             "{name} {kind:?}"

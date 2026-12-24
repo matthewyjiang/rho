@@ -109,6 +109,7 @@ pub(crate) fn failure_text(error: &ManagerError) -> String {
         ManagerError::Install(_)
         | ManagerError::Proxy(_)
         | ManagerError::Profile { .. }
+        | ManagerError::Downloads(_)
         | ManagerError::Context(_)
         | ManagerError::Guard(_)
         | ManagerError::Hung { .. } => {}

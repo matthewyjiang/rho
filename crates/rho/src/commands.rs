@@ -35,6 +35,7 @@ pub enum CommandId {
     Agents,
     CreateAgent,
     Attach,
+    Background,
     Changelog,
     Codemode,
     Diff,
@@ -271,7 +272,7 @@ const REMOVED_COMMANDS: &[(&str, &str)] = &[
 pub(crate) fn removed_command_notice(name: &str) -> Option<&'static str> {
     REMOVED_COMMANDS
         .iter()
-        .find_map(|(removed, notice)| (*removed == name).then_some(*notice))
+        .find_map(|(removed, notice)| removed.eq_ignore_ascii_case(name).then_some(*notice))
 }
 
 // Keep alphabetical by `name` so the slash palette stays sorted as commands are added.
@@ -302,6 +303,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         name: "attach",
         usage: "/attach",
         description: "attach to a subagent run or a session this one started",
+        argument_choices: &[],
+    },
+    CommandSpec {
+        id: CommandId::Background,
+        name: "background",
+        usage: "/background",
+        description: "show and stop this session's background work",
         argument_choices: &[],
     },
     CommandSpec::alias("btw", "/btw [prompt]", "alias for /side", CommandId::Side),

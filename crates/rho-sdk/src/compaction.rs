@@ -493,6 +493,7 @@ pub struct CompactionOutcome {
     current_messages: usize,
     previous_tokens: u64,
     current_tokens: u64,
+    context_estimate: crate::ContextEstimate,
     cost_usd_micros: Option<u64>,
     revision: Revision,
     committed_snapshot: Option<Box<crate::SessionSnapshot>>,
@@ -506,6 +507,7 @@ impl std::fmt::Debug for CompactionOutcome {
             .field("current_messages", &self.current_messages)
             .field("previous_tokens", &self.previous_tokens)
             .field("current_tokens", &self.current_tokens)
+            .field("context_estimate", &self.context_estimate)
             .field("cost_usd_micros", &self.cost_usd_micros)
             .field("revision", &self.revision)
             .finish_non_exhaustive()
@@ -518,6 +520,7 @@ impl PartialEq for CompactionOutcome {
             && self.current_messages == other.current_messages
             && self.previous_tokens == other.previous_tokens
             && self.current_tokens == other.current_tokens
+            && self.context_estimate == other.context_estimate
             && self.cost_usd_micros == other.cost_usd_micros
             && self.revision == other.revision
             && match (&self.committed_snapshot, &other.committed_snapshot) {
@@ -538,6 +541,7 @@ impl CompactionOutcome {
         current_messages: usize,
         previous_tokens: u64,
         current_tokens: u64,
+        context_estimate: crate::ContextEstimate,
         cost_usd_micros: Option<u64>,
         revision: Revision,
     ) -> Self {
@@ -546,6 +550,7 @@ impl CompactionOutcome {
             current_messages,
             previous_tokens,
             current_tokens,
+            context_estimate,
             cost_usd_micros,
             revision,
             committed_snapshot: None,
@@ -570,14 +575,22 @@ impl CompactionOutcome {
         self.current_messages
     }
 
-    /// Estimated context tokens present before this compaction installed.
+    /// Estimated tokens of the history this compaction replaced, without tool
+    /// schemas or request-only context.
     pub fn previous_tokens(&self) -> u64 {
         self.previous_tokens
     }
 
-    /// Estimated context tokens present after this compaction installed.
+    /// Estimated tokens of the replacement history, without tool schemas or
+    /// request-only context. [`Self::context_estimate`] counts those too.
     pub fn current_tokens(&self) -> u64 {
         self.current_tokens
+    }
+
+    /// How full the context was once this compaction installed: what
+    /// [`crate::Session::context_estimate`] reported at that commit.
+    pub fn context_estimate(&self) -> crate::ContextEstimate {
+        self.context_estimate
     }
 
     /// Estimated tokens removed by this compaction.

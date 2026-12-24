@@ -9,15 +9,15 @@ use crate::{
     tui::{
         composer_pointer::ComposerHit,
         render::{push_wrapped_text, truncate_one_line, LineFill},
+        request_band::REQUEST_FRAME_ROWS,
+        request_focus::RequestKeys,
         theme::Theme,
     },
 };
 
 /// Fixed composer rows outside the detail window: title, choices, status, footer.
 const APPROVAL_FIXED_COMPOSER_ROWS: usize = 1 + ApprovalChoice::ALL.len() + 2;
-/// Frame around the composer: minimum history, dividers, and statusline.
-const APPROVAL_FRAME_ROWS: usize = 6;
-const APPROVAL_DETAIL_CHROME_ROWS: usize = APPROVAL_FIXED_COMPOSER_ROWS + APPROVAL_FRAME_ROWS;
+const APPROVAL_DETAIL_CHROME_ROWS: usize = APPROVAL_FIXED_COMPOSER_ROWS + REQUEST_FRAME_ROWS;
 const MIN_DETAIL_PAGE_LINES: usize = 3;
 
 /// Body rows for an approval prompt: the thing being approved, then dim context.
@@ -61,6 +61,7 @@ pub(in crate::tui) fn approval_frame(
     approval: &ApprovalComposer,
     width: usize,
     viewport_height: usize,
+    keys: RequestKeys,
 ) -> ApprovalFrame {
     approval_frame_for_position(
         approval.prompt(),
@@ -68,6 +69,7 @@ pub(in crate::tui) fn approval_frame(
         approval.detail_offset(),
         width,
         viewport_height,
+        keys,
     )
 }
 
@@ -77,6 +79,7 @@ pub(super) fn approval_frame_for_position(
     detail_offset: usize,
     width: usize,
     viewport_height: usize,
+    keys: RequestKeys,
 ) -> ApprovalFrame {
     let width = width.max(1);
     let page_lines = approval_detail_page_lines(viewport_height);
@@ -130,14 +133,14 @@ pub(super) fn approval_frame_for_position(
         };
         lines.push(Line::styled(
             truncate_one_line(
-                &format!(
+                &keys.hints(format!(
                     "PgUp/PgDn details {}-{}/{}{}{}",
                     detail_offset + 1,
                     detail_end,
                     details.len(),
                     earlier,
                     later
-                ),
+                )),
                 width,
             ),
             Theme::dim(),
@@ -148,11 +151,11 @@ pub(super) fn approval_frame_for_position(
     }
     lines.push(Line::styled(
         truncate_one_line(
-            &crate::tui::composer_chrome::join_footer_parts([
+            &keys.hints(crate::tui::composer_chrome::join_footer_parts([
                 "Enter confirm",
                 "arrows choose",
-                "Esc deny & cancel",
-            ]),
+                "Esc message",
+            ])),
             width,
         ),
         Theme::dim(),

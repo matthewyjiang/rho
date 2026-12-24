@@ -70,11 +70,29 @@ pub(super) fn added_dirs<P: AcpAgentPolicy>(
 /// The run's error for a request to reopen the session, `method`, that the
 /// agent refused. Its own refusal, not a sign-in it wants, says the
 /// conversation is not there to reopen.
-pub(super) fn reopen_refused(sink: &mut StatusSink, method: &str, refused: Error) -> Error {
+pub(super) fn reopen_refused<P: AcpAgentPolicy>(
+    policy: &Mutex<P>,
+    sink: &mut StatusSink,
+    method: &str,
+    refused: Error,
+) -> Error {
+    let refused = classified(policy, refused);
     if refused.code != ErrorCode::AUTH_REQUIRED {
         sink.conversation_not_restored();
     }
     handshake::refused(method, &refused)
+}
+
+/// `refused`, the agent's answer to a request, whose code then is
+/// `AUTH_REQUIRED` exactly when the policy reads it as wanting a sign-in
+/// ([`AcpAgentPolicy::wants_sign_in`]).
+pub(super) fn classified<P: AcpAgentPolicy>(policy: &Mutex<P>, mut refused: Error) -> Error {
+    if policy.lock().expect("ACP policy").wants_sign_in(&refused) {
+        refused.code = ErrorCode::AUTH_REQUIRED;
+    } else if refused.code == ErrorCode::AUTH_REQUIRED {
+        refused.code = ErrorCode::INTERNAL_ERROR;
+    }
+    refused
 }
 
 /// The blocks of the run's first prompt, in order: the messages it carries,

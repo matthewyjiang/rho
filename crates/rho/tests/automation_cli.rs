@@ -519,7 +519,7 @@ fn startup_failure_writes_only_run_ended() {
     let root = TempDir::new().unwrap();
     std::fs::write(
         root.path().join("config.toml"),
-        "[behavior]\nprovider_max_retries = 4294967296\n",
+        "[behavior]\nprovider_max_retries = 4294967296\npermission_mode = \"bypass\"\n",
     )
     .unwrap();
     let output = run(&root, "fixed", &["run", "--output", "jsonl", "hello"], None);
@@ -913,7 +913,7 @@ fn run(root: &TempDir, mode: &str, args: &[&str], input: Option<&str>) -> Output
 
 /// The conversation model the fixture provider answers as, which a test's
 /// own `config.toml` names, or [`command`] writes for one that has none.
-const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n";
+const MODEL: &str = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n\n[behavior]\npermission_mode = \"bypass\"\n";
 
 fn command(root: &TempDir, mode: &str) -> Command {
     let config = root.path().join("config.toml");

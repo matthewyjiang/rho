@@ -141,8 +141,8 @@ pub(crate) fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {
 
 /// How long `gh` may take to answer before a read fails: a tripwire, not a
 /// guess. rho-ui measured a batched PR query at 0.6 to 0.9 s, and the
-/// dearest query the poller sends (25 full details) answered in 4.9 s on
-/// 2026-11-22, a twelfth of this. It covers finding `gh` through the login
+/// dearest query the poller sends (100 branches and 25 full details)
+/// answered in 6.2 s on 2026-12-23, a tenth of this. It covers finding `gh` through the login
 /// shell too. The daemon's `rho/forge/*` calls on `gh` have the same
 /// ([`FORGE_DEADLINE_SECS`]), from the same receipt.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);

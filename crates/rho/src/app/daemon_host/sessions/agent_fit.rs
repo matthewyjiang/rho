@@ -53,7 +53,7 @@ impl RhoOnly {
         let takes_added_dirs = match runtime {
             AgentRuntime::Rho => return None,
             AgentRuntime::ClaudeCli => true,
-            AgentRuntime::Antigravity | AgentRuntime::Devin => false,
+            AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => false,
         };
         if self.left_out != LeftOut::default() {
             Some(Refused::LeftOut)

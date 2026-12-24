@@ -8,6 +8,7 @@
 
 use super::super::event_adapter::{SdkEventAdapter, ViewEvent, ViewModelEvent};
 use crate::run_artifacts::AttachmentEvent;
+use rho_protocol::display::ToolFact;
 
 /// Test-only helper that records Rho SDK run events into a journal writer.
 ///
@@ -55,8 +56,10 @@ pub(crate) fn translate_run_event(
         .filter_map(|view_event| match view_event {
             ViewEvent::Update(update) => attachment_update(adapter, update),
             ViewEvent::Notice(notice) => Some(AttachmentEvent::Notice(notice)),
+            // Asked by no call; a call's card says it waits instead
+            // ([`translate_running_call`]).
             ViewEvent::Questionnaire { request } => Some(AttachmentEvent::Notice(format!(
-                "input requested but unavailable in a delegated agent: {}",
+                "asks in the parent: {}",
                 request.title()
             ))),
             ViewEvent::Completed => {
@@ -73,6 +76,35 @@ pub(crate) fn translate_run_event(
             }
         })
         .collect()
+}
+
+/// Whether a running call waits for an answer to a question it asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallWaits {
+    ForAnswer,
+    No,
+}
+
+/// The card of the running call `call_id` at its last `progress`, saying so
+/// while it `waits` for an answer.
+pub(crate) fn translate_running_call(
+    adapter: &mut SdkEventAdapter,
+    call_id: rho_sdk::ToolCallId,
+    progress: rho_sdk::tool::ToolProgress,
+    waits: CallWaits,
+) -> Vec<AttachmentEvent> {
+    let event = rho_sdk::RunEvent::ToolUpdated { call_id, progress };
+    let mut attachments = translate_run_event(adapter, &event);
+    if waits == CallWaits::ForAnswer {
+        for attachment in &mut attachments {
+            if let AttachmentEvent::ToolUpdated { card, .. } = attachment {
+                // First, where a collapsed card still shows it.
+                let text = "waiting for an answer in the parent".into();
+                card.facts.insert(0, ToolFact::Text { text });
+            }
+        }
+    }
+    attachments
 }
 
 fn attachment_update(
