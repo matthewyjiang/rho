@@ -1,6 +1,8 @@
 //! OpenAI Responses protocol boundary.
 
 #[cfg(test)]
+pub(crate) use super::openai_shared::convert::codex_input_items;
+#[cfg(test)]
 pub(crate) use super::openai_shared::stream::extract_sse_text;
 
 pub(crate) use super::openai_shared::{
@@ -15,8 +17,9 @@ pub(crate) use super::openai_shared::{
         COMPACTION_OUTPUT_ITEM_KIND, RETAINED_USER_MESSAGE_TOKEN_BUDGET,
     },
     convert::{
-        codex_input_items, codex_input_items_for_target, codex_reasoning_param,
+        codex_assistant_items, codex_input_items_for_target, codex_reasoning_param,
         lower_codex_history_message, to_responses_lite_tool, to_responses_tool, ToolAsync,
         ToolStrictness,
     },
+    responses_body::{InputItem, ResponsesBody},
 };

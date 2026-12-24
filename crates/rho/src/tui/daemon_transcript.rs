@@ -246,6 +246,7 @@ impl App {
                     }
                 }
                 DaemonView::Jobs(jobs) => {
+                    self.show_sessions_view(&jobs);
                     if let Ok(jobs) = &jobs {
                         self.show_jobs_view(jobs, terminal);
                         self.ask_for_returned_question(jobs).await;

@@ -538,7 +538,7 @@ async fn continuation_error_before_output_returns_immediate_full_sse_fallback() 
     .await;
     let transport = CodexWsTransport::new_with_url(url);
     let first_body = body(vec![json!({"role":"user","content":"one"})]);
-    let candidate = CodexContinuationCandidate::from_responses_body(&first_body).unwrap();
+    let candidate = CodexContinuationCandidate::from_responses_body(&first_body);
     let continuation_response = CodexContinuationResponse::from_response(
         &ModelResponse::Assistant(vec![ContentBlock::Text("ok1".into())]),
         Some("resp_1".into()),
@@ -844,7 +844,7 @@ async fn websocket_routes_connections_by_model_and_service_tier() {
     assert_eq!(*hints.lock().unwrap(), ["model=gpt-5-codex"]);
 
     let mut priority = body(vec![json!({"role":"user","content":"priority"})]);
-    priority["service_tier"] = json!("priority");
+    priority.set("service_tier", "priority");
     immediate(transport.send_responses_turn_silent(priority, &tokens()))
         .await
         .unwrap();
@@ -866,7 +866,7 @@ async fn websocket_routes_connections_by_model_and_service_tier() {
     );
 
     let mut other_model = body(vec![json!({"role":"user","content":"other-model"})]);
-    other_model["model"] = json!("gpt-5.4");
+    other_model.set("model", "gpt-5.4");
     immediate(transport.send_responses_turn_silent(other_model, &tokens()))
         .await
         .unwrap();

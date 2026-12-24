@@ -89,6 +89,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode |
 | `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
+| `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
@@ -315,6 +316,37 @@ The daemon answers an expired form, not the TUI, so a form expires on time even
 with no client attached. Requests show one at a time, oldest first, and a form's
 countdown starts only once the requests before it close: a form queued behind
 another question or an approval then gets its whole timeout.
+
+## All sessions {#all-sessions}
+
+`Ctrl+T` opens a list of every session on this machine, in any folder, and closes it again. It works during a turn too. Each row leads with what the session is doing, and rows sort by it:
+
+| State | Meaning |
+| --- | --- |
+| `needs you` | An approval or a question waits for a person |
+| `failed`, `done` | Its last turn ended so, and nobody has seen it since |
+| `working`, `queued` | A turn runs, or waits for a slot |
+| `watching` | Between turns, while its agent watches an open pull request |
+| none | At rest |
+
+After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply. In a smaller window that goes below the list, and in a narrow one only an ask or an error shows, under its row.
+
+| Key | Action |
+| --- | --- |
+| Letters | Filter by title, project, folder, state, branch, agent, model, pull request number, or first and last message |
+| `Up` / `Down`, `PgUp` / `PgDn`, `Home` / `End` | Select |
+| `Right` / `Left` | Unfold or fold what a session started |
+| `Enter` | Open the session. The TUI moves to its folder. A subagent's run opens read-only in place |
+| `Del` | Delete the session, after `Enter` |
+| `Tab` | Make letters act on the selected session, as below; the footer shows them. `Tab` again selects the next one that needs you |
+| `Esc` | Back, clear the filter, then close |
+| `Ctrl+C` | Back from a field or a confirmation, else close |
+
+After `Tab`, `y`, `a`, and `d` allow an approval once, allow it for the session, or deny it. `m` sends a message, `s` stops the turn after `Enter`, `r` renames, `n` starts a session, in its own [worktree](/daemon#sessions-in-worktrees) if you press `Tab` while typing, and `c` copies the session's id. To answer a question or a plan, open its session.
+
+Click a row to select it, and double-click to open it.
+
+A session can't be opened from the list while a turn runs here or a draft is in the message box, nor under `--no-save`.
 
 ## Activity rail
 

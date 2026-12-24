@@ -60,7 +60,7 @@ pub(super) async fn agent_change(
         )
     })?;
     session.set_claude_model(turns.claude_model());
-    session.feed.update_options(turns.options());
+    session.update_options(turns.options());
     session
         .feed
         .update_runtime_options(turns.runtime_options().clone().into());

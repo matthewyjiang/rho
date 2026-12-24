@@ -60,6 +60,8 @@ mod path_links;
 mod daemon_restart_mcp;
 mod daemon_resume;
 mod daemon_rewind;
+#[cfg(unix)]
+mod daemon_sessions_list;
 mod daemon_switch;
 mod daemon_tree;
 #[cfg(unix)]
@@ -616,6 +618,12 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_jobs_view::WORKTREE_SCENARIO,
     #[cfg(unix)]
     daemon_jobs_view::CHILD_SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_list::SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_list::ACTIONS_SCENARIO,
+    #[cfg(unix)]
+    daemon_sessions_list::NO_SAVE_SCENARIO,
     #[cfg(unix)]
     daemon_jobs_problems::REFUSED_SCENARIO,
     #[cfg(unix)]

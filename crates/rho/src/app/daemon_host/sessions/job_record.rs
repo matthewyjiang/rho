@@ -1,6 +1,6 @@
 //! How a session's turns are recorded in the job registry once it is added.
 
-use super::{stopping, writing};
+use super::{stopping, unattended::SavedOpening, writing};
 use crate::app::{
     daemon_host::jobs::{JobAgent, JobRecord, JobRegistry, RegisterError, SessionJob},
     mesh::addressed::Addressed,
@@ -16,6 +16,8 @@ pub(super) struct JobOpening {
     pub(super) title: Option<String>,
     /// The session it reports to, if it reports to its starter.
     pub(super) reports_to: Option<Addressed>,
+    /// What the daemon opens it with later with no client.
+    pub(super) opening: SavedOpening,
 }
 
 /// How a session's turns are recorded once it is added.
@@ -48,6 +50,7 @@ impl SessionJobRecord {
             agent,
             title,
             reports_to,
+            opening,
         } = opening;
         match (self, jobs.session_job(session)) {
             (Self::Register(record), SessionJob::New) => {
@@ -55,6 +58,7 @@ impl SessionJobRecord {
                     agent: Some(agent),
                     title,
                     reports_to,
+                    opening: Some(opening),
                     ..record
                 };
                 jobs.register(record).map_err(|error| match error {
@@ -73,6 +77,7 @@ impl SessionJobRecord {
                 jobs.set_grant(&record.id, record.grant);
                 jobs.set_agent(&record.id, agent);
                 jobs.set_reports_to(&record.id, reports_to.as_ref());
+                jobs.set_opening(&record.id, opening);
                 if let Some(title) = title {
                     jobs.set_title(&record.id, &title);
                 }

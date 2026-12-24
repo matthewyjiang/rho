@@ -22,6 +22,7 @@ use crate::providers::openai::responses_post;
 use crate::{
     credentials::{CodexTokens, MemoryCredentialStore},
     model::ModelError,
+    protocol::openai_responses::ResponsesBody,
 };
 
 #[derive(Clone, Default)]
@@ -137,7 +138,7 @@ async fn api_key_create_and_compact_send_expected_headers_and_paths() {
     .await;
     let client = crate::reqwest_client();
     let http = transport(&client, &base);
-    let body = json!({"model":"gpt-5.4","store":false});
+    let body = ResponsesBody::from(json!({"model":"gpt-5.4","store":false}));
 
     let create = http
         .post_json(
@@ -186,7 +187,7 @@ async fn keyless_create_and_compact_omit_authorization() {
     .await;
     let client = crate::reqwest_client();
     let http = transport(&client, &base);
-    let body = json!({"model":"gpt-5.4","store":false});
+    let body = ResponsesBody::from(json!({"model":"gpt-5.4","store":false}));
 
     let create = http
         .post_json(
@@ -241,8 +242,9 @@ async fn codex_create_and_compact_send_expected_headers_and_paths() {
     });
     let http = transport(&client, &base);
     let refresh_url = format!("{base}/oauth/token");
-    let create_body = json!({"model":"gpt-5.4","store":false,"service_tier":"priority"});
-    let compact_body = json!({"model":"gpt-5.4","store":false});
+    let create_body =
+        ResponsesBody::from(json!({"model":"gpt-5.4","store":false,"service_tier":"priority"}));
+    let compact_body = ResponsesBody::from(json!({"model":"gpt-5.4","store":false}));
 
     let create = responses_post::post(
         &http,
@@ -354,7 +356,7 @@ async fn codex_compact_401_refresh_reports_auth_failed_attempt_and_retries() {
         Some(&auth),
         &refresh_url,
         ResponsesEndpoint::Compact,
-        &json!({"model":"gpt-5.4","store":false}),
+        &ResponsesBody::from(json!({"model":"gpt-5.4","store":false})),
         None,
     )
     .await;
@@ -407,7 +409,7 @@ async fn cancellation_during_send_returns_interrupted() {
     let http = transport(&client, &base);
     let cancellation = rho_sdk::CancellationToken::new();
     let cancel = cancellation.clone();
-    let body = json!({"model":"gpt-5.4"});
+    let body = ResponsesBody::from(json!({"model":"gpt-5.4"}));
     let auth = ResponsesHttpAuth::api_key("sk-test");
     let post = http.post_json(&auth, ResponsesEndpoint::Create, &body, Some(&cancellation));
     let cancel_task = async move {
@@ -459,7 +461,7 @@ async fn cancellation_during_refresh_returns_interrupted() {
     let http = transport(&client, &base);
     let cancellation = rho_sdk::CancellationToken::new();
     let cancel = cancellation.clone();
-    let body = json!({"model":"gpt-5.4"});
+    let body = ResponsesBody::from(json!({"model":"gpt-5.4"}));
     let post = responses_post::post(
         &http,
         &client,
@@ -524,7 +526,7 @@ async fn refresh_failure_retains_authentication_failed_attempt() {
         Some(&auth),
         &refresh_url,
         ResponsesEndpoint::Compact,
-        &json!({"model":"gpt-5.4"}),
+        &ResponsesBody::from(json!({"model":"gpt-5.4"})),
         None,
     )
     .await;
@@ -593,7 +595,7 @@ async fn retry_send_failure_retains_authentication_failed_attempt() {
         Some(&auth),
         &refresh_url,
         ResponsesEndpoint::Compact,
-        &json!({"model":"gpt-5.4"}),
+        &ResponsesBody::from(json!({"model":"gpt-5.4"})),
         None,
     )
     .await;
@@ -614,7 +616,7 @@ async fn xai_create_and_compact_send_expected_headers_and_paths() {
     .await;
     let client = crate::reqwest_client();
     let http = transport(&client, &base);
-    let body = json!({"model":"grok-4.5"});
+    let body = ResponsesBody::from(json!({"model":"grok-4.5"}));
     let auth = ResponsesHttpAuth::bearer("xai-token", crate::rho_user_agent());
 
     let create = http
@@ -683,7 +685,7 @@ async fn refresh_hook_accounts_for_401_outcomes() {
                 },
                 || Ok(()),
                 ResponsesEndpoint::Create,
-                &json!({"model":"grok-4.5"}),
+                &ResponsesBody::from(json!({"model":"grok-4.5"})),
                 None,
             )
             .await;
@@ -756,7 +758,7 @@ async fn refresh_retry_notifies_before_second_post() {
                 Ok(())
             },
             ResponsesEndpoint::Create,
-            &json!({"model":"grok-4.5"}),
+            &ResponsesBody::from(json!({"model":"grok-4.5"})),
             None,
         )
         .await;
@@ -788,7 +790,7 @@ async fn refresh_retry_notice_error_skips_second_post() {
             },
             || Err(ModelError::Interrupted),
             ResponsesEndpoint::Create,
-            &json!({"model":"grok-4.5"}),
+            &ResponsesBody::from(json!({"model":"grok-4.5"})),
             None,
         )
         .await;

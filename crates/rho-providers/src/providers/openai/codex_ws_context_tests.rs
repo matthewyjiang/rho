@@ -1,7 +1,8 @@
 use super::codex_ws_test_support::{immediate, read_request_frame, request_body, tokens};
 use super::*;
-use crate::model::{Message as ModelMessage, ModelResponse, ToolResult};
+use crate::model::{ImageContent, Message as ModelMessage, ModelResponse, ToolResult};
 use pretty_assertions::assert_eq;
+use serde_json::json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::accept_async;
 
@@ -56,14 +57,15 @@ async fn tool_loop_projects_fresh_context_without_replaying_history() {
         let mut projected = history.clone();
         projected.extend(context.iter().copied().map(ModelMessage::model_context));
         let body = request_body(&projected);
-        let mut expected = body.clone();
+        let mut expected = body.json();
         expected["type"] = json!("response.create");
         if index > 0 {
             // Old context is retained on the server but absent from this
             // transcript. Even after a delta, only the next result and current
             // projection belong in the new frame.
             expected["previous_response_id"] = json!(format!("resp_{}", index - 1));
-            expected["input"] = json!(request_body(&projected[history.len() - 1..])["input"]);
+            expected["input"] =
+                request_body(&projected[history.len() - 1..]).json()["input"].take();
         }
         expected_frames.push(expected);
         let mut on_event = None;
@@ -75,9 +77,12 @@ async fn tool_loop_projects_fresh_context_without_replaying_history() {
         };
         let ModelResponse::Assistant(blocks) = response.response;
         history.push(ModelMessage::Assistant(blocks.into()));
-        history.push(ModelMessage::ToolResult(
-            (ToolResult::succeeded(format!("call_{index}"), format!("contents {index}"))).into(),
-        ));
+        let result = ToolResult::succeeded(format!("call_{index}"), format!("contents {index}"))
+            .with_images(vec![ImageContent {
+                mime_type: "image/png".into(),
+                data: "aW1hZ2U=".into(),
+            }]);
+        history.push(ModelMessage::ToolResult(result.into()));
     }
     let frames = immediate(server).await.unwrap();
     assert_eq!(frames, expected_frames);

@@ -160,6 +160,8 @@ pub(super) fn job_summary(
         peer_hops: _,
         // Not on the wire: the notices they make are.
         reports: _,
+        // Not on the wire: only the daemon opens a session with it.
+        opening: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

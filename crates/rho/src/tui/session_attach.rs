@@ -4,7 +4,7 @@
 
 use rho_protocol::SessionId;
 
-use super::{agent_rail::ChildTarget, daemon_launch::DaemonTarget, App, DefaultTerminal};
+use super::{agent_rail::ChildTarget, daemon_launch::DaemonTarget, App, DefaultTerminal, Entry};
 use crate::session::{Session, SessionTarget};
 
 /// Whether a turn runs here while a child is attached: following a session
@@ -34,6 +34,11 @@ impl App {
     async fn attach_session(&mut self, session: SessionId, terminal: &mut DefaultTerminal) {
         if !self.input_ui.text().is_empty() || !self.input_ui.attachments().is_empty() {
             self.set_status("could not attach session: send or clear the draft first");
+            return;
+        }
+        // This TUI would quit it as one kept in memory, cancelling its turn.
+        if let Err(error) = self.ensure_resume_saves() {
+            self.insert_entry(&Entry::Notice(error.to_string()));
             return;
         }
         // A saved session attaches as `/resume` does, with its checks, but

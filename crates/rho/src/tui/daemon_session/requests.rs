@@ -5,7 +5,7 @@
 
 use rho_protocol::{methods::SessionSeenMethod, DaemonFeature, SessionSeenParams};
 
-use crate::tui::daemon_requests::SettingsWords;
+use crate::tui::daemon_requests::{DaemonRequests, SessionCallsRecheck, SettingsWords};
 
 use super::{DaemonSession, Following, Target, ToolSources, LOST, NOT_OPENED};
 
@@ -127,9 +127,16 @@ impl DaemonSession {
 
     /// Look again whether the sessions that call the person are still there.
     pub(in crate::tui) fn recheck_session_calls(&self) {
-        if let Some(requests) = &self.requests {
-            requests.recheck_session_calls();
+        if let Some(recheck) = self.session_calls_recheck() {
+            recheck.ask();
         }
+    }
+
+    /// What asks for that later, such as once a delete was answered.
+    pub(in crate::tui) fn session_calls_recheck(&self) -> Option<SessionCallsRecheck> {
+        self.requests
+            .as_ref()
+            .map(DaemonRequests::session_calls_recheck)
     }
 
     /// Ask for the session's processes, and one's output from a cursor on,

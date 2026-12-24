@@ -2,13 +2,13 @@
 //! stops midway: the lead hears once that it stopped, and its re-prompt
 //! carries the workstream down to the worker and its report back up, and
 //! a question the worker asked opens again under the session that held it.
-//! A restart that stops none of the lead's sessions still tells it of each
-//! that reported and waits on an unmerged pull request.
+//! A worker that reported and waits on an unmerged pull request takes its
+//! news by itself after a restart.
 
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use rho_protocol::SessionId;
+use rho_protocol::{methods::SessionPullRequestList, SessionId, SessionPullRequestListParams};
 
 use super::{
     attach_taking_turns, children,
@@ -18,8 +18,8 @@ use super::{
 };
 use crate::{
     mcp::Sandbox,
-    pull_requests::{rho_reading_github, CAPTURED_OPEN, OPEN_PULL_REQUEST},
-    sessions::settled_job,
+    pull_requests::{rho_reading_github, FakeGitHub, OPEN_PULL_REQUEST},
+    sessions::{settled_job, UNLOAD_SOON},
 };
 
 /// The `sessions` call that prompts the session the notice names again.
@@ -410,21 +410,20 @@ async fn a_restart_keeps_an_answer_no_turn_took_yet() {
 
 // Covers: a restart that stops none of a lead's sessions. Its worker
 // reported done on an open pull request it watches and waits, idle, for the
-// lead to merge it; the restart lost what woke the worker for that pull
-// request's news. Once a client that takes the daemon's turns attaches to
-// the lead, the lead hears exactly once that the daemon restarted, naming
-// the worker and its pull request, and its re-prompt reaches the worker,
-// whose report comes back. A miss leaves the pull request stalled with
-// nobody told, or tells the lead twice.
+// lead to merge it. After the restart a check of that pull request fails:
+// the worker, which no client opens, works on it by itself, and the lead
+// hears its second report and nothing of the restart. A miss leaves the
+// pull request stalled, or has the lead prompt a worker that wakes anyway.
 // Owner: daemon wake for started sessions, across a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restart_tells_the_lead_of_a_reported_worker_whose_pull_request_is_open() {
+async fn a_reported_worker_takes_its_pull_requests_news_after_a_restart() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     write_agent(&sandbox, "reporter", "starter_hears: reports\n");
     let worker_work = workspace_named(&sandbox, "worker-work");
-    let daemon = rho_reading_github(&sandbox, "tool-call", CAPTURED_OPEN);
-    let (_daemon, client) = sandbox.spawn_daemon(daemon, &[]).await;
+    let github = FakeGitHub::checks_running(&sandbox);
+    let daemon = rho_reading_github(&sandbox, "tool-call", github.answer());
+    let (mut daemon, client) = sandbox.spawn_daemon(daemon, &[]).await;
     let watch = tool_call(
         "watch",
         "watch_pull_request",
@@ -438,12 +437,7 @@ async fn a_restart_tells_the_lead_of_a_reported_worker_whose_pull_request_is_ope
         "prompt": script(&worker_steps),
     }));
     start_worker["id"] = json!("worker");
-    let lead_steps = [
-        vec![start_worker],
-        vec![],
-        vec![prompt_notified("again")],
-        vec![],
-    ];
+    let lead_steps = [vec![start_worker], vec![], vec![], vec![]];
     let lead = sandbox
         .new_session_with_setup(&client, taking_turns())
         .await;
@@ -455,25 +449,25 @@ async fn a_restart_tells_the_lead_of_a_reported_worker_whose_pull_request_is_ope
         &children(&sandbox, &client, &lead, Children::Started, 1).await,
         None,
     );
+    let stopped = sandbox.rho("tool-call").args(["daemon", "stop"]).status();
+    assert!(stopped.unwrap().success());
+    daemon.wait().unwrap();
 
-    let client = restart(&sandbox).await;
+    let daemon = rho_reading_github(&sandbox, "tool-call", github.answer());
+    let (_daemon, client) = sandbox.spawn_daemon(daemon, &UNLOAD_SOON).await;
     attach_taking_turns(&sandbox, &client, &lead).await;
-    let lead_notices = notified_times(&sandbox, &client, &lead, 3).await;
+    github.fail_a_check();
+    // Has the daemon read the pull request now rather than in a minute.
+    client
+        .request::<SessionPullRequestList>(&SessionPullRequestListParams::new(vec![worker.clone()]))
+        .await
+        .unwrap();
+    let lead_notices = notified_times(&sandbox, &client, &lead, 2).await;
 
     let reported = (worker.to_string(), "completed, reporting done".to_owned());
     assert_eq!(
         told(&lead_notices),
-        vec![
-            reported.clone(),
-            (
-                worker.to_string(),
-                format!(
-                    "completed, but the rho daemon restarted since, so it no longer hears of the \
-                     unmerged pull requests it watches ({OPEN_PULL_REQUEST}) until it is prompted"
-                ),
-            ),
-            reported,
-        ],
+        vec![reported.clone(), reported],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

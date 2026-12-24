@@ -309,7 +309,9 @@ impl Sessions {
             setup: session.setup.clone(),
             grant,
         };
-        let reopened = self.reopen(id, &with, FirstTurn::Daemon).await;
+        let reopened = self
+            .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)
+            .await;
         // Either way: a client attaching again finds the reopened session,
         // or reopens it itself and is told why it does not open. Evicted,
         // the session's feed is past the stop's reach, so it is told here.

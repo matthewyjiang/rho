@@ -1,21 +1,6 @@
-//! The key hints under `/jobs`. A narrow terminal drops whole hints, the
-//! least useful first, and never cuts one off.
+//! The key hints under `/jobs`.
 
-use crate::tui::display_width;
-
-const SEPARATOR: &str = " · ";
-
-/// One key and what it does.
-#[derive(Clone, Copy)]
-pub(super) struct Hint {
-    text: &'static str,
-    /// The hint with the lowest rank is dropped first.
-    rank: u8,
-}
-
-const fn hint(text: &'static str, rank: u8) -> Hint {
-    Hint { text, rank }
-}
+use crate::tui::key_hints::{hint, Hint};
 
 pub(super) const BROWSE: &[Hint] = &[
     hint("↑↓", 0),
@@ -45,18 +30,3 @@ pub(super) const NEW: &[Hint] = &[
     hint("Tab worktree", 0),
     hint("Esc cancel", 1),
 ];
-
-/// `hints` in their order, without the least useful ones that do not fit in
-/// `width` columns. The most useful one always stays.
-pub(super) fn fit(hints: &[Hint], width: usize) -> String {
-    let mut shown = hints.to_vec();
-    loop {
-        let texts: Vec<&str> = shown.iter().map(|hint| hint.text).collect();
-        let line = texts.join(SEPARATOR);
-        if shown.len() <= 1 || display_width(&line) <= width {
-            return line;
-        }
-        let least = shown.iter().map(|hint| hint.rank).min();
-        shown.retain(|hint| Some(hint.rank) != least);
-    }
-}
