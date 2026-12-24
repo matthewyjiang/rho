@@ -602,3 +602,54 @@ fn cliproxyapi_opt_in_and_custom_namesake_round_trip_separately() {
         assert!(Config::load(Some(path.clone())).is_err(), "{invalid}");
     }
 }
+
+// Covers: CLIProxyAPI counts as an hour of prompt cache, under either table,
+// unless its table says otherwise, which a save keeps; and a host nothing is
+// known of has no lifetime, though Rho assumes one.
+// Owner: provider config
+#[test]
+fn only_a_named_or_documented_prompt_cache_ttl_is_known() {
+    use rho_providers::provider::custom_provider_registry_test_lock;
+    use std::time::Duration;
+    let _lock = custom_provider_registry_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let custom = |name: &str| format!("[providers.custom.{name}]\nbase_url = 'http://h/v1'\n");
+    let (five, hour) = (
+        Some(Duration::from_secs(300)),
+        Some(Duration::from_secs(3600)),
+    );
+    for (table, provider, known) in [
+        ("[providers.cliproxyapi]\n".to_owned(), "cliproxyapi", hour),
+        (
+            "[providers.cliproxyapi]\nprompt_cache_ttl = '5m'\n".to_owned(),
+            "cliproxyapi",
+            five,
+        ),
+        (custom("cliproxyapi"), "cliproxyapi", hour),
+        (
+            custom("cliproxyapi") + "prompt_cache_ttl = '5m'\n",
+            "cliproxyapi",
+            five,
+        ),
+        (custom("vllm"), "vllm", None),
+    ] {
+        std::fs::write(&path, &table).unwrap();
+        Config::load(Some(path.clone()))
+            .unwrap()
+            .save(Some(path.clone()))
+            .unwrap();
+        let providers = Config::load(Some(path.clone())).unwrap().providers;
+        assert_eq!(
+            (
+                providers.prompt_cache_ttl(provider),
+                providers.resolved_prompt_cache_ttl(provider),
+            ),
+            (
+                known,
+                known.unwrap_or(ProviderConfigs::DEFAULT_PROMPT_CACHE_TTL)
+            ),
+            "{table}"
+        );
+    }
+}
