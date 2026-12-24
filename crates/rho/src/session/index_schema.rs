@@ -125,7 +125,8 @@ pub(super) fn migrate_index_with_hook(
          create index if not exists sessions_workspace_id_idx
             on sessions(workspace_key, id);
          create index if not exists sessions_parent_idx
-            on sessions(parent_workspace_key, parent_id);",
+            on sessions(parent_workspace_key, parent_id);
+         create index if not exists sessions_id_idx on sessions(id);",
     )?;
     transaction.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
     before_commit(&transaction)?;

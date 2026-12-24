@@ -10,7 +10,7 @@ use rusqlite::params;
 use super::super::id_match::prefer_exact;
 use super::{
     open_spelled, reconcile_all_workspaces, summary_from_row, workspace_key, SessionSummary,
-    SessionTarget, SUMMARY_COLUMNS,
+    SessionTarget, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
 
 /// Lists sessions across every workspace under `session_root`.
@@ -100,7 +100,7 @@ pub(in crate::session) fn summaries_matching_id_prefix(
                         order by updated_at desc, cwd asc
                     ) as rn
              from sessions
-             where substr(id, 1, length(?1)) = ?1
+             where {ID_PREFIX_MATCH}
          )
          where rn = 1
          order by updated_at desc, created_at desc, id asc"
