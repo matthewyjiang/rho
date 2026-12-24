@@ -59,6 +59,8 @@ pub(super) struct List {
     /// What was folded away and is not now.
     open: HashSet<Key>,
     filter: String,
+    /// [`Self::take_moved`].
+    moved: bool,
     pub(super) panel: PanelState,
 }
 
@@ -72,6 +74,7 @@ impl List {
             selected: None,
             open: HashSet::new(),
             filter: String::new(),
+            moved: false,
             panel: PanelState::default(),
         }
     }
@@ -130,6 +133,13 @@ impl List {
         let at = self.at(&self.rows());
         change(self);
         self.select_near(at);
+        self.moved |= self.at(&self.rows()) != at;
+    }
+
+    /// Whether the selected row went elsewhere with no key pressed since the
+    /// last call, so it may be out of sight.
+    pub(super) fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
     }
 
     /// Shows every row again.
@@ -213,8 +223,13 @@ impl List {
 
     fn matches(&self, listing: &Listing) -> bool {
         let id = &listing.id;
+        // As its row says.
+        let draft = match listing.rank {
+            Rank::FailingDraft => "draft",
+            _ => "",
+        };
         let text = format!(
-            "{} {} {}/{} #{} {} {}",
+            "{} {draft} {} {}/{} #{} {} {}",
             state(listing.rank).0,
             listing.title,
             id.owner,

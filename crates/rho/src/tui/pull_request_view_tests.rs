@@ -16,9 +16,11 @@ use super::{
     body::{reviewers, strip_line, without_comments},
     listed::listed,
     prompt::{Asked, Confirm, Enter, Linker, Mode},
-    CommentDrafts, PullRequestView,
+    tree::{Member, Tree},
+    CommentDrafts, PullRequestView, Scope,
 };
 use crate::tui::{
+    overlay_panel::PanelBody,
     pull_requests::{Answer, Sent, Subject},
     tests::test_app,
     Theme,
@@ -175,6 +177,34 @@ async fn only_a_set_told_of_since_outdoes_what_an_act_answers() {
         app.take_pull_requests(Answer::of(after()), sent);
         assert_eq!(app.pull_requests.set(), &expected, "told of: {told_of}");
     }
+}
+
+// Covers: `/pr` shows the session's own pull requests alone, for as long as it
+// is open, when the first read of the jobs fails.
+// Owner: pure logic; the PTY fixture's daemon can't fail one read.
+#[test]
+fn lists_the_family_once_the_jobs_can_be_read() {
+    let member = |session: &str, depth| Member {
+        session: SessionId::new(session),
+        title: session.into(),
+        depth,
+        stream: None,
+    };
+    let mut view = PullRequestView::new(
+        set(summary(12, "aaaa"), Vec::new()),
+        Some(id(12)),
+        CommentDrafts::default(),
+        None,
+    );
+    view.scope = Scope::Deciding { unread: None };
+    view.show_tree(Err("the daemon is not connected".into()));
+    assert!(view.follows_jobs());
+    assert_eq!(view.footer(/*width*/ 80), "Esc close", "no other key works");
+    view.show_tree(Ok(Tree {
+        members: vec![member("top", 0), member("child", 1)],
+        leads: Vec::new(),
+    }));
+    assert!(view.list().is_some());
 }
 
 // Covers: a terminal nobody looks at asks the forge about the pull request

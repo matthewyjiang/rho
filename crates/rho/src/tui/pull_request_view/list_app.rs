@@ -11,9 +11,11 @@ use super::{
     super::{
         background_tasks::{TaskId, UiOutput},
         listed_pull_requests::{self, Answered},
+        overlay_panel::{reveal_panel_cursor, terminal_area},
         pull_requests::Subject,
-        App, ComposerMode, PanelOverlay,
+        App, ComposerMode, DefaultTerminal, PanelOverlay,
     },
+    list::List,
     tree::Tree,
 };
 
@@ -45,7 +47,10 @@ impl App {
         let Some(Subject::Session(top)) = self.pull_request_subject() else {
             return;
         };
-        let tree = jobs.as_ref().ok().map(|jobs| Tree::of(&top, jobs));
+        let tree = match jobs {
+            Ok(jobs) => Ok(Tree::of(&top, jobs)),
+            Err(why) => Err(why.clone()),
+        };
         let changed = self
             .pull_request_view_mut()
             .is_some_and(|view| view.show_tree(tree));
@@ -97,6 +102,18 @@ impl App {
             .and_then(|view| view.family_mut())
         {
             family.list.ask_again();
+        }
+    }
+
+    /// Keeps the selected row in sight when a read moved it, so `Enter` opens
+    /// what one sees. One who scrolled away stays there otherwise.
+    pub(in crate::tui) fn reveal_moved_pull_request(&mut self, terminal: &DefaultTerminal) {
+        let Some(view) = self.pull_request_view_mut() else {
+            return;
+        };
+        let moved = view.list_mut().is_some_and(List::take_moved);
+        if let (true, Some(area)) = (moved, terminal_area(terminal)) {
+            reveal_panel_cursor(view, area);
         }
     }
 

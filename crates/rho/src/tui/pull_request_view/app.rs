@@ -48,7 +48,7 @@ impl App {
             view.show_detail(Box::new(detail.clone()));
         }
         if matches!(self.pull_request_subject(), Some(Subject::Session(_))) {
-            view.scope = Scope::Deciding;
+            view.scope = Scope::Deciding { unread: None };
             // One for a list closed since is not all of this one's.
             self.tasks.abort(|id| *id == TaskId::PullRequestList);
             self.owe_daemon_jobs();
@@ -117,7 +117,7 @@ impl App {
             return false;
         };
         let mut changed = view.tick(now);
-        if followed.is_none() && matches!(view.scope, Scope::Deciding) {
+        if followed.is_none() && matches!(view.scope, Scope::Deciding { .. }) {
             view.scope = Scope::Own;
             changed = true;
         }
@@ -192,7 +192,7 @@ impl App {
         };
         if let Some(view) = self.pull_request_view_mut() {
             match (&view.scope, followed) {
-                (Scope::Deciding | Scope::Own, _) => view.show_set(set),
+                (Scope::Deciding { .. } | Scope::Own, _) => view.show_set(set),
                 (Scope::Family(_), Some(session)) => view.show_set_of(&session, set),
                 (Scope::Family(_), None) => {}
             }

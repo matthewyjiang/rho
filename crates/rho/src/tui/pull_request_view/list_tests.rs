@@ -75,7 +75,7 @@ fn opens(list: &mut List) -> Option<u32> {
 
 // Covers: Enter on a list nobody moved in opens the one that was on top
 // before a later read put another there; or a row someone went to loses the
-// selection as the order changes.
+// selection as the order changes, or goes out of sight.
 // Owner: pure logic.
 #[test]
 fn selects_the_first_row_until_someone_chooses_another() {
@@ -88,6 +88,7 @@ fn selects_the_first_row_until_someone_chooses_another() {
     );
     answer(&mut list, vec![("child", set(&[(3, Open, Failing)]))]);
     assert_eq!(opens(&mut list), Some(3));
+    assert!(!list.take_moved(), "the first row is where it was");
 
     press(&mut list, KeyCode::Down);
     answer(
@@ -95,6 +96,7 @@ fn selects_the_first_row_until_someone_chooses_another() {
         vec![("top", set(&[(1, Open, Pending), (2, Open, Failing)]))],
     );
     assert_eq!(opens(&mut list), Some(1));
+    assert!(list.take_moved());
 }
 
 // Covers: going back to the list after `/pr <number>` selects another row
@@ -159,5 +161,24 @@ fn a_long_search_shows_its_end() {
         let search = lines.last().unwrap();
         assert!(search.width() <= width, "{search}");
         assert!(search.to_string().contains("END"), "{search}");
+    }
+}
+
+// Covers: a search for what a row says of a pull request misses some that say
+// it, as a failing draft says both.
+// Owner: pure logic.
+#[test]
+fn finds_a_failing_draft_by_either_word() {
+    use PullRequestRollup::{Failing, Passing};
+    use PullRequestState::{Draft, Open};
+    for (search, expected) in [("draft", 2), ("failing", 2), ("passed", 1)] {
+        let mut list = list();
+        answer(
+            &mut list,
+            vec![("top", set(&[(1, Open, Passing), (2, Draft, Failing)]))],
+        );
+        list.paste(search);
+        assert_eq!(list.rows().len(), 1, "{search}");
+        assert_eq!(opens(&mut list), Some(expected), "{search}");
     }
 }

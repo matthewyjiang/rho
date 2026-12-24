@@ -298,7 +298,7 @@ In a session that started others, `/pr` opens on a list of the pull requests of 
 | Key | Action |
 | --- | --- |
 | Type | Search numbers, titles, repositories, states and sessions, folded rows included |
-| `Enter` | Open the pull request, with the keys above, or unfold the row |
+| `Enter` | Open the pull request, with the keys above except `Tab`, or unfold the row |
 | `Esc` | Clear the search, or close the list; from a pull request, go back to the list |
 
 A pull request opened from the list says which sessions link it. `u` names the session it unlinks from, and `Tab` picks another where several link it.

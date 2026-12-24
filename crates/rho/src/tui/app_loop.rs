@@ -681,6 +681,7 @@ impl App {
         self.tell_session_calls();
         changed |= self.refresh_pull_request_view();
         changed |= self.apply_finished_ui_tasks();
+        self.reveal_moved_pull_request(terminal);
         self.restore_tool_sources_hold_activity_if_needed();
         if self.activity_status().is_some() {
             self.turn.start_loading_if_needed();
