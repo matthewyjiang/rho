@@ -204,13 +204,18 @@ fn an_unseen_end_is_not_guessed() {
     assert_eq!(seen(&fed, 1), unseen(Gap::Restart));
     // A reader that asks only for what is new hears of it.
     assert_eq!(fed.store.network(before).requests.len(), 1);
+    // The browser has forgotten what kind of request it was.
+    let response = json!({ "requestId": "1", "type": "Other", "response": { "status": 200 } });
+    fed.feed(&Origin::Page, "Network.responseReceived", response);
     let finished = json!({ "requestId": "1", "timestamp": 2.0, "encodedDataLength": 1.0 });
     fed.feed(&Origin::Page, "Network.loadingFinished", finished);
     let ended = Seen {
+        status: Some(200),
         has_ended: true,
-        ..unseen(Gap::Restart)
+        gap: Some(Gap::Restart),
     };
     assert_eq!(seen(&fed, 1), ended);
+    assert_eq!(fed.store.request(RequestId(1)).unwrap().kind, "Fetch");
 
     let mut fed = begun();
     let session = fed.session.clone();

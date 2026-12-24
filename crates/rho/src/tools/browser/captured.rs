@@ -434,7 +434,7 @@ fn request_line(request: &Request) -> String {
         "{} {} {} {}{size}{took}{} {}",
         request.id.0,
         shown(&request.method, 40),
-        outcome(request),
+        outcome(request, /*status_text*/ ""),
         shown(&request.kind, 40).to_lowercase(),
         origin(&request.origin),
         shown(&request.url, LISTED_URL)
@@ -442,8 +442,10 @@ fn request_line(request: &Request) -> String {
 }
 
 /// A request's status and, when it failed, why.
-fn outcome(request: &Request) -> String {
-    let status = request.status.map(|status| status.to_string());
+fn outcome(request: &Request, status_text: &str) -> String {
+    let status = request
+        .status
+        .map(|status| format!("{status} {status_text}").trim_end().to_owned());
     let failure = request.failure.as_ref().map(|failure| {
         let blocked = failure
             .blocked
@@ -485,12 +487,11 @@ fn why_restarted() -> String {
 /// Everything about `request`: its headers and bodies, or its messages.
 async fn one_request(capture: &TabCapture, request: &Request, limit: usize) -> String {
     let mut text = format!(
-        "Request {}: {} {}\n{} {}, started {}{}{}\n",
+        "Request {}: {} {}\n{}, started {}{}{}\n",
         request.id.0,
         shown(&request.method, 40),
         shown(&request.url, 2 * TEXT_BYTES),
-        outcome(request),
-        shown(&request.status_text, 100),
+        outcome(request, &shown(&request.status_text, 100)),
         clock(request.started),
         request
             .took
