@@ -320,7 +320,7 @@ impl PullRequestInbox {
     /// lookup would (see `poller::link_branch_pull_requests`). Nothing for
     /// a shared checkout, or one on no branch to look up.
     pub(crate) async fn look_up_own_branch(&self, worktree: Worktree, now: u64) {
-        let mut checkout = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await;
+        let checkout = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await;
         let Checkout::Branch {
             worktree: Worktree::Own { added_at },
             ..
@@ -328,14 +328,8 @@ impl PullRequestInbox {
         else {
             return;
         };
-        if !self.shared.settle(&mut checkout, now).await {
-            return;
-        }
-        let Some(branch) = checkout.branch() else {
-            return;
-        };
         self.shared
-            .look_up_own_branch(&self.session, branch, added_at, now)
+            .look_up_own_branch(&self.session, checkout, added_at, now)
             .await;
     }
 

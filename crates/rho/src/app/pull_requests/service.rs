@@ -719,31 +719,22 @@ impl PullRequests {
                     Shown::Linked(pr)
                 }
             };
-        let to_read = |checkout: &Checkout| {
-            show_of(&shown, checkout)
-                .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now))
-        };
-        let mut reads = to_read(&checkout);
-        if reads && shown == Shown::Branch && checkout.by_commit_on().is_some() {
-            // Without its commit, it may have been looked up already.
-            reads = self.0.settle(&mut checkout, now).await && to_read(&checkout);
-        }
-        let of = show_of(&shown, &checkout);
-        let fresh = match of {
-            Some(ShowOf::Linked(pr)) if reads => self
+        let reads = show_of(&shown, &checkout)
+            .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
+        let fresh = match &shown {
+            Shown::Linked(pr) if reads => self
                 .0
                 .read_detail(pr, now)
                 .await
                 .ok()
                 .map(|detail| Detailed { detail, at: now }),
-            Some(ShowOf::Branch(branch)) if reads => self.0.read_branch(branch, now).await,
-            Some(ShowOf::Linked(_) | ShowOf::Branch(_)) | None => None,
+            Shown::Branch if reads => self.0.read_branch(&mut checkout, read, now).await,
+            Shown::Linked(_) | Shown::Branch => None,
         };
-        let detail = match (fresh, of) {
-            (Some(fresh), _) => Some(fresh),
-            (None, Some(of)) => kept_detail(&self.0.state(), of, &checkout),
-            (None, None) => None,
-        };
+        let detail = fresh.or_else(|| {
+            let of = show_of(&shown, &checkout)?;
+            kept_detail(&self.0.state(), of, &checkout)
+        });
         let lease = self
             .0
             .update(|state| state.interest.show(session, checkout, shown, now));

@@ -68,6 +68,18 @@ pub(crate) struct BranchId {
     pub(crate) head: Head,
 }
 
+impl BranchId {
+    /// Whether `other` is this, or its branch looked up by name alone, which
+    /// this becomes once its host's adapter says it goes by branch.
+    pub(crate) fn is_or_becomes(&self, other: &Self) -> bool {
+        let by_name = match &other.head {
+            Head::Branch(name) => self.head.branch() == Some(name),
+            Head::Commit { .. } => false,
+        };
+        self.repo == other.repo && (by_name || self.head == other.head)
+    }
+}
+
 /// What a lookup asks the forge by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Head {

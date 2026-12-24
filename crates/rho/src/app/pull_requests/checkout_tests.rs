@@ -1,6 +1,6 @@
 use std::path::Path;
 #[cfg(unix)]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
 #[cfg(unix)]
@@ -391,8 +391,9 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
 // one that hangs holds up no list. The read then asks `describe` once and
 // looks a checkout up as it says: with its commit from the first request on
 // when the adapter goes by commit; by name alone when it goes by branch, not
-// the same branch again when the next resolve finds it so, nor after a local
-// commit, and the default branch never. An adapter that fails `describe` is
+// the same branch again when a list resolved before `describe` answered is
+// kept after, when the next resolve finds it so, after a local commit, or
+// when the entry is edited, and the default branch never. An adapter that fails `describe` is
 // asked nothing more in that read. A client's list and its show do the same.
 // Owner: OS/process (git)
 // Unix only: the adapter is a shell script.
@@ -403,17 +404,19 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
     #[derive(Clone, Copy, Debug)]
     enum Look {
         List,
+        /// Lists it, then shows it while the tick the list woke waits for
+        /// the host.
         Show,
     }
     const NOW: u64 = 1_800_000_000_000;
     let dir = TempDir::new().unwrap();
     let adapter = dir.path().join("adapter");
     let asked = dir.path().join("asked");
-    let config: ForgesConfig = toml_edit::de::from_str(&format!(
-        r#""git.example.com".command = ["{}"]"#,
-        adapter.display()
-    ))
-    .unwrap();
+    let config = |argument: &str| -> ForgesConfig {
+        let adapter = adapter.display();
+        let entry = format!(r#""git.example.com".command = ["{adapter}", "{argument}"]"#);
+        toml_edit::de::from_str(&entry).unwrap()
+    };
     let home = dir.path().to_str().unwrap();
     let login: ClientEnvironment = [("HOME", home), ("PATH", "/usr/bin:/bin")]
         .into_iter()
@@ -455,10 +458,11 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
     ] {
         let case = format!("{describes}, {look:?}");
         write_program(&adapter, "#!/bin/sh\nexec sleep 600\n");
-        let config = config.clone();
+        let entry = Arc::new(Mutex::new(config("first")));
+        let reads = Arc::clone(&entry);
         let forges = ForgeRegistry::for_daemon(Arc::new(UserLogin::given(login.clone())))
             .following(Box::new(move || {
-                Box::pin(std::future::ready(config.clone()))
+                Box::pin(std::future::ready(reads.lock().unwrap().clone()))
             }));
         let state = TempDir::new().unwrap();
         let service = PullRequests::open(state.path(), forges);
@@ -485,13 +489,17 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             checkouts
         };
         let look_up = |checkouts: Vec<Checkout>| async {
+            for ((session, ..), checkout) in sessions.iter().zip(&checkouts) {
+                service.list(session, checkout.clone(), NOW);
+            }
             for ((session, ..), checkout) in sessions.iter().zip(checkouts) {
                 match look {
-                    Look::List => service.list(session, checkout, NOW),
+                    Look::List => {}
                     Look::Show => {
                         let (target, read) = (ShowTarget::Branch, ShowRead::Cached);
                         let shown = service.show(session, checkout, target, read, NOW);
-                        shown.await.unwrap();
+                        let (shown, ()) = tokio::join!(shown, service.tick(NOW));
+                        shown.unwrap();
                     }
                 }
             }
@@ -500,6 +508,7 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
 
         // This would wait for the adapter's `sleep` if it asked it.
         let first = resolve_each().await;
+        let overlapping = resolve_each().await;
         let carried: Vec<_> = first
             .iter()
             .map(|checkout| checkout.branch().and_then(|branch| branch.head.oid()))
@@ -513,7 +522,7 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
         write_program(
             &adapter,
             &format!(
-                "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$(cat)\" >> '{}'\nif [ \"$1\" = describe ]; then {describes}; else echo null; fi\n",
+                "#!/bin/sh\nprintf '%s %s\\n' \"$2\" \"$(cat)\" >> '{}'\nif [ \"$2\" = describe ]; then {describes}; else echo null; fi\n",
                 asked.display()
             ),
         );
@@ -537,8 +546,13 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             continue;
         }
 
-        look_up(resolve_each().await).await;
-        assert_eq!(requests(), Vec::<String>::new(), "{case}: resolved again");
+        for (checkouts, when) in [
+            (overlapping, "resolved before it described itself"),
+            (resolve_each().await, "resolved again"),
+        ] {
+            look_up(checkouts).await;
+            assert_eq!(requests(), Vec::<String>::new(), "{case}: {when}");
+        }
 
         let oid = commit(local.path());
         look_up(resolve_each().await).await;
@@ -548,5 +562,9 @@ async fn the_first_lookup_goes_as_describe_says_without_holding_up_resolve() {
             Vec::new()
         };
         assert_eq!(requests(), expected, "{case}: after a local commit");
+
+        *entry.lock().unwrap() = config("edited");
+        look_up(resolve_each().await).await;
+        assert_eq!(requests(), Vec::<String>::new(), "{case}: an edited entry");
     }
 }

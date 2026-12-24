@@ -617,12 +617,15 @@ esac"#,
         (1, comment, "doesn't do that"),
         (4, ForgePullRequestAction::Ready, "Head changed."),
     ] {
-        let refused = forge.act(&pr(number), action, None).await.unwrap_err();
+        let refused = forge
+            .act(&pr(number), action, /*seen*/ None)
+            .await
+            .unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
 
-    forge.act(&pr(1), merge(), None).await.unwrap();
+    forge.act(&pr(1), merge(), /*seen*/ None).await.unwrap();
     let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
     let expected = json!({
         "host": HOST,
@@ -668,7 +671,10 @@ esac"#,
         (2, custom("merge_when_green", Some(HEAD)), "0123456"),
         (3, custom("merge_when_green", Some(HEAD)), "draft now"),
     ] {
-        let refused = forge.act(&pr(number), action, None).await.unwrap_err();
+        let refused = forge
+            .act(&pr(number), action, /*seen*/ None)
+            .await
+            .unwrap_err();
         assert!(refused.message.contains(says), "{}", refused.message);
         assert!(!fake.dir.path().join("acted").exists(), "{says}");
     }
@@ -685,7 +691,7 @@ esac"#,
             json!({ "kind": "custom", "id": "publish_when_green" }),
         ),
     ] {
-        forge.act(&pr(number), action, None).await.unwrap();
+        forge.act(&pr(number), action, /*seen*/ None).await.unwrap();
         let acted: Value = serde_json::from_str(&fake.wrote("acted")).unwrap();
         assert_eq!(acted["action"], sent);
     }

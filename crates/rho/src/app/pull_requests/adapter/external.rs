@@ -71,6 +71,8 @@ const FAILED_FOR: Duration = SHOWN_POLL;
 pub(crate) struct ExternalForge {
     adapter: Adapter,
     described: Mutex<Described>,
+    /// [`Self::goes_by_commit`] of the entry this one replaced.
+    went_by_commit: Option<bool>,
 }
 
 /// What `describe` last did, and when.
@@ -120,6 +122,17 @@ impl ExternalForge {
         Self {
             adapter: Adapter::new(host, config, login),
             described: Mutex::default(),
+            went_by_commit: None,
+        }
+    }
+
+    /// This one, in place of `before`, whose host's entry was edited: until
+    /// it describes itself, checkouts are looked up as they were, so what
+    /// their lookups found stays theirs.
+    pub(crate) fn replacing(self, before: &Self) -> Self {
+        Self {
+            went_by_commit: before.goes_by_commit(),
+            ..self
         }
     }
 
@@ -299,20 +312,19 @@ impl ExternalForge {
     }
 
     /// Whether a checkout is looked up with its commit ([`Head::Commit`]),
-    /// as what `describe` last said, however long ago; `None` when it has
-    /// said nothing yet. It never runs the adapter.
+    /// as what `describe` last said, however long ago, or said before its
+    /// entry was edited; `None` when it has said nothing yet. It never runs
+    /// the adapter.
     pub(crate) fn goes_by_commit(&self) -> Option<bool> {
         let described = self.described();
-        let (_, offers) = described.last.as_ref()?;
-        Some(offers.by_commit)
+        let said = described.last.as_ref();
+        said.map(|(_, offers)| offers.by_commit)
+            .or(self.went_by_commit)
     }
 
-    /// [`Self::goes_by_commit`], asking `describe` when it has said nothing
-    /// yet. Only a read of its host waits for this.
+    /// [`Self::goes_by_commit`] for a read, which waits for `describe` when
+    /// it has said nothing yet, or not for [`DESCRIBED_FOR`].
     pub(crate) async fn learn_goes_by_commit(&self) -> Result<bool, AdapterFailed> {
-        if let Some(goes) = self.goes_by_commit() {
-            return Ok(goes);
-        }
         let offers = self.offers(&self.adapter.ready().await?).await?;
         Ok(offers.by_commit)
     }
@@ -445,8 +457,8 @@ impl ExternalForge {
         let about = format!("{}/{} {head}", in_repo.owner, in_repo.name);
         let request = match head {
             Head::Branch(branch) => BranchRequest::new(host, repo(in_repo), branch),
-            // It went by commit until this read asked `describe` anew. The
-            // next lookup asks by branch alone.
+            // Only when it was asked `describe` anew since this read was
+            // planned. The next lookup asks by branch alone.
             Head::Commit { .. } if !offers.by_commit => return Ok(Found::None),
             Head::Commit { oid, branch } => {
                 let oid = CommitId::try_from(oid.clone())

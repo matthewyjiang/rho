@@ -31,12 +31,12 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::{Checkout, Worktree},
-    due::{self, Due},
+    due::{self, Due, ShowOf},
     gh::ReadError,
     model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId},
     reads::{keep, read_into, Read, Reads},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
-    service::{AllMerged, Applied, Detailed, Shared, State, Told, Trouble},
+    service::{AllMerged, Applied, Detailed, Shared, ShowRead, State, Told, Trouble},
     state::{CheckTally, News},
     watch::{self, Report},
 };
@@ -244,17 +244,35 @@ impl Shared {
         detail
     }
 
-    /// Makes `checkout` one to look up at `now` as its host's adapter goes:
-    /// one kept with its commit drops it when the adapter goes by branch,
-    /// which an adapter that hasn't said yet is asked, in the host's turn.
-    /// When it doesn't say, the lookup has failed, which is kept as its
-    /// trouble. Returns whether there is still something to look up.
-    pub(super) async fn settle(&self, checkout: &mut Checkout, now: u64) -> bool {
-        if let Some(host) = checkout.by_commit_on() {
-            let reader = self.readers.turn(host).await;
+    /// Looks the branch of `checkout` up at `now`, with the detail of the PR
+    /// its last lookup found, in one query, and the detail of a PR it finds
+    /// anew in a second: a client's show of a session's branch, which `read`
+    /// made due. Returns the detail it read of the PR the lookup found; what
+    /// it could not read is kept as trouble, and a paused host reads nothing.
+    ///
+    /// A `checkout` with a commit drops it when its host's adapter goes by
+    /// branch. It is then read only if that branch is due for `read` too,
+    /// as it may have been looked up already.
+    pub(super) async fn read_branch(
+        &self,
+        checkout: &mut Checkout,
+        read: ShowRead,
+        now: u64,
+    ) -> Option<Detailed> {
+        let mut reader = self.readers.turn(&checkout.branch()?.repo.host).await;
+        if reader.paused(now).is_some() {
+            return None;
+        }
+        if checkout.by_commit_on().is_some() {
             match reader.goes_by_branch().await {
                 Ok(false) => {}
-                Ok(true) => checkout.go_by_branch(),
+                Ok(true) => {
+                    checkout.go_by_branch();
+                    let of = ShowOf::Branch(checkout.branch()?);
+                    if !due::show_reads(&self.state(), of, read, now) {
+                        return None;
+                    }
+                }
                 Err(error) => {
                     let plan = FetchPlan {
                         branches: checkout.branch().into_iter().cloned().collect(),
@@ -263,23 +281,11 @@ impl Shared {
                     let mut reads = Reads::default();
                     reads.fail(reader.host(), &plan, &error);
                     self.keep_unjudged(reads, now);
-                    return false;
+                    return None;
                 }
             }
         }
-        checkout.branch().is_some()
-    }
-
-    /// Looks `branch` up at `now`, with the detail of the PR its last
-    /// lookup found, in one query, and the detail of a PR it finds anew in
-    /// a second: a client's show of a session's branch. Returns the detail
-    /// it read of the PR the lookup found; what it could not read is kept
-    /// as trouble, and a paused host reads nothing.
-    pub(super) async fn read_branch(&self, branch: &BranchId, now: u64) -> Option<Detailed> {
-        let mut reader = self.readers.turn(&branch.repo.host).await;
-        if reader.paused(now).is_some() {
-            return None;
-        }
+        let branch = checkout.branch()?;
         let known = self.state().found(branch).cloned();
         let plan = FetchPlan {
             branches: vec![branch.clone()],
@@ -422,9 +428,10 @@ impl Shared {
         sessions.retain(|_, entry| !entry.disposable());
         branches.retain(|branch, _| {
             kept.contains(branch)
-                || interest
-                    .sessions()
-                    .any(|(_, looked)| looked.checkout().branch() == Some(branch))
+                || interest.sessions().any(|(_, looked)| {
+                    let checked_out = looked.checkout().branch();
+                    checked_out.is_some_and(|own| own.is_or_becomes(branch))
+                })
         });
         let found: HashSet<&PrId> = branches
             .values()
@@ -572,10 +579,10 @@ impl BranchPr {
 }
 
 impl Shared {
-    /// Looks `branch`, that of a session's own worktree added at `added_at`
-    /// (unix seconds), up at `now`, and links the pull request it finds to
-    /// `session` as a tick's lookup would ([`link_branch_pull_requests`]),
-    /// saving the record when that linked one: as a session-control turn
+    /// Looks the branch of `checkout`, a session's own worktree added at
+    /// `added_at` (unix seconds), up at `now`, and links the pull request it
+    /// finds to `session` as a tick's lookup would
+    /// ([`link_branch_pull_requests`]), saving the record when that linked one: as a session-control turn
     /// ends, so a pull request the turn opened counts before the session is
     /// marked done again, though no client lists it. One found open is kept
     /// as read open, so its merge settles the session even when no tick
@@ -583,11 +590,14 @@ impl Shared {
     pub(super) async fn look_up_own_branch(
         &self,
         session: &SessionId,
-        branch: &BranchId,
+        mut checkout: Checkout,
         added_at: u64,
         now: u64,
     ) {
-        self.read_branch(branch, now).await;
+        self.read_branch(&mut checkout, ShowRead::Fresh, now).await;
+        let Some(branch) = checkout.branch() else {
+            return;
+        };
         self.update(|state| {
             let Some(found) = own_branch_pr(state, branch, added_at, now) else {
                 return;
