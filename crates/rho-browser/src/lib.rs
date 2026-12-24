@@ -21,7 +21,8 @@
 //!
 //! [`tab::Tab`] opens a tab at a fixed viewport and waits for the pages it
 //! loads to be ready to read. [`screencast::Screencast`] streams a tab's
-//! frames as it draws.
+//! frames as it draws. [`frames`] lists the frames of its page, whichever
+//! process each runs in, and tells which one an input goes to.
 //!
 //! [`capture::Capture`] keeps what each tab logs and requests, from the
 //! moment it opens.
@@ -42,6 +43,7 @@ mod connection;
 pub mod diagnose;
 pub mod downloads;
 mod error;
+pub mod frames;
 pub mod guard;
 pub mod install;
 mod launch;

@@ -46,8 +46,9 @@ use std::{
 
 use anyhow::Context;
 use rho_protocol::{
-    methods::SessionAttach, ClientEnvironment, ContentBlock, DetachReason, SessionAttachParams,
-    SessionAttachResponse, SessionId, SessionNewParams, SessionOptions,
+    display::NotificationSubject, methods::SessionAttach, ClientEnvironment, ContentBlock,
+    DetachReason, SessionAttachParams, SessionAttachResponse, SessionId, SessionNewParams,
+    SessionOptions,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -537,7 +538,11 @@ impl DaemonSession {
             };
             match next {
                 Some(Routed::Event {
-                    seq, event, origin, ..
+                    seq,
+                    event,
+                    origin,
+                    subject,
+                    ..
                 }) => {
                     let part = attachment.position.observe(seq);
                     match &event {
@@ -554,7 +559,13 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    views.extend(attachment.events.map(event, origin));
+                    let mapped = attachment.events.map(event, origin);
+                    views.extend(match subject.as_deref() {
+                        Some(NotificationSubject::ProjectHooks) => {
+                            mapped.into_iter().map(DaemonView::hooks_off).collect()
+                        }
+                        _ => mapped,
+                    });
                     if let Part::Replayed { left: 0, .. } = part {
                         views.extend(attachment.events.finish_attachment());
                     }

@@ -4,11 +4,12 @@
 use super::calls::{Image, Reply};
 use super::inputs::{Direction, Region};
 use super::schema::NOTCH;
-use super::tabs::{execution, OpenTab};
+use super::tabs::{answer, execution, OpenTab};
 use crate::browser::VIEWPORT;
 use base64::Engine as _;
 use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseEventKind};
 use rho_browser::cdp::page::{CaptureScreenshot, Clip, GetLayoutMetrics, ImageFormat};
+use rho_browser::frames::FramePath;
 use rho_sdk::tool::ToolError;
 
 /// JPEG quality for screenshots. At 80 a 1280x800 Hacker News page was
@@ -57,6 +58,8 @@ pub(super) async fn scroll(
         Direction::Left => (-distance, 0.0),
         Direction::Right => (distance, 0.0),
     };
+    // Only to wait for it: scrolling asks no policy.
+    let under = answer(open.tab().frame_at(f64::from(x), f64::from(y))).await;
     open.call(&DispatchMouseEvent {
         kind: MouseEventKind::Wheel,
         x: f64::from(x),
@@ -68,7 +71,8 @@ pub(super) async fn scroll(
         delta_y: Some(delta_y),
     })
     .await?;
-    open.drawn().await?;
+    let under = under.as_ref().ok().map(FramePath::frame);
+    open.drawn(under).await?;
     Ok(Reply::text(format!(
         "Scrolled {} {distance} px at ({x}, {y}).",
         direction.name()

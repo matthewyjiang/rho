@@ -157,6 +157,10 @@ pub enum NotificationSubject {
     Process { id: String },
     /// A trigger, by its [`crate::Trigger::name`], whose prompt this is.
     Trigger { name: String },
+    /// The project's hooks file, which the session did not load because
+    /// nobody chose whether Rho trusts projects' hooks: `rho/hooks/trust/set`
+    /// chooses. Such a card is for the person alone; no model reads it.
+    ProjectHooks,
     /// Something none of the other kinds names.
     Other,
     /// A kind a newer daemon sends.
@@ -274,6 +278,8 @@ pub enum NotificationOutcome {
     /// Rho stopped watching a pull request that kept getting comment-only
     /// updates.
     WatchStopped,
+    /// The session did not load something that waits for a person's choice.
+    NotLoaded,
     /// Rho stopped watching a pull request it could not read.
     Unreadable,
     /// A value a newer daemon sends that this crate does not know; daemons

@@ -34,6 +34,7 @@ mod macos_firewall;
 pub(crate) mod macos_firewall_commands;
 pub(super) mod pairing_codes;
 pub(crate) mod peer;
+pub(crate) use bridge::host_environment;
 mod push_registrations;
 pub(super) mod redeem;
 mod self_check;

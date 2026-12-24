@@ -2,21 +2,24 @@
 //! `form_input`, and when config turns them on, `javascript_exec` and
 //! `file_upload`.
 //!
-//! Each sends its input, then waits for the page to act on it: two drawn
-//! frames, or, when the input starts a navigation of the tab, until the
-//! page it leads to is ready (see [`Watch::settle`]).
+//! Each finds the frame that gets its input and asks the policy about it
+//! ([`recipient`](super::recipient)), sends the input, then waits for the page
+//! and that frame to act on it: two drawn frames, or, when the input starts a
+//! navigation of the tab, until the page it leads to is ready (see
+//! [`Watch::settle`]).
 
-use super::keys::{self, Chord, Typed};
+use super::keys::Chord;
 use super::opt_in::{self, Uploads};
+use super::recipient::Asks;
 use super::schema::{FIND_LIMIT, NAVIGATION_LIMIT};
 use super::tabs::{execution, Node, OpenTab};
 use super::text;
+use super::typing::{press_keys, type_text};
 use crate::browser::view::Placed;
 use crate::browser::VIEWPORT;
 use rho_browser::cdp::dom::GetContentQuads;
-use rho_browser::cdp::input::{
-    DispatchMouseEvent, InsertText, Modifiers, MouseButton, MouseEventKind,
-};
+use rho_browser::cdp::input::{DispatchMouseEvent, Modifiers, MouseButton, MouseEventKind};
+use rho_browser::frames::Frame;
 use rho_browser::tab::{Effect, LoadError, Viewport, Watch};
 use rho_protocol::{BrowserRect, BrowserViewport};
 use rho_sdk::tool::ToolError;
@@ -106,31 +109,37 @@ pub(super) struct Done {
     pub(super) may_download: bool,
 }
 
-/// Does `act` on `open`'s page and says what it did.
-pub(super) async fn run(open: &mut OpenTab, act: &Act) -> Result<Done, ToolError> {
+/// Does `act` on `open`'s page, which the policy allowed, and says what it
+/// did. `asks` is for a frame from another site that gets it.
+pub(super) async fn run(open: &mut OpenTab, act: &Act, asks: &Asks<'_>) -> Result<Done, ToolError> {
     match act {
         Act::Point {
             pointer,
             target,
             modifiers,
-        } => point(open, *pointer, target, *modifiers).await,
-        Act::Type(text) => type_text(open, text).await,
+        } => point(open, *pointer, target, *modifiers, asks).await,
+        Act::Type(text) => type_text(open, text, asks).await,
         Act::Key {
             text,
             chords,
             repeat,
-        } => press_keys(open, text, chords, *repeat).await,
-        Act::FormInput { element, value } => form_input(open, element, value).await,
+        } => press_keys(open, text, chords, *repeat, asks).await,
+        Act::FormInput { element, value } => {
+            open.acted_in.clear();
+            form_input(open, element, value).await
+        }
         Act::Script(script) => {
+            open.acted_in.clear();
             let watch = open.watch();
             let value = opt_in::run_script(open, script).await?;
-            settle(open, watch, value).await
+            settle(open, watch, value, /*frame*/ None).await
         }
         Act::Upload { element, files } => {
+            open.acted_in.clear();
             let node = open.node(element).await?;
             let watch = open.watch();
             let done = opt_in::upload(open, &node, files).await?;
-            settle(open, watch, done).await
+            settle(open, watch, done, /*frame*/ None).await
         }
     }
 }
@@ -315,6 +324,7 @@ async fn point(
     pointer: Pointer,
     target: &Target,
     modifiers: Modifiers,
+    asks: &Asks<'_>,
 ) -> Result<Done, ToolError> {
     let ((x, y), placed) = match target {
         Target::Point { x, y } => ((f64::from(*x), f64::from(*y)), None),
@@ -328,6 +338,13 @@ async fn point(
             (drawn.center(), Some(placed))
         }
     };
+    let allowed = asks.recipient_at(open, x, y).await?;
+    if allowed.is_foreign() {
+        allowed.ask(asks).await?;
+        // A person may have taken long to answer, and a hover is an action too.
+        asks.recipient_at(open, x, y).await?.still(&allowed)?;
+    }
+    let mut frame = allowed.frame.clone();
     let watch = open.watch();
     let mouse = |kind, button, click_count| DispatchMouseEvent {
         kind,
@@ -345,10 +362,31 @@ async fn point(
         /*click_count*/ None,
     ))
     .await?;
-    if let Some((button, count)) = pointer.clicks() {
-        for click in 1..=count {
-            for kind in [MouseEventKind::Pressed, MouseEventKind::Released] {
-                open.call(&mouse(kind, Some(button), Some(click))).await?;
+    match pointer.clicks() {
+        None => open.acted_in.hovers(&allowed),
+        Some((button, count)) => {
+            for click in 1..=count {
+                // A page can put a frame under the pointer when it moves or
+                // clicks.
+                let now = asks.recipient_at(open, x, y).await;
+                let now = now
+                    .and_then(|now| now.still(&allowed).map(|()| now))
+                    .map_err(|error| match click {
+                        1 => error,
+                        _ => ToolError::new(
+                            error.kind(),
+                            format!(
+                                "Clicked {} of {count} times, then stopped. {}",
+                                click - 1,
+                                error.message()
+                            ),
+                        ),
+                    })?;
+                open.acted_in.acts(&now);
+                frame = now.frame;
+                for kind in [MouseEventKind::Pressed, MouseEventKind::Released] {
+                    open.call(&mouse(kind, Some(button), Some(click))).await?;
+                }
             }
         }
     }
@@ -356,49 +394,8 @@ async fn point(
         Target::Ref(element) => format!("element {element}"),
         Target::Point { x, y } => format!("({x}, {y})"),
     };
-    let done = settle(open, watch, pointer.done(&what)).await?;
+    let done = settle(open, watch, pointer.done(&what), Some(&frame)).await?;
     Ok(Done { placed, ..done })
-}
-
-/// Types `text` at the page's focus.
-async fn type_text(open: &mut OpenTab, text: &str) -> Result<Done, ToolError> {
-    let watch = open.watch();
-    for step in keys::typing(text) {
-        match step {
-            Typed::Key(key) => {
-                let chord = Chord {
-                    modifiers: Modifiers::NONE,
-                    key,
-                };
-                press(open, &chord).await?;
-            }
-            Typed::Text(text) => {
-                open.call(&InsertText { text }).await?;
-            }
-        }
-    }
-    let count = text.chars().count();
-    settle(open, watch, format!("Typed {count} characters.")).await
-}
-
-/// Presses `chords` in turn, `repeat` times over.
-async fn press_keys(
-    open: &mut OpenTab,
-    text: &str,
-    chords: &[Chord],
-    repeat: u8,
-) -> Result<Done, ToolError> {
-    let watch = open.watch();
-    for _ in 0..repeat {
-        for chord in chords {
-            press(open, chord).await?;
-        }
-    }
-    let times = match repeat {
-        1 => String::new(),
-        repeat => format!(" {repeat} times"),
-    };
-    settle(open, watch, format!("Pressed {text}{times}.")).await
 }
 
 /// Sets the form field `element` names to `value`.
@@ -418,7 +415,13 @@ async fn form_input(open: &mut OpenTab, element: &str, value: &Value) -> Result<
         Value::String(shown) => text::quoted(&shown),
         other => other.to_string(),
     };
-    settle(open, watch, format!("Set {element} to {shown}.")).await
+    settle(
+        open,
+        watch,
+        format!("Set {element} to {shown}."),
+        /*frame*/ None,
+    )
+    .await
 }
 
 /// The part of `element`'s box in the viewport, once scrolled into view,
@@ -520,30 +523,18 @@ fn visible_box(quads: &[[f64; 8]], viewport: Viewport) -> Option<Visible> {
     })
 }
 
-/// Presses `chord`: its modifiers down in order, the key, then the
-/// modifiers up in reverse.
-async fn press(open: &OpenTab, chord: &Chord) -> Result<(), ToolError> {
-    let held: Vec<_> = keys::held(chord.modifiers).collect();
-    let mut modifiers = Modifiers::NONE;
-    for (modifier, key) in &held {
-        modifiers = modifiers.with(*modifier);
-        open.call(&key.down(modifiers)).await?;
-    }
-    open.call(&chord.key.down(modifiers)).await?;
-    open.call(&chord.key.up(modifiers)).await?;
-    for (modifier, key) in held.iter().rev() {
-        modifiers = modifiers.without(*modifier);
-        open.call(&key.up(modifiers)).await?;
-    }
-    Ok(())
-}
-
-/// Waits for the input sent since `watch` began to take effect, then
-/// says `done`, with a note when the page it led to did not load.
-async fn settle(open: &mut OpenTab, watch: Watch, done: String) -> Result<Done, ToolError> {
+/// Waits for the input sent since `watch` began to take effect in the page
+/// and in `frame`, the one that got it if known, then says `done`, with a note
+/// when the page it led to did not load.
+pub(super) async fn settle(
+    open: &mut OpenTab,
+    watch: Watch,
+    done: String,
+    frame: Option<&Frame>,
+) -> Result<Done, ToolError> {
     let drawn = async {
         // A page that cannot run the script has acted all the same.
-        let _ = open.drawn().await;
+        let _ = open.drawn(frame).await;
     };
     let (text, may_download) = match watch.settle(drawn, NAVIGATION_LIMIT).await {
         Ok(Effect::Stayed | Effect::Navigated) => (done, false),
@@ -581,4 +572,4 @@ mod tests;
 
 #[cfg(test)]
 #[path = "actions_live_tests.rs"]
-mod live_tests;
+pub(super) mod live_tests;

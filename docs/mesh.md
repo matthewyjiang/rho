@@ -525,6 +525,8 @@ While a machine syncs, each group of settings in `/config` shows `● All machin
 | A reason, such as **Not signed in to openai on node0** | The shared value can't be used here yet | Asks whether to try again, keep this machine's value, or use it on all machines |
 | **Per machine** | Never synced | Changes this machine |
 
+A value you keep on this machine before any machine shares one is an override too, but has no **Remove override** until one does. Settings such as the compact threshold and target are shared only together, so if you kept one of them, changing either for all machines asks first whether to share both.
+
 A change that needs your approval is also announced in the conversation, and listed first in `/machines`. The session's own options and the settings under **This terminal** never sync. `/advisor`, `/codemode` and edits of `config.toml` change this machine only, so they show as overrides.
 
 **Stop syncing…** in `/machines` stops here or on every machine, and for 7 days can also put back the values that syncing replaced here, a change made in `/config` for all machines included. Values given to other machines stay there.

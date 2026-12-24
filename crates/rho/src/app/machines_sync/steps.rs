@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use rho_protocol::{
     methods::{
         ConfigSchemaAnswered, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
-        SharedOnlyHere, SharedSet, SharedStart, SharedStartParams, SharedStatus, SharedStop,
-        SharedStopParams,
+        SharedOnlyHere, SharedSet, SharedSettings, SharedStart, SharedStartParams, SharedStatus,
+        SharedStop, SharedStopParams,
     },
     Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
 };
@@ -300,9 +300,10 @@ impl Outcome {
     pub(super) fn of(decision: &Decision, after: &Standing) -> Self {
         match (after, decision) {
             (Standing::Waiting { why, .. }, _) => Self::Waits(why.clone()),
-            (Standing::Override { here, .. }, Decision::Pick(_) | Decision::ForAll(_)) => {
-                Self::KeptHere { here: here.clone() }
-            }
+            (
+                Standing::Override { here, .. },
+                Decision::Pick(_) | Decision::ForAll(_) | Decision::ForAllWithKept(_),
+            ) => Self::KeptHere { here: here.clone() },
             (Standing::Override { .. }, Decision::UseShared | Decision::ShareMine) => {
                 Self::Moved(SharedMoved::Local)
             }
@@ -329,6 +330,17 @@ pub(crate) async fn decide(
     let request = decision
         .request(setting, writer)
         .ok_or(SyncError::Changed)?;
+    // A value kept here since then adds no count, so the daemon can't tell.
+    let shares_the_group = matches!(decision, Decision::ForAll(_) | Decision::ForAllWithKept(_));
+    if shares_the_group && setting.standing == Standing::NotShared {
+        let now = client
+            .request::<SharedGet>(&SharedGetParams::default())
+            .await?;
+        if !matches!(&now.settings, SharedSettings::Available { items } if items.contains(&setting.item))
+        {
+            return Err(SyncError::Changed);
+        }
+    }
     let answered = match &request {
         Request::Publish(params) => client.request::<SharedSet>(params).await,
         Request::Follow(params) => client.request::<SharedFollow>(params).await,

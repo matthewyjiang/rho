@@ -10,6 +10,7 @@
 
 use std::{
     collections::{hash_map, HashMap},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -95,6 +96,23 @@ pub(super) enum Shown {
     Branch,
     /// A pull request linked to it.
     Linked(PrId),
+    /// The pull request of the branch of the repository at this folder,
+    /// one its workspace holds ([`Checkout::Repos`]).
+    Repo(PathBuf),
+}
+
+impl Shown {
+    /// The checkout in `checkout` whose pull request this shows; `None` for
+    /// a linked one, or with nothing to look up, such as one of a repository
+    /// on no served host.
+    pub(super) fn of<'a>(&self, checkout: &'a Checkout) -> Option<&'a Checkout> {
+        let shown = match self {
+            Self::Branch => Some(checkout),
+            Self::Repo(folder) => checkout.repo(folder),
+            Self::Linked(_) => None,
+        };
+        shown.filter(|checkout| checkout.branch().is_some())
+    }
 }
 
 /// Whether a lease was taken anew. A renewal changes nothing the poller
@@ -125,12 +143,53 @@ pub(super) struct SessionInterest {
     /// showed it, less its commit once the host's adapter said it goes by
     /// branch.
     checkout: Checkout,
+    /// The last of those whose search was not cut short
+    /// ([`Checkout::cut_short`]), which `checkout` may miss branches of.
+    whole: Checkout,
 }
 
 impl SessionInterest {
     /// What its workspace had checked out at the last list or show.
     pub(super) fn checkout(&self) -> &Checkout {
         &self.checkout
+    }
+
+    /// The checkout whose pull request `shown` shows, of those
+    /// [`Self::remembered`]; `None` for a linked one, or with nothing to
+    /// look up.
+    pub(super) fn shown_checkout(&self, shown: &Shown) -> Option<&Checkout> {
+        self.known().find_map(|checkout| shown.of(checkout))
+    }
+
+    /// Its checkout, and the last whole one while that is cut short.
+    fn known(&self) -> impl Iterator<Item = &Checkout> + '_ {
+        let whole = self.checkout.cut_short().then_some(&self.whole);
+        std::iter::once(&self.checkout).chain(whole)
+    }
+
+    /// Each checkout that is looked up, of those [`Self::remembered`], with
+    /// the target that shows it: the workspace's own, or each of the
+    /// repositories it holds.
+    pub(super) fn looked_up(&self) -> impl Iterator<Item = (Shown, &Checkout)> + '_ {
+        self.known().flat_map(|checkout| match checkout {
+            Checkout::Repos { repos, .. } => repos
+                .iter()
+                .map(|repo| (Shown::Repo(repo.folder.clone()), &repo.checkout))
+                .collect(),
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. }
+            | Checkout::Branch { .. } => vec![(Shown::Branch, checkout)],
+        })
+    }
+
+    /// Every checkout whose last lookup is still this session's: its own, or
+    /// those of the repositories its workspace holds, and, while a disk that
+    /// stopped answering cuts the search of that short, those it had
+    /// before, which it most likely still has.
+    pub(super) fn remembered(&self) -> impl Iterator<Item = &Checkout> + '_ {
+        self.looked_up().map(|(_, checkout)| checkout)
     }
 
     /// The targets a client shows at `now`.
@@ -224,9 +283,8 @@ impl Interest {
     /// up by commit on it drops the commit ([`Checkout::go_by_branch`]).
     pub(super) fn go_by_branch(&mut self, host: &str) {
         for interest in self.sessions.values_mut() {
-            if interest.checkout.by_commit_on() == Some(host) {
-                interest.checkout.go_by_branch();
-            }
+            interest.checkout.go_by_branch(host);
+            interest.whole.go_by_branch(host);
         }
     }
 
@@ -242,6 +300,9 @@ impl Interest {
             hash_map::Entry::Occupied(entry) => {
                 let entry = entry.into_mut();
                 let moved = entry.checkout != checkout;
+                if !checkout.cut_short() {
+                    entry.whole = checkout.clone();
+                }
                 entry.checkout = checkout;
                 (entry, moved)
             }
@@ -249,6 +310,7 @@ impl Interest {
                 let entry = entry.insert(SessionInterest {
                     listed_until: 0,
                     shown: Vec::new(),
+                    whole: checkout.clone(),
                     checkout,
                 });
                 (entry, true)

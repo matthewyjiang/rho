@@ -21,15 +21,17 @@
 //! later grant only narrows the scope, so a prompt from a session deeper in
 //! the tree, as from one the session started, never moves it deeper.
 
-use std::sync::Arc;
-
 use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionGrant, SessionSetup};
 
-use super::open::{session_environment, OpenWith};
+use super::{
+    open::{session_environment, OpenWith},
+    LoadedSession,
+};
 use crate::{
     caller_context::{CallerContext, ENV_NAMES},
-    client_variables::{self, ClientVariables},
+    client_variables,
     session_environment::Ambient,
+    workspace::{HooksSaid, ProjectTrusts},
 };
 
 /// The grant a request asks for: the one it names, else the one its
@@ -68,21 +70,17 @@ pub(super) fn opening(asked: CallerContext, parents: Option<&CallerContext>) -> 
 /// `environment` carrying `grant`: its variables, with the grant's in place
 /// of any it had.
 pub(super) fn carrying(grant: &CallerContext, environment: &Ambient) -> Ambient {
-    let mut variables = match environment {
-        Ambient::Client(variables) => ClientVariables::clone(variables),
-        // Never a daemon session's: each runs in a client's variables.
-        Ambient::ThisProcess => return Ambient::ThisProcess,
-    };
-    for name in ENV_NAMES {
-        variables.remove(name);
-    }
-    // A grant without limits is carried by no variable.
-    if !grant.is_root() {
-        for (name, value) in grant.env() {
-            variables.insert(name.to_owned(), value);
+    environment.edited(|variables| {
+        for name in ENV_NAMES {
+            variables.remove(name);
         }
-    }
-    Ambient::Client(Arc::new(variables))
+        // A grant without limits is carried by no variable.
+        if !grant.is_root() {
+            for (name, value) in grant.env() {
+                variables.insert(name.to_owned(), value);
+            }
+        }
+    })
 }
 
 impl OpenWith {
@@ -96,6 +94,7 @@ impl OpenWith {
     ) -> Result<Self, RpcError> {
         Ok(Self {
             environment: carrying(&grant, &session_environment(environment)?),
+            hooks: HooksSaid::of(environment),
             setup,
             grant,
         })
@@ -106,8 +105,32 @@ impl OpenWith {
     pub(super) fn granted(&self, grant: CallerContext) -> Self {
         Self {
             environment: carrying(&grant, &self.environment),
+            hooks: self.hooks,
             setup: self.setup.clone(),
             grant,
+        }
+    }
+
+    /// What open `session` ran its last turn with, under `grant`, for a turn
+    /// that no client's request starts.
+    pub(super) fn of_open(session: &LoadedSession, grant: CallerContext) -> Self {
+        Self {
+            environment: session.environment.current(),
+            hooks: HooksSaid::Nothing,
+            setup: session.setup.clone(),
+            grant,
+        }
+    }
+
+    /// This, for a session the daemon opens again itself: with exactly
+    /// `trusts`, whatever its environment grants and the settings say.
+    pub(super) fn holding(self, trusts: ProjectTrusts) -> Self {
+        Self {
+            environment: self
+                .environment
+                .edited(|variables| trusts.set_in(variables)),
+            hooks: HooksSaid::Trust(trusts.hooks),
+            ..self
         }
     }
 }

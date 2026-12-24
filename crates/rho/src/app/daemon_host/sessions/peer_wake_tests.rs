@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, ContentBlock, ErrorCode, IdempotencyKey, InputAnswer, InputRequestId,
-    SessionPromptParams, SessionSetup, TurnId,
+    SessionPromptParams, TurnId,
 };
 use rho_sdk::model::Message;
 use tempfile::TempDir;
@@ -912,11 +912,7 @@ async fn a_loading_starter_hears_once_of_an_unloaded_session_that_stopped_owing_
         match child {
             Child::Unloaded => {}
             Child::KeptForNews => {
-                let opening = OpenWith {
-                    environment: starter.environment.current(),
-                    setup: SessionSetup::default(),
-                    grant: CallerContext::ROOT,
-                };
+                let opening = OpenWith::of_open(&starter, CallerContext::ROOT);
                 sessions
                     .pull_requests
                     .keep_opening_for_tests(&session, opening);

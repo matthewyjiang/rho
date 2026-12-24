@@ -18,7 +18,9 @@ use super::{
     settings::ConfigStore,
 };
 use crate::{
-    app::configured_mcp::ConfiguredMcp, tools::mcp::McpSightings, workspace::ProjectTrusts,
+    app::configured_mcp::ConfiguredMcp,
+    tools::mcp::McpSightings,
+    workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
 
 /// Answers `rho/mcp/list`: the servers of `config.toml` as a new session
@@ -42,8 +44,20 @@ pub(super) async fn mcp(
 
 /// Answers `rho/hooks/list`: the user's hooks file and, given a workspace,
 /// its project's.
-pub(super) fn hooks(params: HooksListParams) -> Result<HooksListResponse, RpcError> {
-    let (workspace, trust) = parse(params.workspace.as_deref(), &params.environment)?;
+pub(super) async fn hooks(
+    params: HooksListParams,
+    settings: &ConfigStore,
+) -> Result<HooksListResponse, RpcError> {
+    let (workspace, mut trust) = parse(params.workspace.as_deref(), &params.environment)?;
+    // The last config that loaded, so hooks still list while an edit broke
+    // it; one that never loaded trusts none.
+    let setting = settings
+        .agent_config()
+        .await
+        .map_or(ProjectTrust::Untrusted, |config| {
+            ProjectTrust::of_hooks_setting(&config)
+        });
+    trust.hooks = HooksSaid::of(&params.environment).decide(setting);
     Ok(HooksListResponse::new(crate::hooks::configured_for_cwd(
         workspace.as_deref(),
         trust,
@@ -94,7 +108,8 @@ pub(super) fn no_home() -> RpcError {
 }
 
 /// The workspace a session would open in, parsed as `rho/session/new`
-/// parses its `cwd`, and the project trust `environment` grants a session.
+/// parses its `cwd`, and the project trust `environment`'s variables grant a
+/// session. Its hooks may be trusted without one ([`hooks`]).
 pub(super) fn parse(
     workspace: Option<&Path>,
     environment: &ClientEnvironment,
