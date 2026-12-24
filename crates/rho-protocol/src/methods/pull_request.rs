@@ -483,7 +483,7 @@ pub struct PullRequestSummary {
     /// The forge's timestamp of its last update. When it, `head_oid`, or
     /// `rollup` moved, a [`SESSION_PULL_REQUEST_SHOW`] returns a newer
     /// detail; so it does when `mergeable` or `review` says something else
-    /// than the last detail did.
+    /// than the last detail did, other than `undetermined`.
     pub updated_at: String,
     /// Whether it merges into its base. `undetermined` while the forge
     /// works that out, as for a moment after a push to the base: show

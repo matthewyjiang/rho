@@ -47,7 +47,10 @@ pub struct Detail {
     /// NEXT_MAJOR(rho-protocol): remove forge_adapter::Detail::{review, mergeable}, which its summary has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
-    /// Absent: `undetermined`. The summary's says whether it was absent.
+    // `summary.mergeable` says whether it was absent.
+    /// Absent when the adapter does not say, which is not the same as
+    /// `undetermined`: after that, rho reads the detail again once the
+    /// summary says.
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<Mergeable>")]
     pub mergeable: Mergeable,
@@ -132,8 +135,7 @@ pub enum Review {
 pub enum Mergeable {
     Clean,
     Conflicting,
-    /// The forge does not say, has not worked it out yet, or the pull
-    /// request is closed.
+    /// The forge has not worked it out yet, or the pull request is closed.
     #[default]
     Undetermined,
 }

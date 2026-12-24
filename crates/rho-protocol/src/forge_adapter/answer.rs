@@ -105,7 +105,8 @@ pub struct Summary {
     pub head_oid: Option<CommitId>,
     /// When it last changed, which a new comment does too. rho reads the
     /// detail again when this, `head_oid` or `rollup` changes, or when
-    /// `mergeable` or `review` says something else than the detail did.
+    /// `mergeable` or `review` says something else than the detail did,
+    /// other than `undetermined`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

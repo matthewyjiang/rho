@@ -125,10 +125,10 @@ It prints:
 | `state` | Required. `open`, `draft`, `merged` or `closed`. |
 | `rollup` | Its checks together: `none`, `pending`, `passing` or `failing`. `none` says it has no checks, so leave `rollup` out if you don't read them. |
 | `head_oid` | Its head commit. Required to [merge](#merging). |
-| `updated_at` | When it last changed, which a new comment does too. rho reads the detail again when this, `head_oid` or `rollup` changes, or when `mergeable` or `review` says something else than the detail did. |
+| `updated_at` | When it last changed, which a new comment does too. rho reads the detail again when this, `head_oid` or `rollup` changes, or when `mergeable` or `review` says something else than the detail did, other than `undetermined`. |
 | `opened_at` | When it was opened. |
 | `merged_at` | When it merged. |
-| `mergeable` | Whether it merges into its base: `clean`, `conflicting` or `undetermined`. A list of pull requests shows this and `review` from the summary, so give both here if one call reads them. |
+| `mergeable` | Whether it merges into its base: `clean`, `conflicting` or `undetermined`. `undetermined` says that the forge is still working it out, so leave `mergeable` out if you don't read it. A list of pull requests shows this and `review` from the summary, so give both here if one call reads them. |
 | `review` | `none`, `required`, `changes_requested` or `approved`. `none` says that none is required or given, so leave `review` out if you don't read it. |
 
 ### `detail`
@@ -141,7 +141,7 @@ It prints:
 | `head`, `base` | The branch it merges from, and the one it merges into. |
 | `body` | Its description, in Markdown. |
 | `additions`, `deletions`, `changed_files` | Counts. Leave out one the forge doesn't give. |
-| `mergeable`, `review` | As in [`summary`](#summary), with the same values. `mergeable` defaults to `undetermined`. |
+| `mergeable`, `review` | As in [`summary`](#summary), with the same values. |
 | `merge_methods` | Any of `merge`, `squash` and `rebase`, the repository's default first. |
 | `checks` | The checks on its head commit. If there are too many, give the ones that need a look first: failed, running, pending, cancelled. |
 | `checks_total` | How many checks it has, when `checks` leaves some out. |
