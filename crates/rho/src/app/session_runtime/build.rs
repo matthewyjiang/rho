@@ -172,7 +172,8 @@ impl HostCapabilities {
 /// Whether the session's host runs a cache warmer (see
 /// [`crate::cache_warm`]), which decides whether `process start` offers
 /// `keep_warm`. The host chooses as the session opens, so a rebuilt tool
-/// set offers what the first one did.
+/// set shares the first one's route, which hides the option while the
+/// session's model cannot be pinged.
 #[derive(Clone, Debug)]
 pub(crate) enum CacheWarming {
     /// Nothing warms the cache, so `keep_warm` stays hidden.

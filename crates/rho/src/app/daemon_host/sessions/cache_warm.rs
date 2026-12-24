@@ -2,11 +2,11 @@
 //! `process start` that asked for `keep_warm`. The policy is
 //! [`crate::cache_warm`]'s; this is the daemon's host of it.
 //!
-//! A session whose `process` tool offers `keep_warm` has one watcher, started
-//! as the session is added. It steps the session's [`CacheWarmer`], sends the
-//! pings, and tells the session's clients the ping counter and the pings'
-//! cost as a `cache_warm` event, and why warming stopped as a notice. The
-//! warming is the daemon's, so it goes on with no client attached.
+//! A session whose host warms it has one watcher, started as the session is
+//! added. It steps the session's [`CacheWarmer`], sends the pings, and tells
+//! the session's clients the ping counter and the pings' cost as a
+//! `cache_warm` event, and why warming stopped as a notice. The warming is
+//! the daemon's, so it goes on with no client attached.
 //!
 //! The watcher holds the session weakly: a process that holds the cache
 //! keeps the session loaded (see `unload`), and the watcher ends once the

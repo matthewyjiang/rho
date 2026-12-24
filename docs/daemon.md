@@ -56,7 +56,7 @@ Launch flags work as follows:
 - `--config` is refused. Every session uses the config in your Rho home. Set `RHO_HOME` to use another one.
 - A `--no-save` session exists only in the daemon's memory. Quitting the TUI cancels its turn, and a daemon restart loses it.
 
-With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open.
+With [`behavior.keep_cache_warm`](/configuration) on, the daemon keeps the provider's prompt cache warm whether or not a TUI is open, while a process started with `keep_warm` runs. The `process` tool offers `keep_warm` only on models Rho can warm: those of `openai` and of custom hosts with `api = "responses"`, for example, but not of [`openai-codex`](/providers/openai-codex), `xai` or `anthropic`.
 
 ## Sessions and jobs
 

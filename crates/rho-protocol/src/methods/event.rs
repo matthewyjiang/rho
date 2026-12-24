@@ -334,8 +334,9 @@ pub enum SessionEvent {
     SteeringDelivered { id: SteerId },
     /// The daemon's keep-warm of the session's provider prompt cache
     /// changed: it started or stopped warming, sent a ping, or a ping
-    /// cost something. Sent only for a session whose `process` tool offers
-    /// `keep_warm`. Why warming stopped early is a [`Self::Notice`].
+    /// cost something. Sent only for a session the daemon can keep warm, also
+    /// after a switch to a model it cannot. Why warming stopped early is a
+    /// [`Self::Notice`].
     CacheWarm {
         /// The pings sent, while the daemon warms the cache: a process
         /// holds it and no turn runs. Absent otherwise.
