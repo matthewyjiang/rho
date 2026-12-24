@@ -596,8 +596,7 @@ fn frames_cannot_crowd_out_the_page() {
             "{}",
             lines[lines.len() - 2]
         );
-        let whole = |line: &&str| line.ends_with(']');
-        assert!(lines.iter().all(|line| whole(&line)));
+        assert!(lines.iter().all(|line| line.ends_with(']')));
     }
 
     let frames: Vec<(i64, Inside)> = (1..=10)

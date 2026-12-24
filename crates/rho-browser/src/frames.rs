@@ -278,9 +278,8 @@ impl View {
     fn spread(&self, quad: &Quad, area: &Quad) -> Quad {
         let drawn = Projection::onto(area);
         let mut spread = *quad;
-        for corner in spread.chunks_exact_mut(2) {
-            let (x, y) = drawn.at(corner[0] / self.width, corner[1] / self.height);
-            corner.copy_from_slice(&[x, y]);
+        for [x, y] in spread.as_chunks_mut().0 {
+            (*x, *y) = drawn.at(*x / self.width, *y / self.height);
         }
         spread
     }
