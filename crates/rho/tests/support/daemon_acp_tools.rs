@@ -446,7 +446,8 @@ fn pressed(shown: &ToolContent) -> Value {
 // draws what the call drew before it reads that message. The call's end
 // shows its result, as a Rho session's does. The session's journal keeps
 // those cards, which a reopen after a daemon restart replays as they went
-// out live. A served `ui` call that waits shows its surface to a client
+// out live, and its surfaces take actions again. A served `ui` call that
+// waits shows its surface to a client
 // that draws surfaces, and that client's action on it is what the agent
 // hears back. The agent's instructions leave out the Express notation:
 // `tools/list` offers `notation`, and a call with it returns the notation
@@ -516,11 +517,21 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     drop(client);
     daemon.kill().unwrap();
     daemon.wait().unwrap();
-    let _client = sandbox.start_daemon("tool-call").await;
-    let (mut reopened, attached) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let client = sandbox.start_daemon("tool-call").await;
+    let (mut reopened, attached) =
+        Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, drawing()).await;
     for _ in 0..attached.replay_events {
         reopened.read_until(|_| true).await;
     }
+    // The replay shows the surface, so an action on it is taken.
+    let after_reopen = client
+        .request::<SessionSurfaceAction>(&SessionSurfaceActionParams {
+            session: session.clone(),
+            surface: "merge".to_owned(),
+            action: action.clone(),
+            data_model: None,
+        })
+        .await;
     let replayed = updates_of("toolu_rho_ui", &reopened.leave().await);
     let replies = journaled(&journal, "mcp/message", Part::Reply);
     let (heard, failed) = call_result(&replies[2]);
@@ -565,6 +576,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
                 .next_back(),
             replayed,
             queued.is_ok(),
+            after_reopen.map(|_| ()).map_err(|error| error.to_string()),
             (
                 fast.iter()
                     .any(|update| update.title.as_deref() == Some("mcp__rho__rho")),
@@ -586,6 +598,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
             Some(ToolStatus::Completed),
             shown_live.clone(),
             true,
+            Ok(()),
             (
                 false,
                 Some((Some(ToolStatus::InProgress), true)),

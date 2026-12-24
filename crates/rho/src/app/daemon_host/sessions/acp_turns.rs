@@ -71,7 +71,7 @@ use crate::{
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, AttachmentReader, JournalStart, PromptRecord},
     session::{
-        tree::{MessageKey, ProjectedMessage},
+        tree::{MessageKey, ProjectedMessage, ShownSurface},
         Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
     session_environment::Ambient,
@@ -417,7 +417,10 @@ impl AcpTurns {
         let journal = self.artifacts.join(ATTACHMENT_FILE_NAME);
         if journal.exists() {
             match AttachmentReader::new(journal).read_new() {
-                Ok(events) => publish_journal(&feed, &events),
+                Ok(events) => {
+                    publish_journal(&feed, &events);
+                    self.restore_surfaces(&events);
+                }
                 Err(error) => tracing::warn!(
                     session = %self.id,
                     error = format!("{error:#}"),
@@ -432,6 +435,28 @@ impl AcpTurns {
             ]);
         }
         feed
+    }
+
+    /// Has the served `ui` tool hold the surfaces a journal's `events`
+    /// showed, so that it takes actions on them and updates to them.
+    fn restore_surfaces(&self, events: &[AttachmentEvent]) {
+        let Some(surfaces) = self.served().and_then(|tools| tools.set().surfaces()) else {
+            return;
+        };
+        for event in events {
+            let AttachmentEvent::ToolContent { key, content } = event else {
+                continue;
+            };
+            for content in content {
+                if let wire::ToolContent::Surface { surface, messages } = content {
+                    surfaces.restore(&ShownSurface {
+                        call: key.clone(),
+                        surface: surface.clone(),
+                        messages: messages.clone(),
+                    });
+                }
+            }
+        }
     }
 
     /// The key of every keyed row the session's file saved: those of the

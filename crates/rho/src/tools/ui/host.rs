@@ -269,6 +269,7 @@ impl SurfaceHost {
         let taken = state.take(SurfaceContent {
             surface: saved.surface.clone(),
             messages: saved.messages.clone(),
+            removed: Vec::new(),
         });
         if taken {
             state.restored.insert(saved.call.clone());
