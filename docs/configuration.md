@@ -32,7 +32,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 | `edit_tool = "hashline"`, in `[behavior]` or a custom provider | `edit_tool = "str_replace"` |
 | `behavior.experimental_workspace_rewind` | Removed |
 
-- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, it makes the backup again at every start.
+- Rho first backs up each file it rewrites as `<name>.2x.bak`, or `<name>.2x.bak.1` and so on if a backup exists. A backup keeps any plaintext web-search keys, so delete it once the upgrade looks right. While Rho cannot write `config.toml`, a backup you deleted comes back at the next start.
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
 - A value already set in `tui.toml` or `clients/tui.toml` wins.
 - Comments and key order stay for keys that do not move.

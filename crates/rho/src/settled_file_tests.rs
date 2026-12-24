@@ -262,23 +262,30 @@ fn a_first_read_waits_for_a_mode_in_a_file_just_saved() {
     }
 }
 
-// Covers: a file that did not parse when it was first read says nothing of
-// its mode, so the save that repairs it is waited for as on a first read.
+// Covers: a file that did not load when it was first read, be it no TOML or
+// have a mistyped key, says nothing of its mode, so the save that repairs it
+// is waited for as on a first read.
 // Owner: settled file reads
 #[test]
 fn a_file_first_read_broken_may_still_miss_its_mode() {
-    let file = File::holding("[mod");
-    an_hour_later();
-    file.read_alone().0.unwrap();
-    fs::write(&file.path, CUT).unwrap();
-    clock::set_now(written(&file.path));
-    let late = QUIET + STEP;
-    let read = file.read_while(move |path, pauses| {
-        if late == STEP * pauses {
-            fs::write(path, SUPERVISED).unwrap();
-        }
-    });
-    assert_eq!(read, (Ok(Some(SUPERVISED.to_owned())), late + STEP + QUIET));
+    for broken in ["[mod", "[behavior]\npermision_mode = \"plan\"\n"] {
+        let file = File::holding(broken);
+        an_hour_later();
+        file.read_alone().0.unwrap();
+        fs::write(&file.path, CUT).unwrap();
+        clock::set_now(written(&file.path));
+        let late = QUIET + STEP;
+        let read = file.read_while(move |path, pauses| {
+            if late == STEP * pauses {
+                fs::write(path, SUPERVISED).unwrap();
+            }
+        });
+        assert_eq!(
+            read,
+            (Ok(Some(SUPERVISED.to_owned())), late + STEP + QUIET),
+            "{broken}"
+        );
+    }
 }
 
 // Covers: a file repaired long ago is read at once though it sets no mode: the
