@@ -10,9 +10,13 @@ use crate::tui::markdown::{
 };
 use ratatui::text::{Line, Span};
 
-/// The widest action that takes a column. Two of them and their gaps still
-/// leave a title half of the widest surface.
-const WIDEST_ACTION: usize = (frame_inner(MAX_WIDTH) / 2 - 2 * ROW_GAP) / 2;
+/// Cells of the marker and the icon before a title.
+const MARKS: usize = 4;
+
+/// The widest action that takes a column: a quarter of the room beside the
+/// marks on the widest surface. One long label would widen the column of
+/// every neighbour.
+const WIDEST_ACTION: usize = (frame_inner(MAX_WIDTH) - MARKS) / 4;
 
 /// What the items of one list share.
 struct List {
@@ -20,7 +24,7 @@ struct List {
     /// Cells before every title, and before what is below it.
     indent: usize,
     columns: Vec<usize>,
-    /// Whether the columns leave titles at least half of the width. If not,
+    /// Whether the columns leave titles more than half of the room. If not,
     /// every item has its actions below its title.
     beside: bool,
 }
@@ -47,7 +51,7 @@ impl Painter<'_> {
         let list = List {
             width,
             indent,
-            beside: 2 * (total(&columns) + ROW_GAP) <= width,
+            beside: 2 * (total(&columns) + ROW_GAP) < width.saturating_sub(indent),
             columns,
         };
         let mut block = Block::default();

@@ -255,16 +255,16 @@ fn neighbouring_collapsibles_line_up_their_actions() {
     let cases: [(&str, usize, &[&str]); 2] = [
         (
             "beside the titles",
-            64,
+            72,
             &[
-                "▸ ? Token store?                  [[File]]  [ Keyring ]",
-                "▸   Rollout?                      [ 5%   ]  [ 25%     ]  [ All ]",
-                "▸ ? Changelog?                    ✓ Yes     [ No      ]",
-                "▸ ℹ Notes                           3 left",
+                "▸ ? Token store?                          [[File]]  [ Keyring ]",
+                "▸   Rollout?                              [ 5%   ]  [ 25%     ]  [ All ]",
+                "▸ ? Changelog?                            ✓ Yes     [ No      ]",
+                "▸ ℹ Notes                                   3 left",
                 "▸   Access?",
                 "    [ Only invited people ]  [ All ]",
                 "▸   Nothing to decide",
-                "▸ Ship?                                         [ Go ]  [ Wait ]",
+                "▸ Ship?                                                 [ Go ]  [ Wait ]",
             ],
         ),
         (
