@@ -35,7 +35,7 @@ fn a_new_session_names_the_machine_that_started_it() {
         ),
         (
             Some(MachineStarter::new(node0(), None)),
-            Some(json!({ "machine": node0() })),
+            Some(json!({"machine": node0()})),
         ),
         (None, None),
     ];

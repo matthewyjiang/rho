@@ -172,13 +172,11 @@ fn transport(base: Url) -> BedrockTransport {
 }
 
 /// The text of a streamed turn, or the HTTP status it failed with.
-async fn streamed_text(response: reqwest::Response) -> Result<String, String> {
-    let response = crate::provider_backend::http_error::error_for_status(response)
-        .await
-        .map_err(|error| match error {
-            ModelError::HttpStatus { status, .. } => format!("http {}", status.as_u16()),
-            other => other.to_string(),
-        })?;
+async fn streamed_text(answer: Result<reqwest::Response, ModelError>) -> Result<String, String> {
+    let response = answer.map_err(|error| match error {
+        ModelError::HttpStatus { status, .. } => format!("http {}", status.as_u16()),
+        other => other.to_string(),
+    })?;
     let response =
         crate::protocol::anthropic_messages::collect_anthropic_sse_response(response, &mut |_| {
             Ok(())
@@ -209,8 +207,7 @@ async fn sends_the_messages_body_to_the_runtime_signed_for_the_region() {
         let (base, server) = serve(vec![sse_reply("hi")]).await;
         let response = transport(base)
             .messages(serde_json::to_vec(&body).unwrap(), "2023-06-01", beta)
-            .await
-            .unwrap();
+            .await;
         let text = streamed_text(response).await;
         assert_eq!(
             (text, server.await.unwrap()),
@@ -250,8 +247,7 @@ async fn an_api_key_is_sent_as_a_bearer_token_instead_of_signing() {
         );
         let response = transport
             .messages(serde_json::to_vec(&body).unwrap(), "2023-06-01", None)
-            .await
-            .unwrap();
+            .await;
         let text = streamed_text(response).await;
         let seen = server.await.unwrap();
         assert_eq!(text, expected);
@@ -299,8 +295,7 @@ async fn a_401_forgets_the_credentials_for_the_next_request() {
         for _ in 0..2 {
             let response = transport
                 .messages(br#"{"stream":true}"#.to_vec(), "2023-06-01", None)
-                .await
-                .unwrap();
+                .await;
             texts.push(streamed_text(response).await);
         }
         let key_ids: Vec<String> = server
@@ -374,6 +369,44 @@ async fn a_redirect_takes_no_credential_or_body_to_another_host() {
             (leaked.try_recv().ok(), response.status().as_u16()),
             (None, 307),
             "{name}"
+        );
+    }
+}
+
+// Covers: Bedrock may quote the signed request, token included, in a
+// refusal, whose body becomes the diagnostic a host logs; a 401 or 403 keeps
+// its status alone, signed or sent with a key.
+// Owner: Bedrock transport
+#[tokio::test]
+async fn a_refusal_keeps_only_its_status() {
+    let key = || BedrockAuth::select(AwsEnvironment::default(), Some("test-key".into()), None);
+    for (status, auth) in [
+        (401, cli_auth()),
+        (403, cli_auth()),
+        (401, key()),
+        (403, key()),
+    ] {
+        let (base, server) = serve(vec![Reply {
+            status,
+            headers: Vec::new(),
+            body: br#"{"message":"x-amz-security-token:hunter2"}"#.to_vec(),
+        }])
+        .await;
+        let client = crate::reqwest_client_builder().build().unwrap();
+        let refused = BedrockTransport::at(client, base, "us-west-2", auth)
+            .messages(b"{}".to_vec(), "2023-06-01", None)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(!format!("{refused:?}").contains("hunter2"), "{refused:?}");
+        let reported = crate::providers::sdk_contract::provider_error_from_model_error(refused);
+        assert_eq!(
+            (
+                reported.http_status(),
+                reported.message(),
+                reported.diagnostic()
+            ),
+            (Some(status), format!("HTTP {status}").as_str(), None)
         );
     }
 }

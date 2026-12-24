@@ -18,11 +18,12 @@ use {
 
 use super::{
     document::{encode_table, rendered, ConfigDocument},
-    inferred_provider_auth,
+    filled_in_auth,
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
-    Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind, CLAUDE_CLI_RUNTIME_KEY,
+    AuthSource, Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind,
+    CLAUDE_CLI_RUNTIME_KEY,
 };
 
 /// Non-fatal issue found while loading config.
@@ -500,7 +501,7 @@ impl<'a> PersistedInternalAgent<'a> {
                     Some(alias) => format!("@{alias}"),
                     None => rho.model.clone(),
                 }),
-                auth: Some(rho.auth.as_str()),
+                auth: rho.configured_auth(),
                 kind: rho.kind,
                 allow_threshold_percent: rho.allow_threshold_percent,
                 reasoning: selection.reasoning,
@@ -624,10 +625,11 @@ fn internal_agent_selection(
                     )
                 }
             };
-            let auth = group.auth.unwrap_or_else(|| {
-                inferred_provider_auth(&provider, cfg.conversation_model.as_ref())
-            });
-            let mut selection = InternalAgentModelConfig::new(provider, model, auth);
+            let (auth, source) = match group.auth {
+                Some(auth) => (auth, AuthSource::Entry),
+                None => filled_in_auth(&provider, cfg.conversation_model.as_ref()),
+            };
+            let mut selection = InternalAgentModelConfig::on_rho(provider, model, auth, source);
             if let InternalAgentTarget::Rho(rho) = &mut selection.target {
                 rho.kind = group.kind;
                 rho.allow_threshold_percent = group.allow_threshold_percent;
@@ -640,10 +642,12 @@ fn internal_agent_selection(
         // for - a conversation model routed through the entry's credentials.
         InternalAgentRuntimeKey::Rejected => {
             let chosen = conversation_model_to_fill(id, cfg, warnings)?;
-            InternalAgentModelConfig::new(
+            let (auth, source) = filled_in_auth(&chosen.provider, Some(chosen));
+            InternalAgentModelConfig::on_rho(
                 chosen.provider.clone(),
                 chosen.model.clone(),
-                chosen.auth.clone(),
+                auth,
+                source,
             )
         }
         InternalAgentRuntimeKey::ClaudeCli => {

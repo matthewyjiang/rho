@@ -309,36 +309,6 @@ impl App {
         self.set_status("enter API key or leave blank");
     }
 
-    /// Saves the address `login` collected, if any. `false` when that
-    /// failed, which ends the login.
-    pub(super) fn save_login_host(&mut self, login: &KeyLogin) -> bool {
-        let Some(host) = &login.host else {
-            return true;
-        };
-        match host.save(&self.info.services.config_repository) {
-            Ok(()) => true,
-            Err(error) => {
-                self.fail_sign_in(
-                    "login failed",
-                    format!("could not save {}: {error:#}", host.name()),
-                );
-                false
-            }
-        }
-    }
-
-    /// Takes back the address [`Self::save_login_host`] saved, for a login
-    /// that failed for `reason`. Returns the reason to report.
-    pub(super) fn undo_login_host(&self, login: &KeyLogin, reason: String) -> String {
-        let Some(host) = &login.host else {
-            return reason;
-        };
-        match host.undo(&self.info.services.config_repository) {
-            Ok(()) => reason,
-            Err(error) => format!("{reason}; could not remove {}: {error:#}", host.name()),
-        }
-    }
-
     pub(super) fn announce_login_host(&mut self, login: &KeyLogin) {
         if let Some(host) = &login.host {
             self.insert_entry(&Entry::Notice(saved_endpoint_notice(

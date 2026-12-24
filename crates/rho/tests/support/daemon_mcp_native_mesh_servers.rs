@@ -32,7 +32,7 @@ async fn a_server_reaches_linked_machines_only_without_a_token() {
     let listed = call(&linked.host, "list", json!({"machine": "b"}))
         .await
         .unwrap();
-    let read = call(&linked.host, "read", json!({ "session": worker }))
+    let read = call(&linked.host, "read", json!({"session": worker}))
         .await
         .map(drop);
     let no_start = call(

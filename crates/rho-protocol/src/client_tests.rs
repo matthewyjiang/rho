@@ -680,7 +680,7 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
         ]).await;
         let abort = read_request(&mut reader).await;
         assert_eq!(abort.method, HOST_UPLOAD_ABORT);
-        assert_eq!(abort.params, Some(json!({ "upload": id })));
+        assert_eq!(abort.params, Some(json!({"upload":id})));
     });
     let (mut client, mut notifications, _) =
         Client::handshake(stream, client_hello()).await.unwrap();

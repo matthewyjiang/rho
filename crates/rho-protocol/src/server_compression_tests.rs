@@ -199,7 +199,7 @@ fn compression_is_declined_past_the_cap_and_when_off() {
 fn a_malformed_offer_offers_nothing() {
     let cases = [
         (json!({}), vec![]),
-        (json!({ "compression": null }), vec![]),
+        (json!({"compression": null}), vec![]),
         (json!({"compression": "zstd"}), vec![]),
         (
             json!({"compression": ["brotli", "zstd"]}),

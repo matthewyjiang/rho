@@ -36,10 +36,10 @@ async fn reads(
     client: &Client,
     session: &SessionId,
 ) -> Vec<(&'static str, Value)> {
-    let agent = json!({ "namespace": ConfigNamespace::Agent });
-    let table = |table: ConfigTable| json!({ "table": table });
+    let agent = json!({"namespace": ConfigNamespace::Agent});
+    let table = |table: ConfigTable| json!({"table": table});
     let open = json!({"cwd": sandbox.workspace, "environment": sandbox.client_environment()});
-    let hooks = json!({ "scope": HooksConfigScope::User });
+    let hooks = json!({"scope": HooksConfigScope::User});
     vec![
         ("settings", ask::<ConfigGet>(client, agent).await),
         (
@@ -58,7 +58,7 @@ async fn reads(
         ("MCP list", ask::<McpList>(client, json!({})).await),
         (
             "MCP reload",
-            ask::<SessionMcpReload>(client, json!({ "session": session })).await,
+            ask::<SessionMcpReload>(client, json!({"session": session})).await,
         ),
         ("agents", ask::<AgentsList>(client, json!({})).await),
         ("hooks", ask::<HooksList>(client, json!({})).await),
@@ -193,7 +193,7 @@ async fn a_broken_settings_file_is_never_quoted() {
     std::fs::write(&plugins, format!("version = 1\nx = \"{TOKEN}\n")).unwrap();
     let client = sandbox.start_daemon("tool-call").await;
     let (reader, mut changes) = sandbox.connect_following().await;
-    ask::<ConfigGet>(&reader, json!({ "namespace": ConfigNamespace::Agent })).await;
+    ask::<ConfigGet>(&reader, json!({"namespace": ConfigNamespace::Agent})).await;
     let session = sandbox.new_session(&client).await;
     let root = sandbox.workspace.parent().unwrap();
 

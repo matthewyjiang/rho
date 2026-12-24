@@ -30,7 +30,7 @@ fn login_is_discoverable_and_history_deletes_without_credentials() {
             let id = session.unwrap()["sessionId"].as_str().unwrap().to_owned();
             fixture.prompt(&id, "save history for deletion");
             fixture
-                .request("session/close", json!({ "sessionId": id }))
+                .request("session/close", json!({"sessionId": id}))
                 .0
                 .unwrap();
             ids.push(id);

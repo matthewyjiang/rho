@@ -21,7 +21,7 @@ use crate::{
     config::{
         agent_schema, agent_values, apply_agent_changes,
         entries::{to_item, to_json},
-        parse_search_endpoint_url, resolve_document, Config, ConfigDocument,
+        parse_search_endpoint_url, resolve_document, settled_inferred_auth, Config, ConfigDocument,
         InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
     },
     permission::PermissionMode,
@@ -454,8 +454,8 @@ impl Snapshot {
         }
 
         // Unlike the login picker, available modes include keyless access.
-        // Sessions settle inferred conversation auth; internal agents and
-        // explicitly configured conversation auth use the resolved mode as-is.
+        // An inferred auth is settled as a session or run settles it; a
+        // configured one is used as it is.
         let available = self
             .auths
             .get_or_try_init(|| async {
@@ -480,7 +480,11 @@ impl Snapshot {
             require(&model.provider, &model.auth)?;
         }
         for model in agents {
-            require(&model.provider, &model.auth)?;
+            let auth = match model.configured_auth() {
+                Some(auth) => auth.to_owned(),
+                None => settled_inferred_auth(&model.provider, &model.auth, available),
+            };
+            require(&model.provider, &auth)?;
         }
         Ok(())
     }

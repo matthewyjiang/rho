@@ -190,6 +190,8 @@ mod login;
 #[cfg(unix)]
 #[path = "support/daemon_bedrock.rs"]
 mod bedrock;
+#[path = "support/daemon_restart_programs.rs"]
+mod restart_programs;
 
 #[path = "support/daemon_starting_auth.rs"]
 mod starting_auth;

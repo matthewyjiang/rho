@@ -366,6 +366,7 @@ async fn configured_summarizer_gets_the_transcript_and_falls_back_on_failure() {
                     provider: "openai".into(),
                     model: "gpt-mini".into(),
                     auth: "api-key".into(),
+                    auth_origin: crate::config::AuthOrigin::Configured,
                     reasoning: rho_sdk::ReasoningLevel::Low,
                 },
                 Arc::new(summarizer.clone()),

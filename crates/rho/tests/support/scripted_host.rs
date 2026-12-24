@@ -102,12 +102,12 @@ fn answer(
     let (status, content_type, response) = if route.ends_with("/models") {
         let data = models
             .iter()
-            .map(|id| json!({ "id": id }))
+            .map(|id| json!({"id": id}))
             .collect::<Vec<_>>();
         (
             "200 OK",
             "application/json",
-            json!({ "data": data }).to_string(),
+            json!({"data": data}).to_string(),
         )
     } else if let Ok(request) = request {
         let model = request["model"].as_str().unwrap_or_default().to_owned();

@@ -175,7 +175,7 @@ fn plan_approvals_show_the_plan_and_unanswered_ones_reject() {
     for (label, outcome, expected) in cases {
         let exchange = server.prompt_v2_answering(
             &session_id,
-            &call("plan", "exit_plan_mode", json!({ "plan": plan })),
+            &call("plan", "exit_plan_mode", json!({"plan": plan})),
             |_| json!({"outcome": outcome.clone()}),
         );
         assert_eq!(
@@ -295,7 +295,7 @@ fn a_moved_file_is_one_move_diff() {
     let patch = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt\n@@\n-old\n+new\n*** End Patch";
     let (_, updates) = server.prompt_v2(
         &session_id,
-        &call("mv", "apply_patch", json!({ "input": patch })),
+        &call("mv", "apply_patch", json!({"input": patch})),
     );
     let diffs: Vec<_> = updates
         .iter()

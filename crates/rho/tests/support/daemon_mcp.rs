@@ -210,10 +210,10 @@ async fn a_host_drives_a_session_in_another_workspace_over_mcp() {
     )
     .await
     .unwrap();
-    let read = call(&host, "read", json!({ "session": session }))
+    let read = call(&host, "read", json!({"session": session}))
         .await
         .unwrap();
-    let listed = call(&host, "list", json!({ "workspace": workspace }))
+    let listed = call(&host, "list", json!({"workspace": workspace}))
         .await
         .unwrap();
     observer
@@ -352,7 +352,7 @@ async fn reading_an_unloaded_session_starts_nothing_of_it() {
     .unwrap();
     sandbox.wait_unloaded(&session, 1).await;
     let before = starts();
-    let read = call(&outer, "read", json!({ "session": session }))
+    let read = call(&outer, "read", json!({"session": session}))
         .await
         .unwrap();
     let waited = call(
@@ -553,7 +553,7 @@ async fn the_caps_refuse_starts_past_their_limits() {
         json!({"session": session, "prompt": "hurry"}),
     )
     .await;
-    let cancelled = call(&busy, "cancel", json!({ "session": session })).await;
+    let cancelled = call(&busy, "cancel", json!({"session": session})).await;
     let settled = call(
         &busy,
         "wait",
@@ -613,7 +613,7 @@ async fn a_read_only_stdio_server_refuses_the_tools_that_write() {
     .await
     .unwrap();
     let listed = call(&reader, "list", json!({})).await.unwrap();
-    let read = call(&reader, "read", json!({ "session": session }))
+    let read = call(&reader, "read", json!({"session": session}))
         .await
         .unwrap();
     let refused = [
@@ -623,7 +623,7 @@ async fn a_read_only_stdio_server_refuses_the_tools_that_write() {
         ),
         ("prompt", json!({"session": session, "prompt": "hello"})),
         ("steer", json!({"session": session, "prompt": "hello"})),
-        ("cancel", json!({ "session": session })),
+        ("cancel", json!({"session": session})),
     ];
     let refusals: Vec<Result<Value, String>> = futures_util::future::join_all(
         refused.map(|(tool, arguments)| call(&reader, tool, arguments)),
@@ -972,7 +972,7 @@ async fn a_host_starts_a_session_in_a_worktree_over_mcp() {
     )
     .await
     .unwrap();
-    let listed = call(&host, "list", json!({ "workspace": workspace }))
+    let listed = call(&host, "list", json!({"workspace": workspace}))
         .await
         .unwrap();
 

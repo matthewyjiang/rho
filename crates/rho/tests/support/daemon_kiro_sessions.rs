@@ -485,7 +485,7 @@ async fn a_message_to_a_running_kiro_turn_is_read_once() {
     let client = sandbox.start_daemon("tool-call").await;
     for (steers, clears, prompts) in [("inject", 0, 1), ("drop", 0, 2), ("hold", 1, 2)] {
         kiro.play(&script(
-            json!({ "steers": steers }),
+            json!({"steers": steers}),
             json!([
                 [text("working"), {"step": "await_steer"}, text(", done"), stop()],
                 [text("next"), stop()],

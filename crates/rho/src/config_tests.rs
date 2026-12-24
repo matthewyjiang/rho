@@ -455,7 +455,7 @@ fn a_claude_cli_advisor_round_trips_through_save() {
 #[test]
 fn compaction_internal_agent_selects_the_summarizer_model() {
     let _lock = rho_providers::provider::custom_provider_registry_test_lock();
-    use crate::{agent::ResolvedRhoModel, compaction::CompactionConfig};
+    use crate::{agent::ResolvedRhoModel, compaction::CompactionConfig, config::AuthOrigin};
     use rho_sdk::ReasoningLevel;
 
     for (case, entry, expected) in [
@@ -468,6 +468,7 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
                 provider: "anthropic".into(),
                 model: "claude-haiku-4-5".into(),
                 auth: "anthropic-api-key".into(),
+                auth_origin: AuthOrigin::Inferred,
                 reasoning: ReasoningLevel::Low,
             }),
         ),
@@ -479,6 +480,7 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
                 provider: "openai".into(),
                 model: "gpt-5.5-mini".into(),
                 auth: "api-key".into(),
+                auth_origin: AuthOrigin::Configured,
                 reasoning: ReasoningLevel::Medium,
             }),
         ),
@@ -490,6 +492,7 @@ fn compaction_internal_agent_selects_the_summarizer_model() {
                 provider: "summhost".into(),
                 model: "local-model".into(),
                 auth: "none".into(),
+                auth_origin: AuthOrigin::Configured,
                 reasoning: ReasoningLevel::Low,
             }),
         ),

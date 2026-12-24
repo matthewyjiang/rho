@@ -579,6 +579,9 @@ impl Config {
         for (id, selection) in &mut self.internal_agents {
             match &mut selection.target {
                 crate::config::InternalAgentTarget::Rho(rho) => {
+                    if rho_providers::provider::legacy_provider_alias(&rho.provider).is_some() {
+                        rho.auth_source = crate::config::AuthSource::Entry;
+                    }
                     normalize_selection(
                         &self.providers,
                         &mut rho.provider,

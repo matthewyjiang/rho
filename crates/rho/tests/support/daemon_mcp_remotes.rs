@@ -109,7 +109,7 @@ async fn a_hub_drives_a_session_on_a_remote_machine() {
     .await
     .unwrap();
     let every = call(&host, "list", json!({})).await.unwrap();
-    let unnamed = call(&host, "wait", json!({ "session": session })).await;
+    let unnamed = call(&host, "wait", json!({"session": session})).await;
 
     assert_eq!(
         (

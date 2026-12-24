@@ -103,15 +103,16 @@ impl Summarizer {
                     providers,
                     provider,
                     model,
-                    auth,
                     reasoning,
+                    ..
                 } = &self.model;
+                let auth = self.model.auth_for(self.credentials.as_ref());
                 crate::credential_store::build_provider(
                     providers,
                     provider,
                     model,
                     *reasoning,
-                    auth,
+                    &auth,
                     Arc::clone(&self.credentials),
                 )
                 .await

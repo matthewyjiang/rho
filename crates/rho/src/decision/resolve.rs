@@ -205,6 +205,7 @@ pub(crate) fn resolve<'a>(
         }
         .into());
     };
+    let auth = selection.auth_for(credentials);
     let host = match entry_kind(selection) {
         ModelKind::Text => {
             // Custom providers resolve only inside their config's scope.
@@ -217,7 +218,7 @@ pub(crate) fn resolve<'a>(
                 })?;
             if !has_credentials(
                 descriptor,
-                &selection.auth,
+                &auth,
                 &|name| credentials.environment_variable(name),
                 credentials,
             ) {
@@ -239,7 +240,7 @@ pub(crate) fn resolve<'a>(
     let api_key = api_key(
         entry,
         host.provider,
-        &selection.auth,
+        &auth,
         &|name| credentials.environment_variable(name),
         credentials,
     )?;
@@ -278,10 +279,13 @@ fn has_credentials(
     store: &dyn CredentialStore,
 ) -> bool {
     descriptor.auth_mode(auth).is_some_and(|mode| {
-        mode.auth_kind
-            .env_var()
-            .and_then(env)
-            .is_some_and(|value| !value.trim().is_empty())
+        // The AWS CLI holds that login, so nothing is stored.
+        matches!(mode.auth_kind, ProviderAuthKind::AwsCli { .. })
+            || mode
+                .auth_kind
+                .env_var()
+                .and_then(env)
+                .is_some_and(|value| !value.trim().is_empty())
             || auth_has_stored_credentials(store, mode.id).unwrap_or(false)
     })
 }

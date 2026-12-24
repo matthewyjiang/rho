@@ -179,7 +179,7 @@ impl ClassifierModel {
             &selection.provider,
             &selection.model,
             reasoning,
-            &selection.auth,
+            &selection.auth_for(credentials.as_ref()),
             credentials,
         )
         .await
@@ -240,7 +240,7 @@ async fn resolve_screen(
         &selection.provider,
         &selection.model,
         ReasoningLevel::Low,
-        &selection.auth,
+        &selection.auth_for(credentials.as_ref()),
         Arc::clone(credentials),
     )
     .await

@@ -667,6 +667,7 @@ async fn escalation_elides_only_the_transcript_summary() {
                     provider: "opencode-go".into(),
                     model: "muse-mini".into(),
                     auth: "api-key".into(),
+                    auth_origin: crate::config::AuthOrigin::Configured,
                     reasoning: rho_sdk::ReasoningLevel::Low,
                 },
                 Arc::new(summarizer.clone()),

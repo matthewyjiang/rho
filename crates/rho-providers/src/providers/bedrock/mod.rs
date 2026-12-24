@@ -72,19 +72,20 @@ impl BedrockAuth {
         matches!(self, Self::ApiKey(_))
     }
 
-    /// Sends `request` with authentication. When Bedrock refuses SigV4
-    /// credentials (401, as for expired or rotated keys), they are
-    /// forgotten, so the next request exports them again; the refusal is
-    /// the caller's to report.
+    /// Sends `request` with authentication. A refusal (401 or 403) fails
+    /// with its status alone: Bedrock may quote the signed request in the
+    /// body, which would reach the host's log. After a 401, as for expired
+    /// or rotated keys, SigV4 credentials are forgotten, so the next request
+    /// exports them again.
     pub(crate) async fn send(
         &self,
         client: &reqwest::Client,
         request: SignedRequest<'_>,
     ) -> Result<reqwest::Response, ModelError> {
-        match self {
+        let response = match self {
             Self::ApiKey(key) => {
                 let bearer = [("authorization", format!("Bearer {key}"))];
-                send_with(client, request, &bearer).await
+                send_with(client, request, &bearer).await?
             }
             Self::SigV4(source) => {
                 let credentials = source.credentials().await?;
@@ -93,8 +94,18 @@ impl BedrockAuth {
                 if response.status() == reqwest::StatusCode::UNAUTHORIZED {
                     source.forget();
                 }
-                Ok(response)
+                response
             }
+        };
+        match response.status() {
+            status @ (reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN) => {
+                Err(ModelError::HttpStatus {
+                    status,
+                    body: String::new(),
+                    retry_after: None,
+                })
+            }
+            _ => Ok(response),
         }
     }
 }

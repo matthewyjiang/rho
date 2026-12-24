@@ -553,12 +553,15 @@ impl App {
         login: KeyLogin,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !self.save_login_host(&login) {
+        let Some(saved) = self.save_host(login.host.as_deref().cloned()) else {
             return Ok(());
-        }
+        };
         let store = self.credential_store.as_ref();
         match ProviderAuthentication::has_credentials(store, &login.target.auth) {
             Ok(has_key) => {
+                if let Some(saved) = saved {
+                    saved.keep();
+                }
                 self.announce_login_host(&login);
                 // Nothing was saved in the daemon; the endpoint is this
                 // process's config write.
@@ -567,8 +570,8 @@ impl App {
                     .await
             }
             Err(err) => {
-                let reason = self.undo_login_host(&login, err.to_string());
-                self.fail_sign_in("login failed", reason);
+                drop(saved);
+                self.fail_sign_in("login failed", err.to_string());
                 Ok(())
             }
         }

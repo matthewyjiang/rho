@@ -268,7 +268,19 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
             "another internal agent's entry stays as written",
             judge.to_owned(),
             vec![set("internal_agents.advisor", rho_model("openai", "gpt-5.5"))],
-            Ok(format!("{judge}\n[internal_agents.advisor]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n")),
+            Ok(format!("{judge}\n[internal_agents.advisor]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n")),
+        ),
+        (
+            "another model on an internal agent's provider pins no auth",
+            "[internal_agents.advisor]\nprovider = \"aws-bedrock\"\nmodel = \"a\"\n".into(),
+            vec![set("internal_agents.advisor", rho_model("aws-bedrock", "b"))],
+            Ok("[internal_agents.advisor]\nprovider = \"aws-bedrock\"\nmodel = \"b\"\n".into()),
+        ),
+        (
+            "and keeps the one the entry names",
+            "[internal_agents.advisor]\nprovider = \"aws-bedrock\"\nmodel = \"a\"\nauth = \"aws-login\"\n".into(),
+            vec![set("internal_agents.advisor", rho_model("aws-bedrock", "b"))],
+            Ok("[internal_agents.advisor]\nprovider = \"aws-bedrock\"\nmodel = \"b\"\nauth = \"aws-login\"\n".into()),
         ),
         (
             "an internal agent's reset leaves no entry",
@@ -313,7 +325,7 @@ fn agent_changes_touch_only_their_keys_and_can_repair_the_file() {
                 set("internal_agents.permission-classifier", rho_model("openai", "gpt-5.5")),
                 set("behavior.permission_mode", SettingValue::Text("auto".into())),
             ],
-            Ok("[behavior]\npermission_mode = \"auto\"\n\n[internal_agents.permission-classifier]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\nauth = \"api-key\"\n".into()),
+            Ok("[behavior]\npermission_mode = \"auto\"\n\n[internal_agents.permission-classifier]\nprovider = \"openai\"\nmodel = \"gpt-5.5\"\n".into()),
         ),
         (
             "the credential store is chosen elsewhere",

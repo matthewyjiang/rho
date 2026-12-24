@@ -38,7 +38,7 @@ fn check_unset() -> Value {
 /// given, which the command makes from `reversed`.
 fn fail_silently(reversed: &str) -> Value {
     let command = format!("echo \"failed=$(printf %s {reversed} | rev)\"; exit 3");
-    let script = format!("call_tool(\"bash\", {})", json!({ "command": command }));
+    let script = format!("call_tool(\"bash\", {})", json!({"command": command}));
     json!({"id": "silent", "name": "codemode", "arguments": {"script": script}})
 }
 

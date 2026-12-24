@@ -58,6 +58,7 @@ mod plugins;
 mod presentation;
 mod process_cwds;
 mod process_tree;
+mod program_run;
 mod prompt;
 mod prompt_history;
 mod prompt_templates;

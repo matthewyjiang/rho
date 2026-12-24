@@ -120,14 +120,11 @@ async fn a_persons_prompt_to_either_session_starts_the_count_over() {
     let hold = tool_call(
         "hold",
         "bash",
-        json!({
-            "command":
-                format!(
-                    "touch {}; while [ ! -e {} ]; do sleep 0.02; done",
-                    blocked.display(),
-                    go.display()
-                )
-        }),
+        json!({"command": format!(
+            "touch {}; while [ ! -e {} ]; do sleep 0.02; done",
+            blocked.display(),
+            go.display()
+        )}),
     );
     let steps = [
         vec![prompt(b.as_str())],

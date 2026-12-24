@@ -205,7 +205,7 @@ fn v2_close_cancels_the_turn_and_stops_background_work_before_answering() {
         &mut server,
         "close",
         "session/close",
-        json!({ "sessionId": session_id }),
+        json!({"sessionId": session_id}),
     );
     let mut close = Vec::new();
     let mut answered = 0;
@@ -278,7 +278,7 @@ fn v2_delete_cancels_a_turn_another_connection_runs() {
         &mut prompting,
         "foreground",
         &session_id,
-        &tool_call("bash", json!({ "command": command })),
+        &tool_call("bash", json!({"command": command})),
     );
     read_until(&prompting, &mut log, reply_to("foreground"));
     let pid = wait_for_pid(&pid_file);
@@ -286,7 +286,7 @@ fn v2_delete_cancels_a_turn_another_connection_runs() {
     let mut deleting = v2_server(&workspace);
 
     let deleted = deleting
-        .request("session/delete", json!({ "sessionId": session_id }))
+        .request("session/delete", json!({"sessionId": session_id}))
         .0;
     read_until(&prompting, &mut log, |message| {
         message["params"]["update"]["state"] == "idle"

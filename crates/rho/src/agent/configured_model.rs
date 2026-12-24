@@ -83,7 +83,7 @@ pub(crate) fn configured_model(
             model: ModelPolicy::Select(ModelSelection {
                 provider: Some(rho.provider.clone()),
                 model: rho.model.clone(),
-                auth: Some(rho.auth.clone()),
+                auth: rho.configured_auth().map(str::to_owned),
                 fast: false,
             }),
             reasoning: entry.reasoning,

@@ -18,7 +18,7 @@ type Flight<T> = Shared<BoxFuture<'static, Flown<T>>>;
 
 /// Keeps the value a run last gave and the run in flight, if any.
 ///
-/// A run is a task of its own, so it finishes and keeps its value even when
+/// A task runs it too, so it finishes and keeps its value even when
 /// every caller waiting on it stops waiting, unless it was made with
 /// [`Self::stopping_when_unwaited`]. A failure is kept only by the callers
 /// that waited for it: the next caller after it starts a new run.
@@ -36,23 +36,9 @@ enum Unwaited {
 
 struct State<T> {
     kept: Option<Arc<T>>,
-    running: Option<Running<T>>,
-}
-
-/// The run in flight, as the state holds it.
-enum Running<T> {
-    Task(Flight<T>),
-    /// Held by its callers alone, so it is dropped with the last of them.
-    Callers(WeakShared<BoxFuture<'static, Flown<T>>>),
-}
-
-impl<T> Running<T> {
-    fn flight(&self) -> Option<Flight<T>> {
-        match self {
-            Self::Task(flight) => Some(flight.clone()),
-            Self::Callers(flight) => flight.upgrade(),
-        }
-    }
+    /// Held by whoever polls it alone, so it is dropped with the last of
+    /// them.
+    running: Option<WeakShared<BoxFuture<'static, Flown<T>>>>,
 }
 
 impl<T> Default for SingleFlight<T> {
@@ -89,14 +75,11 @@ impl<T: Send + Sync + 'static> SingleFlight<T> {
             if let Some(kept) = state.kept.as_ref().filter(|kept| keep(kept)) {
                 return Ok(Arc::clone(kept));
             }
-            match state.running.as_ref().and_then(Running::flight) {
+            match state.running.as_ref().and_then(WeakShared::upgrade) {
                 Some(flight) => flight,
                 None => {
                     let flight = self.start(run());
-                    state.running = match self.unwaited {
-                        Unwaited::Finishes => Some(Running::Task(flight.clone())),
-                        Unwaited::Stops => flight.downgrade().map(Running::Callers),
-                    };
+                    state.running = flight.downgrade();
                     flight
                 }
             }
@@ -125,18 +108,13 @@ impl<T: Send + Sync + 'static> SingleFlight<T> {
             }
             flown
         };
+        let flight = run.boxed().shared();
         match self.unwaited {
-            Unwaited::Finishes => {
-                let task = tokio::spawn(run);
-                async move {
-                    task.await
-                        .unwrap_or_else(|_| Err(Arc::from("it was stopped before it finished")))
-                }
-                .boxed()
-                .shared()
-            }
-            Unwaited::Stops => run.boxed().shared(),
+            // A task polls it too, so it ends with no caller left.
+            Unwaited::Finishes => drop(tokio::spawn(flight.clone())),
+            Unwaited::Stops => {}
         }
+        flight
     }
 }
 

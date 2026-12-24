@@ -116,7 +116,7 @@ fn leaving_an_aws_login_puts_back_what_it_replaced() {
     });
 
     let second = login("ap-south-1");
-    assert!(app.prepare_daemon_login(Some(second), "AWS").is_none());
+    assert!(app.prepare_daemon_login(Some(second)).is_none());
     assert_eq!(region(&app).as_deref(), Some("eu-west-1"));
 
     app.drop_daemon_login();

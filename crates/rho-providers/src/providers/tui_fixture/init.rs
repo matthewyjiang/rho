@@ -98,9 +98,7 @@ pub(super) fn intercept(
         return Some(completed_tool_call(
             WRITE_CALL_ID,
             "apply_patch",
-            serde_json::json!({
-                "input": format!("*** Begin Patch\n*** Update File: {target}\n@@\n {anchor}\n+\n{body}*** End Patch")
-            }),
+            serde_json::json!({"input": format!("*** Begin Patch\n*** Update File: {target}\n@@\n {anchor}\n+\n{body}*** End Patch")}),
         ));
     }
     Some(completed("fixture init missing live file-edit tool"))

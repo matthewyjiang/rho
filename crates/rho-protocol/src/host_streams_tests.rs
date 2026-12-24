@@ -134,7 +134,7 @@ async fn a_connection_holds_at_most_the_limit_of_streams() {
     assert_eq!(code(&refused), Some(ErrorCode::TooManyHostStreams));
     assert_eq!(
         refused.data,
-        Some(serde_json::json!({ "limit": HOST_STREAM_LIMIT }))
+        Some(serde_json::json!({"limit": HOST_STREAM_LIMIT}))
     );
     assert!(streams.open(StreamPacing::Bulk).is_ok());
 }

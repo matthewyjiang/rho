@@ -95,3 +95,59 @@ fn a_saved_host_is_put_back_unless_the_login_succeeded() {
         );
     }
 }
+
+// Covers: a key login that fails puts back exactly the config it found, for
+// every provider that saves settings before its key is checked, whether or
+// not it was signed in to before.
+// Owner: endpoint login
+#[test]
+fn a_failed_key_login_leaves_the_config_as_it_was() {
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+    type Prepare = fn(&ConfigRepository) -> HostLogin;
+    let ollama: Prepare = |repository| {
+        HostLogin::builtin(repository, "ollama", "http://127.0.0.1:2/v1")
+            .unwrap()
+            .0
+    };
+    let custom: Prepare = |repository| {
+        let api = OpenAiCompatibleApi::Responses;
+        HostLogin::custom(repository, "lab", "http://127.0.0.1:2/v1", api)
+            .unwrap()
+            .0
+    };
+    let bedrock: Prepare = |repository| {
+        let key = catalog::login_target_for_auth("aws-bedrock-api-key").unwrap();
+        HostLogin::bedrock_key(repository, key, "eu-west-1")
+            .unwrap()
+            .0
+    };
+    for (before, prepare) in [
+        ("", ollama),
+        (
+            "[providers.ollama]\nbase_url = \"http://127.0.0.1:1/v1\"\n",
+            ollama,
+        ),
+        ("", custom),
+        (
+            "[providers.custom.lab]\nbase_url = \"http://127.0.0.1:1/v1\"\ncatalog = \"openai\"\n",
+            custom,
+        ),
+        ("", bedrock),
+        (
+            "[providers.aws-bedrock]\nregion = \"us-west-2\"\nprofile = \"work\"\n",
+            bedrock,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, before).unwrap();
+        let repository = ConfigRepository::new(Some(path.clone()));
+        let config = || std::fs::read_to_string(&path).unwrap();
+        let saved = SavedHost::save(prepare(&repository), &repository).unwrap();
+        assert_ne!(config(), before);
+        drop(saved);
+        assert_eq!(config(), before);
+    }
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+}

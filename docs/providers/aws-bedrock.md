@@ -34,7 +34,7 @@ Rho stores no AWS credentials for an AWS login. Once the profile's session expir
 
 **Bedrock API key** asks for a region, then the key, as Ollama's login asks for its address and then a key. The key is saved in the credential store like any other provider's key. Requests send it as `Authorization: Bearer <key>` and do not run the AWS CLI. `AWS_BEARER_TOKEN_BEDROCK` overrides a saved key, as each provider's variable does.
 
-With a key, saved or in that variable, a session that names no `auth` uses the key, even where the AWS CLI could sign in too. To sign with the AWS login beside a key, set `auth = "aws-login"` next to the model, or pass `--auth aws-login`. An `[internal_agents.*]` entry on `aws-bedrock` takes the conversation's auth when that is on Bedrock too, and otherwise uses a key unless it sets `auth = "aws-login"`.
+With a key, saved or in that variable, a new session that names no `auth` uses the key, even where the AWS CLI could sign in too. A session already open on the AWS login stays on it. To sign with the AWS login beside a key, set `auth = "aws-login"` next to the model, or pass `--auth aws-login`. An `[internal_agents.*]` entry on `aws-bedrock` that names no `auth` takes one chosen for the conversation when that is on Bedrock too, and otherwise picks the same way: a key when there is one, else the AWS login.
 
 `rho login aws-bedrock-api-key` and other clients ask for no region: the key uses the one in the table, else `AWS_REGION` or `AWS_DEFAULT_REGION`, which a first setup records in the table. With neither, the key is refused and nothing is saved.
 
@@ -85,7 +85,7 @@ Requests and replies are the same as the [Anthropic provider](/providers/anthrop
 ```bash
 export AWS_PROFILE=work # or profile in the table
 export AWS_REGION=us-west-2 # or region in the table
-# or, for a Bedrock API key: export AWS_BEARER_TOKEN_BEDROCK=... and pass --auth aws-bedrock-api-key
+# or, for a Bedrock API key: export AWS_BEARER_TOKEN_BEDROCK=...
 rho --provider aws-bedrock \
   --model us.anthropic.claude-sonnet-4-5-20250929-v1:0 \
   run "review this project"

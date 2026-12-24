@@ -201,10 +201,20 @@ pub struct ResolvedRhoModel {
     pub providers: ProviderConfigs,
     pub provider: String,
     pub model: String,
+    /// Read through [`Self::auth_for`].
     pub auth: String,
+    pub(crate) auth_origin: crate::config::AuthOrigin,
     /// The agent's effective reasoning (see
     /// [`effective_internal_agent_reasoning`]).
     pub reasoning: ReasoningLevel,
+}
+
+impl ResolvedRhoModel {
+    /// The auth a run signed in with `store` uses (see
+    /// [`crate::config::RhoInternalAgentModel::auth_for`]).
+    pub(crate) fn auth_for(&self, store: &dyn rho_providers::CredentialStore) -> String {
+        crate::config::auth_to_run(&self.provider, &self.auth, self.auth_origin, store)
+    }
 }
 
 /// Reasoning level an internal-agent one-shot will use for `selection`.

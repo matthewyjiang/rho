@@ -132,28 +132,3 @@ fn lines_are_sent_whole() {
     let sent: Vec<String> = std::iter::from_fn(|| received.try_recv().ok()).collect();
     assert_eq!(sent, ["https://a.example/", "", "CODE"]);
 }
-
-// Covers: stopping all runs ends one whose caller still waits, returns only
-// once what it started is killed, and lets no new one start.
-// Owner: AWS CLI runner
-#[tokio::test]
-async fn stopping_all_runs_leaves_nothing_behind() {
-    let body = r#"sleep 300 & echo $! > "$DIR/sleeper"; echo ready; wait"#;
-    let dir = installed(body);
-    let runs = Runs::default();
-    let (sender, mut lines) = mpsc::unbounded_channel();
-    let run = AwsCliRun {
-        lines: Some(sender),
-        ..run_in(dir.path())
-    };
-    let stop = async {
-        assert_eq!(lines.recv().await.as_deref(), Some("ready"));
-        runs.stop().await;
-        runs.0.borrow().under_way
-    };
-    let (ended, left) = tokio::join!(run_among(run, &runs), stop);
-    let refused = Err(AwsCliError::NotRun("rho is restarting".into()));
-    assert_eq!((ended, left), (refused.clone(), 0));
-    assert_killed(&dir.path().join("sleeper")).await;
-    assert_eq!(run_among(run_in(dir.path()), &runs).await, refused);
-}

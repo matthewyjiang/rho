@@ -99,6 +99,6 @@ async fn stream(
     completed_tool_call(
         CODEMODE_CALL_ID,
         "codemode",
-        serde_json::json!({ "script": script }),
+        serde_json::json!({"script": script}),
     )
 }

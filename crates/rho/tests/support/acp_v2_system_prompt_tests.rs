@@ -30,7 +30,7 @@ fn inspecting_v2(workspace: &Workspace) -> (AcpServer, Value) {
 }
 
 fn new_session(server: &mut AcpServer, cwd: &std::path::Path, prompt: Option<Value>) -> String {
-    let mut params = json!({ "cwd": cwd });
+    let mut params = json!({"cwd": cwd});
     if let Some(prompt) = prompt {
         params["systemPrompt"] = prompt;
     }

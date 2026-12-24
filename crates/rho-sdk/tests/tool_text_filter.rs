@@ -42,7 +42,7 @@ impl ToolTextFilter for Mask {
 }
 
 fn call(id: &str) -> ToolCall {
-    ToolCall::new(id.into(), "probe".into(), json!({ "id": id }))
+    ToolCall::new(id.into(), "probe".into(), json!({"id": id}))
 }
 
 /// Echoes the secret through every channel a tool has: `loud` in progress,

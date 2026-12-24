@@ -672,8 +672,7 @@ fn aws_bedrock_is_off_until_its_table_is_configured() {
 }
 
 // Covers: Bedrock's login record. An AWS login records its profile and
-// region, an API key's region keeps that profile, `rho login` with neither
-// records an empty table, a bad profile or region is refused, a long-lived
+// region, an API key's region keeps that profile, a bad profile or region is refused, a long-lived
 // config adopts the file's record, and logout forgets the table.
 // Owner: provider config
 #[test]
@@ -686,18 +685,7 @@ fn bedrock_login_is_recorded_in_its_table_and_forgotten_on_logout() {
     // Each step, then the record it leaves.
     type Step = fn(&mut ProviderConfigs) -> bool;
     type Record = Option<(Option<&'static str>, Option<&'static str>)>;
-    let steps: [(&str, Step, Record); 7] = [
-        (
-            "rho login records an empty table",
-            |configs| {
-                configs
-                    .record_login(
-                        *rho_providers::provider::provider_descriptor("aws-bedrock").unwrap(),
-                    )
-                    .unwrap()
-            },
-            Some((None, None)),
-        ),
+    let steps: [(&str, Step, Record); 6] = [
         (
             "an AWS login records its profile and region",
             |configs| {

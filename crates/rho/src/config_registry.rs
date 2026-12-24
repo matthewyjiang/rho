@@ -14,8 +14,9 @@ use super::setting::{
     Setting, SettingMeta,
 };
 use super::{
-    AuthOrigin, CodemodeMode, Config, EditTool, ExaSearchConnection, InternalAgentModelConfig,
-    InternalAgentTarget, OpenAiSearchConnection, SearchBackend, WebSearchMode,
+    AuthOrigin, AuthSource, CodemodeMode, Config, EditTool, ExaSearchConnection,
+    InternalAgentModelConfig, InternalAgentTarget, OpenAiSearchConnection, SearchBackend,
+    WebSearchMode,
 };
 use {
     crate::agent::{ADVISOR_AGENT_ID, PERMISSION_CLASSIFIER_AGENT_ID},
@@ -820,7 +821,7 @@ pub(super) fn internal_agent_model(config: &Config, id: &str) -> Option<ModelSet
                 Some(alias) => format!("@{alias}"),
                 None => rho.model.clone(),
             },
-            auth: Some(rho.auth.clone()),
+            auth: rho.configured_auth().map(str::to_owned),
         },
         InternalAgentTarget::ClaudeCli { model } => ModelSetting::ClaudeCli {
             model: model.clone(),
@@ -847,11 +848,13 @@ pub(super) fn set_internal_agent_model(config: &mut Config, id: &str, model: Opt
             model,
             auth,
         } => {
-            // A row always names its auth: `model_from_wire` keeps the
-            // row's own on the same provider, so `None` is another
-            // provider's default.
-            let auth = auth.unwrap_or_else(|| crate::config::provider_default_auth(&provider));
-            InternalAgentModelConfig::new(provider, model, auth)
+            let (auth, source) = match auth {
+                Some(auth) => (auth, AuthSource::Entry),
+                None => {
+                    crate::config::filled_in_auth(&provider, config.conversation_model.as_ref())
+                }
+            };
+            InternalAgentModelConfig::on_rho(provider, model, auth, source)
         }
         ModelSetting::ClaudeCli { model } => InternalAgentModelConfig::claude_cli(model),
     };

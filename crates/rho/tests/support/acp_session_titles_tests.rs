@@ -61,7 +61,7 @@ mode = "off"
         })
     );
     let listed = server
-        .request("session/list", json!({ "cwd": project }))
+        .request("session/list", json!({"cwd": project}))
         .0
         .unwrap();
     assert_eq!(listed["sessions"][0]["title"], title);

@@ -14,7 +14,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Output,
     sync::Arc,
     time::Duration,
 };
@@ -33,56 +32,15 @@ use crate::{
     client_variables::ClientVariables,
     config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
     executable::{find_on, is_executable_file},
-    process_tree::{supervised_output_streamed, CappedError, OutputCaps},
+    program_run::{run_within, RunFailure, RunLimits, RESTARTING},
     session_environment::Ambient,
 };
-
-/// How long a program may run and how much of what it prints rho reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RunLimits {
-    /// Past this, the program and everything it started are killed.
-    pub(crate) deadline: Duration,
-    /// One byte more of standard output kills it too.
-    pub(crate) output_max_bytes: usize,
-}
 
 /// A credential command's limits: a credential is far smaller than 64 KiB.
 pub(crate) const CREDENTIAL_LIMITS: RunLimits = RunLimits {
     deadline: Duration::from_secs(30),
     output_max_bytes: 64 << 10,
 };
-
-/// Why [`run_within`] has no output.
-#[derive(Debug)]
-pub(crate) enum RunFailure {
-    Io(std::io::Error),
-    TooLong,
-    TimedOut,
-}
-
-/// Runs `command` with empty input, in a process group of its own (a job on
-/// Windows) that is killed whole when it passes `limits` or the caller stops
-/// waiting. Keeps the last `stderr_tail` bytes of its error output, and
-/// hands `on_printed` its standard output as it comes.
-pub(crate) async fn run_within(
-    mut command: Command,
-    limits: RunLimits,
-    stderr_tail: usize,
-    on_printed: impl FnMut(&[u8]),
-) -> Result<Output, RunFailure> {
-    command.kill_on_drop(true);
-    let caps = OutputCaps {
-        stdout: limits.output_max_bytes,
-        stderr_tail,
-    };
-    let run = supervised_output_streamed(&mut command, Vec::new(), caps, on_printed);
-    match tokio::time::timeout(limits.deadline, run).await {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(CappedError::Io(error))) => Err(RunFailure::Io(error)),
-        Ok(Err(CappedError::TooLong)) => Err(RunFailure::TooLong),
-        Err(_) => Err(RunFailure::TimedOut),
-    }
-}
 
 /// `auth = { command = [...] }` as read. Only `config.toml` holds
 /// providers, so only the user names this program.
@@ -219,6 +177,7 @@ impl ProgramRunner {
                 "{shown} didn't finish within {} s",
                 self.limits.deadline.as_secs()
             )),
+            Err(RunFailure::Restarting) => Err(format!("couldn't run {shown}: {RESTARTING}")),
         }
     }
 

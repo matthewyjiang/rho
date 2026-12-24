@@ -123,6 +123,9 @@ impl App {
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
+        if !key.is_empty() {
+            self.show_key_check(rho_providers::provider::CliProxyApi::NAME, terminal)?;
+        }
         let store = self.daemon_session().credential_store_status().await;
         match store.and_then(|store| {
             sign_in
@@ -134,7 +137,7 @@ impl App {
                     .await
             }
             Ok((target, _lock)) => {
-                match self.check_daemon_key(&target, key, terminal).await? {
+                match self.check_daemon_key(&target, key).await {
                     Ok(lists) => {
                         self.finish_proxy_login(target, lists, sign_in.base, terminal)
                             .await?;
@@ -171,11 +174,15 @@ impl App {
     ) -> anyhow::Result<()> {
         self.cancel_limits_command().await;
         self.cancel_doctor_command().await;
-        if !self.save_login_host(&login) {
+        self.show_key_check(&login.target.provider, terminal)?;
+        let Some(saved) = self.save_host(login.host.as_deref().cloned()) else {
             return Ok(());
-        }
-        match self.check_daemon_key(&login.target, key, terminal).await? {
+        };
+        match self.check_daemon_key(&login.target, key).await {
             Ok(lists) => {
+                if let Some(saved) = saved {
+                    saved.keep();
+                }
                 self.announce_login_host(&login);
                 self.finish_daemon_login(login.target, lists, terminal)
                     .await
@@ -186,12 +193,15 @@ impl App {
                 let reason = if failure.is_some_and(DaemonFailure::was_unanswered) {
                     // The daemon may still save the key, which must not go
                     // to the address the host had before.
+                    if let Some(saved) = saved {
+                        saved.keep();
+                    }
                     format!(
                         "could not confirm that the {provider} key was saved; sign in again: {error:#}"
                     )
                 } else {
-                    let reason = format!("could not save the {provider} key: {error:#}");
-                    self.undo_login_host(&login, reason)
+                    drop(saved);
+                    format!("could not save the {provider} key: {error:#}")
                 };
                 if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::KeyRefused) {
                     self.retry_key(login, typed, reason);
@@ -203,20 +213,26 @@ impl App {
         }
     }
 
+    /// Shows that `provider`'s key is being checked. Before anything is
+    /// saved for the login, as painting can fail.
+    fn show_key_check(
+        &mut self,
+        provider: &str,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        self.set_status(format!("checking the {provider} key"));
+        self.paint(terminal)?;
+        Ok(())
+    }
+
     /// Has the daemon check `key` with `target`'s provider and save it. The
-    /// inner error is the daemon's, or of reaching it.
+    /// error is the daemon's, or of reaching it.
     async fn check_daemon_key(
         &mut self,
         target: &LoginTarget,
         key: String,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<anyhow::Result<LoginModelLists>> {
-        self.set_status(format!("checking the {} key", target.provider));
-        self.paint(terminal)?;
-        let saved = match self.daemon_session().save_key(&target.auth, key).await {
-            Ok(saved) => saved,
-            Err(error) => return Ok(Err(error)),
-        };
+    ) -> anyhow::Result<LoginModelLists> {
+        let saved = self.daemon_session().save_key(&target.auth, key).await?;
         if let Some(unchecked) = saved.unchecked {
             let notice = format!(
                 "saved the {} key without checking it: {}",
@@ -225,7 +241,7 @@ impl App {
             self.note_in_setup(NoticeTone::Info, notice.clone());
             self.insert_entry(&Entry::Notice(notice));
         }
-        Ok(Ok(LoginModelLists::Fetched(saved.refreshed)))
+        Ok(LoginModelLists::Fetched(saved.refreshed))
     }
 
     /// Starts `target`'s interactive login in the daemon, which reads the
@@ -286,7 +302,7 @@ impl App {
         start: impl AsyncFnOnce(&mut DaemonSession) -> anyhow::Result<LoginId>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        let Some(host) = self.prepare_daemon_login(host, &label) else {
+        let Some(host) = self.prepare_daemon_login(host) else {
             return Ok(());
         };
         self.set_status(format!("starting {label} login"));
@@ -326,25 +342,24 @@ impl App {
 
     /// Saves `host` for a login about to start. `None`, once said why, when
     /// that failed or another login runs, whose settings stay as they are.
-    fn prepare_daemon_login(
-        &mut self,
-        host: Option<HostLogin>,
-        label: &str,
-    ) -> Option<Option<SavedHost>> {
+    fn prepare_daemon_login(&mut self, host: Option<HostLogin>) -> Option<Option<SavedHost>> {
         if self.refuse_second_daemon_login() {
             return None;
         }
-        let repository = &self.info.services.config_repository;
-        match host
-            .map(|host| SavedHost::save(host, repository))
-            .transpose()
-        {
-            Ok(host) => Some(host),
+        self.save_host(host)
+    }
+
+    /// Saves the settings `host` holds, if any, for the login that needs
+    /// them. `None`, once said why, when that failed.
+    pub(super) fn save_host(&mut self, host: Option<HostLogin>) -> Option<Option<SavedHost>> {
+        let Some(host) = host else {
+            return Some(None);
+        };
+        let name = host.name().to_owned();
+        match SavedHost::save(host, &self.info.services.config_repository) {
+            Ok(saved) => Some(Some(saved)),
             Err(error) => {
-                self.fail_sign_in(
-                    "login failed",
-                    format!("could not save the {label} settings: {error:#}"),
-                );
+                self.fail_sign_in("login failed", format!("could not save {name}: {error:#}"));
                 None
             }
         }

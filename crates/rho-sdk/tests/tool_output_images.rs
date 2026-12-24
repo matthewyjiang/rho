@@ -37,7 +37,7 @@ fn has_tool_images(message: &Message) -> bool {
 }
 
 fn call(id: &str) -> ToolCall {
-    ToolCall::new(id.into(), "capture".into(), json!({ "id": id }))
+    ToolCall::new(id.into(), "capture".into(), json!({"id": id}))
 }
 
 struct ImageTool {

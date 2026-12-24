@@ -253,6 +253,7 @@ async fn handoff_summary_tries_outgoing_then_configured_then_incoming() {
                         provider: "openai".into(),
                         model: "gpt-mini".into(),
                         auth: "api-key".into(),
+                        auth_origin: crate::config::AuthOrigin::Configured,
                         reasoning: rho_sdk::ReasoningLevel::Low,
                     },
                     Arc::new(provider),

@@ -292,7 +292,7 @@ fn response_incomplete_reports_usage() {
             let mut usage = serde_json::json!({"input_tokens": 22400, "output_tokens": 1,
                 "total_tokens": 22401, "input_tokens_details": {"cached_tokens": 22357}});
             if let Some(tokens) = reasoning_tokens {
-                usage["output_tokens_details"] = serde_json::json!({ "reasoning_tokens": tokens });
+                usage["output_tokens_details"] = serde_json::json!({"reasoning_tokens": tokens});
             }
             if nested_usage {
                 value["response"]["usage"] = usage;

@@ -1,6 +1,6 @@
 //! Bedrock through a daemon, with a stand-in `aws` on the client's `PATH`:
 //! what the AWS CLI prints as an error reaches nobody, a first API key that
-//! no request could use is refused, and a restart leaves no `aws` behind.
+//! no request could use is refused, and a session's title signs in with it.
 
 use std::{
     os::unix::fs::PermissionsExt,
@@ -15,17 +15,14 @@ use rho_protocol::{
     SessionPromptParams,
 };
 
-use super::{
-    sessions::Sandbox,
-    tools::{running, Sleepers},
-};
+use super::sessions::Sandbox;
 
 /// What the stand-in prints as an error, as a `credential_process` might.
 const PRINTED: &str = "hunter2-session-token";
 
 /// Installs an `aws` with `body` and gives the environment of a client that
 /// finds it.
-fn client_with_aws(sandbox: &Sandbox, body: &str) -> ClientEnvironment {
+pub(super) fn client_with_aws(sandbox: &Sandbox, body: &str) -> ClientEnvironment {
     let bin = sandbox.workspace.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let aws = bin.join("aws");
@@ -41,7 +38,7 @@ fn client_with_aws(sandbox: &Sandbox, body: &str) -> ClientEnvironment {
 }
 
 /// Starts a daemon whose sessions are on Bedrock with the AWS login.
-async fn start_bedrock_daemon(sandbox: &Sandbox) {
+pub(super) async fn start_bedrock_daemon(sandbox: &Sandbox) {
     std::fs::write(
         &sandbox.isolated.config_path,
         r#"[model]
@@ -67,7 +64,7 @@ mode = "off"
     sandbox.spawn_daemon(command, &[]).await;
 }
 
-async fn prompt(client: &Client, session: &SessionId, environment: ClientEnvironment) {
+pub(super) async fn prompt(client: &Client, session: &SessionId, environment: ClientEnvironment) {
     client
         .request::<SessionPrompt>(&SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
@@ -193,48 +190,59 @@ async fn a_first_bedrock_key_without_a_region_saves_nothing() {
     );
 }
 
-// Covers: `rho daemon restart` ends the `aws` of the turn under way and the
-// one of the session's title, which no turn waits for.
-// Owner: daemon restart
+// Covers: with only an AWS login, a title model on Bedrock whose entry
+// names no auth signs in with it rather than ask for an API key.
+// Owner: internal agent auth, end to end
 #[tokio::test]
-async fn a_restart_leaves_no_aws_behind() {
+async fn a_title_on_bedrock_signs_in_with_the_aws_login() {
     let sandbox = Sandbox::new();
-    let pids = sandbox.workspace.join("pids");
+    // The conversation's host answers nothing, so only the title runs `aws`.
+    std::fs::write(
+        &sandbox.isolated.config_path,
+        r#"[model]
+provider = "lab"
+model = "local"
+
+[providers.custom.lab]
+base_url = "http://127.0.0.1:9/v1"
+
+[providers.aws-bedrock]
+region = "us-west-2"
+
+[internal_agents.session-title]
+provider = "aws-bedrock"
+model = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+[behavior]
+credential_store = "file"
+permission_mode = "bypass"
+
+[web_search]
+mode = "off"
+"#,
+    )
+    .unwrap();
+    let ran = sandbox.workspace.join("ran");
     let environment = client_with_aws(
         &sandbox,
-        &format!("sleep 300 &\necho $$ $! >> '{}'\nwait", pids.display()),
+        &format!("echo \"$*\" >> '{}'; exit 1", ran.display()),
     );
-    start_bedrock_daemon(&sandbox).await;
+    let mut command = sandbox.rho("fixed");
+    command.env_remove("RHO_AUTOMATION_TEST_MODE");
+    sandbox.spawn_daemon(command, &[]).await;
     let client = sandbox.connect().await;
     let session = sandbox
         .new_session_with_environment(&client, environment.clone())
         .await;
     prompt(&client, &session, environment).await;
-    let started = sandbox
-        .poll_until("the turn and the title to run `aws`", async || {
-            let written = std::fs::read_to_string(&pids).ok()?;
-            (written.ends_with('\n') && written.lines().count() == 2).then(|| {
-                written
-                    .split_whitespace()
-                    .map(|pid| pid.parse::<i32>().unwrap())
-                    .collect::<Vec<_>>()
-            })
+    let printed = sandbox
+        .poll_until("the title to export credentials", async || {
+            let printed = std::fs::read_to_string(&ran).ok()?;
+            printed.ends_with('\n').then_some(printed)
         })
         .await;
-    let _killed_on_failure = Sleepers(started.clone());
-
-    let restarted = sandbox
-        .rho("fixed")
-        .args(["daemon", "restart"])
-        .status()
-        .unwrap();
-
-    assert!(restarted.success());
-    let left: Vec<i32> = started.into_iter().filter(|pid| running(*pid)).collect();
     assert_eq!(
-        left,
-        Vec::<i32>::new(),
-        "daemon log:\n{}",
-        sandbox.isolated.daemon_log()
+        printed.lines().next(),
+        Some("configure export-credentials --format process")
     );
 }

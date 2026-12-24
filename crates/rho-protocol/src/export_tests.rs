@@ -62,7 +62,7 @@ async fn close_settles_the_pending_read_and_only_takes_named_parameters() {
                 request_with_params(
                     begin + 4,
                     SESSION_EXPORT_CLOSE,
-                    json!({ "transfer": transfer }),
+                    json!({"transfer": transfer}),
                 ),
             ],
         )

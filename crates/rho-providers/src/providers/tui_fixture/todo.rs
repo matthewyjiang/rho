@@ -43,7 +43,7 @@ pub(super) async fn intercept(
             serde_json::json!({"content": content, "status": status})
         })
         .collect::<Vec<_>>();
-    let arguments = serde_json::json!({ "todos": todos });
+    let arguments = serde_json::json!({"todos": todos});
     if let Err(error) = events
         .send(ModelEvent::ToolCallDelta {
             index: 0,
@@ -92,10 +92,10 @@ async fn update(
             serde_json::json!({"content": content, "status": status})
         })
         .collect::<Vec<_>>();
-    let arguments = serde_json::json!({ "todos": todos });
+    let arguments = serde_json::json!({"todos": todos});
     completed_tool_call(
         UPDATE_ID,
         "codemode",
-        serde_json::json!({ "script": format!("call_tool(\"todo\", {arguments})") }),
+        serde_json::json!({"script": format!("call_tool(\"todo\", {arguments})")}),
     )
 }

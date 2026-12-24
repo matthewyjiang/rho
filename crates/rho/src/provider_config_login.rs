@@ -97,20 +97,12 @@ impl ProviderConfigs {
     /// endpoint and none is recorded yet, at its default API base. Logins that
     /// collect no URL (`rho login`, ACP sign-in) call this. Returns whether
     /// anything changed.
-    ///
-    /// Bedrock gets an empty table, which turns it on with the region and
-    /// profile the AWS environment selects; `/login aws-bedrock` records
-    /// both itself.
     pub(crate) fn record_login(
         &mut self,
         descriptor: rho_providers::provider::ProviderDescriptor,
     ) -> anyhow::Result<bool> {
         if !self.awaits_endpoint_login(descriptor) {
             return Ok(false);
-        }
-        if descriptor.enabled_by_config_table() {
-            self.aws_bedrock = Some(BedrockConfig::default());
-            return Ok(true);
         }
         let rho_providers::provider::ProviderRuntime::OpenAiCompatible {
             default_api_base, ..

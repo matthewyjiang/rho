@@ -1,4 +1,5 @@
-//! Sign-ins that fail in first-run setup, which covers the transcript.
+//! Sign-ins that fail, in first-run setup, which covers the transcript, and
+//! over a host that already works.
 
 use std::{
     path::PathBuf,
@@ -116,4 +117,57 @@ fn a_failed_sign_in_in_setup_says_why_and_can_be_tried_again() {
     tui.inject_key(&Key::Esc).unwrap();
     tui.wait_for_text("Type a message", STEP).unwrap();
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+}
+
+// Covers: moving a host already signed in to onto an address that refuses
+// the key puts back the address it had, for Ollama and for a custom host.
+// Owner: interactive login lifecycle.
+#[test]
+fn a_refused_key_puts_back_the_address_a_host_had() {
+    let address =
+        key_checking_provider::spawn_provider(Arc::new(Mutex::new("right-key".to_owned())));
+    for (host, table) in [
+        ("ollama", "providers.ollama"),
+        ("lab", "providers.custom.lab"),
+    ] {
+        let old = "http://127.0.0.1:9/v1";
+        let home = IsolatedHome::new().unwrap();
+        let config = std::fs::read_to_string(&home.config_path).unwrap()
+            + &format!("\n[{table}]\nbase_url = \"{old}\"\n");
+        std::fs::write(&home.config_path, &config).unwrap();
+        let plan = RhoLaunchPlan::matrix(
+            PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+            &home,
+            PtySize {
+                rows: 28,
+                cols: 100,
+            },
+        );
+        let mut tui = PtyHarness::spawn_named(&plan, "refused_key_existing_host").unwrap();
+        tui.wait_for_text("gpt-5.5", STEP).unwrap();
+        let shown = if host == "ollama" {
+            tui.submit_text("/login ollama").unwrap();
+            old
+        } else {
+            tui.submit_text("/login").unwrap();
+            tui.wait_for_text(PROVIDERS, STEP).unwrap();
+            enter(&mut tui, "Chat Completions", "edit provider name");
+            enter(&mut tui, host, "edit base URL");
+            "http://127.0.0.1:8000/v1"
+        };
+        tui.wait_for_text(shown, STEP).unwrap();
+        erase(&mut tui, shown);
+        enter(&mut tui, &format!("http://{address}/v1"), "enter API key");
+        tui.type_text("wrong").unwrap();
+        tui.inject_key(&Key::Enter).unwrap();
+        tui.wait_for_text("refused the key", STEP).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&home.config_path).unwrap(),
+            config,
+            "{host}"
+        );
+        tui.inject_key(&Key::Esc).unwrap();
+        tui.wait_for_text_gone("enter API key", STEP).unwrap();
+        tui.quit_with_ctrl_c().unwrap();
+    }
 }
