@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    future::Future,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -103,12 +104,7 @@ impl Shop {
         let add = ["worktree", "add", "--quiet"];
         let args = [&add[..], head, &[path]].concat();
         git(&self.repository(repository), &args);
-        let admin = PathBuf::from(git(&at, &["rev-parse", "--absolute-git-dir"]));
-        let then = SystemTime::now() - Duration::from_secs(3 * 24 * 60 * 60);
-        for file in ["HEAD", "logs/HEAD"] {
-            let file = std::fs::File::options().write(true).open(admin.join(file));
-            file.unwrap().set_modified(then).unwrap();
-        }
+        unused_for_days(&at);
         at
     }
 
@@ -163,6 +159,15 @@ impl Shop {
     }
 }
 
+fn unused_for_days(at: &Path) {
+    let admin = PathBuf::from(git(at, &["rev-parse", "--absolute-git-dir"]));
+    let then = SystemTime::now() - Duration::from_secs(3 * 24 * 60 * 60);
+    for file in ["HEAD", "logs/HEAD"] {
+        let file = std::fs::File::options().write(true).open(admin.join(file));
+        file.unwrap().set_modified(then).unwrap();
+    }
+}
+
 fn daemon(home: &TempDir) -> Arc<Sessions> {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     Sessions::new(jobs, home.path(), ScriptedForge::new())
@@ -201,7 +206,8 @@ async fn delete(sessions: &Sessions, seen: String) -> WorktreeDeleteOutcome {
 }
 
 async fn reopen(sessions: &Sessions) -> Result<Restored, String> {
-    let restored = sessions.restore_worktree(&mut job(sessions), Restore::Turns);
+    let mut record = job(sessions);
+    let restored = sessions.restore_worktree(&mut record, Restore::Turns);
     restored.await.map_err(|error| error.message)
 }
 
@@ -265,6 +271,7 @@ async fn a_folder_goes_only_when_all_in_it_may() {
                 commit(&shop.at("web"), "work.txt");
                 let merge = ["merge", "--quiet", "--ff-only", BRANCH];
                 git(&shop.repository("web"), &merge);
+                unused_for_days(&shop.at("web"));
             },
             merged(),
         ),
@@ -275,7 +282,10 @@ async fn a_folder_goes_only_when_all_in_it_may() {
         ),
         (
             "a commit",
-            |shop| drop(commit(&shop.at("web"), "work.txt")),
+            |shop| {
+                commit(&shop.at("web"), "work.txt");
+                unused_for_days(&shop.at("web"));
+            },
             within("web", unmerged()),
         ),
         (
@@ -643,7 +653,8 @@ async fn a_folder_git_does_not_wholly_forget_is_not_half_deleted() {
     lock(&shop.repository("web"), &shop.at("web"), "unlock");
     let restarted = shop.restarted().await;
 
-    assert_eq!(waits, (1, [0, 0, 1]));
+    // It put back the one it could forget.
+    assert_eq!(waits, (1, [0, 1, 1]));
     assert_eq!((shop.folders().len(), shop.known_there()), (0, [0, 0, 0]));
     assert_eq!(reopen(&restarted).await, Ok(Restored::OnBranch));
 }

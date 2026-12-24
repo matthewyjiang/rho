@@ -7,7 +7,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::WorktreeLoss;
+use rho_protocol::{WorktreeHead, WorktreeLoss};
 use tempfile::TempDir;
 
 use super::*;

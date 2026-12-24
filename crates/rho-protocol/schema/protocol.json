@@ -29736,6 +29736,36 @@
           "type": "object"
         },
         {
+          "description": "A folder that is no git worktree itself and holds some, of one\nrepository or several.",
+          "properties": {
+            "kind": {
+              "const": "worktrees",
+              "type": "string"
+            },
+            "stale": {
+              "description": "As [`Self::Worktree`] has it.",
+              "type": "boolean"
+            },
+            "verdict": {
+              "$ref": "#/$defs/WorktreeVerdict",
+              "description": "What a [`WORKTREE_PRUNE`] dry run says of the folder."
+            },
+            "worktrees": {
+              "description": "Each of them, by its path.",
+              "items": {
+                "$ref": "#/$defs/WorktreeInFolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees",
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Files left where a worktree was: no longer a git worktree.",
           "properties": {
             "kind": {
@@ -30071,6 +30101,39 @@
       ],
       "description": "What a worktree has checked out."
     },
+    "WorktreeInFolder": {
+      "description": "A git worktree in a folder that holds several\n([`WorktreeContents::Worktrees`]).",
+      "properties": {
+        "head": {
+          "$ref": "#/$defs/WorktreeHead"
+        },
+        "origin": {
+          "description": "Its repository's main checkout.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is, relative to the folder.",
+          "type": "string"
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorktreeVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it would be to a [`WORKTREE_PRUNE`] on its own. Absent when\nsomething keeps the folder before each worktree in it is checked,\nwhich the folder's own verdict says."
+        }
+      },
+      "required": [
+        "path",
+        "origin",
+        "head"
+      ],
+      "type": "object"
+    },
     "WorktreeListParams": {
       "description": "Params of [`WORKTREE_LIST`].",
       "properties": {
@@ -30152,6 +30215,34 @@
           "type": "object"
         },
         {
+          "description": "Of a [`WorktreeContents::Worktrees`].",
+          "properties": {
+            "kind": {
+              "const": "worktrees",
+              "type": "string"
+            },
+            "loose_files": {
+              "description": "Files outside them, ignored by no repository.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "worktrees": {
+              "description": "What each of them loses, in the order of the contents.",
+              "items": {
+                "$ref": "#/$defs/WorktreeLossInFolder"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees",
+            "loose_files"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -30166,6 +30257,24 @@
         }
       ],
       "description": "What deleting a [`WorktreeFolder`] loses, besides the files git ignores."
+    },
+    "WorktreeLossInFolder": {
+      "description": "What deleting a folder loses of one worktree in it.",
+      "properties": {
+        "loss": {
+          "$ref": "#/$defs/WorktreeLoss",
+          "description": "As for a folder that is that worktree."
+        },
+        "path": {
+          "description": "Its [`WorktreeInFolder::path`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "loss"
+      ],
+      "type": "object"
     },
     "WorktreePruneParams": {
       "description": "Params of [`WORKTREE_PRUNE`].",
@@ -30287,6 +30396,27 @@
           "type": "object"
         },
         {
+          "description": "It is a folder of worktrees, and the one at `path` in it can't be\ndeleted, for `why`, whose own paths are relative to that worktree.",
+          "properties": {
+            "kind": {
+              "const": "in_worktree",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "properties": {
             "kind": {
@@ -30315,7 +30445,7 @@
           ]
         },
         "detached": {
-          "description": "Whether the worktree has a commit checked out alone, on no branch:\n`worktree.branch` names the commit, and removing it keeps no branch.",
+          "description": "Whether the worktree has a commit checked out alone, on no branch:\n`worktree.branch` names the commit, and removing it keeps no branch.\nFor a folder of worktrees, whether each of them does.",
           "type": "boolean"
         },
         "job": {
@@ -30327,7 +30457,7 @@
               "type": "null"
             }
           ],
-          "description": "The job of the session the worktree was added for; absent for one\nno daemon session owns. For that one, `worktree` names the branch\nchecked out, or the commit when [`Self::detached`], and as its\n`origin` the repository's main checkout."
+          "description": "The job of the session the worktree was added for; absent for one\nno daemon session owns. For that one, `worktree` names the branch\nchecked out, or the commit when [`Self::detached`], and as its\n`origin` the repository's main checkout; for a folder of worktrees,\nevery branch or commit checked out in it, and the folder all their\nmain checkouts are in."
         },
         "stale": {
           "description": "Whether the worktree is stale, as\n[`super::JobSummary::worktree_stale`] says.",
@@ -30367,7 +30497,7 @@
     "WorktreeVerdict": {
       "anyOf": [
         {
-          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits.",
+          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits. A folder\nof worktrees is when each of them is, and `base` then names each\nbase once, with commas between.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a merged folder of worktrees with the base of each worktree, not as `Merged` with their names in one string.\n\nAn older client takes only `Merged` for removed, so a kind of its own\nwould have it say that the folder stayed.",
           "properties": {
             "base": {
               "type": "string"
@@ -30479,6 +30609,46 @@
           "required": [
             "kind",
             "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees, and the one at `path` in it keeps it,\nfor `why`. Others in it may too.",
+          "properties": {
+            "kind": {
+              "const": "in_worktree",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "why": {
+              "$ref": "#/$defs/WorktreeVerdict"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "why"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees that holds this many files outside them,\nwhich no commit has.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "loose_files",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "files"
           ],
           "type": "object"
         },
